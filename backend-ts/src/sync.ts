@@ -17,7 +17,7 @@ import {
   type SyncStateStore,
 } from "@offeru/sync";
 
-import type { SyncController, SyncStatusView } from "./routes/sync";
+import { restoredSyncSettings, type SyncController, type SyncSettings, type SyncStatusView } from "./routes/sync";
 
 /**
  * Node companion side of sync: settings and state live next to the SQLite
@@ -158,6 +158,22 @@ export class CompanionSync implements SyncController {
     const { passphrase, sessionToken: _token, ...bucket } = config;
     const { code, expires_at } = await sealPairing(bucket, passphrase, { ...options, iterations: this.options.kdfIterations });
     return { url: pairingUrl(origin, code), expires_at };
+  }
+
+  async exportSettings(): Promise<SyncSettings | null> {
+    return this.readConfig();
+  }
+
+  async importSettings(input: Record<string, unknown>): Promise<void> {
+    const config = restoredSyncSettings(input);
+    writeFileSync(this.configPath, JSON.stringify(config, null, 2), { mode: 0o600 });
+    try {
+      chmodSync(this.configPath, 0o600);
+    } catch {
+      // Windows: ACLs, not modes
+    }
+    this.engine = null;
+    this.lastError = null;
   }
 
   syncNow(): Promise<{ result: unknown; status: SyncStatusView }> {

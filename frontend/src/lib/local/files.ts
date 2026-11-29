@@ -30,6 +30,7 @@ export function indexedDbFileStore(database: string): FileStore {
       return bytes ? { bytes, type: guessMime(safe(name)) ?? "application/octet-stream" } : null;
     },
     write: db.set,
+    list: async () => (await db.keys()).sort(),
   };
 }
 

@@ -8,8 +8,15 @@ import { nodeConfigFile } from "./routes/companion/config-file";
 import { dataDir, dbPath } from "./paths";
 import { createLocalFiles } from "./routes/companion/files";
 import { nodeMail } from "./routes/companion/mail";
-import { exportResumePdf, filesDirFor, nodeFileStore, playwrightRenderer } from "./routes/companion/resume";
+import { exportResumePdf, exportsDirFor, filesDirFor, nodeFileStore, playwrightRenderer } from "./routes/companion/resume";
 import type { ToolRuntime } from "./tools";
+import { SqliteAgentRunStore } from "./agent-store";
+import type { DataBundleDeps } from "./data-bundle";
+import { nodeAttachmentFiles } from "./routes/companion/attachments";
+import { nodeBackupFiles } from "./routes/companion/backups";
+import { nodeConsentFile } from "./routes/companion/consent-file";
+import type { SqliteCoreStore } from "./store";
+import { CompanionSync } from "./sync";
 
 /**
  * Dev fallback for web search keys until the config domain (ts/interview-config)
@@ -48,12 +55,32 @@ export function nodeToolRuntime(store: CoreStore, config?: ConfigRuntime): Requi
   return {
     files: uploads,
     measure: (html) => renderer.pageCount(html),
-    exportResumePdf: (docId, name) => exportResumePdf({ store, files: uploads, renderer }, join(dirname(dbPath()), "exports"), docId, name),
+    exportResumePdf: (docId, name) => exportResumePdf({ store, files: uploads, renderer }, exportsDirFor(dbPath()), docId, name),
     store,
     llm: () => config?.llm() ?? llmFromEnv(),
     search: () => searchFromEnv(),
     fetch: (input, init) => globalThis.fetch(input, init),
     companion: { handlers: files.handlers, readFile: files.readFile },
     mail: () => nodeMail(mailAccountPath()).client(),
+  };
+}
+
+/**
+ * What 「导出全部数据」 reads and restores on this machine (the CLI's `offeru data export|import`);
+ * the same adapters server.ts gives the companion, all under the data directory.
+ */
+export function nodeDataDeps(store: SqliteCoreStore, config: ConfigRuntime = nodeConfigRuntime()): DataBundleDeps {
+  const dir = dirname(dbPath());
+  return {
+    store,
+    config,
+    consent: nodeConsentFile(join(dir, "platform-consent.json")),
+    files: nodeFileStore(filesDirFor(dbPath())),
+    attachmentFiles: nodeAttachmentFiles(dbPath()),
+    exportFiles: nodeFileStore(exportsDirFor(dbPath())),
+    backups: nodeBackupFiles(dbPath()),
+    agentRuns: new SqliteAgentRunStore(store),
+    sync: new CompanionSync(store, dir),
+    mail: nodeMail(mailAccountPath()),
   };
 }

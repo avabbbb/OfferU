@@ -16,12 +16,15 @@
 packages/core/            纯规则：types / operations（records + changes + 撤销）/ tools（工具表与 schema）
                           llm / llm-config / llm-presets / config（/api/config 规则）
                           research / resume / attachments / data / data-backups / agent / agent-board
+                          vault（records ⇄ Markdown 文件、YAML 子集、文件名规则、zip 读写；格式见 vault.md）
 backend-ts/src/app.ts     createApp(deps)：CORS、配对 token、/api/health、错误映射，挂 routes/
 backend-ts/src/routes/    运行时无关的路由模块，每个领域一个文件；只解析参数、调 core、回 JSON
 backend-ts/src/routes/companion/
                           只在 Node 伴侣上有的适配器和路由（磁盘文件、Playwright、poppler、BOSS CLI、Agent 看板、配置文件、邮箱 IMAP/SMTP）
 backend-ts/src/server.ts  Node 伴侣入口（@hono/node-server，127.0.0.1:8767），组装 SQLite + companion 适配器
-backend-ts/src/cli.ts     offeru-ts CLI（doctor / tool / recipe / sync status|now|configure|pair / serve / start），外置 Agent 唯一入口
+backend-ts/src/cli.ts     offeru-ts CLI（doctor / tool / recipe / sync status|now|configure|pair / data export|import / serve / start），外置 Agent 唯一入口
+backend-ts/src/data-bundle.ts 「导出全部数据」装什么、怎么恢复（运行时无关：网页版、伴侣、CLI 共用）；密钥文件加密在 packages/sync/src/secrets-box.ts
+backend-ts/src/data-folder.ts 数据文件夹和旁边 zip 的磁盘读写（CLI 和伴侣共用）
 backend-ts/src/worker.ts  Cloudflare Worker 入口：静态资源 + 无状态模型转发，不碰数据
 backend-ts/wrangler.toml  Worker 配置（assets 指向 frontend/dist）
 frontend/src/lib/local/   网页版的页面内后端：把 backend-ts 的 createApp 跑在浏览器里（IndexedDB 适配器）
@@ -53,6 +56,7 @@ frontend/src/lib/demo/    展示站 demo 的 BrowserDemoStore（网页版复用�
 | 记录读写、撤销、搜索（`/api/tools/*`） | ✅ IndexedDB | ❌ 501 | ✅ SQLite | 工具表同一份（core） |
 | 数据导出 / 导入（`/api/data/*`） | ✅ | ❌ | ✅ | |
 | 命名备份 / 恢复 | ✅ IndexedDB | ❌ | ✅ `<data>/backups` | |
+| 导出全部数据 / 从导出恢复（`/api/data/export-all*`、`/api/data/import-all*`） | ✅ 页面里打 zip 下载、上传 zip 恢复 | ❌ | ✅ 写到文件夹 + 旁边 zip、从文件夹恢复；`offeru data export` / `offeru data import` | 密钥只在设了导出口令时加密进 `.offeru/secrets.enc`。清单和格式见 [vault.md](./vault.md) |
 | 模型设置（`/api/config`） | ✅ 加密存 IndexedDB | ❌ | ✅ `<data>/offeru-ts-config.json`（0600） | 一键导入未迁，501；不接系统钥匙串。从 Python 桌面版升级后模型列表会从 `<data>/config.json` 导入，但 Key 在系统钥匙串里读不到，需要重填 |
 | 内置 Agent（运行、流式、恢复） | ✅ 运行记录存 IndexedDB | ❌ | ✅ SQLite | 关页面会中断运行，重开后标记可恢复 |
 | 模型调用 | 直连，失败走 `/llm-proxy` | 转发 | 直连 | 本地模型（localhost）始终直连 |

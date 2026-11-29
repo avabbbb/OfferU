@@ -285,6 +285,8 @@ export type SaveResult = {
 export type SaveOptions = {
   /** Memories split out of the user's own resume: source=resume, confirmed=true (Python from_resume). */
   fromResume?: boolean;
+  /** created_at for a new record (vault import keeps the file's); ignored on update. */
+  createdAt?: string;
 };
 
 /** All-or-nothing: the record write and its change-log row commit together. */
@@ -373,7 +375,7 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
   const jobId = typeof data.job_id === "number" || data.job_id === null
     ? (data.job_id as number | null)
     : existing?.job_id ?? null;
-  const record = await store.put(type, data, { id, jobId, now: ctx.now, createdAt: existing?.created_at });
+  const record = await store.put(type, data, { id, jobId, now: ctx.now, createdAt: existing?.created_at ?? options.createdAt });
   const changeId = await logChange(store, {
     actor: ctx.actor,
     summary,

@@ -107,6 +107,11 @@ L4 磨砂（20px 圆角）+ 带 6px 模糊的遮罩。宽 min(32rem, 视口 − 
 
 浅底 + 深字 + 同色极淡 1px 内描边 + 6px 圆点，12.5px / 500，全圆角。`<Pill tone={toneOf(text)}>`；状态用 `STATUS_TONE`。胶囊里的字必须能单独说明含义。
 
+## StatusIsland / StatusLine（`components/ui/StatusIsland.tsx`）
+
+- StatusIsland：墨色小胶囊，适合浮在页面角落的短状态（「已保存」）。它和墨黑主按钮同色，**不要**放在按钮旁边当结果说明，否则一屏看起来有两个主按钮。
+- StatusLine（2026-11-27）：卡片里按钮下方的一行结果说明，次要色文字 + 小圆点（busy 呼吸、error 红点红字）/ 绿勾（done），文字可换行，适合带路径和计数的结果（设置 › 数据 ›「导出全部数据」）。`role=status`（出错时 `alert`），`aria-live=polite`。
+
 ## Card（`.ou-card`）
 
 L2：白 84%、**无描边**、`--ou-elev-2`（0 12 32 / 10%）、18px 圆角；悬停 `--ou-elev-2-hover`、上移 2px。

@@ -7,6 +7,8 @@ vi.mock("@/lib/demo/keyVault", () => ({
   decryptSecret: async (secret?: { data: string }) => (secret?.data ? atob(secret.data) : ""),
 }));
 
+import { zipEntries, zipRead } from "@offeru/core";
+
 import { createLlmFetch, createLocalBackend, forwardToLocalBridge, isLocalApiRequest } from "./backend";
 import { connectLocalBridge, disconnectLocalBridge } from "@/lib/bridge";
 
@@ -55,6 +57,52 @@ describe("in-page backend", () => {
     const again = createLocalBackend(vi.fn() as never);
     expect((await json(await again.fetch(new Request("http://localhost/api/config/")))).active_llm_config_id).toBe("c1");
   });
+
+  it("「导出全部数据」 in the page: a zip of Markdown + 附件 + config, the key only inside the sealed file", async () => {
+    const backend = createLocalBackend(vi.fn() as never);
+    const post = (path: string, body: unknown) => backend.fetch(new Request(`http://localhost${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
+    await backend.fetch(new Request("http://localhost/api/config/", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ llm_api_configs: [{ id: "c1", service_name: "GW", base_url: "https://api.example.com/v1", model: "m", api_key: KEY }] }),
+    }));
+    const upload = { name: "a1b2c3d4e5.png" };
+    await backend.deps.files!.write(upload.name, new Uint8Array([1, 2, 3]));
+    await post("/api/tools/save", { type: "profile", data: { name: "林同学", photo: upload.name } });
+    await post("/api/tools/save", { type: "job", data: { company: "飞书", title: "前端实习", status: "saved" } });
+
+    const res = await post("/api/data/export-all", { passphrase: "export passphrase", ui: { "offeru.jobs.mode.v1": "board" } });
+    expect(res.status).toBe(200);
+    expect(JSON.parse(decodeURIComponent(res.headers.get("X-OfferU-Export")!))).toMatchObject({ secrets: true, secret_items: ["模型 Key"] });
+    const zip = new Uint8Array(await res.arrayBuffer());
+    const entries = zipEntries(zip);
+    const names = entries.map((entry) => entry.name);
+    expect(names).toEqual(expect.arrayContaining([
+      "OfferU 数据/档案.md", "OfferU 数据/岗位/飞书-前端实习/岗位.md", `OfferU 数据/附件/${upload.name}`,
+      "OfferU 数据/.offeru/config/model.json", "OfferU 数据/.offeru/config/ui.json", "OfferU 数据/.offeru/secrets.enc", "OfferU 数据/.offeru/vault.json",
+    ]));
+    for (const entry of entries) {
+      const text = new TextDecoder().decode(await zipRead(zip, entry));
+      expect(text.includes(KEY), entry.name).toBe(false);
+    }
+
+    // jsdom's FormData does not serialize into a Request body; spell the multipart out (a real page sends FormData).
+    const restore = (passphrase: string) => {
+      const boundary = "----offeru-test";
+      const head = new TextEncoder().encode(`--${boundary}\r\nContent-Disposition: form-data; name="passphrase"\r\n\r\n${passphrase}\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="data.zip"\r\nContent-Type: application/zip\r\n\r\n`);
+      const tail = new TextEncoder().encode(`\r\n--${boundary}--\r\n`);
+      const body = new Uint8Array(head.length + zip.length + tail.length);
+      body.set(head);
+      body.set(zip, head.length);
+      body.set(tail, head.length + zip.length);
+      return backend.fetch(new Request("http://localhost/api/data/import-all", { method: "POST", headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` }, body }));
+    };
+    const wrong = await restore("not the passphrase");
+    expect(wrong.status).toBe(400);
+    expect((await json(wrong)).detail).toContain("口令不对");
+    const back = await json(await restore("export passphrase"));
+    expect(back).toMatchObject({ secrets: "restored", errors: [], ui: { "offeru.jobs.mode.v1": "board" }, restored: { attachments: 1 } });
+    expect(back.created).toEqual([]);
+  }, 30_000);
 
   it("only same-origin /api/* is intercepted", () => {
     expect(isLocalApiRequest(new URL("http://localhost/api/health"), "http://localhost")).toBe(true);

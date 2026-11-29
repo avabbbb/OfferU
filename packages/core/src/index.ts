@@ -27,3 +27,4 @@ export * from "./agent-runtime-compat";
 export * from "./llm-reasoning";
 export * from "./llm-context";
 export * from "./mail";
+export * from "./vault";

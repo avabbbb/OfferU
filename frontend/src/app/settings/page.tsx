@@ -44,6 +44,7 @@ import {
 import { resolveApiBase } from "@/lib/apiBase";
 import { downloadUserDataExport } from "@/lib/dataExport";
 import { StoragePersistenceCard } from "@/components/settings/StoragePersistenceCard";
+import { DataExportCard } from "@/components/settings/DataExportCard";
 import { LOCAL_WEB } from "@/lib/local/mode";
 import { getBridgeState, subscribeBridge } from "@/lib/bridge";
 import { useLlmTransportMode } from "@/lib/local/llmTransport";
@@ -1422,6 +1423,7 @@ export default function SettingsPage() {
             {(LOCAL_WEB || SHOWCASE) && <StoragePersistenceCard />}
             <SyncSettingsPanel />
             <LocalDataSafetyCard />
+            {!SHOWCASE && <DataExportCard />}
             {!SHOWCASE && <DangerZone />}
           </>
         );
