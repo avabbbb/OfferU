@@ -98,11 +98,10 @@ export const AGENT_SKILLS: AgentSkill[] = [
     title: "岗位情报与职级对标（Role Intelligence）",
     when: "定制简历或准备面试前的同级/+1/+2 JD 横纵对标、拆解必要能力与差异化加分点",
     triggers: /role.?intelligence|岗位情报|同级.*JD|\+1|\+2|必要能力|加分点|横向对标|职级对标/i,
-    body: "- 在生成定制简历前强制执行：先读目标岗位 JD，再对照库内同类岗位及公开搜索的同级、+1、+2 职级 JD。\n"
-      + "- 输出四板块：Common Ground（同类共同必要能力）、Role Delta（目标岗位差异化加分信号，明确标 [inference]，不宣称必问）、Senior Benchmark（+1/+2 高阶专业表达参考）、Evidence Gap（对照已确认 Profile 找缺口并提出 1 句苏格拉底追问）。\n"
-      + "- 必须保留样本数、来源链接/记录 #id、日期和置信度（high/medium/low），明确区分事实与推断，存 doc(kind=research, job_id)。\n",
+    body: "- 优先直接调用强门控可执行工作流工具 `run_role_intelligence(job_id)`（由代码自动完成同级/+1/+2 公开完整 JD 抓取校验、能力频次引用矩阵与低样本置信度判断，写入 `doc kind=research`），不要手动靠提示词凑样本数。\n"
+      + "- 向用户解读结果时必须区分有效完整 JD（`valid_full_jd_count`）与仅摘要样本（`snippet_only_count`），明确标出 Role Delta 属 `[inference]` 推断、不宣称必问；把 Evidence Gap 里的追问逐句拿给用户确认。\n",
     permissions: ["read:records", "write:doc", "network:public_search"],
-    tools_required: ["get", "list", "web_search", "fetch_page", "save"],
+    tools_required: ["run_role_intelligence", "get"],
   },
   {
     id: "resume-tailoring-grounded",
@@ -110,15 +109,10 @@ export const AGENT_SKILLS: AgentSkill[] = [
     title: "原汤化原食 · 证据约束简历定制",
     when: "原汤化原食改简历、四象限能力映射、消除 AI 套话与事实门控核验",
     triggers: /原汤化原食|四象限|证据约束|去.?AI.?味|人味|高质量简历|垂直投影/i,
-    body: "- 硬前置门控：必须先确认该岗位已有 Role Intelligence 研究报告；没有就先执行 role-intelligence，禁止跳过调研直接拍脑袋改简历。\n"
-      + "- Profile 是完整能力资产库，Resume 是面向目标岗位的垂直投影。按四象限映射每项岗位要求：\n"
-      + "  1) 完全匹配（full_match）：复用目标行业成熟专业术语和交付物表达；\n"
-      + "  2) 部分匹配（partial_match）：保留专业表达骨架，但如实降低职责范围、规模与主导程度（绝不把参与写成主导）；\n"
-      + "  3) 重要但不匹配（gap_important）：禁止编造，转为苏格拉底式经历挖掘提问或 Career Goal 学习补强任务；\n"
-      + "  4) 不重要且不匹配（gap_minor）：降权，不硬塞。\n"
-      + "- 事实一票否决门控：每条简历要点必须能追溯到已确认 memory #id；禁用『赋能』『抓手』『闭环思维』『具备出色规划能力』等空泛 AI 套话。\n",
+    body: "- 优先直接调用强门控可执行工作流工具 `tailor_resume_grounded(job_id)`（代码强制前置复用或补跑 `run_role_intelligence`，执行四象限映射与 Fact Veto 无出处数字硬否决，并将通过门控的结果物化写入官方可编辑简历 `resume_doc_id`），禁止跳过调研直接拍脑袋改简历。\n"
+      + "- 若返回 `blocked_fact_veto`、`conflicts_detected` 或 `socratic_asks`，照实向用户说明缺口与冲突，逐句追问确认真实经历后再写入档案，绝不编造或夸大职责范围。\n",
     permissions: ["read:records", "write:doc", "write:memory_draft"],
-    tools_required: ["get", "search", "tailor_resume", "save"],
+    tools_required: ["tailor_resume_grounded", "run_role_intelligence", "get"],
   },
 ];
 

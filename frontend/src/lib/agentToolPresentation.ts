@@ -67,6 +67,13 @@ const TOOL_VERBS: Record<string, { running: string; done: string }> = {
   request_user_input: { running: "等待你的确认", done: "已发起确认提问" },
   tool_manual: { running: "正在查阅工具说明", done: "已查阅工具说明" },
   skill_read: { running: "正在加载专业技能", done: "已加载专业技能" },
+  triage_jobs: { running: "正在执行岗位初筛与聚焦排序", done: "已完成岗位初筛" },
+  run_role_intelligence: { running: "正在执行岗位情报对标工作流", done: "已完成岗位情报对标" },
+  tailor_resume_grounded: { running: "正在执行证据约束简历定制工作流", done: "已完成证据约束简历定制" },
+  sync_inbox_emails: { running: "正在执行邮件自动归档工作流", done: "已完成邮件自动归档" },
+  career_goal: { running: "正在读取或更新职业目标", done: "已同步职业目标" },
+  dynamic_panel: { running: "正在刷新动态数据面板", done: "已更新动态数据面板" },
+  promote_memory: { running: "正在提升为全局个人记忆", done: "已提升为全局个人记忆" },
 };
 
 function short(value: unknown, max = 28): string {

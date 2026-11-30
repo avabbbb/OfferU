@@ -31,7 +31,9 @@ import {
   listEvaluatedPanels,
   listProactiveInsights,
   listRsiFeedback,
+  llmClientToReasoningEngine,
   loadAllSkills,
+  materializeGroundedResumeDoc,
   normalizeAutonomyPolicy,
   nowIso,
   parseImportedSkillMarkdown,
@@ -63,8 +65,6 @@ import {
   type LlmClient,
   type RawInboxEmail,
   type ReasoningEngine,
-  type ReasoningRequest,
-  type ReasoningResponse,
 } from "@offeru/core";
 
 import { jsonBody, type AppDeps, type AppEnv } from "../app";
@@ -111,34 +111,7 @@ function getLedger(deps: AppDeps): BackgroundTaskLedger {
 
 /** Wrap a Built-in BYOK LlmClient as a unified ReasoningEngine. */
 export function llmToReasoningEngine(client: LlmClient): ReasoningEngine {
-  return {
-    origin: "builtin_llm",
-    name: client.provider || "builtin_llm",
-    model: client.model,
-    async complete(request: ReasoningRequest): Promise<ReasoningResponse> {
-      const t0 = Date.now();
-      const text = await client.chat(
-        [
-          { role: "system", content: request.systemPrompt },
-          { role: "user", content: request.userPrompt },
-        ],
-        {
-          maxTokens: request.maxTokens ?? 1600,
-          json: Boolean(request.expectJson),
-        },
-      );
-      const reply = String(text ?? "").trim();
-      const approxTokens = Math.max(1, Math.round((request.systemPrompt.length + request.userPrompt.length + reply.length) / 3));
-      return {
-        text: reply,
-        executor: client.provider || "builtin_llm",
-        origin: "builtin_llm",
-        model: client.model,
-        tokens_used: approxTokens,
-        duration_ms: Date.now() - t0,
-      };
-    },
-  };
+  return llmClientToReasoningEngine(client)!;
 }
 
 /** Resolve active ReasoningEngine: respects preferred_executor (auto | builtin | external). */
@@ -585,32 +558,8 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
       refreshRoleIntelligence: Boolean(body.refresh_role_intelligence),
     });
     // Unify with official Resume Editor doc (doc kind=resume) so users edit & export PDF from the single official pipeline
-    if (body.save_to_resume !== false && !result.rubric.fact_veto_triggered && result.tailored_bullets.length > 0) {
-      const [profile, allDocs] = await Promise.all([deps.store.first("profile"), deps.store.all("doc")]);
-      const existingResume = allDocs.find((d) => d.kind === "resume" && d.job_id === id);
-      const name = String(profile?.name ?? "候选人").trim() || "候选人";
-      const contact = [profile?.phone, profile?.email, profile?.city].filter(Boolean).join(" | ");
-      const markdown = [
-        `# ${name}`,
-        ...(contact ? [contact] : []),
-        "",
-        `## 面向「${result.job_label}」核心匹配经历`,
-        `### ${result.job_label} · 证据约束定制要点`,
-        ...result.tailored_bullets.map((b) => `- ${b.replace(/^[-•*]\s*/, "")}`),
-      ].join("\n") + "\n";
-      const savedDoc = await saveRecord(deps.store, {
-        type: "doc",
-        id: existingResume?.id ?? null,
-        data: {
-          kind: "resume",
-          job_id: id,
-          title: existingResume?.title ? String(existingResume.title) : `简历 · ${result.job_label}`,
-          body: markdown,
-          role_intelligence_doc_id: result.role_intelligence_doc_id,
-          pending_asks: result.socratic_asks.slice(0, 3).map((q) => ({ old: result.job_label, why: "岗位对标证据缺口", question: q })),
-        },
-      }, ctx);
-      result.resume_doc_id = savedDoc.record.id;
+    if (body.save_to_resume !== false) {
+      await materializeGroundedResumeDoc(deps.store, result, ctx);
     }
     return c.json(result);
   });

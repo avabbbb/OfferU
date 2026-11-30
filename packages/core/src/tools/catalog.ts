@@ -38,11 +38,16 @@ export const TOOL_BRIEFS: Record<string, string> = {
   career_goal: "读写用户的长期职业目标、目标方向、优先补强、阶段里程碑与学习任务（action=get/upsert/toggle）。",
   dynamic_panel: "读写绑定真实数据的动态业务面板（action=list/save），自动随岗位、复盘、记忆刷新。",
   promote_memory: "把某条岗位项目级记忆提升为跨会话、跨岗位继承的全局个人记忆（可撤销）。",
+  triage_jobs: "零 Token 确定性初筛所有岗位（只读）：排出每日聚焦 1–3 岗，不确定岗位进 uncertain 永不静默淘汰。",
+  run_role_intelligence: "执行岗位情报对标工作流（Skill 01）：抓取校验同级/+1/+2 完整 JD，产出能力矩阵与证据缺口并存 research 文档。",
+  tailor_resume_grounded: "执行「原汤化原食」简历定制工作流（Skill 02）：强制先过 Role Intelligence 与 Fact Veto 门控，产出四象限映射并写入官方简历。",
+  sync_inbox_emails: "执行求职邮件自动归档工作流：解析粘贴邮件或已连邮箱，去重、换算时区、遇同公司多岗歧义暂停待确认，可撤销。",
 };
 
 /** Capability index groups, in the order the system prompt lists them. */
 export const TOOL_GROUPS: Array<{ id: string; title: string; tools: string[] }> = [
   { id: "records", title: "记录读写", tools: ["overview", "search", "list", "get", "save", "delete", "undo", "changes"] },
+  { id: "workflows", title: "可执行核心工作流（强门控）", tools: ["triage_jobs", "run_role_intelligence", "tailor_resume_grounded", "sync_inbox_emails"] },
   { id: "jobs", title: "岗位", tools: ["add_job", "evaluate_jobs"] },
   { id: "resume", title: "简历与材料", tools: ["find_files", "read_file", "split_resume", "tailor_resume", "export_resume_pdf"] },
   { id: "research", title: "联网调研", tools: ["web_search", "fetch_page"] },

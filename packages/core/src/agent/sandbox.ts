@@ -21,6 +21,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "read_file", "find_files",
   "web_search", "fetch_page",
   "reconcile_memory", "export_data",
+  "triage_jobs",
   "tool_manual", "skill_read",
   "request_user_input",
 ]);

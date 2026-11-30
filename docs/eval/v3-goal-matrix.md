@@ -5,7 +5,7 @@
 ## 1. 基线快照与演进对比
 
 - **基线提交（改造前）**：`080ed6ee`（`main` 分支）
-- **当前工作分支**：`feat/hark-plus-career-os`
+- **当前工作分支**：`main`（源自 `feat/hark-plus-career-os`，已合并推进至 V4.1）
 - **基线测量证据**：`scratch/baseline-080ed6ee.json`（3 岗 + 2 份面试复盘夹具，真实外部 Agent `agy.exe` 实测）
 
 | 能力维度 | 基线（`080ed6ee`） | 当前分支（实测） | 证据层级 |
@@ -32,14 +32,14 @@
 | **P4** | Career Vault 无损导出/编辑/回写 + S3/R2 同步 + 伴侣多轮崩溃恢复 | 0 数据丢失、权限/审批不绕过、报告真实运行时间 | Vault 无损往返 + `base_hash` 冲突拦截 + Agent 403 拦截；5 轮崩溃/重启恢复 `5/5`（实测墙钟 `281ms`，不冒充 7 天）；`packages/sync` `19/19` | `VERIFIED (Multi-Restart HTTP/SQLite)` | `tsx backend-ts/scripts/eval-p4-stability.mjs` + `packages/sync` Vitest |
 | **P5** | 浏览器插件官网表单 E2E | 预览/填入/回读/撤销/回退，0 未批准提交，遵守敏感字段限制 | `extension` `236/236` + WXT 构建；真 Chrome E2E 全部通过（0 密码/证件号/文件上传触碰，0 未批准提交） | `VERIFIED (Real Chrome E2E)` | `tsx backend-ts/scripts/eval-p5-extension.mjs` |
 | **P6** | Open Agent Skills 安全门控 + 跨宿主 + RSI 闭环 | 完整 trace→草案→A/B→启用→回滚，拒绝危险权限，跨宿主实测 | 4/4 危险权限与 `allowed-tools`（含多行 YAML 块列表）403 拦截；`agy`（6.6s）与 `codex`（5.7s）双宿主 `VERIFIED_LIVE`（`omp` 超时、`claude`/`opencode` 未安装，如实记录）；RSI 闭环（doc #4 `resume-tailor-domain-framed`）：`agy` A/B `75→100 (+25)` + 跨宿主 `codex` held-out A/B `75→100 (+25)` → 用户确认启用 → 一键回滚移除 | `VERIFIED (Dual Live Host agy+codex)` | `tsx backend-ts/scripts/eval-p6-rsi.mjs`（`eval-p6-report.json`） |
-| **外部对标** | 真实登录态 Hark Pro 实机界面对比 | 登录态实机体验 | 已公开实机抓取 `hark.com` 与 `hark.com/using-hark` 架构；已登录态因无桌面 Computer Use 且不读取用户 Firefox 凭据而停止 | `BLOCKED` | 公开抓取截图存于会话 artifact |
+| **外部对标** | 真实登录态 Hark Pro 实机界面对比 | 登录态实机体验 | V3 阶段曾标 `BLOCKED`；**V4 Extension 已解除阻塞**：通过本机 Firefox WebDriver BiDi 无损复用默认 Profile 完成已登录态 `app.hark.com` 3 视图深度拆解（不读私人消息、不调 `session.end`），见 §7 | `VERIFIED (V4 Extension Live Firefox BiDi)` | `hark-deep-*.png` + `scratch/hark-deep-teardown.json` |
 | **外部路由** | 内置 BYOK API Key 路线 | 真实 BYOK 调用 | 本机未配置第三方 API Key，已改用已授权的本机外部 Super Agent（`agy` + `codex`）完成真实模型验证 | `BLOCKED (No Local BYOK Key)` | 见 `KNOWN_ISSUES.md` |
 
 ## 3. 外部参考项目与许可核查（V3 §0 / §3 P1 / §3 P6）
 
 - **Oh-My-Pi（`can1357/oh-my-pi`）**：已核查为 **MIT License**；参考其多服务商搜索回退模式（Bocha / Tavily / Serper / **Exa / Brave**）在 `packages/core/src/tools/net.ts` 自主实现，未拷贝第三方代码。
 - **Agent Skills 开放标准（`agentskills.io`，AAIF / Linux Foundation）** 与 **QwenPaw / Qwen Code / iFlytek SkillHub（Apache 2.0）**：已核查 `SKILL.md` YAML frontmatter 规范（`name`、`description`、`license`、`compatibility`、`metadata`、`allowed-tools`）与渐进披露机制；OfferU 在 `packages/core/src/agent/skills.ts` 强制拦截高危权限及危险 `allowed-tools`。
-- **Hark Pro（`https://hark.com`、`https://hark.com/using-hark`）**：实机访问核实其三大视图（Home / Chat / Projects）、Panels「Reply」对话重设计、Action Buttons、Specialties 与 Scheduled Tasks；已登录态实机界面标 `BLOCKED`。
+- **Hark Pro（`https://hark.com`、`https://hark.com/using-hark`、`https://app.hark.com`）**：实机访问并经本机 Firefox WebDriver BiDi 核实其三大视图（Home / Chat / Projects）、Panels「Reply」对话重设计、Action Buttons、Specialties 与 Scheduled Tasks（见 §7）。
 
 ## 4. Documentation Gardening 审计台账（V3 §6）
 
@@ -100,3 +100,11 @@
 | **T1–T5 端到端交互任务** | 无就地 Handoff、无面板内联 Reply、无一级 `/chat`、设置充斥技术术语 | T3 `limit: 3` 未真正切片（P0） | **T1** 邮件归档（2 步 / 405ms）、**T2** 行动 Handoff + 撤销（2 步 / 109ms）、**T3** 面板内联 Reply **5→3 条 + 宽幅 + 恢复回 5 条**（2 步 / 1194ms）、**T4** 一级 `/chat` + 岗位项目（2 步 / 1311ms）、**T5** 单列无术语「数据连接」（5 项 0 术语）、**0 `pageerror`** | `VERIFIED (Real Browser E2E + HTTP Contract)` |
 | **独立视觉与 UX 盲审（8 维均分）** | **44 / 100** | **67 / 100**（`CONDITIONAL FAIL`，检出 5 P0 + 5 P1） | **87 / 100（`PASS`，+43 over BEFORE / +20 over R1，0 P0 阻塞，0 回归）** | `PASS (Independent Critic R2)` |
 | **全仓库工程与设计审计门禁** | — | — | `backend-ts` **44/44 (310)**、`packages/sync` **4/4 (22)**、`extension` **36/36 (249)**、`frontend` **62/62 (331)**（合计 **912 passed**）；`design:audit` **0 新增违规**；`build:web` **0 Node 内置模块**；`worker:dry-run` **74.45 KiB** | `VERIFIED (Full Monorepo Gate)` |
+
+## 8. V4.1 Agent Harness 深化、文档时效自查与工程博客体系（2026-11-30）
+
+| 能力项 | 实测结果与核心变更 | 状态 | 证据 |
+| --- | --- | --- | --- |
+| **Executable Workflow Skills（可执行工作流技能）** | 将 `triage_jobs`（列入 `READ_ONLY_TOOLS` 只读白名单）、`run_role_intelligence`、`tailor_resume_grounded`（自动物化官方 `doc kind=resume`）、`sync_inbox_emails` 注册为 `packages/core` 共享一等工具，同时支持内置 Agent、CLI 与 HTTP，每轮工具载荷保持 `< 50%` 完整注册表 | `VERIFIED (HTTP + Built-in Agent + Sandbox)` | `backend-ts/test/agent-harness-v4.test.ts` + `agent-tool-discovery.test.ts` |
+| **混合上下文压缩 + Top-K 记忆召回** | `compaction.ts` 新增超长纯文本工作记忆滚动折叠（严守 `tool_calls ↔ tool` 成对与 `user → assistant` 交替，保留目标/决策/数字/`#id`，支持可选 LLM 摘要器与确定性回退）；`memory-layer.ts` + `prompt.ts` 实现中文双字元 + 词项相关度 Top-K 重排（75 条记忆下 2 个月前切题项目自动置顶） | `VERIFIED (Unit + Prompt Contract)` | `backend-ts/test/agent-harness-v4.test.ts` + `agent-context-window.test.ts` |
+| **Docs 时效与冲突自查 + 工程博客体系** | 固化推前双重规则至全局 `GEMINI.md` 与仓库 `AGENTS.md`；归档过时 Python 时期 `docs/perf/tailor-latency.md` → `docs/archive/2026-11/tailor-latency-2026-11-05.md`；清理 `DESIGN.md` 冲突 `pywebview` 桌面小球章节与 `PRD.md` / `DESIGN.md` 已完成的简历合一旧表述；首发工程博客 `docs/blog/2026-11-30-building-an-honest-career-agent.md` 并入库索引 | `VERIFIED (Docs Consistency + Audit)` | `docs/blog/README.md` + `docs/archive/2026-11/README.md` + `docs-consistency.test.ts` |

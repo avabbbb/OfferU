@@ -15,7 +15,7 @@
 ```text
 packages/core/            纯规则：types / operations（records + changes + 撤销）/ tools（工具表与 schema）
                           llm / llm-config / llm-presets / config（/api/config 规则）/ career-vault（Markdown Vault 轻量投影与冲突回写）
-                          research / resume / attachments / data / data-backups / agent（含目标、分层记忆、动态面板、混合主动推理、邮箱同步、零Token初筛、Role Intelligence、面试自进化、RSI）/ agent-board
+                          research / resume / attachments / data / data-backups / agent（含目标、分层记忆与 Top-K 相关召回、混合上下文压缩、动态面板 2.0、混合主动推理、邮箱同步、零Token初筛、Role Intelligence、面试自进化、RSI、以及 4 个可执行工作流技能 `triage_jobs / run_role_intelligence / tailor_resume_grounded / sync_inbox_emails`）/ agent-board
                           vault（records ⇄ Markdown 文件、YAML 子集、文件名规则、zip 读写；格式见 vault.md）
 backend-ts/src/app.ts     createApp(deps)：CORS、配对 token、/api/health、错误映射，挂 routes/
 backend-ts/src/routes/    运行时无关的路由模块，每个领域一个文件（含 career-os.ts、data.ts 等）；只解析参数、调 core、回 JSON

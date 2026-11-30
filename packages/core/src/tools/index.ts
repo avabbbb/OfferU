@@ -26,6 +26,10 @@ import { mailTool } from "../mail/tool";
 import { getActiveCareerGoal, listCareerGoals, updateGoalItemStatus, upsertCareerGoal, type GoalItemStatus, type GoalLearningTask, type GoalMilestone, type GoalReviewCadence } from "../agent/goals";
 import { promoteMemoryToGlobal } from "../agent/memory-layer";
 import { listEvaluatedPanels, saveDynamicPanel } from "../agent/panels";
+import { llmClientToReasoningEngine } from "../agent/autonomy";
+import { ingestJobEmails, syncConnectedMailbox, type RawInboxEmail } from "../agent/inbox-sync";
+import { materializeGroundedResumeDoc, runGroundedResumeWorkflow, runRoleIntelligence } from "../agent/role-intelligence";
+import { runZeroTokenJobTriage } from "../agent/triage";
 import { validateArgs, type ToolSpec } from "./schema";
 import { TOOL_SPECS } from "./specs";
 
@@ -138,6 +142,103 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
     },
     agent: true,
   },
+  {
+    name: "triage_jobs",
+    description: "零 Token 确定性岗位初筛（只读可执行工作流）：对照用户的长期职业目标、已确认职业记忆、偏好排除、过期与 URL 去重，将所有已保存岗位分为今日精修（focus_today，受 daily_focus_limit 1–3 限额控制）、待深评（worth_eval）、不确定待人工确认（uncertain，永不静默淘汰）和低优先（low_priority）。零模型调用、不写库，适合在深度评估前先排定今日精力聚焦。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        daily_focus_limit: {
+          default: 1,
+          description: "每日精修聚焦岗位名额上限（1 到 3，默认 1）",
+          maximum: 3,
+          minimum: 1,
+          title: "Daily Focus Limit",
+          type: "integer",
+        },
+      },
+      title: "TriageJobsIn",
+      type: "object",
+    },
+    agent: true,
+  },
+  {
+    name: "run_role_intelligence",
+    description: "执行强门控岗位情报与职级对标研究（Executable Workflow Skill 01）：围绕目标岗位自动抓取并校验同级（peer）、+1、+2 公开完整 JD 与库内同类岗位，严格区分有效完整 JD 与摘要样本（peer + plus1 + plus2 === valid_full_jd_count），产出 Common Ground、Role Delta（标明推断）、Senior Benchmark、能力频次原文引用矩阵与 Evidence Gap 追问，并写入 doc(kind=research, job_id) 可撤销。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        job_id: { description: "要执行岗位情报对标研究的目标岗位 id", minimum: 1, title: "Job Id", type: "integer" },
+      },
+      required: ["job_id"],
+      title: "RunRoleIntelligenceIn",
+      type: "object",
+    },
+    agent: true,
+  },
+  {
+    name: "tailor_resume_grounded",
+    description: "执行「原汤化原食」证据约束简历定制工作流（Executable Workflow Skill 02）：强制先复用 14 天内有效的 Role Intelligence 或自动补跑 Skill 01，禁止跳过调研直接改简历；将用户已确认档案映射到四象限（完全匹配 / 部分匹配降级范围 / 重要缺口转苏格拉底追问 / 次要缺口降权），执行无出处数字硬否决（Fact Veto）与去 AI 套话门控，默认将通过门控的结果物化写入官方可编辑简历文档（doc kind=resume，返回 resume_doc_id），全部改动可撤销。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        job_id: { description: "目标岗位 id", minimum: 1, title: "Job Id", type: "integer" },
+        refresh_role_intelligence: {
+          default: false,
+          description: "是否忽略 14 天内已有的岗位情报并重新执行一次同级/+1/+2 调研",
+          title: "Refresh Role Intelligence",
+          type: "boolean",
+        },
+        save_to_resume: {
+          default: true,
+          description: "通过 Fact Veto 后是否同步物化写入官方可编辑简历文档（doc kind=resume）",
+          title: "Save To Resume",
+          type: "boolean",
+        },
+      },
+      required: ["job_id"],
+      title: "TailorResumeGroundedIn",
+      type: "object",
+    },
+    agent: true,
+  },
+  {
+    name: "sync_inbox_emails",
+    description: "执行可感知求职邮箱归档工作流（Executable Workflow）：支持直接解析传入的一批粘贴邮件（emails，网页版与桌面版通用）或增量扫描已连接的本机邮箱（不传 emails 时，仅桌面伴侣）。自动识别回执、笔试、面试、改期、取消、拒绝、Offer 与截止提醒，统一换算时区、按稳定指纹去重、在同公司多岗位歧义时停下来标 needs_confirmation（0 静默错配），仅向前推进岗位状态并创建/更新日程，返回每笔改动的 change_ids 支持一键撤销；绝不自动回复或发信。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        emails: {
+          anyOf: [
+            {
+              items: {
+                additionalProperties: false,
+                properties: {
+                  id: { description: "邮件稳定标识（省略时自动生成）", title: "Email Id", type: "string" },
+                  from: { description: "发件人名称与地址", title: "From", type: "string" },
+                  subject: { description: "邮件主题", title: "Subject", type: "string" },
+                  date: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "邮件发送时间 ISO 字符串", title: "Date" },
+                  text: { description: "邮件正文纯文本（可附会议或测评链接）", title: "Text", type: "string" },
+                },
+                required: ["subject", "text"],
+                type: "object",
+              },
+              type: "array",
+            },
+            { type: "null" },
+          ],
+          default: null,
+          description: "要解析归档的粘贴邮件列表；不传则尝试增量扫描已连接的桌面邮箱",
+          title: "Emails",
+        },
+        days: { default: 14, description: "扫描已连接邮箱时的回溯天数（1–60，默认 14）", maximum: 60, minimum: 1, title: "Days", type: "integer" },
+        limit: { default: 30, description: "扫描已连接邮箱时的最大拉取封数（1–50，默认 30）", maximum: 50, minimum: 1, title: "Limit", type: "integer" },
+      },
+      title: "SyncInboxEmailsIn",
+      type: "object",
+    },
+    agent: true,
+  },
 ];
 
 /** The ported tools (TOOL_SPECS), then the TS-only ones: what HTTP /api/tools and the CLI list. */
@@ -240,6 +341,54 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
     }, d.ctx);
   },
   promote_memory: (a, d) => promoteMemoryToGlobal(d.store, Number(a.id), d.ctx),
+  triage_jobs: (a, d) => runZeroTokenJobTriage(d.store, {
+    dailyFocusLimit: typeof a.daily_focus_limit === "number" ? a.daily_focus_limit : 1,
+  }),
+  run_role_intelligence: (a, d) => runRoleIntelligence(
+    d.store,
+    Number(a.job_id),
+    llmClientToReasoningEngine(d.llm),
+    d.ctx,
+    { search: d.search ?? null, fetch: d.fetch ?? null },
+  ),
+  tailor_resume_grounded: async (a, d) => {
+    const result = await runGroundedResumeWorkflow(
+      d.store,
+      Number(a.job_id),
+      llmClientToReasoningEngine(d.llm),
+      d.ctx,
+      {
+        search: d.search ?? null,
+        fetch: d.fetch ?? null,
+        refreshRoleIntelligence: Boolean(a.refresh_role_intelligence),
+      },
+    );
+    if (a.save_to_resume !== false) {
+      await materializeGroundedResumeDoc(d.store, result, d.ctx);
+    }
+    return result;
+  },
+  sync_inbox_emails: async (a, d) => {
+    if (Array.isArray(a.emails) && a.emails.length > 0) {
+      const emails: RawInboxEmail[] = a.emails.map((item, idx) => {
+        const obj = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+        return {
+          id: typeof obj.id === "string" && obj.id.trim() ? obj.id.trim() : `pasted_${d.ctx.now}_${idx}`,
+          from: typeof obj.from === "string" && obj.from.trim() ? obj.from.trim() : "招聘团队 <hr@company.com>",
+          subject: String(obj.subject ?? "求职进度通知"),
+          date: typeof obj.date === "string" ? obj.date : d.ctx.now,
+          text: String(obj.text ?? ""),
+          html: null,
+        };
+      });
+      return ingestJobEmails(d.store, emails, d.ctx, { engine: null });
+    }
+    return syncConnectedMailbox(d.store, d.mail ?? null, d.ctx, {
+      days: typeof a.days === "number" ? a.days : 14,
+      limit: typeof a.limit === "number" ? a.limit : 30,
+      engine: null,
+    });
+  },
 };
 
 /** Who owns the tools core does not implement, for the "unsupported" message. */

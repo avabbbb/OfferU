@@ -66,10 +66,13 @@ OfferU 是本地优先的求职工具，用户是国内校招生和实习生。�
 6. **你合的你负责**：合进去出问题，作者优先修；修不了就直接 revert（`git revert` 走低档 PR），不追责。
 7. `test` 分支：没有保护，不用等 CI，可以直接合进去试。
 8. 不要碰用户自己没提交的改动；需要干净工作区时用 `git worktree`。合完同步本地 `main`。
+9. **每次 `git push`（尤其推 `main`）前必做两项交付自检**：
+   - **工程博客复盘**：在 `docs/blog/<YYYY-MM-DD>-<主题>.md` 写一篇 Anthropic / OpenAI 工程博客风格的产品架构复盘（以产品负责人高度讲清「为什么这么做、为什么不那么做、取舍与实测证据」），并在 `docs/blog/README.md` 与 `docs/README.md` 登记索引（纯单行 typo / 紧急回滚除外）。
+   - **文档时效与冲突自查**：自查 `docs/` 现行文档是否与最新技术路线冲突或过时；过时内容必须蒸馏提炼并归档至 `docs/archive/<YYYY-MM>/`（在归档 README 留痕），同时优化更新现行权威文档，确保仓库文档与主线代码零冲突。
 
 ## 文档
 
-- 时刻注意文档的时效性，过时文档移到 `docs/archive/<年-月>/`（不删），在该目录的 README 和 `docs/archive/README.md` 记一笔。`docs/` 默认被 `.gitignore` 忽略，新的现行文档要加进白名单。
+- 每次 `git push` 前必须自查 `docs/` 现行文档与最新技术路线的一致性：冲突/过时内容先蒸馏有价值部分并入权威文档，再将过时原文移到 `docs/archive/<年-月>/`（不删），在该目录的 README 和 `docs/archive/README.md` 记一笔。`docs/` 默认被 `.gitignore` 忽略，新的现行文档（含 `docs/blog/`）须在 `.gitignore` 白名单中。
 - 辅助用户真实求职时（同时在优化 OfferU 的 agent），当轮把卡点和偏好记进 docs/DOGFOOD.md，不用先问：
   - 工具卡点：OfferU 工具或 agent runtime 报错、缺参数、结果不对、超过 60s、要人工绕路、多跑一轮。写日期 | 工具 / 环节 | 现象 | 影响 | 待办。
   - 用户偏好：用户说要 / 不要、以后都…，或纠正了产出。尽量用原话，不放大成「总是」；写日期 | 场景 | 偏好 | 落到哪。

@@ -166,18 +166,70 @@ export interface CompactionResult {
   after: number;
   /** Tool results shrunk. */
   shrunk: number;
+  /** Older pure-prose turns folded into the Working Memory Digest. */
+  foldedProse: number;
   ledger: string;
+}
+
+const DECISION_OR_PREF_RE = /决定|优先|不要|避免|禁止|目标|改投|选择|以后|统一|确定|偏好|要求|不写|突出|强调/;
+const RECORD_REF_RE = /#\d+/g;
+const METRIC_RE = /\d+(?:\.\d+)?%|\d+(?:\.\d+)?\s*(?:万|千|倍|个|天|周|月|年|人|ms|qps|k\b|w\b)/gi;
+
+/**
+ * Deterministic zero-cost Working Memory Digest for long plain-text conversations
+ * where tool pruning alone cannot shrink the context window. Extracts explicit
+ * user decisions/preferences, record #id refs, numeric evidence, and open questions.
+ */
+export function summarizeOlderProse(dropped: readonly ChatMessage[]): string {
+  if (!dropped.length) return "";
+  const decisions: string[] = [];
+  const openQuestions: string[] = [];
+  const refs = new Set<string>();
+  const metrics = new Set<string>();
+
+  for (const msg of dropped) {
+    const raw = messageText(msg).trim();
+    if (!raw) continue;
+    for (const m of raw.matchAll(RECORD_REF_RE)) refs.add(m[0]);
+    for (const m of raw.matchAll(METRIC_RE)) metrics.add(m[0]);
+    const sentences = raw.split(/[\n。！？!?]+/).map((s) => s.trim()).filter((s) => s.length >= 6);
+    for (const sentence of sentences) {
+      if (DECISION_OR_PREF_RE.test(sentence) && decisions.length < 6) {
+        const clipped = short(sentence, 90);
+        if (!decisions.includes(clipped)) decisions.push(clipped);
+      }
+    }
+    if (msg.role === "user" && /[？?]$/.test(raw) && openQuestions.length < 3) {
+      openQuestions.push(short(raw, 80));
+    }
+  }
+
+  const lines: string[] = [`已将较早 ${dropped.length} 条纯文本对话折叠为工作记忆摘要（近期原文未改动）：`];
+  if (decisions.length) lines.push(`- 关键目标 / 偏好与决策：${decisions.join("；")}`);
+  if (refs.size) lines.push(`- 提及记录引用：${[...refs].slice(0, 20).join(" ")}`);
+  if (metrics.size) lines.push(`- 提及关键数字：${[...metrics].slice(0, 12).join("、")}`);
+  if (openQuestions.length) lines.push(`- 较早提问线索：${openQuestions.join("；")}`);
+  return lines.join("\n");
+}
+
+function isFoldableProseMessage(message: ChatMessage): boolean {
+  if (message.role === "tool") return false;
+  if (message.role === "assistant" && message.tool_calls && message.tool_calls.length > 0) return false;
+  return message.role === "user" || message.role === "assistant";
 }
 
 /**
  * Compact when `fixedTokens` (system prompt + tool specs) + session exceeds
- * window − reserve. `aggressive` (after a provider overflow error) keeps half
- * as much recent context and shortens harder.
+ * window − reserve. Hybrid strategy:
+ *  1) Deterministic tool-result pruning (keeps record IDs, confirmed evidence, errors; drops raw HTML/JDs).
+ *  2) Rolling prose folding when long plain-text discussions still exceed budget (preserves index 0,
+ *     all tool_calls ↔ tool pairings, recent 25% verbatim turns, and user→assistant role alternation).
+ * `aggressive` (after a provider overflow error) keeps half as much recent context and shortens harder.
  */
 export function compactSession(messages: readonly ChatMessage[], fixedTokens: number, policy: CompactionPolicy = DEFAULT_COMPACTION, aggressive = false): CompactionResult {
   const before = fixedTokens + estimateMessages(messages);
   const budget = policy.windowTokens - policy.reserveTokens;
-  if (!aggressive && before <= budget) return { messages: [...messages], compacted: false, before, after: before, shrunk: 0, ledger: "" };
+  if (!aggressive && before <= budget) return { messages: [...messages], compacted: false, before, after: before, shrunk: 0, foldedProse: 0, ledger: "" };
 
   const keepRecent = aggressive ? Math.floor(policy.keepRecentTokens / 2) : policy.keepRecentTokens;
   // Messages from `boundary` on stay verbatim (walk back from the end).
@@ -214,7 +266,64 @@ export function compactSession(messages: readonly ChatMessage[], fixedTokens: nu
     shrunk = 0;
     next = pass(60, next);
   }
-  return { messages: next, compacted: true, before, after: fixedTokens + estimateMessages(next), shrunk, ledger: referenceLedger(messages) };
+
+  // Hybrid Pass 3: fold older pure-prose turns when long text discussions remain over budget
+  // (or aggressive overflow retry), never touching index 0, tool batches, or recent verbatim tail.
+  let foldedProse = 0;
+  let proseDigest = "";
+  const olderIndices: number[] = [];
+  for (let i = 1; i < boundary; i += 1) {
+    if (isFoldableProseMessage(next[i])) olderIndices.push(i);
+  }
+  const shouldFoldProse = olderIndices.length >= (aggressive ? 2 : 4)
+    && (fixedTokens + estimateMessages(next) > budget || aggressive || olderIndices.length >= 10);
+
+  if (shouldFoldProse) {
+    const dropSet = new Set(olderIndices);
+    const dropped = olderIndices.map((idx) => messages[idx]);
+    proseDigest = summarizeOlderProse(dropped);
+    foldedProse = dropped.length;
+    const rebuilt: ChatMessage[] = [];
+    for (let i = 0; i < next.length; i += 1) {
+      if (dropSet.has(i)) continue;
+      const msg = next[i];
+      // Preserve clean user → assistant → user alternation when pure-prose pairs are folded out.
+      if (rebuilt.length > 0 && rebuilt[rebuilt.length - 1].role === "user" && msg.role === "user") {
+        rebuilt.push({ role: "assistant", content: "[较早多轮讨论已折叠进工作记忆摘要，继续处理当前问题。]" });
+      }
+      rebuilt.push(msg);
+    }
+    next = rebuilt;
+  }
+
+  const baseLedger = referenceLedger(messages);
+  const ledger = [baseLedger, proseDigest].filter(Boolean).join("\n");
+  return { messages: next, compacted: true, before, after: fixedTokens + estimateMessages(next), shrunk, foldedProse, ledger };
+}
+
+/** Optional async hybrid compaction: runs deterministic compaction, then refines prose digest via an LLM summarizer if provided. */
+export async function compactSessionHybrid(
+  messages: readonly ChatMessage[],
+  fixedTokens: number,
+  options: {
+    policy?: CompactionPolicy;
+    aggressive?: boolean;
+    summarizeProse?: (dropped: readonly ChatMessage[], fallbackDigest: string) => Promise<string | null>;
+  } = {},
+): Promise<CompactionResult> {
+  const result = compactSession(messages, fixedTokens, options.policy ?? DEFAULT_COMPACTION, Boolean(options.aggressive));
+  if (!result.compacted || result.foldedProse === 0 || !options.summarizeProse) return result;
+  const dropped = messages.filter((msg, idx) => idx > 0 && isFoldableProseMessage(msg) && !result.messages.includes(msg));
+  if (!dropped.length) return result;
+  try {
+    const refined = (await options.summarizeProse(dropped, result.ledger))?.trim();
+    if (refined) {
+      return { ...result, ledger: [referenceLedger(messages), `工作记忆摘要：\n${refined}`].filter(Boolean).join("\n") };
+    }
+  } catch {
+    // Keep deterministic digest on summarizer failure.
+  }
+  return result;
 }
 
 /** Provider said the request is too long for the model. */

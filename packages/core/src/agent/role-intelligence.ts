@@ -890,3 +890,44 @@ export async function runGroundedResumeWorkflow(
     duration_ms: Date.now() - t0,
   };
 }
+
+/**
+ * Materialize a passing grounded tailoring output into the single official editable Resume doc
+ * (`doc kind=resume`) so both the HTTP route and the built-in Agent `tailor_resume_grounded` tool
+ * write identical, undoable output.
+ */
+export async function materializeGroundedResumeDoc(
+  store: CoreStore,
+  result: GroundedTailoringWorkflowResult,
+  ctx: CoreContext,
+): Promise<{ resume_doc_id: number | null; change_id: number | null }> {
+  if (result.rubric.fact_veto_triggered || result.tailored_bullets.length === 0) {
+    return { resume_doc_id: null, change_id: null };
+  }
+  const [profile, allDocs] = await Promise.all([store.first("profile"), store.all("doc")]);
+  const existingResume = allDocs.find((d) => d.kind === "resume" && d.job_id === result.job_id);
+  const name = String(profile?.name ?? "候选人").trim() || "候选人";
+  const contact = [profile?.phone, profile?.email, profile?.city].filter(Boolean).join(" | ");
+  const markdown = [
+    `# ${name}`,
+    ...(contact ? [contact] : []),
+    "",
+    `## 面向「${result.job_label}」核心匹配经历`,
+    `### ${result.job_label} · 证据约束定制要点`,
+    ...result.tailored_bullets.map((b) => `- ${b.replace(/^[-•*]\s*/, "")}`),
+  ].join("\n") + "\n";
+  const savedDoc = await saveRecord(store, {
+    type: "doc",
+    id: existingResume?.id ?? null,
+    data: {
+      kind: "resume",
+      job_id: result.job_id,
+      title: existingResume?.title ? String(existingResume.title) : `简历 · ${result.job_label}`,
+      body: markdown,
+      role_intelligence_doc_id: result.role_intelligence_doc_id,
+      pending_asks: result.socratic_asks.slice(0, 3).map((q) => ({ old: result.job_label, why: "岗位对标证据缺口", question: q })),
+    },
+  }, ctx);
+  result.resume_doc_id = savedDoc.record.id;
+  return { resume_doc_id: savedDoc.record.id, change_id: savedDoc.change_id };
+}

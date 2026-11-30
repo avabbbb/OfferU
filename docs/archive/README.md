@@ -4,6 +4,10 @@
 
 > 状态：**归档索引**。这里的内容只用于考古，不覆盖 `docs/` 下的当前文档。当前入口：[docs/README.md](../README.md)。演进脉络见 [发展历史](./development-history.md)。
 
+## 2026-11-30 第七次归档
+
+- `docs/perf/tailor-latency.md`（Python 后端时期 `app/core/tailor.py` 耗时定位记录，已随 Python 后端过期）移到 [2026-11/tailor-latency-2026-11-05.md](./2026-11/tailor-latency-2026-11-05.md)；同轮同步清理 `docs/DESIGN.md` 过时的 `pywebview` 桌面小球章节以及 `PRD.md` / `DESIGN.md` 中已完成的简历合一“待演进”旧表述。
+
 ## 2026-11-15 第六次归档
 
 TS 后端成为主线（网页版跑在浏览器 + Cloudflare Worker，桌面版用伴侣），Python 时期的开发指南、发布清单、已知问题和一份迭代报告移到 [2026-11/](./2026-11/README.md)，`DESIGN.md` 改写前的全文也存了一份。

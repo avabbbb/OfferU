@@ -121,7 +121,7 @@ export async function agentSystemPrompt(store: CoreStore, ctx: CoreContext, opti
   let memory = "";
   if (arm === "index") {
     const ruled = await preferenceRules(store);
-    memory = `用户的分层记忆索引（全局跨岗位继承 + 当前项目专属；只有标题，要细节请 get / search）：\n${await hierarchicalMemoryIndex(store, options.activeJobId)}\n`
+    memory = `用户的分层记忆索引（全局跨岗位继承 + 当前项目专属；只有标题，要细节请 get / search）：\n${await hierarchicalMemoryIndex(store, options.activeJobId, 60, 3200, options.skillTexts)}\n`
       + (ruled ? `用户的口径和偏好（必须遵守，不当作事实）：\n${ruled}\n` : "");
   } else if (arm === "full") {
     memory = `用户的记忆（全文，新的在前；标「待确认」的还不能当事实）：\n${await memoryFull(store)}\n`;

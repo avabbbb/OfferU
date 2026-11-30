@@ -4,6 +4,8 @@
 // untrusted external text (web pages, emails, JDs) so external instructions
 // cannot hijack proactive or background runs.
 
+import type { LlmClient } from "../llm";
+
 export type AutonomyLevel = "L0" | "L1" | "L2" | "L3";
 export type AutonomyExecutorMode = "auto" | "builtin" | "external";
 
@@ -165,6 +167,39 @@ export interface ReasoningEngine {
   readonly name: string;
   readonly model?: string;
   complete(request: ReasoningRequest): Promise<ReasoningResponse>;
+}
+
+/** Adapt an injected core LlmClient into a unified ReasoningEngine (pure TS, zero host deps). */
+export function llmClientToReasoningEngine(client: LlmClient | null | undefined): ReasoningEngine | null {
+  if (!client) return null;
+  return {
+    origin: "builtin_llm",
+    name: client.provider || "builtin_llm",
+    model: client.model,
+    async complete(request: ReasoningRequest): Promise<ReasoningResponse> {
+      const t0 = Date.now();
+      const text = await client.chat(
+        [
+          { role: "system", content: request.systemPrompt },
+          { role: "user", content: request.userPrompt },
+        ],
+        {
+          maxTokens: request.maxTokens ?? 1600,
+          json: Boolean(request.expectJson),
+        },
+      );
+      const reply = String(text ?? "").trim();
+      const approxTokens = Math.max(1, Math.round((request.systemPrompt.length + request.userPrompt.length + reply.length) / 3));
+      return {
+        text: reply,
+        executor: client.provider || "builtin_llm",
+        origin: "builtin_llm",
+        model: client.model,
+        tokens_used: approxTokens,
+        duration_ms: Date.now() - t0,
+      };
+    },
+  };
 }
 
 /** Extract the first balanced JSON object or array from model output (tolerates ```json fences). */

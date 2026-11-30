@@ -153,17 +153,43 @@ function formatLine(memory: StoredRecord, jobLabels: Record<number, string>): st
   return `#${memory.id} [${kind}] ${title}${scope}${quoteTag}${pending}`;
 }
 
+function relevanceScore(memory: StoredRecord, queryTokens: Set<string>): number {
+  if (!queryTokens.size) return 0;
+  const titleTokens = tokenSet(String(memory.title ?? ""));
+  const bodyTokens = tokenSet(`${String(memory.body ?? "")} ${String(memory.quote ?? "")}`);
+  const tagTokens = tokenSet(Array.isArray(memory.tags) ? memory.tags.join(" ") : "");
+  let hits = 0;
+  for (const tok of queryTokens) {
+    if (titleTokens.has(tok)) hits += 3;
+    else if (tagTokens.has(tok)) hits += 2;
+    else if (bodyTokens.has(tok)) hits += 1.2;
+  }
+  if (hits === 0) return 0;
+  return hits + (memory.confirmed !== false ? 0.5 : 0);
+}
+
+function rankByQueryAndRecency(items: readonly StoredRecord[], queryTokens: Set<string>): StoredRecord[] {
+  if (!queryTokens.size) return [...items].sort((a, b) => b.id - a.id);
+  const scored = items.map((item) => ({ item, score: relevanceScore(item, queryTokens) }));
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return b.item.id - a.item.id;
+  });
+  return scored.map((entry) => entry.item);
+}
+
 /**
- * Hierarchical memory index for Agent system prompt:
- * 1) Global Personal Memory (inherited across all sessions and jobs)
+ * Hierarchical memory index for Agent system prompt with relevance-ranked Top-K retrieval:
+ * 1) Global Personal Memory (inherited across all sessions and jobs; relevance-ranked when query/job context exists)
  * 2) Current Job Project Memory (when activeJobId is set)
- * 3) Other Project Memories that can be referenced across roles
+ * 3) Other Project Memories that can be referenced across roles (relevance-ranked)
  */
 export async function hierarchicalMemoryIndex(
   store: CoreStore,
   activeJobId?: number | null,
   maxLines = 60,
   maxChars = 3200,
+  queryTexts?: readonly string[],
 ): Promise<string> {
   const [memories, jobs] = await Promise.all([store.all("memory"), store.all("job")]);
   const sorted = [...memories].sort((a, b) => b.id - a.id);
@@ -172,9 +198,21 @@ export async function hierarchicalMemoryIndex(
   const jobLabels: Record<number, string> = {};
   for (const job of jobs) jobLabels[job.id] = label(job);
 
-  const globalMems = sorted.filter((m) => !m.job_id);
-  const currentProjectMems = activeJobId ? sorted.filter((m) => m.job_id === activeJobId) : [];
-  const otherProjectMems = sorted.filter((m) => typeof m.job_id === "number" && m.job_id !== activeJobId);
+  const activeJob = activeJobId ? jobs.find((j) => j.id === activeJobId) : undefined;
+  const queryParts = [
+    ...(queryTexts ?? []).filter((t) => typeof t === "string" && t.trim().length > 0),
+    ...(activeJob ? [String(activeJob.company ?? ""), String(activeJob.title ?? ""), String(activeJob.jd ?? "").slice(0, 400)] : []),
+  ];
+  const queryTokens = queryParts.length ? tokenSet(queryParts.join(" ")) : new Set<string>();
+
+  const globalMems = rankByQueryAndRecency(sorted.filter((m) => !m.job_id), queryTokens);
+  const currentProjectMems = activeJobId
+    ? rankByQueryAndRecency(sorted.filter((m) => m.job_id === activeJobId), queryTokens)
+    : [];
+  const otherProjectMems = rankByQueryAndRecency(
+    sorted.filter((m) => typeof m.job_id === "number" && m.job_id !== activeJobId),
+    queryTokens,
+  );
 
   const lines: string[] = [];
   let chars = 0;
@@ -186,7 +224,7 @@ export async function hierarchicalMemoryIndex(
   };
 
   if (globalMems.length) {
-    push("【全局个人记忆（跨会话、跨岗位自动继承）】");
+    push(queryTokens.size ? "【全局个人记忆（按与当前话题相关性 + 时间排序）】" : "【全局个人记忆（跨会话、跨岗位自动继承）】");
     for (const m of globalMems) if (!push(formatLine(m, jobLabels))) break;
   }
   if (currentProjectMems.length) {

@@ -268,9 +268,9 @@ Gmail API 的读写权限是受限 scope（未审核的 OAuth 应用只能加 10
 - 不自动提交网申、不自动点下一步；不对 BOSS / 小红书做自动操作或后台抓取。
 - 参考沉浸式翻译的「就地可见、不打断操作」和 KISS Translator 的 Shadow DOM / 输入框回填 / 规则引擎；实现代码在 `extension/`，表单 plan 的后端接口只读 profile，不写库。
 
-## 13. 桌面小球（第四期之后）
+## 13. 桌面常驻提醒（已取代早期桌面小球构想）
 
-pywebview 小窗，随 `offeru start` 打开，轮询 overview；有新的改动或临近的日程时头像动一下；悬停展开今天的待办，可以勾掉。
+早期 Python 时代的 `pywebview` 桌面小球构想已随 PRD §5「不做桌宠」与 TS 迁移取消；关闭页面后的提醒与后台调度现由浏览器插件（MV3 `chrome.alarms` 持久化提醒/邮箱同步队列）与桌面伴侣 SQLite 后台任务账本承担。
 
 ## 14. 目录
 
@@ -287,7 +287,8 @@ pywebview 小窗，随 `offeru start` 打开，轮询 overview；有新的改动
 - **Career Vault（`packages/core/src/career-vault.ts` + `packages/core/src/vault/`）**：`GET /api/data/vault/export` 将全部 5 类记录无损投影为 Obsidian 兼容的 Markdown 目录树（含 `Vault-Index.md` 与 YAML frontmatter `data_json` + `base_hash` 指纹）；`POST /api/data/vault/import` 仅允许用户 actor 回写，检测 `updated_at` / `base_hash` 并发冲突并走正常可撤销 `saveRecord`；完整含附件与加密密钥的全量数据导出/恢复见 [vault.md](./vault.md)（`/api/data/export-all`、`/api/data/import-all`）。
 - **邮箱自动化与歧义拦截（`agent/inbox-sync.ts`）**：支持 IMAP 增量游标与手动粘贴，处理回执、笔试、面试、改期、取消、拒绝、Offer、截止提醒与跨时区换算（统一至 UTC+8）；同公司多岗位无法唯一消歧或未知公司时标记 `needs_confirmation=true`，绝不静默错配。
 - **两阶段初筛（`agent/triage.ts`）**：零 Token 初筛显式保留 `uncertain` 分桶，不静默淘汰缺失 JD 或职级宽泛的潜在匹配岗位，配合每日聚焦名额（1–3）与多引擎搜索回退（Bocha / Tavily / Serper / Exa / Brave）。
-- **Role Intelligence + 原汤化原食（`agent/role-intelligence.ts`）**：`/api/agent/jobs/:id/tailor-grounded`（工作台今天页「原汤化原食精修」按钮直连）强制先产出或复用 14 天内有效的 Role Intelligence，再做四象限证据映射与 Resume Quality Rubric V1（含严格数字词边界的无出处指标拦截与未确认/练习记忆硬否决门控）；既有的 `tailor_resume` 仍负责结构化富文本简历文档与 PDF 导出（两者合一的一键写入结构化简历为后续演进项）。
+- **Role Intelligence + 原汤化原食（`agent/role-intelligence.ts`）**：`/api/agent/jobs/:id/tailor-grounded` 与可执行工作流工具 `tailor_resume_grounded` 强制先产出或复用 14 天内有效的 Role Intelligence（`run_role_intelligence` 严格校验 `peer + plus1 + plus2 === valid_full_jd_count`），再做四象限证据映射与 Resume Quality Rubric V1（含严格数字词边界的无出处指标拦截与未确认/练习记忆硬否决门控），并通过 `materializeGroundedResumeDoc` 直接物化写入官方可编辑 `doc(kind=resume)`（返回 `resume_doc_id`），与 `tailor_resume` / PDF 导出共享同一管线。
+- **可执行工作流技能与混合上下文治理（V4.1）**：将四条核心强门控链路（`triage_jobs` 只读、`run_role_intelligence`、`tailor_resume_grounded`、`sync_inbox_emails`）注册为内置 Agent / CLI / HTTP 共享的一等可执行工作流工具；`agent/compaction.ts` 采用「确定性工具裁剪 + 超长纯文本工作记忆滚动折叠（严守 `tool_calls ↔ tool` 成对与 `user → assistant` 交替）」混合压缩；`agent/memory-layer.ts` 对分层记忆索引按当前对话与活跃岗位相关性做 Top-K 重排。
 - **自进化面试（`interview/mock.ts`、`agent/interview-evolution.ts`）**：模拟面试自动复用岗位最新 Role Intelligence，含糊回答触发单句追问且绝不写回档案；复盘按表达短板/证据缺口/能力差距/外部因素四维归因，待确认事实须经用户显式确认后才晋升全局档案并在下一岗位自动复用。
 - **伴侣常驻与 RSI（`agent/background-tasks.ts`、`agent/rsi.ts`、`routes/companion/`）**：SQLite 后台任务账本支持进程崩溃恢复、去重、暂停/取消/审批门控与 L0–L3 预算上限；Open Agent Skills 导入采用严格白名单校验（含多行 YAML 块列表），RSI 遵循「反馈/Trace → 草案 → A/B 评测 → 用户确认启用 → 回滚」（Agent 不可越权自激活）。
 - **UI 接线与 API/CLI 边界**：今天页（三区 Agent-first + 顶部常驻输入框 + `ActionHandoffCard`）、一级「对话」（`/chat` + 岗位项目切换）、简历工作台与设置页（无术语「数据连接」+ Skill Hub）已直连 `inbox/feed|sync`、`goals`、`triage`、`tailor-grounded`、`panels`（含 Panels 2.0 `POST /api/agent/panels/:id/reply`、`/restore` 与 `PATCH /api/agent/panels/:id` 声明式改造、布局持久化与历史恢复）、`autonomy`、`proactive`、`memory/layers`、`skills/export|import`、`rsi/*`；`vault/export|import`、`jobs/:id/interview-prep`、`interviews/:id/debrief-evolve`、`memories/:id/confirm-fact` 当前已完整开放 HTTP API / `offeru` 工作流并经端到端验证。
