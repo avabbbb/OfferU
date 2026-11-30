@@ -137,6 +137,9 @@ export function createLocalBackend(
     consent: indexedDbConsentStore(),
     // 邮箱（IMAP / SMTP + 授权码）只在桌面伴侣：浏览器连不了邮件服务器，授权码也不进浏览器。/api/mail/* 回 501，mail 工具回 unsupported。
     mail: null,
+    // 外部本机 Super Agent 与 Always-on 后台守护调度器只在桌面伴侣可用；网页版明确为空。
+    superAgent: null,
+    autonomyScheduler: null,
     sync,
   };
   const app = createApp(deps);

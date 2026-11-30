@@ -653,9 +653,40 @@ export interface ProactiveAction {
   direct_action?: "confirm_memories" | "open_route";
 }
 
+export interface ProactiveInsightEvidence {
+  type: "job" | "memory" | "doc" | "event";
+  id: number;
+  label: string;
+}
+
+export interface ProactiveInsightView {
+  id: number;
+  title: string;
+  body: string;
+  spec: {
+    dedup_key: string;
+    category: "competency_gap" | "job_reevaluate" | "follow_up" | "interview_strategy" | "opportunity_discovery" | "goal_alignment";
+    priority: "urgent" | "high" | "normal";
+    summary: string;
+    rationale: string;
+    recommended_action_label: string;
+    recommended_prompt: string;
+    goal_id?: number | null;
+    job_id?: number | null;
+    evidence_ids: ProactiveInsightEvidence[];
+    status: "active" | "adopted" | "dismissed";
+    origin: "builtin_llm" | "external_agent";
+    executor: string;
+    fingerprint: string;
+  };
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ProactiveSnapshot {
   today: string;
   actions: ProactiveAction[];
+  insights?: ProactiveInsightView[];
   counts: {
     unconfirmed_memories: number;
     unevaluated_jobs: number;
@@ -1589,11 +1620,435 @@ export interface AgentSkillEntry {
   keywords: string[];
   body: string;
   example: string;
+  source?: "builtin" | "distilled";
+  version?: number;
+  doc_id?: number;
+  status?: "draft" | "verified" | "active" | "rolled_back";
+}
+
+export interface DistilledSkillEvalReport {
+  evaluated_at: string;
+  executor: string;
+  test_prompt: string;
+  rubric_criteria: string[];
+  baseline_hits: string[];
+  candidate_hits: string[];
+  baseline_score: number;
+  candidate_score: number;
+  delta: number;
+  baseline_preview: string;
+  candidate_preview: string;
+  passed: boolean;
+}
+
+export interface DistilledSkillView {
+  id: number;
+  title: string;
+  body: string;
+  spec: {
+    skill_id: string;
+    when: string;
+    keywords: string[];
+    example: string;
+    version: number;
+    status: "draft" | "verified" | "active" | "rolled_back";
+    source_feedback_ids: number[];
+    failure_attributions: string[];
+    feedback_quotes: string[];
+    eval_report?: DistilledSkillEvalReport | null;
+    previous_body?: string | null;
+    activated_at?: string | null;
+    rolled_back_at?: string | null;
+  };
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RsiFeedbackEntry {
+  id: number;
+  title: string;
+  run_id: string;
+  task_type: string;
+  feedback_quote: string;
+  failure_attribution: string;
+  expected_behavior: string;
+  job_id: number | null;
+  created_at: string;
 }
 
 export interface AgentSkillCatalog {
   skills: AgentSkillEntry[];
+  distilled?: DistilledSkillView[];
+  feedbacks?: RsiFeedbackEntry[];
   sandbox: { modes: string[]; default: string; read_only_tools: string[] };
+}
+
+export interface CareerGoalItem {
+  id: string;
+  title: string;
+  status: "todo" | "in_progress" | "done";
+  due_at?: string;
+  skill_gap?: string;
+  notes?: string;
+}
+
+export interface CareerGoalView {
+  id: number;
+  title: string;
+  body: string;
+  spec: {
+    target_roles: string[];
+    priority_focus: string[];
+    strategy: string;
+    review_cadence: "daily" | "weekly" | "biweekly";
+    milestones: CareerGoalItem[];
+    learning_tasks: CareerGoalItem[];
+    discovery_queries: string[];
+    active: boolean;
+  };
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MemoryConflictHint {
+  id: string;
+  kind: "duplicate" | "preference_conflict" | "missing_evidence";
+  memory_ids: number[];
+  summary: string;
+  suggested_action: string;
+}
+
+export interface LayeredMemorySummary {
+  global_confirmed: Array<Record<string, unknown> & { id: number; kind: string; title?: string; body?: string; source?: string; quote?: string; said_at?: string; job_id?: number | null; confirmed?: boolean }>;
+  project_confirmed: Array<Record<string, unknown> & { id: number; kind: string; title?: string; body?: string; source?: string; quote?: string; said_at?: string; job_id?: number | null; confirmed?: boolean }>;
+  preferences: Array<Record<string, unknown> & { id: number; kind: string; title?: string; body?: string; confirmed?: boolean }>;
+  pending: Array<Record<string, unknown> & { id: number; kind: string; title?: string; body?: string; source?: string; quote?: string; job_id?: number | null; confirmed?: boolean }>;
+  promotable_project_ids: number[];
+  conflicts: MemoryConflictHint[];
+  job_labels: Record<number, string>;
+}
+
+export interface EvaluatedDynamicPanel {
+  id: number;
+  title: string;
+  subtitle: string;
+  spec: {
+    version: 1;
+    kind: "competency_gap" | "pipeline_funnel" | "interview_weakness" | "resume_impact" | "learning_tracker" | "record_table";
+    subtitle?: string;
+    prompt_origin?: string;
+    filter_tags?: string[];
+    auto_refresh: boolean;
+    pinned?: boolean;
+  };
+  computed_at: string;
+  active_tag: string;
+  available_tags: string[];
+  headline_insight: string;
+  source_counts: { jobs: number; memories: number; reviews: number; evaluations: number; docs: number };
+  data:
+    | { kind: "competency_gap"; rows: Array<{ dimension: string; evidence_score: number; demand_score: number; gap: number; evidence_ids: number[]; job_ids: number[]; review_mentions: number }> }
+    | { kind: "pipeline_funnel"; total_jobs: number; steps: Array<{ status: string; label: string; count: number; ratio: number }>; rejected: number; closed: number }
+    | { kind: "interview_weakness"; total_reviews: number; rows: Array<{ topic: string; mentions: number; evidence_docs: Array<{ id: number; title: string; job_id: number | null }>; sample_reflection: string }> }
+    | { kind: "resume_impact"; rows: Array<{ doc_id: number; title: string; job_id: number | null; job_label: string; job_status: string; score: number | null; updated_at: string }>; interview_rate: number }
+    | { kind: "learning_tracker"; goal_title: string; done_count: number; total_count: number; items: Array<{ id: string; source: "goal_milestone" | "goal_learning" | "event"; goal_id?: number; event_id?: number; title: string; detail: string; status: "todo" | "in_progress" | "done" }> }
+    | { kind: "record_table"; columns: string[]; rows: Array<Record<string, unknown>>; total: number };
+}
+
+export interface AutonomyPolicy {
+  level: "L0" | "L1" | "L2" | "L3";
+  enabled: boolean;
+  daily_token_budget: number;
+  daily_run_limit: number;
+  max_runtime_seconds: number;
+  max_concurrent_background: number;
+  tick_minutes: number;
+  preferred_executor: "auto" | "builtin" | "external";
+}
+
+export interface BackgroundTaskView {
+  id: string;
+  kind: string;
+  title: string;
+  trigger: "schedule" | "event" | "manual";
+  dedup_key: string;
+  status: "queued" | "running" | "paused" | "waiting_approval" | "completed" | "failed" | "cancelled";
+  requires_approval: boolean;
+  executor: string;
+  error: string;
+  tokens_used: number;
+  attempts: number;
+  recovered_from_crash: boolean;
+  created_at: string;
+  updated_at: string;
+  result: Record<string, unknown> | null;
+}
+
+export interface AutonomyStatusResponse {
+  runtime: "node" | "browser" | "worker";
+  scheduler_running: boolean;
+  policy: AutonomyPolicy;
+  usage: { day: string; runs: number; tokens: number };
+  active_executor: { origin: "builtin_llm" | "external_agent"; name: string; model: string } | null;
+  super_agents: Array<{ id: string; name: string; executable: string | null; available: boolean; headless_supported: boolean }>;
+  tasks: BackgroundTaskView[];
+}
+
+export interface OpportunityDiscoveryResult {
+  queries_used: string[];
+  candidates: Array<{
+    title: string;
+    url: string;
+    snippet: string;
+    query: string;
+    domain: string;
+    goal_alignment_score: number;
+    matched_keywords: string[];
+    already_saved: boolean;
+  }>;
+  skipped_restricted_count: number;
+  skipped_duplicate_count: number;
+  search_available: boolean;
+  message: string;
+}
+
+export const careerOsApi = {
+  goals: () => request<{ active: CareerGoalView | null; goals: CareerGoalView[] }>("/api/agent/goals"),
+  saveGoal: (payload: Record<string, unknown>) =>
+    request<{ goal: CareerGoalView; change_id: number | null }>("/api/agent/goals", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateGoalItem: (goalId: number, bucket: "milestones" | "learning_tasks", itemId: string, status: "todo" | "in_progress" | "done") =>
+    request<{ goal: CareerGoalView }>(`/api/agent/goals/${goalId}/items/${bucket}/${encodeURIComponent(itemId)}`, {
+      method: "POST",
+      body: JSON.stringify({ status }),
+    }),
+  memoryLayers: () => request<LayeredMemorySummary>("/api/agent/memory/layers"),
+  promoteMemory: (id: number) =>
+    request<{ record: Record<string, unknown>; change_id: number | null }>(`/api/agent/memory/${id}/promote`, { method: "POST" }),
+  panels: (tag?: string, panelId?: number) => {
+    const query = buildQuery({ tag, panel_id: panelId });
+    return request<{ panels: EvaluatedDynamicPanel[] }>(query ? `/api/agent/panels?${query}` : "/api/agent/panels");
+  },
+  savePanel: (payload: { id?: number; title: string; spec: Record<string, unknown> }) =>
+    request<{ panel: EvaluatedDynamicPanel; change_id: number | null }>("/api/agent/panels", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  generatePanel: (prompt: string) =>
+    request<{ panel: EvaluatedDynamicPanel; change_id: number | null; reasoning: { executor: string; origin: string; duration_ms: number; tokens_used: number } }>(
+      "/api/agent/panels/generate",
+      { method: "POST", body: JSON.stringify({ prompt }) },
+    ),
+  proactiveThink: (force = true) =>
+    request<{ ran_reasoning: boolean; skipped_reason?: string; created_insights: ProactiveInsightView[]; deduplicated_count: number; executor?: string; origin?: string; duration_ms: number }>(
+      "/api/agent/proactive/think",
+      { method: "POST", body: JSON.stringify({ force }) },
+    ),
+  setInsightStatus: (id: number, status: "active" | "adopted" | "dismissed") =>
+    request<{ insight: ProactiveInsightView }>(`/api/agent/insights/${id}/status`, {
+      method: "POST",
+      body: JSON.stringify({ status }),
+    }),
+  discoverOpportunities: (queries?: string[]) =>
+    request<OpportunityDiscoveryResult>("/api/agent/opportunities/discover", {
+      method: "POST",
+      body: JSON.stringify({ ...(queries?.length ? { queries } : {}) }),
+    }),
+  rsiOverview: () => request<{ skills: DistilledSkillView[]; feedbacks: RsiFeedbackEntry[] }>("/api/agent/rsi/overview"),
+  recordFeedback: (payload: { task_type: string; feedback_quote: string; failure_attribution?: string; expected_behavior?: string }) =>
+    request<{ feedback: RsiFeedbackEntry }>("/api/agent/rsi/feedback", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  distillSkill: (payload: { task_type?: string; focus?: string; existing_doc_id?: number | null }) =>
+    request<{ skill: DistilledSkillView; reasoning: { executor: string; duration_ms: number } }>("/api/agent/rsi/distill", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  verifySkill: (id: number, payload: { test_prompt?: string; rubric?: string[] } = {}) =>
+    request<{ skill: DistilledSkillView; report: DistilledSkillEvalReport }>(`/api/agent/rsi/skills/${id}/verify`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  activateSkill: (id: number) =>
+    request<{ skill: DistilledSkillView }>(`/api/agent/rsi/skills/${id}/activate`, { method: "POST" }),
+  rollbackSkill: (id: number) =>
+    request<{ skill: DistilledSkillView }>(`/api/agent/rsi/skills/${id}/rollback`, { method: "POST" }),
+  autonomy: () => request<AutonomyStatusResponse>("/api/agent/autonomy"),
+  updateAutonomy: (policy: AutonomyPolicy) =>
+    request<{ ok: boolean; policy: AutonomyPolicy }>("/api/agent/autonomy", {
+      method: "PUT",
+      body: JSON.stringify({ policy }),
+    }),
+  runBackgroundTick: (force = false) =>
+    request<{ processed: BackgroundTaskView[]; enqueued: BackgroundTaskView[]; skipped_reason?: string }>("/api/agent/background/tick", {
+      method: "POST",
+      body: JSON.stringify({ force }),
+    }),
+  controlBackgroundTask: (id: string, action: "pause" | "resume" | "cancel" | "approve" | "run") =>
+    request<{ task: BackgroundTaskView }>(`/api/agent/background/tasks/${encodeURIComponent(id)}/${action}`, {
+      method: "POST",
+    }),
+  inboxFeed: () => request<InboxFeedResponse>("/api/agent/inbox/feed"),
+  syncInbox: (payload: { days?: number; limit?: number; use_model?: boolean; emails?: Array<{ id?: string; from?: string; subject: string; date?: string; text: string }> } = {}) =>
+    request<InboxSyncReportView>("/api/agent/inbox/sync", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  triage: (dailyFocusLimit = 1) =>
+    request<DailyTriageReportView>(`/api/agent/triage?daily_focus_limit=${dailyFocusLimit}`),
+  roleIntelligence: (jobId: number) =>
+    request<{ doc_id: number; spec: RoleIntelligenceSpecView; duration_ms: number }>(`/api/agent/jobs/${jobId}/role-intelligence`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  tailorGrounded: (jobId: number, refreshRoleIntelligence = false) =>
+    request<GroundedTailoringResultView>(`/api/agent/jobs/${jobId}/tailor-grounded`, {
+      method: "POST",
+      body: JSON.stringify({ refresh_role_intelligence: refreshRoleIntelligence }),
+    }),
+  exportSkill: (id: string) =>
+    request<{ id: string; title: string; markdown: string; permissions: string[]; tools_required: string[] }>(`/api/agent/skills/${encodeURIComponent(id)}/export`),
+  importSkill: (markdown: string) =>
+    request<{ id: number; skill_id: string; title: string; permissions: string[]; status: string }>("/api/agent/skills/import", {
+      method: "POST",
+      body: JSON.stringify({ markdown }),
+    }),
+};
+
+export interface InboxAutomationItemView {
+  email_id: string;
+  subject: string;
+  from: string;
+  date: string | null;
+  intent:
+    | "interview_invite"
+    | "test_invite"
+    | "reschedule"
+    | "cancellation"
+    | "deadline"
+    | "application_receipt"
+    | "offer"
+    | "rejection"
+    | "recruiter_followup"
+    | "irrelevant";
+  company: string;
+  role_title: string;
+  job_id: number | null;
+  job_label: string;
+  before_status: string | null;
+  after_status: string | null;
+  event_id: number | null;
+  event_title: string | null;
+  event_at: string | null;
+  event_timezone?: string | null;
+  event_url: string | null;
+  source_quote: string;
+  change_ids: number[];
+  created_job: boolean;
+  deduplicated: boolean;
+  needs_confirmation?: boolean;
+  ambiguity_reason?: string | null;
+  candidate_job_ids?: number[];
+}
+
+export interface InboxFeedResponse {
+  connected: boolean;
+  account: string | null;
+  cursor: string | null;
+  last_synced_at: string | null;
+  items: InboxAutomationItemView[];
+}
+
+export interface InboxSyncReportView {
+  synced_at: string;
+  duration_ms: number;
+  scanned_count: number;
+  job_related_count: number;
+  updated_count: number;
+  deduplicated_count: number;
+  ambiguous_count?: number;
+  new_cursor: string | null;
+  items: InboxAutomationItemView[];
+  summary: string;
+}
+
+export interface TriagedJobItemView {
+  job_id: number;
+  label: string;
+  company: string;
+  title: string;
+  city: string;
+  status: string;
+  triage_score: number;
+  existing_llm_score: number | null;
+  bucket: "focus_today" | "worth_eval" | "uncertain" | "low_priority";
+  confidence?: "high" | "medium" | "low";
+  matched_signals: string[];
+  risk_flags: string[];
+  has_tailored_resume: boolean;
+  expired?: boolean;
+  duplicate_of_job_id?: number | null;
+  is_official_source?: boolean;
+}
+
+export interface DailyTriageReportView {
+  daily_focus_limit: 1 | 2 | 3;
+  total_saved_jobs: number;
+  focus_today: TriagedJobItemView[];
+  worth_eval: TriagedJobItemView[];
+  uncertain?: TriagedJobItemView[];
+  low_priority: TriagedJobItemView[];
+  estimated_token_savings_pct: number;
+  summary: string;
+}
+
+export interface RoleIntelligenceSpecView {
+  version: 1;
+  job_id: number;
+  target_role: string;
+  sample_count: number;
+  confidence: "high" | "medium" | "low";
+  common_ground: Array<{ skill: string; evidence_note: string }>;
+  role_delta: Array<{ skill: string; why_differentiating: string; is_inference: boolean }>;
+  senior_benchmark: Array<{ level: "+1" | "+2"; capability: string; authentic_phrasing: string }>;
+  evidence_gaps: Array<{ requirement: string; priority: "high" | "normal"; mining_question: string }>;
+}
+
+export interface GroundedTailoringResultView {
+  job_id: number;
+  job_label: string;
+  role_intelligence_doc_id: number;
+  reused_role_intelligence?: boolean;
+  is_draft_only?: boolean;
+  draft_notice?: string | null;
+  conflicts_detected?: string[];
+  role_intelligence: RoleIntelligenceSpecView;
+  quadrant_mapping: Array<{
+    requirement: string;
+    quadrant: "full_match" | "partial_match" | "gap_important" | "gap_minor";
+    matched_memory_ids: number[];
+    authentic_phrasing: string;
+    scoped_bullet: string;
+    follow_up_question?: string;
+  }>;
+  tailored_bullets: string[];
+  socratic_asks: string[];
+  rubric: {
+    version: "v1";
+    total_score_100: number;
+    fact_veto_triggered: boolean;
+    fact_veto_reason: string | null;
+    passed: boolean;
+    dimensions: Array<{ dimension: string; weight: number; score_5: number; weighted_points: number; rationale: string }>;
+    ai_fluff_hits: string[];
+    cited_memory_ids: number[];
+  };
+  status: "ready_for_review" | "waiting_for_user" | "blocked_fact_veto";
+  executor: string;
+  duration_ms: number;
 }
 
 export const agentSupportApi = {

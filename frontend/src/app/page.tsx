@@ -6,6 +6,10 @@ import Link from "next/link";
 import { AddEvent, EventRow } from "@/components/core/EventList";
 import { RecentChanges } from "@/components/core/RecentChanges";
 import { JobBoard } from "@/components/today/JobBoard";
+import { CareerGoalCard } from "@/components/workbench/CareerGoalCard";
+import { DailyFocusTriageCard } from "@/components/workbench/DailyFocusTriageCard";
+import { DynamicPanelsSection } from "@/components/workbench/DynamicPanelsSection";
+import { PerceptibleInboxCard } from "@/components/workbench/PerceptibleInboxCard";
 import { ProactiveActionStrip } from "@/components/workbench/ProactiveActionStrip";
 import { type Overview, useTool } from "@/lib/core";
 
@@ -31,7 +35,15 @@ export default function TodayPage() {
         <p className="mt-1 text-[13.5px] text-[var(--foreground-muted)]">{data.next_step.why}</p>
       </header>
 
+      <PerceptibleInboxCard />
+
+      <CareerGoalCard />
+
+      <DailyFocusTriageCard />
+
       <ProactiveActionStrip maxItems={3} />
+
+      <DynamicPanelsSection />
 
       <JobBoard />
 

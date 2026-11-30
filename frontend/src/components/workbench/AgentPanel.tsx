@@ -1205,10 +1205,20 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
           >
             <Brain size={15} strokeWidth={2} />
           </button>
+          <button
+            type="button"
+            className="agent-head-button"
+            aria-label="技能与进化"
+            title="Skill Hub 技能与自我进化（/skills）"
+            onClick={() => setSkillHubOpen(true)}
+          >
+            <Library size={15} strokeWidth={2} />
+          </button>
           <Menu align="end" label="对话操作" items={[
             { label: "新对话", icon: <Plus size={15} />, onSelect: startNewConversation },
             { label: "历史对话", icon: <History size={15} />, onSelect: () => { void refreshConversations(); setHistoryOpen(true); } },
             { label: "记忆与偏好", icon: <Brain size={15} />, onSelect: () => setMemoryOpen(true) },
+            { label: "Skill Hub · 技能进化", icon: <Library size={15} />, onSelect: () => setSkillHubOpen(true) },
             ...(hostedSessions.length > 0 ? [{ label: "外部执行器会话", icon: <Activity size={15} />, onSelect: () => setHostedOpen((value) => !value) }] : []),
           ]} trigger={
             <button type="button" className="agent-head-button" aria-label="更多" title="更多">

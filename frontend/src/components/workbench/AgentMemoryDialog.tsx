@@ -1,10 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { mutate as globalMutate } from "swr";
-import { Check, CheckCheck, Plus, Search, Trash2 } from "lucide-react";
+import useSWR, { mutate as globalMutate } from "swr";
+import { AlertTriangle, ArrowUpRight, Check, CheckCheck, Plus, Search, Trash2 } from "lucide-react";
 
 import { Button, Dialog, Field, Input, Pill } from "@/components/ui";
+import { careerOsApi, type LayeredMemorySummary } from "@/lib/api";
 import { MEMORY_KIND, useTool, write, type Memory, type MemoryKind } from "@/lib/core";
 
 /**
@@ -20,6 +21,11 @@ export function AgentMemoryDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const { data, mutate } = useTool<{ items: Memory[] }>("list", { type: "memory" });
+  const { data: layers, mutate: mutateLayers } = useSWR<LayeredMemorySummary>(
+    open ? "career-os-memory-layers" : null,
+    () => careerOsApi.memoryLayers(),
+    { revalidateOnFocus: false, shouldRetryOnError: false },
+  );
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
   const [prefTitle, setPrefTitle] = useState("");
@@ -31,16 +37,40 @@ export function AgentMemoryDialog({
   const items = data?.items ?? [];
   const pending = useMemo(() => items.filter((item) => item.confirmed === false), [items]);
   const preferences = useMemo(() => items.filter((item) => item.confirmed !== false && item.kind === "preference"), [items]);
+  const projectScoped = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return items
+      .filter((item) => item.confirmed !== false && item.kind !== "preference" && typeof item.job_id === "number")
+      .filter((item) => !q || `${item.title || ""}\n${item.body || ""}`.toLowerCase().includes(q));
+  }, [items, query]);
   const confirmed = useMemo(() => {
     const q = query.trim().toLowerCase();
     return items
-      .filter((item) => item.confirmed !== false && item.kind !== "preference")
+      .filter((item) => item.confirmed !== false && item.kind !== "preference" && !item.job_id)
       .filter((item) => !q || `${item.title || ""}\n${item.body || ""}`.toLowerCase().includes(q));
   }, [items, query]);
+  const conflicts = layers?.conflicts ?? [];
+  const jobLabels = layers?.job_labels ?? {};
 
   const refresh = async () => {
     await mutate();
-    await globalMutate("agent-proactive");
+    void mutateLayers().catch(() => undefined);
+    void globalMutate("agent-proactive").catch(() => undefined);
+  };
+
+  const promoteOne = async (id: number) => {
+    setBusyKey(`promote:${id}`);
+    setError("");
+    setFeedback("");
+    try {
+      await careerOsApi.promoteMemory(id);
+      setFeedback("已提升为全局个人记忆，后续跨岗位面试与简历将自动继承（可撤销）。");
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "提升失败");
+    } finally {
+      setBusyKey("");
+    }
   };
 
   const confirmOne = async (id: number) => {
@@ -229,10 +259,65 @@ export function AgentMemoryDialog({
           )}
         </section>
 
-        {/* 3. Confirmed memories */}
+        {/* 2.5 Conflict & evidence health hints */}
+        {conflicts.length > 0 && (
+          <section className="space-y-2" aria-label="记忆健康与冲突提醒">
+            <div className="flex items-center gap-2">
+              <AlertTriangle size={13} aria-hidden className="text-[var(--ou-color-orange)]" />
+              <h3 className="text-xs font-semibold text-[var(--ou-text-primary)]">冲突与证据提醒</h3>
+              <Pill tone="orange">{conflicts.length} 条</Pill>
+            </div>
+            <ul className="space-y-1.5">
+              {conflicts.slice(0, 4).map((hint) => (
+                <li key={hint.id} className="ou-sheet space-y-0.5 p-2.5 text-xs">
+                  <p className="font-medium text-[var(--ou-text-primary)]">{hint.summary}</p>
+                  <p className="text-[var(--ou-text-secondary)]">{hint.suggested_action}</p>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {/* 2.8 Project-scoped memories (promotable to global) */}
+        {projectScoped.length > 0 && (
+          <section className="space-y-2.5" aria-label="岗位项目级记忆">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs font-semibold text-[var(--ou-text-primary)]">岗位项目级记忆</h3>
+                <Pill tone="blue">{projectScoped.length} 条</Pill>
+              </div>
+              <span className="text-xs text-[var(--ou-text-tertiary)]">提升后跨岗位自动继承</span>
+            </div>
+            <ul className="space-y-1.5">
+              {projectScoped.map((item) => (
+                <li key={item.id} className="ou-sheet flex items-start justify-between gap-3 p-3" data-testid={`memory-project-${item.id}`}>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Pill tone="blue">{item.job_id ? (jobLabels[item.job_id] ?? `岗位 #${item.job_id}`) : "项目"}</Pill>
+                      <Pill tone="gray">{MEMORY_KIND[item.kind as MemoryKind] ?? "其他"}</Pill>
+                      <span className="text-xs font-semibold text-[var(--ou-text-primary)]">{item.title || "未命名记忆"}</span>
+                    </div>
+                    {item.body && <p className="line-clamp-2 text-xs text-[var(--ou-text-secondary)]">{item.body}</p>}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button variant="secondary" size="sm" disabled={Boolean(busyKey)} onClick={() => void promoteOne(item.id)}>
+                      <ArrowUpRight size={13} aria-hidden />
+                      {busyKey === `promote:${item.id}` ? "提升中…" : "提升为全局"}
+                    </Button>
+                    <Button variant="ghost" size="sm" aria-label={`忘记 ${item.title}`} disabled={Boolean(busyKey)} onClick={() => void forgetOne(item.id)}>
+                      <Trash2 size={13} aria-hidden />
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {/* 3. Global Confirmed memories */}
         <section className="space-y-2.5" aria-label="已确认档案记忆">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold text-[var(--ou-text-primary)]">已确认档案记忆</h3>
+            <h3 className="text-xs font-semibold text-[var(--ou-text-primary)]">全局个人记忆（跨岗位继承）</h3>
             <Pill tone="green">{confirmed.length} 条</Pill>
           </div>
           <div className="relative flex items-center">
