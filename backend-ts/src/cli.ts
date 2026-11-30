@@ -1,19 +1,21 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { NodeAgentBoard } from "./routes/companion/agent-board";
 import { dbPath } from "./paths";
 import { startHttpServer } from "./server";
-import { AGENT_TOOL_SPECS, ALL_TOOL_SPECS, CAPABILITIES, isCoreError, TOOL_GROUPS, TOOL_INSTRUCTIONS, toolBrief, toolManual } from "@offeru/core";
+import { AGENT_TOOL_SPECS, ALL_TOOL_SPECS, CAPABILITIES, CoreError, isCoreError, nowIso, todayIso, TOOL_GROUPS, TOOL_INSTRUCTIONS, toolBrief, toolManual } from "@offeru/core";
 
-import { nodeConfigRuntime, nodeToolRuntime } from "./node-runtime";
+import { nodeConfigRuntime, nodeDataDeps, nodeToolRuntime } from "./node-runtime";
 import { CompanionSync } from "./sync";
 import { HANDOFF_HOW, HandoffLlm } from "./handoff";
 import { callTool, TOOL_NAMES } from "./tools";
 import { openStore } from "./store";
+import { importBundle, unzipBundle } from "./data-bundle";
+import { exportDataToDir, importDataFromDir } from "./data-folder";
 import { APP_VERSION } from "./runtime-identity";
 
 const DEFAULT_WEB_ORIGIN = "https://offeru.avabbbb.com";
@@ -40,6 +42,19 @@ usage:
                                          a link that connects the web version (default ${DEFAULT_WEB_ORIGIN}) to this
                                          bucket; it opens only with the sync passphrase and expires in 30 minutes.
                                          --json: {url, expires_at}. Not set up yet: {"error", "code":"not_configured"}
+  offeru-ts data export <dir> [--zip] [--secrets] [--json]
+                                         export everything into a folder of plain files (docs/vault.md): records as
+                                         Markdown, settings in .offeru/config/, uploads in 附件/, Agent history; <dir> is
+                                         empty, new, or an earlier export (files keep their paths). --zip: also <dir>.zip.
+                                         --secrets: also seal model keys, the mail 授权码 and the sync keys + passphrase into
+                                         .offeru/secrets.enc with a passphrase from $OFFERU_EXPORT_PASSPHRASE or the first
+                                         line of stdin (never a flag). Without it there is no secrets file.
+  offeru-ts data import <dir|file.zip> [--dry-run] [--secrets] [--json]
+                                         restore an export: records upsert by uid through save (logged, undoable), settings,
+                                         attachments, Agent history; the keys only with the export passphrase
+                                         ($OFFERU_EXPORT_PASSPHRASE, or stdin with --secrets). A wrong passphrase stops
+                                         before anything is written. Bad files are skipped and listed in errors; files
+                                         without a uid get one written back (not with --dry-run or a zip)
   offeru-ts serve
   offeru-ts doctor
   offeru-ts start [--web] [--no-browser]
@@ -244,6 +259,62 @@ async function main(): Promise<number> {
       } catch (cause) {
         const code = (cause as { code?: unknown })?.code;
         process.stdout.write(JSON.stringify({ error: cause instanceof Error ? cause.message : String(cause), ...(typeof code === "string" ? { code: `sync_${code}` } : {}) }) + "\n");
+        return 1;
+      }
+    }
+
+    if (command === "data") {
+      const sub = args.shift();
+      const dryRun = takeSwitch(args, "--dry-run");
+      const zip = takeSwitch(args, "--zip");
+      const withSecrets = takeSwitch(args, "--secrets");
+      const dir = args[0];
+      if ((sub !== "export" && sub !== "import") || !dir) {
+        process.stderr.write(HELP);
+        return 2;
+      }
+      // Never a flag: argv shows up in `ps` and shell history.
+      const passphrase = process.env.OFFERU_EXPORT_PASSPHRASE || (withSecrets ? readFileSync(0, "utf8").split(/\r?\n/)[0] : "") || undefined;
+      try {
+        const deps = nodeDataDeps(store, config);
+        if (sub === "export") {
+          if (withSecrets && !passphrase) throw new CoreError("--secrets 要一个导出口令：放 $OFFERU_EXPORT_PASSPHRASE 或标准输入第一行");
+          const result = await exportDataToDir(deps, dir, { now: nowIso(), passphrase: withSecrets ? passphrase : undefined, zip });
+          if (asJson) print(result);
+          else {
+            const { counts, attachments, config: settings, secrets, secret_items } = result.summary;
+            process.stdout.write(`已导出到 ${result.dir}${result.zip ? `（另存 ${result.zip}）` : ""}：档案 ${counts.profile}、记忆 ${counts.memory}、岗位 ${counts.job}、事项 ${counts.event}、文档 ${counts.doc}，附件 ${attachments} 个。\n`);
+            if (settings.length) process.stdout.write(`设置：${settings.join("、")}（.offeru/config/）\n`);
+            if (secrets) process.stdout.write(`密钥和授权已用口令加密在 .offeru/secrets.enc：${secret_items.join("、")}\n`);
+            else if (secret_items.length) process.stdout.write(`没有导出密钥和授权（${secret_items.join("、")}）：要带上就加 --secrets 并给导出口令\n`);
+            if (result.orphans.length) process.stdout.write(`这些旧文件对应的记录已经不在了，没有动它们：\n${result.orphans.map((path) => `  ${path}`).join("\n")}\n`);
+          }
+          return 0;
+        }
+        const ctx = { actor, now: nowIso(), today: todayIso() };
+        const isZip = dir.toLowerCase().endsWith(".zip") && existsSync(dir) && statSync(dir).isFile();
+        const report = isZip
+          ? await importBundle(deps, await unzipBundle(new Uint8Array(readFileSync(dir))), ctx, { passphrase, dryRun })
+          : await importDataFromDir(deps, dir, ctx, { passphrase, dryRun });
+        const { writes, ...rest } = report;
+        const result = { ...rest, uid_written: isZip || dryRun ? [] : writes.map((file) => file.path) };
+        if (asJson) print(result);
+        else {
+          process.stdout.write(`${dryRun ? "（试运行，没有写入）" : ""}新建 ${report.created.length}、更新 ${report.updated.length}、没变 ${report.unchanged}、冲突 ${report.conflicts.length}、出错 ${report.errors.length}\n`);
+          const { restored } = report;
+          process.stdout.write(`附件 ${restored.attachments}、导出的简历 ${restored.exported_pdfs}、对话附件 ${restored.agent_attachments}、备份 ${restored.backups}、对话 ${restored.conversations}；设置：${restored.config.join("、") || "无"}\n`);
+          if (report.secrets === "restored") process.stdout.write("密钥和授权：已恢复\n");
+          else if (report.secrets === "skipped") process.stdout.write(`密钥和授权没有恢复（${report.not_restored.join("、") || "密钥文件"}）：设 $OFFERU_EXPORT_PASSPHRASE 或加 --secrets 从标准输入给导出口令\n`);
+          else if (report.not_restored.length) process.stdout.write(`这份导出没有带密钥和授权（${report.not_restored.join("、")}），要在设置里重新填\n`);
+          for (const item of [...report.created.map((x) => ({ ...x, verb: "新建" })), ...report.updated.map((x) => ({ ...x, verb: "更新" }))]) process.stdout.write(`  ${item.verb} ${item.type} #${item.id}  ${item.path}\n`);
+          for (const conflict of report.conflicts) process.stdout.write(`  冲突 uid ${conflict.uid}：${conflict.paths.join("、")}（都没导入，删掉多余的副本再导入）\n`);
+          for (const error of report.errors) process.stdout.write(`  出错 ${error.path}：${error.error}\n`);
+          for (const warning of report.warnings) process.stdout.write(`  提醒 ${warning.path}：${warning.warning}\n`);
+        }
+        return 0;
+      } catch (cause) {
+        const code = isCoreError(cause) ? cause.code : "internal";
+        process.stdout.write(JSON.stringify({ error: cause instanceof Error ? cause.message : String(cause), code }) + "\n");
         return 1;
       }
     }

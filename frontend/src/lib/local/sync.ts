@@ -5,7 +5,7 @@
 // not ask for the passphrase again and the page can pull what the Agent pushed (#/sync/pair).
 import localforage from "localforage";
 import type { CoreStore } from "@offeru/core";
-import type { SyncController, SyncStatusView } from "@offeru/backend/routes/sync";
+import { restoredSyncSettings, type SyncController, type SyncSettings, type SyncStatusView } from "@offeru/backend/routes/sync";
 import {
   RemoteRepo,
   S3BlobStore,
@@ -124,6 +124,18 @@ export class BrowserSyncController implements SyncController {
     this.engine = null;
     this.lastError = null;
     return this.status();
+  }
+
+  /** 「导出全部数据」: the stored settings (secrets go only into the sealed secrets file). */
+  async exportSettings(): Promise<SyncSettings | null> {
+    return this.readConfig();
+  }
+
+  /** Restore from an export as-is; the next sync checks the bucket and the passphrase. */
+  async importSettings(input: Record<string, unknown>): Promise<void> {
+    await this.box.setItem(CONFIG_KEY, restoredSyncSettings(input));
+    this.engine = null;
+    this.lastError = null;
   }
 
   syncNow(): Promise<{ result: SyncResult; status: SyncStatusView }> {

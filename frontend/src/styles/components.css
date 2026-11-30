@@ -885,6 +885,15 @@ button.ou-tag:hover { background: var(--ou-bg-selected); color: var(--ou-text-pr
 @keyframes ou-island-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
 @keyframes ou-island-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 
+/* ── 状态行（StatusLine）：卡片里的一行结果说明。次要色文字，不是胶囊，不和主按钮抢。 */
+.ou-status-line { display: flex; min-width: 0; align-items: flex-start; gap: var(--ou-space-2); margin: 0; color: var(--ou-text-secondary); font-size: var(--ou-type-sm); line-height: var(--ou-line-body); }
+.ou-status-line > svg, .ou-status-line > .ou-island-dot { flex: none; margin-top: 0.3em; }
+.ou-status-line-text { min-width: 0; overflow-wrap: anywhere; }
+.ou-status-line[data-state="done"] > svg { color: var(--ou-tone-green-dot); }
+.ou-status-line[data-state="error"] { color: var(--ou-tone-red-text); }
+.ou-status-line[data-state="error"] > .ou-island-dot { background: var(--ou-tone-red-dot); }
+.ou-status-line[data-state="busy"] > .ou-island-dot { animation: ou-island-pulse 1.2s var(--ou-ease-standard) infinite; }
+
 /* ── 分段选择（Bleep 的白胶囊选中态）：磨砂轨道里排一组选项，选中的是一颗浮起的白胶囊。
    代替「每个选项一个 1px 边框盒子」。 */
 .ou-segmented { display: flex; gap: 0.125rem; padding: 0.1875rem; border-radius: var(--ou-radius-control); background: var(--ou-bg-control); }

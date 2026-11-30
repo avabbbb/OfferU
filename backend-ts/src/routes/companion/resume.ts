@@ -2,7 +2,7 @@
 // Plus the Node FileStore (<data>/files), the on-disk school-logo source, the Playwright PageRenderer and exportResumePdf.
 
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -43,8 +43,18 @@ export function nodeFileStore(dir: string): FileStore {
       await mkdir(dir, { recursive: true });
       await writeFile(join(dir, safe), bytes);
     },
+    async list() {
+      try {
+        return (await readdir(dir, { withFileTypes: true })).filter((entry) => entry.isFile() && !entry.name.startsWith(".")).map((entry) => entry.name).sort();
+      } catch {
+        return [];
+      }
+    },
   };
 }
+
+/** PDFs export_resume_pdf printed: <data>/exports. */
+export const exportsDirFor = (dbFile: string): string => join(dirname(dbFile), "exports");
 
 /** Same layout as Python: uploads next to the database, <data>/files. */
 export const filesDirFor = (dbFile: string): string => process.env.OFFERU_FILES_DIR || join(dirname(dbFile), "files");

@@ -2233,6 +2233,66 @@ export interface DiagnosticBundle {
   privacy: Record<string, boolean | string>;
 }
 
+/** 「导出全部数据」 summary (backend-ts/src/data-bundle.ts ExportSummary). */
+export interface DataExportSummary {
+  counts: Record<string, number>;
+  files: number;
+  attachments: number;
+  config: string[];
+  secrets: boolean;
+  secret_items: string[];
+}
+
+/** 从导出恢复的报告（BundleImportReport，没有 writes）。 */
+export interface DataImportReport {
+  dry_run: boolean;
+  created: Array<{ path: string; type: string; id: number }>;
+  updated: Array<{ path: string; type: string; id: number }>;
+  unchanged: number;
+  conflicts: Array<{ uid: string; paths: string[] }>;
+  errors: Array<{ path: string; error: string; code: string }>;
+  warnings: Array<{ path: string; warning: string }>;
+  restored: { config: string[]; attachments: number; exported_pdfs: number; agent_attachments: number; backups: number; conversations: number; agent_runs: number };
+  secrets: "restored" | "skipped" | "none";
+  not_restored: string[];
+  ui: Record<string, string> | null;
+}
+
+/**
+ * 导出全部数据 / 从导出恢复 (docs/vault.md). zip + upload: every runtime (the web build answers in the page);
+ * target / exportToFolder / importFolder: desktop companion only.
+ */
+export const dataExportApi = {
+  zip: async (body: { passphrase?: string; ui?: Record<string, string> }) => {
+    const res = await fetch(`${resolveApiBase()}/api/data/export-all`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...bridgeHeaders() },
+      body: JSON.stringify(body),
+      redirect: "error",
+    });
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      throw new Error(safeClientErrorMessage(payload?.detail || payload?.error, `API Error: ${res.status}`));
+    }
+    const summary = JSON.parse(decodeURIComponent(res.headers.get("X-OfferU-Export") || "%7B%7D")) as DataExportSummary;
+    return { blob: await res.blob(), summary };
+  },
+  target: () => request<{ dir: string }>("/api/data/export-all/target"),
+  exportToFolder: (body: { dir?: string; passphrase?: string; ui?: Record<string, string> }) =>
+    request<{ dir: string; zip: string | null; summary: DataExportSummary; orphans: string[] }>("/api/data/export-all/folder", { method: "POST", body: JSON.stringify(body) }),
+  importZip: async (file: File, passphrase?: string) => {
+    const form = new FormData();
+    form.append("file", file);
+    if (passphrase) form.append("passphrase", passphrase);
+    const res = await fetch(`${resolveApiBase()}/api/data/import-all`, { method: "POST", body: form, headers: bridgeHeaders(), redirect: "error" });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(safeClientErrorMessage(payload?.detail || payload?.error, `API Error: ${res.status}`));
+    return payload as DataImportReport;
+  },
+  importFolder: (body: { dir: string; passphrase?: string }) =>
+    request<DataImportReport>("/api/data/import-all/folder", { method: "POST", body: JSON.stringify(body) }),
+};
+
 export const dataSafetyApi = {
   exportUserData: () => request<UserDataExport>("/api/agent/data/export"),
   resetDemoData: () =>

@@ -284,7 +284,7 @@ pywebview 小窗，随 `offeru start` 打开，轮询 overview；有新的改动
 ## 16. Career Vault 与 Personal Career Agent（P0–P6）
 
 - **单一事实源**：所有 V3 能力仍运行在 5 类记录（`profile / memory / job / event / doc`）与可撤销 `changes` 之上，不建立数据库、Markdown、云端三套平行权威。
-- **Career Vault（`packages/core/src/vault.ts`）**：`GET /api/data/vault/export` 将全部 5 类记录无损投影为 Obsidian 兼容的 Markdown 目录树（含 `Vault-Index.md` 与 YAML frontmatter `data_json` + `base_hash` 指纹）；`POST /api/data/vault/import` 仅允许用户 actor 回写，检测 `updated_at` / `base_hash` 并发冲突并走正常可撤销 `saveRecord`。
+- **Career Vault（`packages/core/src/career-vault.ts` + `packages/core/src/vault/`）**：`GET /api/data/vault/export` 将全部 5 类记录无损投影为 Obsidian 兼容的 Markdown 目录树（含 `Vault-Index.md` 与 YAML frontmatter `data_json` + `base_hash` 指纹）；`POST /api/data/vault/import` 仅允许用户 actor 回写，检测 `updated_at` / `base_hash` 并发冲突并走正常可撤销 `saveRecord`；完整含附件与加密密钥的全量数据导出/恢复见 [vault.md](./vault.md)（`/api/data/export-all`、`/api/data/import-all`）。
 - **邮箱自动化与歧义拦截（`agent/inbox-sync.ts`）**：支持 IMAP 增量游标与手动粘贴，处理回执、笔试、面试、改期、取消、拒绝、Offer、截止提醒与跨时区换算（统一至 UTC+8）；同公司多岗位无法唯一消歧或未知公司时标记 `needs_confirmation=true`，绝不静默错配。
 - **两阶段初筛（`agent/triage.ts`）**：零 Token 初筛显式保留 `uncertain` 分桶，不静默淘汰缺失 JD 或职级宽泛的潜在匹配岗位，配合每日聚焦名额（1–3）与多引擎搜索回退（Bocha / Tavily / Serper / Exa / Brave）。
 - **Role Intelligence + 原汤化原食（`agent/role-intelligence.ts`）**：`/api/agent/jobs/:id/tailor-grounded`（工作台今天页「原汤化原食精修」按钮直连）强制先产出或复用 14 天内有效的 Role Intelligence，再做四象限证据映射与 Resume Quality Rubric V1（含严格数字词边界的无出处指标拦截与未确认/练习记忆硬否决门控）；既有的 `tailor_resume` 仍负责结构化富文本简历文档与 PDF 导出（两者合一的一键写入结构化简历为后续演进项）。

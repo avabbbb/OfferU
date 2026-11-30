@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -17,6 +17,11 @@ afterEach(() => {
   servers.splice(0).forEach((server) => server.close());
   dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true }));
 });
+
+/** Every file under dir. */
+function walk(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(join(dir, entry.name)) : [join(dir, entry.name)]));
+}
 
 function dataDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "offeru-cli-"));
@@ -205,5 +210,96 @@ describe("CLI", () => {
     const got = await run("get", { type: "job", id: hit.id });
     expect(got.record.status).toBe("test");
     expect(got.events).toEqual([expect.objectContaining({ kind: "test", at: "2026-12-05T19:00", url: "https://exam.example.com/mt" })]);
+  }, 60_000);
+
+  it("`offeru data export` then `data import`: edits come back by uid, bad files are skipped, new files get a uid", async () => {
+    const dir = dataDir();
+    const folder = join(dataDir(), "数据");
+    const run = async (name: string, args: unknown) => JSON.parse((await cli(dir, ["tool", name, JSON.stringify(args)])).out);
+    const job = (await run("save", { type: "job", data: { company: "美团", title: "数据分析实习", status: "applied", jd: "SQL" } })).record;
+    await run("save", { type: "event", data: { title: "美团笔试", kind: "test", at: "2026-12-05T19:00", job_id: job.id } });
+
+    const exported = await cli(dir, ["data", "export", folder, "--json"]);
+    expect(exported.code).toBe(0);
+    expect(JSON.parse(exported.out)).toMatchObject({ dir: folder, zip: null, summary: { counts: { job: 1, event: 1 }, secrets: false }, orphans: [] });
+    const jobFile = join(folder, "岗位", "美团-数据分析实习", "岗位.md");
+    expect(readFileSync(jobFile, "utf8")).toMatch(/^---\nuid: job_\w+\ntype: job\ncompany: 美团\n[\s\S]*\n## JD\n\nSQL\n$/);
+    expect(readFileSync(join(folder, "事项", "2026-12-05 美团 美团笔试.md"), "utf8")).toContain('job: "[[岗位/美团-数据分析实习/岗位]]"');
+    expect(readFileSync(join(folder, "AGENTS.md"), "utf8")).toContain("uid");
+
+    writeFileSync(jobFile, readFileSync(jobFile, "utf8").replace("status: applied", "status: test"));
+    mkdirSync(join(folder, "记忆"), { recursive: true });
+    writeFileSync(join(folder, "记忆", "坏的.md"), "---\ntitle: [没闭合\n---\n");
+    mkdirSync(join(folder, "笔记"), { recursive: true });
+    writeFileSync(join(folder, "笔记", "手写.md"), "# 面经\n");
+
+    const dry = JSON.parse((await cli(dir, ["data", "import", folder, "--dry-run", "--json"])).out);
+    expect(dry).toMatchObject({ dry_run: true, unchanged: 1 });
+    expect(dry.updated.map((item: { path: string }) => item.path)).toEqual(["岗位/美团-数据分析实习/岗位.md"]);
+    expect(readFileSync(join(folder, "笔记", "手写.md"), "utf8")).toBe("# 面经\n");
+    expect((await run("get", { type: "job", id: job.id })).record.status).toBe("applied");
+
+    const done = await cli(dir, ["data", "import", folder, "--json"]);
+    expect(done.code).toBe(0);
+    const report = JSON.parse(done.out);
+    expect(report.errors).toEqual([expect.objectContaining({ path: "记忆/坏的.md", code: "invalid_yaml" })]);
+    expect(report.created).toEqual([expect.objectContaining({ path: "笔记/手写.md", type: "doc" })]);
+    expect(report.uid_written).toEqual(["笔记/手写.md"]);
+    expect(readFileSync(join(folder, "笔记", "手写.md"), "utf8")).toMatch(/^---\nuid: doc_/);
+    expect((await run("get", { type: "job", id: job.id })).record.status).toBe("test");
+
+    const again = JSON.parse((await cli(dir, ["data", "import", folder, "--json"])).out);
+    expect(again).toMatchObject({ created: [], updated: [], unchanged: 3 });
+    const notEmpty = await cli(dir, ["data", "export", join(here, ".."), "--json"]);
+    expect(notEmpty.code).toBe(1);
+    expect(JSON.parse(notEmpty.out).code).toBe("conflict");
+  }, 60_000);
+
+  it("`offeru data export --secrets` seals the keys with a passphrase from env / stdin; import restores them only with it", async () => {
+    const source = dataDir();
+    const MODEL_KEY = "sk-cli-MODELKEY-424242";
+    const MAIL_CODE = "CLI-MAIL-AUTHCODE-1717";
+    writeFileSync(join(source, "offeru-ts-config.json"), JSON.stringify({
+      llm_api_configs: [{ id: "svc1", provider_id: "deepseek", service_name: "DeepSeek", model: "deepseek-chat", base_url: "https://api.deepseek.com/v1", api_key: MODEL_KEY, is_active: true }],
+      active_llm_config_id: "svc1",
+    }));
+    writeFileSync(join(source, "offeru-mail.json"), JSON.stringify({ provider: "qq", address: "lin@qq.com", password: MAIL_CODE, imap: { host: "imap.qq.com", port: 993, secure: true }, smtp: { host: "smtp.qq.com", port: 465, secure: true } }));
+    mkdirSync(join(source, "files"), { recursive: true });
+    writeFileSync(join(source, "files", "photo1.png"), Buffer.from([1, 2, 3]));
+    await cli(source, ["tool", "save", JSON.stringify({ type: "profile", data: { name: "林同学", photo: "photo1.png" } })]);
+    const folder = join(dataDir(), "数据");
+
+    const noPass = await cli(source, ["data", "export", folder, "--secrets", "--json"], {}, "");
+    expect(noPass.code).toBe(1);
+    const exported = await cli(source, ["data", "export", folder, "--secrets", "--zip"], { OFFERU_EXPORT_PASSPHRASE: "export passphrase 1" });
+    expect(exported.code).toBe(0);
+    expect(exported.out).toContain("密钥和授权已用口令加密在 .offeru/secrets.enc：模型 Key、邮箱授权码");
+    expect(exported.out + exported.err).not.toContain(MODEL_KEY);
+    // Plaintext secrets appear nowhere in the folder or the zip (the sealed blob is base64 ciphertext).
+    const leaked = [...walk(folder), `${folder}.zip`].filter((path) => {
+      const text = readFileSync(path).toString("latin1");
+      return text.includes(MODEL_KEY) || text.includes(MAIL_CODE);
+    });
+    expect(leaked).toEqual([]);
+    expect(readFileSync(join(folder, "附件", "photo1.png"))).toEqual(Buffer.from([1, 2, 3]));
+
+    const target = dataDir();
+    const wrong = await cli(target, ["data", "import", folder, "--json"], { OFFERU_EXPORT_PASSPHRASE: "not it at all" });
+    expect(wrong.code).toBe(1);
+    expect(JSON.parse(wrong.out)).toMatchObject({ code: "invalid", error: expect.stringContaining("口令不对") });
+    expect(existsSync(join(target, "offeru-mail.json"))).toBe(false);
+    expect(JSON.parse((await cli(target, ["tool", "list", JSON.stringify({ type: "profile" })])).out).items).toEqual([]);
+
+    const skipped = JSON.parse((await cli(target, ["data", "import", `${folder}.zip`, "--dry-run", "--json"])).out);
+    expect(skipped).toMatchObject({ secrets: "skipped", not_restored: ["模型 Key", "邮箱授权码"] });
+
+    const restored = await cli(target, ["data", "import", folder, "--secrets", "--json"], {}, "export passphrase 1\n");
+    expect(restored.code).toBe(0);
+    expect(JSON.parse(restored.out)).toMatchObject({ secrets: "restored", restored: { attachments: 1 } });
+    const mail = join(target, "offeru-mail.json");
+    expect(JSON.parse(readFileSync(mail, "utf8"))).toMatchObject({ address: "lin@qq.com", password: MAIL_CODE });
+    if (process.platform !== "win32") expect(statSync(mail).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(readFileSync(join(target, "offeru-ts-config.json"), "utf8")).llm_api_configs[0].api_key).toBe(MODEL_KEY);
+    expect(readFileSync(join(target, "files", "photo1.png"))).toEqual(Buffer.from([1, 2, 3]));
   }, 60_000);
 });

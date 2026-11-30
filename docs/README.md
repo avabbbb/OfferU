@@ -10,6 +10,7 @@
 | [路由覆盖](./route-coverage.md) | 删除的 Python 后端每条路由在 TS 里的去向 |
 | [已知问题](./KNOWN_ISSUES.md) | 当前缺口 |
 | 同步（`sync.md`） | 多设备同步：用户自带 S3/R2，端到端加密、增量快照、按记录合并 |
+| [数据文件夹格式](./vault.md) | 导出全部数据 / 从导出恢复：存了什么、落到哪、目录、frontmatter、uid、密钥文件、导入规则 |
 | [视觉系统](./design/visual-system.md) | 新 UI 的视觉与交互 |
 | [DOGFOOD](./DOGFOOD.md) | 真实使用中的卡点和偏好 |
 | [V3 验收与证据矩阵](./eval/v3-goal-matrix.md) | Self-Evolving Personal Career Agent V3 唯一执行状态、基线对照、文档审计与复现证据索引 |

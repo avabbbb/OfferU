@@ -19,6 +19,8 @@ export interface FileSource {
 /** Where uploads (old resumes, ID photos, school logos) are kept; names are bare file names, never paths. */
 export interface FileStore extends FileSource {
   write(name: string, bytes: Uint8Array): Promise<void>;
+  /** Every stored name: 「导出全部数据」 copies them into 附件/. Stores without it export no files. */
+  list?(): Promise<string[]>;
 }
 
 /** In-memory FileStore: tests, and a stand-in on the web until the browser store keeps files in IndexedDB/OPFS. */
@@ -27,6 +29,9 @@ export function memoryFileStore(seed: Record<string, Uint8Array> = {}): FileStor
   const safe = (name: string): string => name.split(/[\\/]/).pop() ?? "";
   return {
     files,
+    async list() {
+      return [...files.keys()].sort();
+    },
     async read(name) {
       const bytes = files.get(safe(name));
       return bytes ? { bytes, type: guessMime(safe(name)) ?? "application/octet-stream" } : null;

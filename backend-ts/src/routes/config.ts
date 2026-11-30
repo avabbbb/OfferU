@@ -49,6 +49,17 @@ export class ConfigRuntime {
     return run;
   }
 
+  /** Replace the whole config (restore from 「导出全部数据」), serialized with update(). */
+  replace(config: StoredConfig): Promise<StoredConfig> {
+    const run = this.queue.then(async () => {
+      await this.store.save(config);
+      this.cached = config;
+      return config;
+    });
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
   /** AppDeps.llm: null when nothing usable is configured (or not loaded yet). */
   llm(choice: LlmChoice = {}): LlmClient | null {
     if (!this.cached) {

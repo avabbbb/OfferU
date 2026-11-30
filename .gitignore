@@ -72,6 +72,7 @@ internal/
 !docs/KNOWN_ISSUES.md
 !docs/CONTRIBUTING.md
 !docs/sync.md
+!docs/vault.md
 # 状态图被 .agents/skills/statemachine-* 引用，单独版本化
 !docs/design/
 docs/design/*

@@ -2,6 +2,7 @@ import type { Hono } from "hono";
 
 import type { AppEnv } from "../../app";
 import { registerResumeCompanion } from "./resume";
+import { registerDataFolderCompanion } from "./data-folder";
 
 /**
  * Node-only route modules (disk, local Chromium, IMAP...). The Node entry (server.ts) calls this after createApp;
@@ -9,4 +10,5 @@ import { registerResumeCompanion } from "./resume";
  */
 export function registerCompanionRoutes(app: Hono<AppEnv>): void {
   registerResumeCompanion(app);
+  registerDataFolderCompanion(app);
 }

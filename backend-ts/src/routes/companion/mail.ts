@@ -300,5 +300,7 @@ export function nodeMail(path: string, connect = imapSmtpMail, verify = checkMai
       const account = file.load();
       return account ? connect(account) : null;
     },
+    exportAccount: () => file.load(),
+    importAccount: (account) => file.save(mailAccount(account, null)),
   };
 }

@@ -11,3 +11,4 @@ export * from "./engine";
 export * from "./memory-s3";
 export * from "./memory-store";
 export * from "./pair";
+export * from "./secrets-box";

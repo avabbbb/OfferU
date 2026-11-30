@@ -10,20 +10,20 @@ import { RECORD_TYPES, dumpRows, recordRow, type RecordRow } from "./data";
 import { saveRecordInTx, USER_ACTOR } from "./operations";
 import { CoreError, type CoreContext, type CoreStore, type Json, type RecordType } from "./types";
 
-export const VAULT_FORMAT = "offeru-vault-md";
-export const VAULT_VERSION = 1;
+export const CAREER_VAULT_FORMAT = "offeru-vault-md";
+export const CAREER_VAULT_VERSION = 1;
 
-export interface VaultFile {
+export interface CareerVaultFile {
   path: string;
   content: string;
 }
 
 export interface VaultExportBundle {
-  format: typeof VAULT_FORMAT;
-  version: typeof VAULT_VERSION;
+  format: typeof CAREER_VAULT_FORMAT;
+  version: typeof CAREER_VAULT_VERSION;
   exported_at: string;
   record_count: number;
-  files: VaultFile[];
+  files: CareerVaultFile[];
 }
 
 export interface VaultImportSummary {
@@ -107,7 +107,7 @@ export function serializeRecordToMarkdown(row: RecordRow): string {
 
   const frontmatter: string[] = [
     "---",
-    `offeru_vault_version: ${VAULT_VERSION}`,
+    `offeru_vault_version: ${CAREER_VAULT_VERSION}`,
     `id: ${row.id}`,
     `type: ${row.type}`,
     `job_id: ${row.job_id === null ? "null" : row.job_id}`,
@@ -145,7 +145,7 @@ export function parseVaultMarkdownWithMeta(content: string, path = "unknown.md")
   }
 
   const version = Number(meta.offeru_vault_version);
-  if (version !== VAULT_VERSION) throw new CoreError(`Vault 文件 ${path} 版本不支持：${meta.offeru_vault_version}`);
+  if (version !== CAREER_VAULT_VERSION) throw new CoreError(`Vault 文件 ${path} 版本不支持：${meta.offeru_vault_version}`);
 
   const id = Number(meta.id);
   const type = meta.type as RecordType;
@@ -220,7 +220,7 @@ export async function exportCareerVault(store: CoreStore, exportedAt: string): P
     }
   }
 
-  const files: VaultFile[] = [];
+  const files: CareerVaultFile[] = [];
   const indexLines: string[] = [
     "# OfferU Career Vault",
     `> Exported at: ${exportedAt} · Records: ${rows.records.length}`,
@@ -243,8 +243,8 @@ export async function exportCareerVault(store: CoreStore, exportedAt: string): P
 
   files.unshift({ path: "Vault-Index.md", content: `${indexLines.join("\n")}\n` });
   return {
-    format: VAULT_FORMAT,
-    version: VAULT_VERSION,
+    format: CAREER_VAULT_FORMAT,
+    version: CAREER_VAULT_VERSION,
     exported_at: exportedAt,
     record_count: rows.records.length,
     files,
@@ -268,7 +268,7 @@ function stableJson(value: unknown): string {
  */
 export async function importCareerVault(
   store: CoreStore,
-  files: readonly VaultFile[],
+  files: readonly CareerVaultFile[],
   ctx: CoreContext,
   options: { force?: boolean } = {},
 ): Promise<VaultImportSummary> {

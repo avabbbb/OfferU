@@ -41,6 +41,8 @@ export interface AppDeps {
   renderer?: PageRenderer | null;
   /** Shared per-provider model request budget (created by createApp when absent). */
   modelCalls?: ModelCallLimiter;
+  /** Companion only: the PDFs exportResumePdf wrote (<data>/exports), so 「导出全部数据」 carries them. Absent elsewhere. */
+  exportFiles?: FileStore | null;
   /** Companion only: print a resume doc to <data>/exports/<name>.pdf (export_resume_pdf, draft_email's attachment). */
   exportResumePdf?: ToolDeps["exportResumePdf"];
   /** Bundled school-emblem PNGs by file name: disk on the companion, a static-asset fetch on the web; null = missing. */
@@ -179,6 +181,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     if (allowOrigin(origin)) {
       c.res.headers.set("Access-Control-Allow-Origin", origin!);
       c.res.headers.append("Vary", "Origin");
+      // 导出全部数据 returns its summary in a header; a web page paired to this companion must be able to read it.
+      c.res.headers.set("Access-Control-Expose-Headers", "X-OfferU-Export");
     }
   });
 

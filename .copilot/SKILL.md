@@ -1,7 +1,7 @@
 ---
 name: offeru
 description: OfferU 本机求职工作台：岗位、简历、档案、日程、网申和邮件草稿都存在用户电脑上。用户谈求职、实习、JD、简历、网申、笔试面试、offer 时用。
-version: 2026-11-26
+version: 2026-11-27
 ---
 
 # OfferU
@@ -35,6 +35,16 @@ version: 2026-11-26
 ## 数据
 
 profile 档案；memory 职业记忆（一条一件事；挂 job_id 为岗位项目记忆，不挂为跨岗位全局记忆，可用 promote_memory 提升为全局）；job 岗位；event 截止、笔试、面试；doc 文档（kind：resume、evaluation、research、apply_chat、email、review、note、goal、panel、skill、insight）。长期职业目标用 career_goal，动态业务面板用 dynamic_panel。
+
+## 数据文件夹（导出全部数据）
+
+用户要备份、换电脑，或你想用 rg / cat 成批读写时：
+
+- `<offeru> data export <文件夹>`：全部数据写成一个文件夹的普通文件。记录是 Markdown + YAML frontmatter：一个岗位一个文件夹（`岗位/<公司>-<岗位>/岗位.md`，评估、定制简历等文档在同一文件夹），事项在 `事项/`，记忆在 `记忆/`，档案是 `档案.md`；上传的文件在 `附件/`；设置（不含密钥）、Agent 对话、备份在 `.offeru/`。根目录的 `OFFERU.md` / `AGENTS.md` 写着约定。文件夹要是空的或之前导出过的。加 `--zip` 另存一份 zip。
+- 密钥和授权（模型 Key、邮箱授权码、同步密钥和口令）默认不导出。用户要带上时加 `--secrets`，口令放环境变量 `OFFERU_EXPORT_PASSPHRASE` 或标准输入第一行，绝不放命令行参数、绝不打印；它们只以加密形式进 `.offeru/secrets.enc`。口令由用户自己定、自己记，你不要替他保存。
+- 改文件：frontmatter 的 `uid` 不能动（身份靠它，文件名随便改）；键是英文字段名；岗位正文是固定的 `## JD` 和 `## 备注`；挂岗位的事项和文档靠里面那行岗位 uid。新文件可以不写 uid。
+- `<offeru> data import <文件夹或 zip> --dry-run --json` 先看会新建 / 更新什么，再去掉 `--dry-run` 写回。按 uid 走 save，有改动记录、可撤销；坏文件只跳过并列在 errors，同一 uid 的多个文件列在 conflicts、都不导入。记忆的 confirmed、岗位状态回退照样只有用户本人能改，你导入时会进 errors。导出带了密钥时，要同一个口令（同样走环境变量或 `--secrets` + 标准输入）才恢复密钥；口令不对整个导入不写任何东西。
+- 现在数据仍以 OfferU 为准，文件夹是完整副本：单条改动照常用 `tool save`；文件夹里没有的记录不会被删除。格式规格见仓库 `docs/vault.md`。
 
 ## 主线：岗位收集到投递
 
