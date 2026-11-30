@@ -54,7 +54,7 @@ changes(id, at, actor, summary, type, record_id, before JSON, after JSON, undone
 | memory | 职业记忆，一条一件事 | kind（experience / project / education / skill / award / preference / note）, title, body, start, end, tags |
 | job | 岗位和投递状态 | company, title, status（saved / applied / test / interview / offer / rejected / closed）, url, city, jd, notes, applied_at, source（来源站点）, images（页面图片链接）, tags（最多 12 个，每个 1–20 字，不重复；list 可用 tag 参数筛）, auto_tags（tags 里 Agent 自动打的：招聘类型、城市由代码定，方向和公司属性是模型推断；重拆 JD 只换这部分）, tags_muted（用户删掉的 Agent 标签，重拆不再加回）；截止日期不放这里，存 event kind=deadline |
 | event | 待办和日程 | title, kind（todo / deadline / test / interview）, at, done, job_id, notes, url（笔试、面试链接）, mail_stage（邮件同步写的同一阶段事项，用来把改期信并到原事项）。岗位进 rejected / closed 后，它未完成的事项不再进今天页 |
-| doc | 长文本 | kind（resume / apply_chat / review / research / note）, title, body（Markdown）, job_id, template；kind=review 另有 questions 数组 |
+| doc | 长文本 | kind（resume / apply_chat / email / review / research / evaluation / note / goal / panel / skill / insight）, title, body（Markdown）, job_id, template；kind=review 另有 questions 数组；goal / panel / skill / insight 均复用 records 表与可撤销 changes，无表结构迁移 |
 
 为什么这样设计：
 
@@ -75,7 +75,7 @@ changes(id, at, actor, summary, type, record_id, before JSON, after JSON, undone
 
 ## 5. 工具清单
 
-现在 21 个（`GET /api/tools` 可查）。✓ 表示已实现。
+以 `packages/core/src/tools/index.ts`（`ALL_TOOL_SPECS`，`GET /api/tools` 可实时查询）为唯一事实源，核心与 TS 扩展工具共 26 个（含 `export_data` / `import_data` / `mail` / `enrich_jobs` / `reconcile_memory` 及 V3 新增的 `career_goal` / `dynamic_panel` / `promote_memory`）。✓ 表示已实现。
 
 | 工具 | 作用 | 状态 |
 | --- | --- | --- |
@@ -87,17 +87,19 @@ changes(id, at, actor, summary, type, record_id, before JSON, after JSON, undone
 | fetch_page | 抓公开网页的文字（岗位链接） | ✓ |
 | read_file | 读本地 PDF / Word / txt / md 的文字（导入简历） | ✓ |
 | find_files | 找本机文件：列目录，或按文件名 / 正文文字筛（带片段） | ✓ |
-| web_search | 搜公开网页，返回标题、链接、摘要；没配搜索服务就报错 | ✓ |
+| web_search | 搜公开网页，返回标题、链接、摘要；支持 Bocha / Tavily / Serper / Exa / Brave 多引擎回退 | ✓ |
 | export_resume_pdf | 简历 doc → PDF 文件 | ✓ |
-| ask | 交给内置 Agent 处理一句话（Ctrl+K） | PR3 |
-| handoff | 把长任务交给后台 Codex，返回任务 id | PR5 |
-| handoff_status | 看后台任务进度 | PR5 |
-| tailor_resume | 按岗位 JD 改写简历（参考岗位评估）：岗位简历原地改；主简历写进该岗位的定制简历（没有就新建），主简历不动（一条 change，可撤销）。流程：起草（流式，JD 原文进 prompt，噪声由模型忽略）→ 审稿（独立一次模型调用，只读 JD、档案、原简历、初稿和 Playwright 按导出 HTML 量的页数，输出 {old, new, reason, category} 修改和四类意见）→ 按 old 精确替换（找不到 / 不唯一就跳过，改坏格式整轮作废），审 1 轮（2026-11-05 由 2 轮砍到 1 轮，省一次模型调用），最后写一次库。判断都交给模型，代码只量页数、做替换。返回 pages、rounds、notes、grounding（因找不到出处被改掉的内容，前端可一键存进档案）、asks（第 1 轮审稿挑出只写了动作、没写结果的句子，最多 3 条，存进 doc.pending_asks；先出一版再问用户）。review_only=true 不起草，只对已有定制简历跑审稿（档案补了新成果后再改一下）。用户的回答整理成记忆草稿走工作台专用路由 POST /api/resume/impact（只出草稿不写库；不是工具；外部 agent 自己整理后 save memory，带 quote 和 said_at），用户点「存进档案」才写入 | ✓ |
-| split_resume | 把旧简历原文拆成一条条 memory 写进档案（可整次撤销） | ✓ |
-| add_job | 贴岗位链接或 JD：抓正文、拆公司 / 岗位 / 城市 / JD，截止日另存 deadline 事项；抓不到正文就报错不存 | ✓ |
-| evaluate_jobs | 评估岗位：每个岗位出评估报告（岗位下的 evaluation 文档，重评覆盖），0–100 分和三句理由写回 job.score / reasons（每步一条 change）。一次最多评 limit 个（默认 3），返回 remaining，大于 0 就再调一次；网页走 `/api/jobs/evaluate` 的 SSE 看进度 | ✓ |
-| apply_answer | 官网网申问答：用 JD、该岗位的定制简历、档案和记忆回答问题，问答追加到岗位下的 apply_chat 文档（每问一条 change） | ✓ |
-| draft_email | 邮件投递草稿：从 JD / 备注拆投递邮箱和标题、附件要求，写标题正文、导简历 PDF，存为 email 文档；不发送：桌面版连了邮箱由 `mail` 存进草稿箱、用户点「确认发送」才发，否则用户在邮件客户端里自己发。只有真导出了附件才写「简历见附件」；返回 job_id / resume_id / ready / missing（缺附件、标题占位段等），草稿文档也记 resume_id / missing | ✓ |
+| mail | 桌面版读写邮箱（`list / read / draft / send`；发信由用户确认，Agent 调用仅返回 `needs_confirmation`） | ✓ |
+| export_data / import_data | 全量 JSON 快照导出与用户本人恢复（另有 Markdown Career Vault 路由 `/api/data/vault/*`） | ✓ |
+| tailor_resume | 按岗位 JD 改写结构化简历并导出 PDF（与 V3 证据约束要点工作流 `/api/agent/jobs/:id/tailor-grounded` 并行提供，见 §16） | ✓ |
+| split_resume / reconcile_memory | 把旧简历原文拆成记忆或与既有记忆对账（可撤销） | ✓ |
+| add_job / enrich_jobs | 贴岗位链接或 JD 解析存岗、补全缺省字段与截止日期 | ✓ |
+| evaluate_jobs | 评估岗位：生成岗位下的 evaluation 文档，写回 0–100 分与三句理由 | ✓ |
+| apply_answer | 官网网申问答：用 JD、定制简历、档案和记忆回答问题，追加到 apply_chat 文档 | ✓ |
+| draft_email | 邮件投递草稿：生成 email 文档与可选 PDF 附件，绝不自动发送 | ✓ |
+| career_goal | 读写长期职业目标（doc kind=goal）：目标方向、重点能力、里程碑、学习任务与公开机会检索词 | ✓ |
+| dynamic_panel | 创建/查看/刷新声明式数据绑定动态面板（doc kind=panel，6 种受限视图模板，无任意代码执行） | ✓ |
+| promote_memory | 将岗位级项目记忆提升为全局长期档案记忆（job_id 置空，仍遵循用户确认边界） | ✓ |
 
 工具的说明文字就是 Agent 看到的全部文档。每个工具的说明写清字段和枚举，Skill 只讲「什么时候用哪个工具」，不超过 4KB。
 
@@ -277,6 +279,18 @@ pywebview 小窗，随 `offeru start` 打开，轮询 overview；有新的改动
 ## 15. 测试策略
 
 - 后端：`backend-ts/test/` 用 `createApp(deps).request()` 走完整 HTTP 管线，伴侣端到端测试起真实服务；每个工具 / 路由有一条契约用例（`test/fixtures/` 的期望最初由 Python 版生成）。
+- 端到端与 V3 基准脚本：`backend-ts/scripts/eval-p0-inbox.mjs`（32 封代表邮件 + 10 轮冷热启动 TTFV）、`eval-p1-triage.mjs`、`eval-p2-workflow.mjs`（20 场景）、`eval-p2-4arm.mjs`（4-Arm 盲评）、`eval-p3-interview.mjs`（多岗位自进化面试）、`eval-p4-stability.mjs`（Career Vault + 多轮崩溃恢复）、`eval-p5-extension.mjs`（真 Chrome 官网表单 E2E）、`eval-p6-rsi.mjs`（跨宿主探活 + 安全权限拦截 + RSI 闭环）。
+
+## 16. Career Vault 与 Personal Career Agent（P0–P6）
+
+- **单一事实源**：所有 V3 能力仍运行在 5 类记录（`profile / memory / job / event / doc`）与可撤销 `changes` 之上，不建立数据库、Markdown、云端三套平行权威。
+- **Career Vault（`packages/core/src/vault.ts`）**：`GET /api/data/vault/export` 将全部 5 类记录无损投影为 Obsidian 兼容的 Markdown 目录树（含 `Vault-Index.md` 与 YAML frontmatter `data_json` + `base_hash` 指纹）；`POST /api/data/vault/import` 仅允许用户 actor 回写，检测 `updated_at` / `base_hash` 并发冲突并走正常可撤销 `saveRecord`。
+- **邮箱自动化与歧义拦截（`agent/inbox-sync.ts`）**：支持 IMAP 增量游标与手动粘贴，处理回执、笔试、面试、改期、取消、拒绝、Offer、截止提醒与跨时区换算（统一至 UTC+8）；同公司多岗位无法唯一消歧或未知公司时标记 `needs_confirmation=true`，绝不静默错配。
+- **两阶段初筛（`agent/triage.ts`）**：零 Token 初筛显式保留 `uncertain` 分桶，不静默淘汰缺失 JD 或职级宽泛的潜在匹配岗位，配合每日聚焦名额（1–3）与多引擎搜索回退（Bocha / Tavily / Serper / Exa / Brave）。
+- **Role Intelligence + 原汤化原食（`agent/role-intelligence.ts`）**：`/api/agent/jobs/:id/tailor-grounded`（工作台今天页「原汤化原食精修」按钮直连）强制先产出或复用 14 天内有效的 Role Intelligence，再做四象限证据映射与 Resume Quality Rubric V1（含严格数字词边界的无出处指标拦截与未确认/练习记忆硬否决门控）；既有的 `tailor_resume` 仍负责结构化富文本简历文档与 PDF 导出（两者合一的一键写入结构化简历为后续演进项）。
+- **自进化面试（`interview/mock.ts`、`agent/interview-evolution.ts`）**：模拟面试自动复用岗位最新 Role Intelligence，含糊回答触发单句追问且绝不写回档案；复盘按表达短板/证据缺口/能力差距/外部因素四维归因，待确认事实须经用户显式确认后才晋升全局档案并在下一岗位自动复用。
+- **伴侣常驻与 RSI（`agent/background-tasks.ts`、`agent/rsi.ts`、`routes/companion/`）**：SQLite 后台任务账本支持进程崩溃恢复、去重、暂停/取消/审批门控与 L0–L3 预算上限；Open Agent Skills 导入采用严格白名单校验（含多行 YAML 块列表），RSI 遵循「反馈/Trace → 草案 → A/B 评测 → 用户确认启用 → 回滚」（Agent 不可越权自激活）。
+- **UI 接线与 API/CLI 边界**：今天页与设置页已直连 `inbox/feed|sync`、`goals`、`triage`、`tailor-grounded`、`panels`、`autonomy`、`proactive`、`memory/layers`、`rsi/*`；`vault/export|import`、`jobs/:id/interview-prep`、`interviews/:id/debrief-evolve`、`memories/:id/confirm-fact` 与 `skills/export|import` 当前已完整开放 HTTP API / `offeru` 工作流并经端到端验证，后续按需补齐前端专属按钮。
 - 页面内后端：`frontend/src/lib/local/backend.test.ts` 在 jsdom 里跑同一个 app。
 - 前端：vitest；改界面时用 Playwright 在干净数据目录下把主线点一遍并截图。
 - 不写只为提高覆盖率的单元测试，不写防御性分支。命令见 [DEVELOPMENT](./DEVELOPMENT.md)。

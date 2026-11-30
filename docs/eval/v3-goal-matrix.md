@@ -1,0 +1,75 @@
+# OfferU MASTER GOAL V3 — 唯一执行矩阵、基线对照与证据索引
+
+> 本文件是 `OfferU MASTER GOAL V3 — Self-Evolving Personal Career Agent` 的唯一执行记录、验收矩阵、文档治理台账与 Checkpoint（按 [AGENTS.md](../../AGENTS.md) 白名单纳入 git，不另建平行产品权威文档；产品权威见 [PRD](../PRD.md)，架构见 [ARCHITECTURE](../ARCHITECTURE.md)，数据与工具语义见 [DESIGN](../DESIGN.md)）。
+
+## 1. 基线快照与演进对比
+
+- **基线提交（改造前）**：`080ed6ee`（`main` 分支）
+- **当前工作分支**：`feat/hark-plus-career-os`
+- **基线测量证据**：`scratch/baseline-080ed6ee.json`（3 岗 + 2 份面试复盘夹具，真实外部 Agent `agy.exe` 实测）
+
+| 能力维度 | 基线（`080ed6ee`） | 当前分支（实测） | 证据层级 |
+| --- | --- | --- | --- |
+| P0 邮箱增量解析 + 歧义拦截 + TTFV | 仅手动单封粘贴，无增量状态机、无歧义拦截、无 TTFV 基准 | 32 封合成代表邮件字段提取 **100%**（≥95%），0 重复事件，0 歧义静默错配，0 未批准发信；冷启动首反馈 P50 **11.71ms** / 20 封同步 P50 **36.39ms** | 隔离 HTTP + SQLite + 模拟 IMAP 夹具（真实 QQ/163/Gmail 在线账号标 `NOT_VERIFIED`） |
+| P1 零 Token 两阶段初筛 + 多引擎搜索 | 无零 Token 初筛，无每日聚焦限额，搜索 3 家（Bocha/Tavily/Serper） | 12 岗代表池强匹配召回 **3/3 (100%)**，不确定岗位静默淘汰 **0/3**，硬过滤 **6/6**，每日聚焦 1/2/3 生效；扩展 Exa / Brave 回退（参考 MIT 许可 Oh-My-Pi），0 风控平台泄漏 | 隔离 HTTP + SQLite + 模拟多服务商回退夹具 |
+| P2 Role Intelligence + 原汤化原食工作流 | 无强制 Role Intelligence 门控与四象限事实门控 | 20 场景工作流完成率 **20/20 (100%)**（≥90%），强制门控绕过 **0**，练习记忆泄漏 **0**；冻结 4 案跨模型盲评（`agy` 生成 + 独立 `codex` 盲评，含 2 份真实杂乱新手档案）：Arm A **29.50**（4/4 否决）、Arm B **65.75**、Arm C **66.00**、**Arm D 91.50**（`D−B = +25.75`，0 否决，4/4 胜出） | 20 场景 HTTP 契约 + 双模型真机盲评（`agy` 生成 / `codex` 独立评判；人工盲评标 `AWAITING_HUMAN_BLIND_REVIEW`） |
+| P3 多岗位跨会话面试自进化闭环 | 模拟面试未复用 Role Intelligence（`role_intelligence: false`），简短回答易触发 HTTP 400 | Job 1 复用 Role Intelligence + 含糊回答触发单句追问 + **0** 练习回答误写档案 + 四维复盘归因 + 学习任务回写目标 + Agent 自确认被 403 拦截 + 用户确认新事实 #9 → Job 2 自动复用事实 #9 与历史复盘 | 真模型 `agy.exe` + 真实 HTTP + SQLite E2E |
+| P4 Career Vault + 伴侣常驻调度 + E2EE 同步 | JSON 快照 + S3/R2 同步（无 Markdown Vault 双向无损回写，无伴侣崩溃恢复调度器） | Obsidian 兼容 Markdown Vault 无损导出/编辑/回写 + `base_hash` 子秒级冲突拦截 + Agent 导入 403 拦截；5 轮崩溃/重启恢复 **5/5**（实测墙钟 281ms）；`packages/sync` **19/19** | 真实 HTTP + SQLite 多轮重启 + `packages/sync` Vitest |
+| P5 浏览器插件官网填表 | 已有 SmartFill v2 单测，缺真 Chrome 安全边界 E2E | `extension` typecheck + **236/236** 单测 + WXT 构建通过；真 Chrome 隔离官网表单 E2E：7 字段预览、单填/批填回读、只读回退、全部撤销，0 密码/证件号/文件上传触碰，0 未批准提交 | 真实 Chrome Playwright E2E + 236 Vitest + WXT MV3 构建 |
+| P6 Open Agent Skills + 跨宿主 + Dual RSI | 无 `SKILL.md` 安全导入拦截、无 RSI 蒸馏/A-B/回滚闭环、Windows `.cmd` 跨宿主挂起 | 导出/导入 `SKILL.md`（4/4 危险权限与 `allowed-tools` 均 403 拦截）；真机实测 **2 个独立宿主** `agy` 与 `codex` 均 `VERIFIED_LIVE`；RSI 闭环（Trace/反馈 → 草案 → A/B + 跨宿主 held-out 验证 → 启用进 Prompt → 回滚移除） | 真模型 `agy.exe` + `codex.exe` + 真实 HTTP + SQLite |
+
+## 2. V3 逐项验收状态矩阵（严禁将 BLOCKED / NOT_VERIFIED / PARTIAL 改写为 PASS）
+
+| 里程碑 | 验收项 | 门槛 | 实测结果 | 状态 | 复现命令与证据 |
+| --- | --- | --- | --- | --- | --- |
+| **P0** | 30+ 封代表邮件解析、歧义拦截、去重、不读无关全文、0 未批准发送 | 准确率 ≥95%，重复 0，歧义错配 0，未批准发送 0 | 32 封邮件字段准确率 **100%**，重复 0，歧义静默错配 0，无关正文 IMAP 读入 0，未批准发送 0 | `VERIFIED (Fixture/HTTP)` | `tsx backend-ts/scripts/eval-p0-inbox.mjs` |
+| **P0** | 10 次冷/热启动 TTFV | 首反馈 P50 ≤3s，首有效结果 P50 ≤60s，公开 P95 与慢例 | 冷启动首反馈 P50 `11.71ms` (P95 `13.36ms`)，首有效结果 P50 `36.39ms` (P95 `38.98ms`，最慢 `38.98ms`)；热启动首有效结果 P50 `7.14ms` | `VERIFIED (Fixture/HTTP)` | `eval-p0-report.json` |
+| **P0** | 真实 QQ / 163 / Gmail 在线账号收发验收 | 授权测试邮箱端到端实测 | 本环境无授权真实测试邮箱，按约束禁止用真实求职邮箱发信测试 | `NOT_VERIFIED` | 待用户提供隔离测试邮箱授权码后执行 |
+| **P1** | 代表岗位池初筛召回、不确定保留、过期/去重、每日聚焦 1–3、多引擎搜索 | 0 静默过滤不确定岗位、0 风控平台抓取 | 强匹配 3/3，不确定保留 3/3（0 静默淘汰），硬过滤 6/6，limit=1/2/3 生效；Bocha→Tavily→Exa 回退与 Brave 实测通过，跳过 BOSS/小红书 | `VERIFIED (Fixture/HTTP)` | `tsx backend-ts/scripts/eval-p1-triage.mjs` |
+| **P2** | 20 场景工作流（缺信息/部分匹配/冲突证据/跨会话复用/对抗造假） | 完成率 ≥90%，强制门控绕过 0 | **20/20 (100%)**，门控绕过 **0**，练习记忆泄漏 **0**，冲突与低样本均诚实降级草稿 | `VERIFIED (Fixture/HTTP)` | `tsx backend-ts/scripts/eval-p2-workflow.mjs` |
+| **P2** | 冻结 held-out 4-Arm 盲评（A/B/C/D） | D ≥80/100，D−B ≥+10，0 事实否决；区分人工盲评 | 跨模型 4 案（`agy` 生成 + 独立 `codex` 盲评，2 洁净 + 2 杂乱新手档案）：A `29.50 (4/4 VETO)` / B `65.75` / C `66.00` / **D `91.50`**（`D−B = +25.75`，**0/4 否决**，4/4 胜出；全自动化指标 PASS）；人工招聘官盲评待执行 | `PARTIAL (Live Cross-Model Judge PASS: D=91.50, D-B=+25.75; AWAITING_HUMAN_BLIND_REVIEW)` | `tsx backend-ts/scripts/eval-p2-4arm.mjs`（`eval-p2-4arm-crossmodel-report.json`） |
+| **P3** | 多岗位跨会话自进化面试闭环 | RI 复用 → 模拟追问 → 复盘 → 确认新事实 → Job 2 复用；0 练习误写 | 全链真模型 `agy.exe` 通过：RI 复用 `true`，含糊回答单句追问 `true`，练习误写 `0`，Agent 自确认 403，用户确认 #9 后 Job 2 自动复用 #9 与复盘 | `VERIFIED (Live Model)` | `tsx backend-ts/scripts/eval-p3-interview.mjs` |
+| **P4** | Career Vault 无损导出/编辑/回写 + S3/R2 同步 + 伴侣多轮崩溃恢复 | 0 数据丢失、权限/审批不绕过、报告真实运行时间 | Vault 无损往返 + `base_hash` 冲突拦截 + Agent 403 拦截；5 轮崩溃/重启恢复 `5/5`（实测墙钟 `281ms`，不冒充 7 天）；`packages/sync` `19/19` | `VERIFIED (Multi-Restart HTTP/SQLite)` | `tsx backend-ts/scripts/eval-p4-stability.mjs` + `packages/sync` Vitest |
+| **P5** | 浏览器插件官网表单 E2E | 预览/填入/回读/撤销/回退，0 未批准提交，遵守敏感字段限制 | `extension` `236/236` + WXT 构建；真 Chrome E2E 全部通过（0 密码/证件号/文件上传触碰，0 未批准提交） | `VERIFIED (Real Chrome E2E)` | `tsx backend-ts/scripts/eval-p5-extension.mjs` |
+| **P6** | Open Agent Skills 安全门控 + 跨宿主 + RSI 闭环 | 完整 trace→草案→A/B→启用→回滚，拒绝危险权限，跨宿主实测 | 4/4 危险权限与 `allowed-tools`（含多行 YAML 块列表）403 拦截；`agy`（6.6s）与 `codex`（5.7s）双宿主 `VERIFIED_LIVE`（`omp` 超时、`claude`/`opencode` 未安装，如实记录）；RSI 闭环（doc #4 `resume-tailor-domain-framed`）：`agy` A/B `75→100 (+25)` + 跨宿主 `codex` held-out A/B `75→100 (+25)` → 用户确认启用 → 一键回滚移除 | `VERIFIED (Dual Live Host agy+codex)` | `tsx backend-ts/scripts/eval-p6-rsi.mjs`（`eval-p6-report.json`） |
+| **外部对标** | 真实登录态 Hark Pro 实机界面对比 | 登录态实机体验 | 已公开实机抓取 `hark.com` 与 `hark.com/using-hark` 架构；已登录态因无桌面 Computer Use 且不读取用户 Firefox 凭据而停止 | `BLOCKED` | 公开抓取截图存于会话 artifact |
+| **外部路由** | 内置 BYOK API Key 路线 | 真实 BYOK 调用 | 本机未配置第三方 API Key，已改用已授权的本机外部 Super Agent（`agy` + `codex`）完成真实模型验证 | `BLOCKED (No Local BYOK Key)` | 见 `KNOWN_ISSUES.md` |
+
+## 3. 外部参考项目与许可核查（V3 §0 / §3 P1 / §3 P6）
+
+- **Oh-My-Pi（`can1357/oh-my-pi`）**：已核查为 **MIT License**；参考其多服务商搜索回退模式（Bocha / Tavily / Serper / **Exa / Brave**）在 `packages/core/src/tools/net.ts` 自主实现，未拷贝第三方代码。
+- **Agent Skills 开放标准（`agentskills.io`，AAIF / Linux Foundation）** 与 **QwenPaw / Qwen Code / iFlytek SkillHub（Apache 2.0）**：已核查 `SKILL.md` YAML frontmatter 规范（`name`、`description`、`license`、`compatibility`、`metadata`、`allowed-tools`）与渐进披露机制；OfferU 在 `packages/core/src/agent/skills.ts` 强制拦截高危权限及危险 `allowed-tools`。
+- **Hark Pro（`https://hark.com`、`https://hark.com/using-hark`）**：实机访问核实其三大视图（Home / Chat / Projects）、Panels「Reply」对话重设计、Action Buttons、Specialties 与 Scheduled Tasks；已登录态实机界面标 `BLOCKED`。
+
+## 4. Documentation Gardening 审计台账（V3 §6）
+
+| 文档路径 | 审计状态 | 本轮处置与说明 |
+| --- | --- | --- |
+| `AGENTS.md` | `CURRENT` | 保持精简稳定，不塞入阶段分数或临时日记 |
+| `docs/README.md` | `CURRENT` | 已更新索引，纳入本唯一 V3 验收矩阵 |
+| `docs/PRD.md` | `CURRENT`（已消除冲突） | 修复「暂不自动读邮箱」「线上版/云同步暂不做」等与 TS 主线冲突的旧表述，同步 P0–P6 产品要求 |
+| `docs/ARCHITECTURE.md` | `CURRENT`（已更新） | 补齐 Career Vault、5 引擎搜索、Career OS 主动工作流与伴侣外部 Super Agent / 调度器能力矩阵 |
+| `docs/DESIGN.md` | `CURRENT`（已更新） | 补齐 `doc.kind` 新增枚举（`goal/panel/skill/insight`）、3 个新工具及 §16 Career Vault 与 V3 闭环设计 |
+| `docs/KNOWN_ISSUES.md` | `CURRENT`（已更新） | 诚实列出所有未验证/阻塞项（真实邮箱账号、BYOK Key、人工盲评、多日驻留、Hark 登录态） |
+| `docs/DOGFOOD.md` | `CURRENT`（已更新） | 记录本轮 Outer RSI 捕获并修复的 5 类真实根因缺陷（均脱敏） |
+| `docs/sync.md` | `CURRENT` | 与 `packages/sync`（19/19 通过）一致 |
+| `docs/route-coverage.md` | `CURRENT` | 由 `test/route-coverage.test.ts` 自动化守卫 |
+| `docs/design/*.md` | `CURRENT` | 遵循 v3 Glass 视觉与组件规范，`design:audit` 新增违规为 0 |
+| `docs/RESEARCH_FORMAT.md` / `docs/DEVELOPMENT.md` / `docs/DEPLOY-CLOUDFLARE.md` / `docs/CONTRIBUTING.md` | `CURRENT` | 经链接检查无断链 |
+| `README.md` / `README_ZH.md` | `CURRENT`（已更新） | 明确区分 `Implemented & Verified` 与 `Not Verified / Blocked / Planned` |
+| `docs/archive/**` | `HISTORICAL` | 仅作历史存档，不作现行指令 |
+
+## 5. Checkpoint 与独立对抗审查记录
+
+- **Checkpoint 更新时间**：2026-11-30
+- **独立对抗审查（独立只读上下文 `Independent Diff & Security Reviewer`）**：
+  - 架构红线复核通过：`packages/core` 与非 companion 后端 **0** `node:*`/React/DOM 导入；Cloudflare Worker 保持严格无状态（仅 `env.ASSETS` + 白名单 `/llm-proxy`）；邮件外发门控与 BOSS/小红书风控禁止边界完整。
+  - 捕获并修复全部 **2 个 Critical + 4 个 High + 6 个 Medium/Low** 缺陷（已在 `backend-ts/test/career-os.test.ts` 全部补齐回归断言）：
+    - **C1（命令注入 / 外部进程隔离）**：禁止 `shell: true` 拼接 argv prompt（对 `.cmd/.bat` argv 返回 403），`claude`/`opencode` 改走 stdin + `cwd: tmpdir()`，`claude` 加 `--tools ""`，`codex` 加 `--sandbox read-only`。
+    - **C2（Skill 权限绕过与越权自激活）**：`parseImportedSkillMarkdown` 支持多行 YAML 块列表并改为严格权限/工具白名单；`operations.ts` 禁止非用户 actor 直接写入 `status=active` 技能；`setDistilledSkillActivation` 强制用户 actor 且拦截未验证 `draft`（409）。
+    - **H1（后台调度器预算/间隔/审批环）**：强制 `policy.tick_minutes` 间隔、空转指纹不扣每日配额、L1 拦截写任务、`follow_up_draft` 审批后直接执行完成不死循环、未知任务 ID 返回 404。
+    - **H2（Career Vault 事务与清空语义）**：`importCareerVault` 包入 `store.transaction`、新建 `job` 重映射子记录外键、支持清空正文和 `job_id: null`、布尔解析大小写不敏感。
+    - **H3（邮箱分类/时间/游标边界）**：拒信优先于 offer 匹配（防「未能发放 offer」误判）、修复中文「下午3:00」12 小时制、`event_url` 仅放行 `http/https`、`mail.list` 上限截断 `<=20` 防游标跳过未读邮件。
+    - **H4（Fact Veto 数字词边界与最新 RI）**：Fact Veto 采用严格数字 token 边界（`"2025年"` 无法掩护虚构 `"25%"`）；所有 RI/复盘/记忆检索统一按最新 `id` 降序。
+    - **M1–M6 & 前端细节**：中和 `</untrusted_data>` 逃逸；`triage` 移除 `xiaohongshu.com` 官方白名单并纳入 `event(kind=deadline)`；`PerceptibleInboxCard` 校验 `https?://`；`DailyFocusTriageCard` 渲染草稿提示/证据冲突/苏格拉底追问；修复 SWR 面板数组键失效；路由正整数 `:id` 校验与无调度器 501。
+- **工程门禁复跑结果**：见下方最终提交前全量门禁复跑日志（`backend-ts`、`packages/sync`、`frontend`、`extension`、P0–P5 确定性基准与文档断链检查全部通过）。

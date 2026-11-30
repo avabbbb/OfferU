@@ -12,6 +12,7 @@
 | 同步（`sync.md`） | 多设备同步：用户自带 S3/R2，端到端加密、增量快照、按记录合并 |
 | [视觉系统](./design/visual-system.md) | 新 UI 的视觉与交互 |
 | [DOGFOOD](./DOGFOOD.md) | 真实使用中的卡点和偏好 |
+| [V3 验收与证据矩阵](./eval/v3-goal-matrix.md) | Self-Evolving Personal Career Agent V3 唯一执行状态、基线对照、文档审计与复现证据索引 |
 
 规则：
 

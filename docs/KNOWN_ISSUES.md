@@ -5,7 +5,7 @@
 ## 网页版（local-web）
 
 - **抓网页、按链接存岗位**受浏览器 CORS 限制，多数招聘站会失败；Worker 刻意不做通用代理。粘贴 JD 文本可用。
-- **联网搜索**：Bocha / Tavily / Serper 的 Key 还没进 `/api/config`，网页版没有搜索。
+- **联网搜索**：Bocha / Tavily / Serper / Exa / Brave 的 Key 还没进 `/api/config`，网页版没有搜索；桌面伴侣通过环境变量自动回退。
 - **一键导入模型服务商**（`/api/config/llm-providers/import`）未迁，回 501；在模型设置里手动添加。
 - **Agent 运行跟着页面走**：关掉标签页会中断正在跑的运行，重开后标记为可恢复。
 - `vite dev --mode local-web` 下没有 Worker，不允许浏览器跨域的模型服务商测试连接会失败；用 `npm run worker:dev` 验证转发。
@@ -36,6 +36,12 @@
 - 桌面安装包改为打包 Node + TS 伴侣（`backend-ts/scripts/build_sidecar.mjs`），Rust 侧（`src-tauri/src/lib.rs`）只在 CI 编译验证过。
 - 发布前浏览器冒烟收窄为 `scripts/e2e/smoke.mjs`（伴侣 + 工作台主路径）；旧 Python 版的多场景 e2e（空状态矩阵、面试回放、CareerTask 并发 / 恢复）已随 Python 删除。
 
-## 工程
+## 工程与验收待闭环（诚实标注）
 
-- `npm run design:audit` 对比 `main` 报出 `DemoAgentPanel.tsx` / `DemoDataDialog.tsx` / `DemoModeBar.tsx` 等 test 分支 demo 组件的历史违规（非本轮新增），需在合回 `main` 前清理。
+- `npm run design:audit` 对比 `main` 报出 `DemoAgentPanel.tsx` / `DemoDataDialog.tsx` / `DemoModeBar.tsx` 等历史 demo 组件违规（非本轮新增，本轮新增违规为 0），需在合回 `main` 前清理。
+- **真实外部账户 / 人工验收未覆盖项**：
+  - QQ / 163 / Gmail 真实账号在线 IMAP/SMTP 收发未人工实测（仅在隔离假邮箱与 32 封合成邮件基准中验证）；
+  - 内置 BYOK 路线在当前开发机未配置第三方 API Key（`BLOCKED`），真实模型验证走已授权的本机外部 Super Agent（`agy` + `codex` 双宿主）完成；
+  - P2 简历 4-Arm 跨模型冻结 held-out 自动化盲评（`agy` 生成 + 独立 `codex` 盲评，4 案含 2 份杂乱新手档案）已全部通过门槛（`D=91.50`、`D-B=+25.75`、`0/4` 事实否决），但**人工招聘官盲评**仍标 `AWAITING_HUMAN_BLIND_REVIEW`；
+  - P4 多轮重启稳定测试覆盖 5 轮崩溃恢复（实测墙钟时间 < 1s），未做多日连续驻留压测；
+  - 已登录态 Hark Pro 实机界面对比因本会话无桌面 Computer Use 工具且未接管用户 Firefox 凭据，标注 `BLOCKED`（已实机抓取 `hark.com` 与 `hark.com/using-hark` 公开产品架构）。

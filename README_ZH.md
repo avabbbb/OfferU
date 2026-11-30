@@ -374,7 +374,10 @@ npm --prefix backend-ts run --silent cli -- tool          # 外置 Agent 调的�
 
 ## 发布状态
 
+- **已实现并验证（隔离夹具 / 本机真实外部 Super Agent）**：5 类核心记录与可撤销日志、网页版 IndexedDB + 无状态 Cloudflare Worker、S3/R2 端到端加密同步引擎（`packages/sync`）、P0 32 封邮件自动化与歧义拦截 + 冷热启动 TTFV 基准、P1 零 Token 初筛（不确定岗位 0 静默淘汰）与 5 引擎搜索回退（Bocha / Tavily / Serper / Exa / Brave）、P2 Role Intelligence + 原汤化原食简历定制（20 场景 + 真模型 4-Arm 自动化盲评）、P3 多岗位跨会话面试自进化闭环、P4 Obsidian 兼容 Markdown Career Vault 无损导出回写 + 5 轮伴侣崩溃恢复、P5 浏览器插件真 Chrome 官网表单预览/填入/回读/撤销 E2E（0 敏感字段触碰、0 未批准提交）、P6 Open Agent Skills 安全权限拦截与真模型 RSI 蒸馏/A-B/启用/回滚。
+- **未验证 / 阻塞 / 计划中**：真实 QQ / 163 / Gmail 账号在线 IMAP/SMTP 验收、Outlook OAuth、签名桌面安装包与干净机器升级验收、P2 4-Arm 人工招聘官盲评、本机无 BYOK Key 时的内置直连路径。
 - Python → TS 路由覆盖：[docs/route-coverage.md](./docs/route-coverage.md)
+- V3 完整验收矩阵与可复现证据：[docs/eval/v3-goal-matrix.md](./docs/eval/v3-goal-matrix.md)
 - 已知缺口：[docs/KNOWN_ISSUES.md](./docs/KNOWN_ISSUES.md)
 
 ```bash

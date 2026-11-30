@@ -14,12 +14,12 @@
 
 ```text
 packages/core/            纯规则：types / operations（records + changes + 撤销）/ tools（工具表与 schema）
-                          llm / llm-config / llm-presets / config（/api/config 规则）
-                          research / resume / attachments / data / data-backups / agent / agent-board
+                          llm / llm-config / llm-presets / config（/api/config 规则）/ vault（Markdown Vault 无损投影与回写）
+                          research / resume / attachments / data / data-backups / agent（含目标、分层记忆、动态面板、混合主动推理、邮箱同步、零Token初筛、Role Intelligence、面试自进化、RSI）/ agent-board
 backend-ts/src/app.ts     createApp(deps)：CORS、配对 token、/api/health、错误映射，挂 routes/
-backend-ts/src/routes/    运行时无关的路由模块，每个领域一个文件；只解析参数、调 core、回 JSON
+backend-ts/src/routes/    运行时无关的路由模块，每个领域一个文件（含 career-os.ts、data.ts 等）；只解析参数、调 core、回 JSON
 backend-ts/src/routes/companion/
-                          只在 Node 伴侣上有的适配器和路由（磁盘文件、Playwright、poppler、BOSS CLI、Agent 看板、配置文件、邮箱 IMAP/SMTP）
+                          只在 Node 伴侣上有的适配器和路由（磁盘文件、Playwright、poppler、BOSS CLI、Agent 看板、配置文件、邮箱 IMAP/SMTP、外部 Super Agent 执行器、SQLite 后台任务账本与常驻调度器）
 backend-ts/src/server.ts  Node 伴侣入口（@hono/node-server，127.0.0.1:8767），组装 SQLite + companion 适配器
 backend-ts/src/cli.ts     offeru-ts CLI（doctor / tool / recipe / sync status|now|configure|pair / serve / start），外置 Agent 唯一入口
 backend-ts/src/worker.ts  Cloudflare Worker 入口：静态资源 + 无状态模型转发，不碰数据
@@ -51,12 +51,13 @@ frontend/src/lib/demo/    展示站 demo 的 BrowserDemoStore（网页版复用�
 | 能力 | 网页版（页面内） | Worker | 桌面伴侣（Node） | 说明 |
 | --- | --- | --- | --- | --- |
 | 记录读写、撤销、搜索（`/api/tools/*`） | ✅ IndexedDB | ❌ 501 | ✅ SQLite | 工具表同一份（core） |
-| 数据导出 / 导入（`/api/data/*`） | ✅ | ❌ | ✅ | |
+| 数据导出 / 导入（`/api/data/*`） | ✅ JSON + Markdown Vault | ❌ | ✅ JSON + Markdown Vault | 单一事实源；Markdown Vault 支持 `base_hash` 冲突检测与可撤销回写 |
 | 命名备份 / 恢复 | ✅ IndexedDB | ❌ | ✅ `<data>/backups` | |
 | 模型设置（`/api/config`） | ✅ 加密存 IndexedDB | ❌ | ✅ `<data>/offeru-ts-config.json`（0600） | 一键导入未迁，501；不接系统钥匙串。从 Python 桌面版升级后模型列表会从 `<data>/config.json` 导入，但 Key 在系统钥匙串里读不到，需要重填 |
 | 内置 Agent（运行、流式、恢复） | ✅ 运行记录存 IndexedDB | ❌ | ✅ SQLite | 关页面会中断运行，重开后标记可恢复 |
 | 模型调用 | 直连，失败走 `/llm-proxy` | 转发 | 直连 | 本地模型（localhost）始终直连 |
-| 联网搜索（Bocha / Tavily / Serper） | 未配置时不可用 | ❌ | 环境变量（临时） | 搜索 Key 还没进 `/api/config` |
+| 联网搜索（Bocha / Tavily / Serper / Exa / Brave） | 未配置时不可用 | ❌ | 环境变量（自动回退链） | 搜索 Key 还没进 `/api/config` |
+| Career OS 主动工作流（`/api/agent/*`：邮箱归档、初筛、Role Intelligence、原汤化原食、面试自进化、动态面板、Skill RSI） | ✅ 规则与 BYOK 推理可用 | ❌ 501 | ✅ 规则 + BYOK 或继承本机外部 Super Agent（`agy` 等） | 伴侣侧另有 SQLite 后台任务账本与 L0–L3 常驻调度器（关闭页面仍可运行，电脑关机不常驻） |
 | 抓网页 / 按链接存岗位 | 受 CORS 限制，多数站点失败 | ❌ | ✅ | Worker 不做通用代理（刻意） |
 | 简历渲染 HTML、模板、校徽 | ✅ 校徽按需取静态文件 | 静态文件 | ✅ | |
 | 简历 PDF / PNG | 浏览器打印 | ❌ | ✅ Playwright | |

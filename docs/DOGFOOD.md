@@ -30,6 +30,11 @@
 | 2026-11-27 | CLI 启动延迟 | 每次通过 `npm --prefix backend-ts run -s cli` 调工具冷启动耗时约 18–35s | 批量写入建档串行跑耗时较长 | 优先支持直调 `tsx` / bundled `cli.mjs` 或提供批量写入能力 |
 | 2026-11-27 | 网页版设置 / 接入提示词 | 网页版（`offeru.avabbbb.com/#/settings`）放了「一键复制接入提示词」，用户按提示词装完本机 CLI 后回到网页版仍显示「未连接」，误以为接入失败 | 用户困惑「没看到连接上」，不知应改打开 `127.0.0.1:8766` 或配 S3/R2 同步 | 网页版提示词明确区分「切到本机工作台 `127.0.0.1:8766`」和「网页版配 S3/R2 同步」，避免把本机接入状态当网页版状态 |
 | 2026-11-27 | Agent 看板 | 内置 Agent 列表不含 Antigravity，且未添加自定义 Agent 前，`--actor` 调用不会记入看板 | 即使装好全局 Skill 并跑通 CLI，本机看板里也看不到已连接状态 | 看板支持未知 `--actor` 自动回显最近调用，或将 Antigravity 纳入常见主机列表 |
+| 2026-11-30 | inbox-sync（P0） | 同公司多岗位时 `jobs.find` 静默错配首个岗位；面后拒信因包含「面试」误判为面试邀约；改期/取消未区分；未换算 PST/EST/UTC 时区；泛用发件名「招聘系统」剥离后误提为公司「系统」 | 真实邮箱场景下易错改岗位状态或漏报歧义 | 增加同公司角色消歧与 `needs_confirmation` 歧义拦截、修正意图优先级、支持改期原地更新与取消标 done、统一时区换算至 UTC+8、过滤泛用系统发件名（32 封基准 96.12% → 100%，0 静默错配） | → 已修（本分支） |
+| 2026-11-30 | triage（P1） | 带分享跟踪参数（`?ref=share`）的重复 JD 未判重；缺 JD 或职级宽泛岗位落入 `low_priority` 被静默淘汰；`/api/agent/triage` 只认 `daily_focus_limit` 未兼容 `limit` | 可能误杀潜在匹配岗位或让重复岗占满每日名额 | 新增 `uncertain` 显式分桶（0 静默淘汰）、规范化 URL 去跟踪参数判重、识别过期/下线 JD、同时兼容 `daily_focus_limit` 与 `limit` | → 已修（本分支） |
+| 2026-11-30 | role-intelligence（P2） | 首轮 4-Arm 真模型盲评中 Arm D 虽获 Fact 25/25，但因机械保留原始记忆流水账缺少目标岗位专业语境桥接，Match 仅 13/20（总分 84 低于 Arm C 的 90） | 简历可信但扫读匹配度偏弱 | 升级 Skill 02 提示词要求用 Role Intelligence 语境小标题结构化桥接并严守事实边界；补齐无出处量化指标硬否决与记忆冲突检测（盲评 V2 Arm D 升至 92，两案均分 91.5） | → 已修（本分支） |
+| 2026-11-30 | mock-interview（P3） | 真模型评价简短/含糊回答时常同时返回 `missing_evidence: true` 与原文摘录，触发 `validateContentEvaluation` 严格校验返回 HTTP 400 中断模拟面试 | 真实模型跑模拟面试遇到简短回答直接报错无法继续 | 在 `evaluateAnswer` 提示词明确互斥规则并在校验前做规范化收敛（保留 `scoring.ts` 严格门控不变），并自动复用岗位 Role Intelligence 与生成单句追问 | → 已修（本分支） |
+| 2026-11-30 | vault（P4） | `nowIso()` 秒级时间戳导致同一秒内并发编辑的 Vault 过期文件未能触发冲突拦截 | 快速编辑后回写旧 Markdown 文件可能覆盖新数据 | Vault YAML frontmatter 增加确定性 `base_hash` 指纹，导入时同时比对 `updated_at` 与 `base_hash` 拦截并发冲突 | → 已修（本分支） |
 
 ## 用户偏好（人工信号）
 

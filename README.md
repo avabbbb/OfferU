@@ -397,7 +397,10 @@ Node 22.19+. The old Python package (`v0.2.0-lite`) is retired. The Agent Skill 
 
 ## Release status
 
-- Python → TypeScript route coverage: [docs/route-coverage.md](./docs/route-coverage.md)
+- **Implemented & Verified (isolated fixtures / local live external Super Agent)**: core 5-record data model & undo, local-web IndexedDB + stateless Cloudflare Worker, S3/R2 E2EE sync engine (`packages/sync`), P0 32-email inbox automation & ambiguity gate + TTFV benchmarks, P1 zero-token triage (`uncertain` preservation) & 5-provider search fallback (`Bocha / Tavily / Serper / Exa / Brave`), P2 Role Intelligence + evidence-grounded resume workflow (20-scenario suite + live 4-arm automated blind benchmark), P3 multi-job self-evolving interview loop, P4 lossless Obsidian Markdown Career Vault + 5-cycle companion crash recovery, P5 browser extension form preview/fill/readback/undo E2E (0 restricted-field touches, 0 unapproved submits), P6 Open Agent Skills import/export security gate & live RSI distill/A-B/activate/rollback.
+- **Not Verified / Blocked / Planned**: live QQ / 163 / Gmail account IMAP/SMTP acceptance, Outlook OAuth, signed desktop installer & clean-machine upgrade, human recruiter blind grading on P2 4-arm outputs, built-in BYOK key run in this dev environment.
+- Python → TS route coverage: [docs/route-coverage.md](./docs/route-coverage.md)
+- Detailed V3 acceptance matrix & reproducible evidence: [docs/eval/v3-goal-matrix.md](./docs/eval/v3-goal-matrix.md)
 - Known gaps: [docs/KNOWN_ISSUES.md](./docs/KNOWN_ISSUES.md)
 
 ```bash
