@@ -916,4 +916,60 @@ describe("Hark+ Career OS core & HTTP routes", () => {
     expect(resumeDoc?.job_id).toBe(job.record.id);
     expect(String(resumeDoc?.body ?? "")).toContain("32 题自动化 Eval");
   });
+
+  it("strips unverified template phrasing from gap quadrants, enforces empty bullets on zero-experience profiles, and injects conflicts into Skill 02", async () => {
+    const store = makeStore();
+    const ctx = { actor: "你", now: nowIso(), today: todayIso() };
+    await saveRecord(store, { type: "profile", data: { name: "零经历同学" } }, ctx);
+    const job = await saveRecord(store, {
+      type: "job",
+      data: { company: "美团", title: "数据分析实习生", status: "saved", jd: "负责业务 SQL 看板与 A/B 实验分析。" },
+    }, ctx);
+
+    let capturedSkill02Prompt = "";
+    const superAgent = fakeSuperAgent((prompt) => {
+      if (prompt.includes("岗位情报与职级对标")) {
+        return JSON.stringify({
+          common_ground: [{ skill: "SQL 与实验分析", evidence_note: "S1" }],
+          role_delta: [{ skill: "留存归因", why_differentiating: "S1", is_inference: true }],
+          senior_benchmark: [{ level: "+1", capability: "指标体系搭建", authentic_phrasing: "主导全链路指标体系建设" }],
+          evidence_gaps: [{ requirement: "SQL/实验项目经历", priority: "high", mining_question: "你是否在课程或个人项目里用 SQL/Python 分析过数据集？" }],
+        });
+      }
+      capturedSkill02Prompt = prompt;
+      return JSON.stringify({
+        quadrant_mapping: [{
+          requirement: "SQL 与实验分析",
+          quadrant: "gap_important",
+          matched_memory_ids: [999],
+          authentic_phrasing: "未经证实的模板措辞",
+          scoped_bullet: "虚构的简历要点",
+          follow_up_question: "有没有课程或个人数据分析练习？",
+        }],
+        tailored_bullets: ["即使模型试图输出也不应放行"],
+        socratic_asks: ["你做过哪些 SQL 或 Python 课程作业？"],
+      });
+    });
+
+    const app = createApp({ store, runtime: "node", storage: "sqlite", superAgent });
+    const res = await app.request(`/api/agent/jobs/${job.record.id}/tailor-grounded`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(res.status).toBe(200);
+    const out = await res.json() as {
+      is_draft_only: boolean;
+      tailored_bullets: string[];
+      quadrant_mapping: Array<{ matched_memory_ids: number[]; authentic_phrasing: string; scoped_bullet: string }>;
+      socratic_asks: string[];
+    };
+    expect(capturedSkill02Prompt).toContain("目标岗位 JD 原文");
+    expect(out.is_draft_only).toBe(true);
+    expect(out.tailored_bullets).toEqual([]);
+    expect(out.quadrant_mapping[0].matched_memory_ids).toEqual([]);
+    expect(out.quadrant_mapping[0].authentic_phrasing).toBe("");
+    expect(out.quadrant_mapping[0].scoped_bullet).toBe("");
+    expect(out.socratic_asks.length).toBeGreaterThanOrEqual(1);
+  });
 });

@@ -1,5 +1,6 @@
 // The web build's in-page backend: backend-ts's Hono app over browser adapters.
 
+import { File as NodeFile } from "node:buffer";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/demo/keyVault", () => ({
@@ -85,8 +86,8 @@ describe("in-page backend", () => {
       expect(text.includes(KEY), entry.name).toBe(false);
     }
 
-    // jsdom's FormData does not serialize into a Request body; spell the multipart out (a real page sends FormData).
-    const restore = (passphrase: string) => {
+    // jsdom's FormData does not serialize into a Request body, and its globalThis.File trips Node 26 undici's realm check.
+    const restore = async (passphrase: string) => {
       const boundary = "----offeru-test";
       const head = new TextEncoder().encode(`--${boundary}\r\nContent-Disposition: form-data; name="passphrase"\r\n\r\n${passphrase}\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="data.zip"\r\nContent-Type: application/zip\r\n\r\n`);
       const tail = new TextEncoder().encode(`\r\n--${boundary}--\r\n`);
@@ -94,7 +95,13 @@ describe("in-page backend", () => {
       body.set(head);
       body.set(zip, head.length);
       body.set(tail, head.length + zip.length);
-      return backend.fetch(new Request("http://localhost/api/data/import-all", { method: "POST", headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` }, body }));
+      const prevFile = globalThis.File;
+      globalThis.File = NodeFile as unknown as typeof File;
+      try {
+        return await backend.fetch(new Request("http://localhost/api/data/import-all", { method: "POST", headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` }, body }));
+      } finally {
+        globalThis.File = prevFile;
+      }
     };
     const wrong = await restore("not the passphrase");
     expect(wrong.status).toBe(400);

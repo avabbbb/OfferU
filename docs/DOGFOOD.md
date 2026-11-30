@@ -37,7 +37,10 @@
 | 2026-11-30 | vault（P4） | `nowIso()` 秒级时间戳导致同一秒内并发编辑的 Vault 过期文件未能触发冲突拦截 | 快速编辑后回写旧 Markdown 文件可能覆盖新数据 | Vault YAML frontmatter 增加确定性 `base_hash` 指纹，导入时同时比对 `updated_at` 与 `base_hash` 拦截并发冲突 | → 已修（本分支） |
 | 2026-11-30 | 文档解析（V4 PDF Eval） | 自研纯 TS PDF 解析器在真 Chrome 打印的中文多字重子集字体与 3 页长文简历上发生全局 CMap 冲突，长文完整度仅 40% 且乱序 | 网页版上传复杂 PDF 简历漏关键经历与数字 | 用真 Chrome 打印 6 份简历与 `pdfjs-dist`（Apache-2.0）头对头对比，PDF.js 达 100% 完整度/0% 乱码；浏览器与伴侣缺 poppler 改用按需懒加载 `pdfjs-dist`，纯 TS DOCX 与 Mammoth 持平且快 22x 予保留 | → 已修（本提交） |
 | 2026-11-30 | role-intelligence（V4） | `scoreRoleRelevance` 把 JD 工具词全算进分母误伤高阶 `+1/+2` JD，且 `cleanRoleForSearch` 未去掉「高级/资深」前缀导致三轮查询重复 | 30 案基准初跑有效完整 JD 仅 0.07 份 | 拆出标题核心域匹配分并剥离职级前缀，30 案基准跃升至 3.00 份/案且 60/60 过期与无关样本全部剔除 | → 已修（本提交） |
-| 2026-11-30 | dev-tools / Firefox BiDi | 调 `session.end` 导致本机 Firefox 进程直接退出，影响用户会话 | 每次探针后需重启 Firefox | 沉淀 `scripts/dev/firefox-bidi.mjs`（禁止 `session.end`、强制域名白名单、只关临时标签）并加回归测试 `firefox-bidi.test.ts` | → 已修（本提交） |
+| 2026-11-30 | dev-tools / Firefox BiDi | 调 `session.end` 导致本机 Firefox 进程直接退出，影响用户会话 | 每次探针后需重启 Firefox | 沉淀 `scripts/dev/firefox-bidi.mjs`（禁止 `session.end`、强制域名白名单、只关临时标签）并加回归测试 `firefox-bidi.test.ts` | → 已修 1f2506f0 |
+| 2026-11-30 | extension / 悬浮停靠条 | OfferU 浏览器插件的「存为岗位」悬浮条也渲染在了 OfferU 自身网页上 | 遮挡网页工作台右上角，并在 SPA 上挂多余 MutationObserver | 增加 `dock-guard.ts` 与 `<meta name="offeru-app">`，在 OfferU 自身页面自动隐藏悬浮条（保留 LLM/邮箱桥与本地 ATS 测试页悬浮条） | → 已修 4ea5ed59 |
+| 2026-11-30 | fetchPage / 公开官网抓取 | 实测公开 SSR 招聘页（Greenhouse/Anthropic/Vercel）可 100% 抓到 7–19 KB 完整 JD，但国内纯客户端 SPA 官网（字节/腾讯）直抓仅返回 15–24 字空壳 HTML；Windows 下 Node `fetch` 默认不读 `HTTPS_PROXY` 需 `NODE_USE_ENV_PROXY=1` | 国内 SPA 官网岗位只靠纯 GET 无法取到完整 JD | Role Intelligence 已通过确定性校验诚实降级为 `snippet_only` 并提示原因；引导用户用浏览器插件「存为岗位」直接采集已渲染 DOM；待查伴侣进程启动时是否默认继承环境代理 |
+| 2026-11-30 | role-intelligence / Skill 02（V4 跨模型 Outer RSI） | 引入强基线 `B+` 与逐案随机 OpenAI `gpt-6.1-sol` 盲评后，首轮暴露 Skill 02 4 个真实问题：把「大概加了索引」不确定笔记写死（`c02` 44 分触发 Fact Veto）、`gap_important` 残留未验证 `authentic_phrasing` 模板词、未把冲突与目标 JD 原文传给 Skill 02、草稿提示泛称“零相关经历”（R1 均分 `76.4`、`0/5` 胜 `B+`） | 杂乱新手档案存在外推风险，整体被强基线 `B+` 压制 | 生产代码收紧零外推/保留不确定语气/冲突保守采信/`gap` 强制清空模板词并注入目标 JD 原文与回归单测；R2 同 5 案复测 Arm D 升至 **`90.2`（+13.8）**、`0/5` Fact Veto、`c02` 44→**89**、**3/5** 胜强基线 `B+`（`c01/c03/c04` 均第一）；残留 `c05`（78 vs 95）存在单题合并追问偏重待后续继续精简 | → 已修（本提交） |
 
 ## 用户偏好（人工信号）
 

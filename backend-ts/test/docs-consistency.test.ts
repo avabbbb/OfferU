@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { AGENT_TOOL_SPECS, ALL_TOOL_SPECS, DOC_KIND, type JsonSchema } from "@offeru/core";
 
 const ROOT = resolve(__dirname, "../..");
-const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
+const read = (path: string) => readFileSync(join(ROOT, path), "utf8").replace(/\r\n/g, "\n");
 
 /** The canonical Skill (bundled with the companion) and the copies agents read from the repo. */
 const SKILL = "backend-ts/skill/SKILL.md";

@@ -356,7 +356,7 @@ export function formatRoleIntelligenceForTailor(spec: RoleIntelligenceSpec): str
     lines.push("Role Delta（差异化信号·推断）：" + spec.role_delta.map((x) => `${x.skill}（${x.why_differentiating}）`).join("；"));
   }
   if (spec.senior_benchmark.length) {
-    lines.push("Senior Benchmark（+1/+2 行业专业表达参考，仅借鉴语言结构，绝不编造经历）："
+    lines.push("Senior Benchmark（+1/+2 职级参考，仅用于排序重点与设计内行追问，严禁把未验证的高阶术语写入简历）："
       + spec.senior_benchmark.map((x) => `[${x.level}] ${x.capability} → ${x.authentic_phrasing}`).join("；"));
   }
   if (spec.evidence_gaps.length) {
@@ -364,7 +364,7 @@ export function formatRoleIntelligenceForTailor(spec: RoleIntelligenceSpec): str
       + spec.evidence_gaps.map((x) => `${x.requirement}（追问：${x.mining_question}）`).join("；"));
   }
   lines.push(
-    "原汤化原食四象限写法：完全匹配项直接用成熟行业术语与「场景聚焦+动作+可核查结果」结构呈现；部分匹配项保留专业语言框架但如实限定角色范围（参与/协助/模块负责）；重要缺口严禁编造，留给追问；禁用「赋能」「抓手」「闭环思维」「具备出色的产品规划能力」等空泛 AI 套话。",
+    "原汤化原食铁律：100% 忠于已确认档案；原始笔记中带「大概/可能/不记得」的不确定内容严禁改写成确定事实；「协助/参与」严禁拔高为「主导/负责核心链路」；存在指标冲突时保守采信线上口径并追问核实；重要缺口绝不编造，留给条件式追问；禁用「赋能」「抓手」「闭环思维」「具备出色的产品规划能力」等空泛 AI 套话。",
   );
   return lines.join("\n");
 }
@@ -771,28 +771,45 @@ export async function runGroundedResumeWorkflow(
 
   const systemPrompt = [
     "你是 OfferU 的「原汤化原食 · 证据约束简历定制」专家。只输出严格合法的 JSON，不输出任何其他文字。",
-    "方法论规则（严格执行，不得违背）：",
-    "- Profile 是全部真实经历资产，Resume 是面向目标岗位的垂直投影。",
-    "- 把 Role Intelligence 的每项要求映射到四象限：",
-    "  1) full_match（完全匹配）：直接复用 Senior Benchmark / Common Ground 的成熟行业术语，以「**场景/能力聚焦**：具体动作 + 可核查结果」结构桥接目标岗位语境，让面试官一眼扫读命中核心能力；",
-    "  2) partial_match（部分匹配/高阶降级）：保留目标岗位专业语言框架与清晰结构标签，同时如实限定职责范围、规模和角色（如明确写出『参与/协助/负责模块』，绝不夸大为主导全盘）；",
-    "  3) gap_important（重要但不匹配）：绝不编造！转为 1 句苏格拉底式经历挖掘追问（follow_up_question）；",
-    "  4) gap_minor（不重要且不匹配）：降权，不硬塞进简历。",
-    "- 硬性事实门控与原汤化原食原则：每条 tailored_bullet 必须以 Role Intelligence 的行业语境做专业结构化呈现（绝不只是机械照搬原始记忆流水账），同时所有事实、角色边界和数字必须 100% 源自下方已确认 memory，matched_memory_ids 必须填真实存在的记忆 ID；禁止使用『赋能』『抓手』『闭环思维』『具备出色的产品规划能力』等空泛 AI 套话！",
+    "方法论与铁律（严格执行，任何违背均触发事实否决）：",
+    "1. Profile 是全部真实经历资产，Resume 是面向目标岗位 JD 的克制、精准投影。",
+    "2. 绝对事实边界（零外推 / 零脑补）：",
+    "   - 所有事实、公司、技术栈、数据库、上线状态、角色边界和数字必须 100% 源自下方已确认记忆。",
+    "   - 原始笔记中带不确定语气（「大概」「可能」「好像」「不记得」「应该是」）的内容，严禁改写成确定事实，只能保留确定事实，并将不确定项转为 socratic_asks 核实。",
+    "   - 原始记忆写「协助 / 帮学长改 / 参与」严禁拔高为「主导 / 负责核心链路 / 架构设计 / 产品化落地」；未写明的技术、工具、指标口径一律不补写。",
+    "   - 若系统检出指标冲突（如实验室数据 vs 线上数据），正文必须采用更保守且经线上核实的口径（或明确区分口径），绝不擅自采信偏高数字，并在 socratic_asks 追问核实。",
+    "   - 若候选人记忆为空，tailored_bullets 必须为空数组 []，绝不虚构任何带占位符的简历要点，只输出针对目标 JD 的条件式 socratic_asks。",
+    "3. Role Intelligence 的正确用法：",
+    "   - 用 Common Ground / Role Delta / Senior Benchmark 来：(a) 决定优先突出候选人哪条真实经历、围绕目标 JD 的核心关注点组织自然克制的表达；(b) 提出比普通助手更内行、按目标岗位与高阶视角校准的高价值追问（例如追问评测维度/评分方法、数据库与执行计划、个人决策边界、量化指标口径与可验证产物）。",
+    "   - 绝不允许把高阶岗位的未验证能力词（如微服务、执行计划、跨团队治理）硬塞进候选人的简历要点！",
+    "4. 四象限映射规则：",
+    "   - full_match：目标 JD 核心要求与已确认记忆直接对应，用自然、专业、克制的简历语言写出真实动作与可核查结果，避免空泛 AI 套话（禁止『赋能』『抓手』『闭环思维』『具备出色的……能力』）；",
+    "   - partial_match：与目标 JD 部分相关，严格限定真实职责范围、规模和角色（如实写『参与/协助』），不拔高；",
+    "   - gap_important：目标 JD 重要要求但档案无证据，绝不编造！matched_memory_ids 必须为 []，authentic_phrasing 和 scoped_bullet 必须为空字符串 \"\"，只写 1 句条件式、不预设已做过的追问；",
+    "   - gap_minor：次要缺口，matched_memory_ids 为 []，authentic_phrasing 和 scoped_bullet 均留空。",
+    "5. socratic_asks 质量要求：精选 2-4 条互不重复、每条聚焦 1 个具体可回答问题的追问；先核实原始笔记里的不确定项/冲突项，再挖掘目标 JD + 职级对标最看重但档案缺失的关键证据，语气自然且绝不预设候选人已有未证实成果。",
     "输出 JSON 格式：",
-    '{"quadrant_mapping":[{"requirement":"要求","quadrant":"full_match|partial_match|gap_important|gap_minor","matched_memory_ids":[1],"authentic_phrasing":"参考专业表达","scoped_bullet":"证据约束后的最终简历要点(gap类留空)","follow_up_question":"仅gap_important填追问"}],"tailored_bullets":["可直接写入简历的精炼要点1","要点2","要点3"],"socratic_asks":["向候选人追问的具体缺口问题1"]}',
+    '{"quadrant_mapping":[{"requirement":"要求","quadrant":"full_match|partial_match|gap_important|gap_minor","matched_memory_ids":[1],"authentic_phrasing":"仅full/partial填简洁表达，gap类必须留空","scoped_bullet":"证据约束后的最终简历要点(gap类必须留空)","follow_up_question":"仅gap_important填追问"}],"tailored_bullets":["可直接写入简历的克制真实要点(无证据时为[])"],"socratic_asks":["具体、不重复、不预设前提的追问1","追问2"]}',
   ].join("\n");
 
+  const targetJdSnippet = String(job.jd ?? "").trim().slice(0, 1400);
   const userPrompt = [
     `目标岗位：#${job.id} ${label(job)}`,
-    `Role Intelligence 摘要（doc #${riDocId}，样本 ${riSpec.sample_count} 份，置信度 ${riSpec.confidence}）：`,
+    ...(targetJdSnippet ? [`目标岗位 JD 原文：\n${wrapUntrustedExternalContent(`job:${job.id}`, targetJdSnippet, 1400)}`] : []),
+    "",
+    `Role Intelligence 职级对标参考（样本 ${riSpec.sample_count} 份，置信度 ${riSpec.confidence}；仅供排序与设计内行追问，严禁将未验证能力词写入候选人简历）：`,
     `- Common Ground: ${riSpec.common_ground.map((x) => x.skill).join("、")}`,
     `- Role Delta: ${riSpec.role_delta.map((x) => x.skill).join("、")}`,
     `- Senior Benchmark: ${riSpec.senior_benchmark.map((x) => `[${x.level}] ${x.capability}: ${x.authentic_phrasing}`).join("；")}`,
-    `- Evidence Gaps: ${riSpec.evidence_gaps.map((x) => x.requirement).join("、")}`,
+    `- Evidence Gaps: ${riSpec.evidence_gaps.map((x) => `${x.requirement}（参考追问方向：${x.mining_question}）`).join("；")}`,
+    ...(conflictsDetected.length
+      ? ["", "=== 系统已检出的记忆指标冲突（必须保守处理并在追问中核实） ===", ...conflictsDetected.map((c) => `- ${c}`)]
+      : []),
     "",
-    "=== 候选人已确认真实记忆（只能用这些事实，不得编造） ===",
-    ...memories.map((m) => `- memory #${m.id} [${String(m.kind)}] ${String(m.title ?? "")}：${String(m.body ?? "")}${m.quote ? `（原话：${String(m.quote)}）` : ""}`),
+    "=== 候选人已确认真实记忆（唯一事实真值，严禁超出此范围编造或把不确定说法写成确定事实） ===",
+    ...(memories.length
+      ? memories.map((m) => `- memory #${m.id} [${String(m.kind)}] ${String(m.title ?? "")}：${String(m.body ?? "")}${m.quote ? `（原话：${String(m.quote)}）` : ""}`)
+      : ["（空档案：候选人当前无任何已确认项目或实习经历，tailored_bullets 必须为 []）"]),
   ].join("\n");
 
   const res = await engine.complete({ systemPrompt, userPrompt, expectJson: true, maxTokens: 1800 });
@@ -806,22 +823,32 @@ export async function runGroundedResumeWorkflow(
     throw new CoreError("原汤化原食改写未能返回合法 JSON，请重试。", "upstream");
   }
 
-  const mapping: FourQuadrantMappingItem[] = (parsed.quadrant_mapping ?? []).map((item) => ({
-    requirement: String(item.requirement ?? "").trim(),
-    quadrant: (["full_match", "partial_match", "gap_important", "gap_minor"].includes(String(item.quadrant))
+  const mapping: FourQuadrantMappingItem[] = (parsed.quadrant_mapping ?? []).map((item) => {
+    const quadrant = (["full_match", "partial_match", "gap_important", "gap_minor"].includes(String(item.quadrant))
       ? item.quadrant
-      : "partial_match") as MatchQuadrant,
-    matched_memory_ids: Array.isArray(item.matched_memory_ids) ? item.matched_memory_ids.map(Number).filter(Number.isInteger) : [],
-    authentic_phrasing: String(item.authentic_phrasing ?? "").trim(),
-    scoped_bullet: String(item.scoped_bullet ?? "").trim(),
-    ...(item.follow_up_question ? { follow_up_question: String(item.follow_up_question).trim() } : {}),
-  })).filter((m) => m.requirement);
+      : "partial_match") as MatchQuadrant;
+    const isGap = quadrant === "gap_important" || quadrant === "gap_minor";
+    const matchedIds = isGap
+      ? []
+      : (Array.isArray(item.matched_memory_ids) ? item.matched_memory_ids.map(Number).filter(Number.isInteger) : []);
+    return {
+      requirement: String(item.requirement ?? "").trim(),
+      quadrant,
+      matched_memory_ids: matchedIds,
+      authentic_phrasing: isGap || matchedIds.length === 0 ? "" : String(item.authentic_phrasing ?? "").trim(),
+      scoped_bullet: isGap || matchedIds.length === 0 ? "" : String(item.scoped_bullet ?? "").trim(),
+      ...(item.follow_up_question ? { follow_up_question: String(item.follow_up_question).trim() } : {}),
+    };
+  }).filter((m) => m.requirement);
 
-  const tailoredBullets = parsed.tailored_bullets.map((b) => String(b ?? "").trim()).filter(Boolean).slice(0, 10);
+  // Deterministic zero-experience guard: never emit fabricated bullets when candidate has 0 confirmed memories.
+  const tailoredBullets = memories.length === 0
+    ? []
+    : parsed.tailored_bullets.map((b) => String(b ?? "").trim()).filter(Boolean).slice(0, 10);
   const socraticAsks = [
     ...(Array.isArray(parsed.socratic_asks) ? parsed.socratic_asks.map(String) : []),
     ...mapping.filter((m) => m.quadrant === "gap_important" && m.follow_up_question).map((m) => m.follow_up_question!),
-  ].map((s) => s.trim()).filter((s, i, arr) => s && arr.indexOf(s) === i).slice(0, 6);
+  ].map((s) => s.trim()).filter((s, i, arr) => s && arr.indexOf(s) === i).slice(0, 4);
 
   const targetKeywords = [
     ...riSpec.common_ground.map((x) => x.skill),

@@ -136,12 +136,10 @@ describe("CLI", () => {
 
   it("`offeru sync` reports status and fails with {error, code} before it is set up", async () => {
     const dir = dataDir();
-    const [status, now, bad, unknown] = await Promise.all([
-      cli(dir, ["sync"]),
-      cli(dir, ["sync", "now"]),
-      cli(dir, ["sync", "configure", JSON.stringify({ bucket: "b", passphrase: "short" })]),
-      cli(dir, ["sync", "nope"]),
-    ]);
+    const status = await cli(dir, ["sync"]);
+    const now = await cli(dir, ["sync", "now"]);
+    const bad = await cli(dir, ["sync", "configure", JSON.stringify({ bucket: "b", passphrase: "short" })]);
+    const unknown = await cli(dir, ["sync", "nope"]);
     expect(status.code).toBe(0);
     expect(JSON.parse(status.out)).toMatchObject({ configured: false, syncing: false, pending: null });
     expect(now.code).toBe(1);
