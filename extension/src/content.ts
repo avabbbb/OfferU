@@ -25,6 +25,7 @@ import {
 } from "./background/save-page-job.js";
 import { installLlmBridge } from "./content/llm-bridge.js";
 import { installMailBridge } from "./content/mail-bridge.js";
+import { shouldMountFloatingDock } from "./content/dock-guard.js";
 
 const OFFERU_TOAST_ID = "offeru-ext-toast";
 const FLOATING_DOCK_ID = "offeru-ext-floating-dock";
@@ -2124,6 +2125,7 @@ function scheduleRun(): void {
 }
 
 function init(): void {
+  if (!shouldMountFloatingDock(window.location, document)) return;
   run();
 
   const observer = new MutationObserver(() => {
