@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 1,
+  "views": {
+    "2026-11-15": {
+      "count": 2,
+      "uniques": 1
+    },
+    "2026-11-16": {
+      "count": 1,
+      "uniques": 1
+    },
+    "2026-11-17": {
+      "count": 0,
+      "uniques": 0
+    },
+    "2026-11-18": {
+      "count": 0,
+      "uniques": 0
+    },
+    "2026-11-19": {
+      "count": 0,
+      "uniques": 0
+    },
+    "2026-11-20": {
+      "count": 1,
+      "uniques": 1
+    },
+    "2026-11-21": {
+      "count": 1,
+      "uniques": 1
+    },
+    "2026-11-22": {
+      "count": 2,
+      "uniques": 2
+    },
+    "2026-11-23": {
+      "count": 1,
+      "uniques": 1
+    },
+    "2026-11-24": {
+      "count": 5,
+      "uniques": 4
+    },
+    "2026-11-25": {
+      "count": 3,
+      "uniques": 2
+    },
+    "2026-11-26": {
+      "count": 3,
+      "uniques": 2
+    },
+    "2026-11-27": {
+      "count": 1,
+      "uniques": 1
+    },
+    "2026-11-28": {
+      "count": 1,
+      "uniques": 1
+    }
+  },
+  "clones": {
+    "2026-11-15": {
+      "count": 342,
+      "uniques": 83
+    },
+    "2026-11-16": {
+      "count": 236,
+      "uniques": 40
+    },
+    "2026-11-17": {
+      "count": 97,
+      "uniques": 20
+    },
+    "2026-11-18": {
+      "count": 269,
+      "uniques": 61
+    },
+    "2026-11-19": {
+      "count": 236,
+      "uniques": 46
+    },
+    "2026-11-20": {
+      "count": 103,
+      "uniques": 49
+    },
+    "2026-11-21": {
+      "count": 109,
+      "uniques": 67
+    },
+    "2026-11-22": {
+      "count": 47,
+      "uniques": 11
+    },
+    "2026-11-23": {
+      "count": 73,
+      "uniques": 18
+    },
+    "2026-11-24": {
+      "count": 56,
+      "uniques": 20
+    },
+    "2026-11-25": {
+      "count": 112,
+      "uniques": 29
+    },
+    "2026-11-26": {
+      "count": 122,
+      "uniques": 27
+    },
+    "2026-11-27": {
+      "count": 161,
+      "uniques": 34
+    },
+    "2026-11-28": {
+      "count": 52,
+      "uniques": 23
+    }
+  },
+  "snapshots": [],
+  "releaseAssets": [],
+  "window14": {
+    "views": {
+      "count": 21,
+      "uniques": 12
+    },
+    "clones": {
+      "count": 2015,
+      "uniques": 418
+    }
+  }
+}
