@@ -14,8 +14,10 @@ import type { PreparedAttachments } from "../agent/host";
 import type { FileStore } from "../resume/render";
 import { CoreError } from "../types";
 import { pptxText, PptxError } from "./pptx";
+import { docxTextFromBytes, extractDocumentText, pdfTextFromBytes } from "./documents";
 
 export { pptxText, PptxError, MAX_SLIDES, MAX_PPTX_UNCOMPRESSED_BYTES } from "./pptx";
+export { docxTextFromBytes, extractDocumentText, pdfTextFromBytes } from "./documents";
 export { zipEntries, zipRead } from "./zip";
 
 export const IMAGE_TYPES: Record<string, string> = {
@@ -27,6 +29,7 @@ export const IMAGE_TYPES: Record<string, string> = {
 };
 export const DOCUMENT_TYPES: Record<string, string> = {
   ".pdf": "application/pdf",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 };
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -38,7 +41,7 @@ export const MAX_DOCUMENT_CHARS = 30_000;
 export const MAX_TOTAL_DOCUMENT_CHARS = 60_000;
 export const IMAGE_REF_PREFIX = "offeru-attachment://";
 
-const ID_RE = /^[0-9a-f]{32}\.(png|jpg|jpeg|webp|gif|pdf|pptx)$/;
+const ID_RE = /^[0-9a-f]{32}\.(png|jpg|jpeg|webp|gif|pdf|docx|pptx)$/;
 const CONTROL_RE = /[\x00-\x1f\x7f]/g;
 const TRUNCATED = "\n…（内容过长，已截断）";
 
@@ -86,7 +89,7 @@ export function matchesSignature(suffix: string, bytes: Uint8Array): boolean {
     while (at < head && [0x20, 0x09, 0x0a, 0x0d, 0x0b, 0x0c].includes(bytes[at])) at += 1;
     return at < head && startsWith(bytes.subarray(0, head), "%PDF-", at);
   }
-  if (suffix === ".pptx") return startsWith(bytes, [0x50, 0x4b, 0x03, 0x04]);
+  if (suffix === ".pptx" || suffix === ".docx") return startsWith(bytes, [0x50, 0x4b, 0x03, 0x04]);
   return false;
 }
 
@@ -111,7 +114,7 @@ export function classifyAttachment(filename: string, bytes: Uint8Array): { name:
   } else if (suffix in DOCUMENT_TYPES) {
     [kind, mime, limit] = ["document", DOCUMENT_TYPES[suffix], MAX_DOCUMENT_BYTES];
   } else {
-    throw new CoreError("只支持图片（PNG/JPG/WebP/GIF）、PDF 和 PPTX");
+    throw new CoreError("只支持图片（PNG/JPG/WebP/GIF）、PDF、Word（.docx）和 PPTX");
   }
   if (!bytes.length) throw new CoreError("文件是空的");
   if (bytes.length > limit) throw new CoreError(`${kind === "image" ? "图片" : "文档"}不能超过 ${Math.floor(limit / (1024 * 1024))} MB`);
@@ -123,8 +126,10 @@ export async function saveAttachment(deps: AttachmentDeps, filename: string, byt
   const { name, suffix, kind, mime_type } = classifyAttachment(filename, bytes);
   let text = "";
   if (suffix === ".pdf") {
-    if (!deps.pdfText) throw new CoreError("PDF 附件需要在本机 OfferU 里读取；网页版可以先复制文字或上传 PPTX / 图片", "unsupported");
+    if (!deps.pdfText) throw new CoreError("PDF 附件需要在本机 OfferU 里读取；网页版可以先复制文字或上传 DOCX / PPTX / 图片", "unsupported");
     text = await deps.pdfText(bytes);
+  } else if (suffix === ".docx") {
+    text = await docxTextFromBytes(bytes);
   } else if (suffix === ".pptx") {
     try {
       text = await pptxText(bytes);

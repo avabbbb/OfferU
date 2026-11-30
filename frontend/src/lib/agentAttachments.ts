@@ -12,7 +12,7 @@ export interface AgentAttachment {
   size: number;
 }
 
-export const AGENT_ATTACHMENT_ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.pdf,.pptx";
+export const AGENT_ATTACHMENT_ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.pdf,.docx,.pptx";
 export const MAX_AGENT_ATTACHMENTS = 8;
 export const MAX_AGENT_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_AGENT_DOCUMENT_BYTES = 25 * 1024 * 1024;
@@ -24,6 +24,7 @@ const KIND_BY_EXTENSION: Partial<Record<string, AgentAttachmentKind>> = {
   webp: "image",
   gif: "image",
   pdf: "document",
+  docx: "document",
   pptx: "document",
 };
 
@@ -39,7 +40,7 @@ export function attachmentExtension(name: string): string {
 export function classifyAttachmentFile(file: { name: string; size: number }): AttachmentCheck {
   const kind = KIND_BY_EXTENSION[attachmentExtension(file.name)] ?? null;
   if (kind === null) {
-    return { ok: false, reason: "只支持图片、PDF 和 PPTX" };
+    return { ok: false, reason: "只支持图片、PDF、Word（.docx）和 PPTX" };
   }
   if (file.size <= 0) {
     return { ok: false, reason: "文件是空的" };

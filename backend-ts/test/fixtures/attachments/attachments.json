@@ -1,7 +1,7 @@
 {
  "pptx_text": "第 1 页\n后端实习 & <总结>\n负责 Python 服务\n上线 3 个接口\u000bQPS 提升 40%\n备注：讲 STAR\n\n第 2 页\n指标 | 结果\n延迟 | -30%\n组内文字\n\n第 3 页\n（此页没有文字）",
  "errors": {
-  "bad_ext": "只支持图片（PNG/JPG/WebP/GIF）、PDF 和 PPTX",
+  "bad_ext": "只支持图片（PNG/JPG/WebP/GIF）、PDF、Word（.docx）和 PPTX",
   "empty": "文件是空的",
   "mismatch": "文件内容和扩展名不一致",
   "not_pptx": "这个 PPTX 无法打开，可能已损坏",

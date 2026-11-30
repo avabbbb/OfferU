@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inflateRawSync } from "node:zlib";
 
-import { CoreError, type ToolHandler } from "@offeru/core";
+import { CoreError, pdfTextFromBytes, type ToolHandler } from "@offeru/core";
 
 export type LocalFileText = { path: string; text: string; truncated: boolean };
 
@@ -81,20 +81,25 @@ export function docxText(buffer: Buffer): string {
   return text;
 }
 
-/** PDF text via poppler's pdftotext (Python used PyMuPDF; no pure-JS PDF parser is bundled yet). */
-function pdfText(file: string): Promise<string> {
-  return new Promise((done, fail) => {
-    execFile(process.env.OFFERU_PDFTOTEXT || "pdftotext", ["-enc", "UTF-8", "-layout", file, "-"], { maxBuffer: 64 * 1024 * 1024, timeout: 60_000 }, (error, stdout) => {
-      if (error) {
-        const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
-        fail(new CoreError(missing
-          ? "读 PDF 需要本机装 poppler（pdftotext）；也可以把简历文字直接贴进来"
-          : `PDF 读取失败：${error.message}`, missing ? "unsupported" : "invalid"));
-        return;
-      }
-      done(stdout.replace(/\f/g, "\n"));
+/** PDF text via poppler's pdftotext when available, falling back to pure-TS pdfTextFromBytes when poppler is absent. */
+async function pdfText(file: string): Promise<string> {
+  try {
+    return await new Promise<string>((done, fail) => {
+      execFile(process.env.OFFERU_PDFTOTEXT || "pdftotext", ["-enc", "UTF-8", "-layout", file, "-"], { maxBuffer: 64 * 1024 * 1024, timeout: 60_000 }, (error, stdout) => {
+        if (error) {
+          fail(error);
+          return;
+        }
+        done(stdout.replace(/\f/g, "\n"));
+      });
     });
-  });
+  } catch (error) {
+    const missing = (error as NodeJS.ErrnoException)?.code === "ENOENT";
+    if (missing) {
+      return pdfTextFromBytes(readFileSync(file));
+    }
+    throw new CoreError(`PDF 读取失败：${error instanceof Error ? error.message : String(error)}`, "invalid");
+  }
 }
 
 export function createLocalFiles(filesDir: string) {

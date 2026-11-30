@@ -37,11 +37,36 @@ export interface MailCapabilities {
   providers: Array<{ id: WebmailId; label: string }>;
   /** 用户选过的默认邮箱；没选过是 null。 */
   provider: WebmailId | null;
-  /** v1 只填写写信页 + 手动交出一封邮件；v1.1 扩展只读扫描当前打开收件箱可见列表 + 网页收岗队列（不发信）。 */
+  /** v1 只填写写信页 + 手动交出一封邮件；v1.1 扩展只读扫描当前打开收件箱可见列表 + 网页收岗队列；v1.2 扩展离线日程提醒与收件箱同步轻提醒（不发信）。 */
   compose: true;
   handoff: true;
   scanInbox?: true;
   webJobQueue?: true;
+  reminders?: true;
+}
+
+/** 网页版同步到插件的未完成日程，用于关掉 OfferU 标签页后仍由 chrome.alarms 准时提醒。 */
+export interface ReminderEventItem {
+  id: number;
+  title: string;
+  kind: "interview" | "test" | "deadline" | "todo";
+  at: string;
+  job_label?: string;
+  url?: string | null;
+}
+
+export interface ReminderSyncRequest {
+  events: ReminderEventItem[];
+  enabled?: boolean;
+  inbox_nudge_minutes?: number;
+}
+
+export interface ReminderStatus {
+  enabled: boolean;
+  tracked_count: number;
+  next_alarm_at: number | null;
+  inbox_nudge_minutes: number;
+  last_synced_at: number | null;
 }
 
 /** 网页版「插件存为岗位」队列条目（无本地 EXE 时经插件直达线上 OfferU IndexedDB）。 */

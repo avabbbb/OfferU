@@ -111,4 +111,19 @@ describe("extension mail contract", () => {
     expect(jobs).toHaveLength(1);
     expect(jobs[0].data.title).toBe("AI 产品");
   });
+
+  it("syncs upcoming events for background chrome.alarms reminders and reads status", async () => {
+    const status = { enabled: true, tracked_count: 1, next_alarm_at: 999999, inbox_nudge_minutes: 180, last_synced_at: 123456 };
+    const { win, sent } = fakeWindow((msg, reply) => {
+      if (msg.type === "reminders-sync") reply({ type: "reminders-sync-ack", id: msg.id, ok: true, status });
+      if (msg.type === "reminders-status") reply({ type: "reminders-status-ack", id: msg.id, ok: true, status });
+    });
+    const mail = createExtensionMail(win, { requestTimeoutMs: 50 });
+    const synced = await mail.syncReminders({
+      events: [{ id: 7, title: "字节一面", kind: "interview", at: "2026-12-10T14:00" }],
+    });
+    expect(synced).toEqual(status);
+    expect(sent[0]).toMatchObject({ source: "offeru-page", type: "reminders-sync" });
+    expect(await mail.remindersStatus()).toEqual(status);
+  });
 });

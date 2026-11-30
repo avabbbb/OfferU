@@ -83,4 +83,22 @@ describe("mail bridge contract", () => {
     expect(h.posted[h.posted.length - 1]).toEqual({ source: "offeru-ext", type: "job-incoming" });
     expect(h.push({ type: "OTHER" })).toBe(false);
   });
+
+  it("routes reminders-sync and reminders-status to background", () => {
+    const status = { enabled: true, tracked_count: 1, next_alarm_at: 12345, inbox_nudge_minutes: 180, last_synced_at: 10000 };
+    const h = harness("http://localhost:7410", {
+      OFFERU_REMINDERS_SYNC: { ok: true, status },
+      OFFERU_REMINDERS_STATUS: { ok: true, status },
+    });
+    h.fromPage({ type: "reminders-sync", id: "r1", events: [{ id: 1, title: "一面", kind: "interview", at: "2026-12-10T14:00" }], enabled: true });
+    h.fromPage({ type: "reminders-status", id: "r2" });
+    expect(h.sent).toEqual([
+      { type: "OFFERU_REMINDERS_SYNC", events: [{ id: 1, title: "一面", kind: "interview", at: "2026-12-10T14:00" }], enabled: true, inbox_nudge_minutes: undefined },
+      { type: "OFFERU_REMINDERS_STATUS" },
+    ]);
+    expect(h.posted.slice(1)).toEqual([
+      { source: "offeru-ext", type: "reminders-sync-ack", id: "r1", ok: true, status },
+      { source: "offeru-ext", type: "reminders-status-ack", id: "r2", ok: true, status },
+    ]);
+  });
 });

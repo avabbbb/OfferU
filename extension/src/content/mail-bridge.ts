@@ -19,6 +19,8 @@ const ROUTES: Record<string, { runtime: string; ack: string; payload: (data: Rec
   "mail-inbox-take": { runtime: "OFFERU_MAIL_INBOX_TAKE", ack: "mail-inbox-ack", payload: () => ({}) },
   "mail-scan-inbox": { runtime: "OFFERU_MAIL_SCAN_INBOX", ack: "mail-scan-inbox-ack", payload: (data) => ({ limit: data.limit, open_if_none: data.open_if_none, open_provider: data.open_provider }) },
   "job-inbox-take": { runtime: "OFFERU_JOB_INBOX_TAKE", ack: "job-inbox-ack", payload: () => ({}) },
+  "reminders-sync": { runtime: "OFFERU_REMINDERS_SYNC", ack: "reminders-sync-ack", payload: (data) => ({ events: data.events, enabled: data.enabled, inbox_nudge_minutes: data.inbox_nudge_minutes }) },
+  "reminders-status": { runtime: "OFFERU_REMINDERS_STATUS", ack: "reminders-status-ack", payload: () => ({}) },
 };
 
 /** 装桥；不在 OfferU 顶层页面时什么都不做并返回 false。 */

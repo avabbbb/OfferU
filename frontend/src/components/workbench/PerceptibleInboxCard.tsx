@@ -169,7 +169,9 @@ export function PerceptibleInboxCard() {
           {data?.connected ? (
             <Pill tone="green">已连邮箱 · {data.account}</Pill>
           ) : extReady ? (
-            <Pill tone="purple">插件已就绪 · 支持网页邮箱同步</Pill>
+            <Pill tone="purple">
+              {extMailState.caps.reminders ? "插件已就绪 · 网页邮箱同步 & 离线提醒" : "插件已就绪 · 支持网页邮箱同步"}
+            </Pill>
           ) : (
             <Pill tone="gray">支持插件网页邮箱 / IMAP / 粘贴邀约</Pill>
           )}

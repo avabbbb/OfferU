@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { dirname, join } from "node:path";
 
-import { CoreError, MAX_PDF_PAGES } from "@offeru/core";
+import { CoreError, MAX_PDF_PAGES, pdfTextFromBytes } from "@offeru/core";
 
 import { nodeFileStore } from "./resume";
 
@@ -30,7 +30,8 @@ export function popplerPdfText(bin = { info: "pdfinfo", text: "pdftotext" }): (b
     try {
       info = await run(bin.info, ["-"], bytes);
     } catch {
-      throw new CoreError("本机没有 PDF 读取工具（poppler 的 pdftotext），先安装它，或把 PDF 内容复制进对话", "unsupported");
+      // Fall back to pure-TS PDF text extraction when poppler is not installed locally.
+      return pdfTextFromBytes(bytes);
     }
     if (/Incorrect password|encrypted/i.test(info.stderr)) throw new CoreError("这个 PDF 有密码保护，请先取消密码再上传");
     if (info.code !== 0) throw new CoreError("这个 PDF 无法打开，可能已损坏");

@@ -5,8 +5,31 @@ import { mutate as globalMutate } from "swr";
 
 import { careerOsApi } from "@/lib/api";
 import { composeToAgent } from "@/lib/agentCompose";
-import { refreshAll, write } from "@/lib/core";
-import { getExtensionMail, handoffPrompt, type HandoffMessage } from "@/lib/local/extensionMail";
+import { refreshAll, tool, write, type Event, type Overview } from "@/lib/core";
+import { getExtensionMail, handoffPrompt, type HandoffMessage, type ReminderEventItem } from "@/lib/local/extensionMail";
+
+function toReminderEvents(overview: Overview | null | undefined): ReminderEventItem[] {
+  if (!overview?.todos) return [];
+  const buckets: Event[] = [
+    ...(overview.todos.today ?? []),
+    ...(overview.todos.week ?? []),
+    ...(overview.todos.later ?? []),
+  ];
+  const out: ReminderEventItem[] = [];
+  for (const ev of buckets) {
+    if (!ev || ev.done || !ev.id || !ev.title || !ev.at) continue;
+    const kind = ev.kind === "interview" || ev.kind === "test" || ev.kind === "deadline" ? ev.kind : "todo";
+    out.push({
+      id: ev.id,
+      title: ev.title,
+      kind,
+      at: ev.at,
+      ...(ev.job_label ? { job_label: ev.job_label } : {}),
+      url: ev.url ?? null,
+    });
+  }
+  return out.slice(0, 50);
+}
 
 function handoffToRawEmail(msg: HandoffMessage, index: number) {
   const linkTail = msg.links.length ? `\n\n邮件链接：\n${msg.links.join("\n")}` : "";
@@ -33,6 +56,27 @@ export function ExtensionMailInbox() {
     if (!ext) return undefined;
     let mailBusy = false;
     let jobBusy = false;
+    let reminderBusy = false;
+    let lastReminderPush = 0;
+
+    const pushReminders = async (force = false) => {
+      if (reminderBusy) return;
+      const now = Date.now();
+      if (!force && now - lastReminderPush < 10_000) return;
+      reminderBusy = true;
+      try {
+        const caps = await ext.detect();
+        if (!caps?.reminders) return;
+        const ov = await tool<Overview>("overview").catch(() => null);
+        if (!ov) return;
+        await ext.syncReminders({ events: toReminderEvents(ov) });
+        lastReminderPush = Date.now();
+      } catch {
+        // 离线提醒同步失败不影响主页面
+      } finally {
+        reminderBusy = false;
+      }
+    };
 
     const takeMail = async () => {
       if (mailBusy) return;
@@ -59,6 +103,7 @@ export function ExtensionMailInbox() {
           fallbackForAgent.push(...messages);
         }
         for (const message of fallbackForAgent) composeToAgent({ message: handoffPrompt(message) });
+        void pushReminders(true);
       } finally {
         mailBusy = false;
       }
@@ -94,6 +139,7 @@ export function ExtensionMailInbox() {
           globalMutate((key) => Array.isArray(key) && (key[0] === "career-os-triage" || key[0] === "career-os-panels")),
         ]);
         void refreshAll();
+        void pushReminders(true);
       } finally {
         jobBusy = false;
       }
@@ -101,11 +147,21 @@ export function ExtensionMailInbox() {
 
     void takeMail();
     void takeJobs();
+    void pushReminders(true);
     const offMail = ext.onIncoming(() => void takeMail());
     const offJob = ext.onJobIncoming(() => void takeJobs());
+    const onVisible = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        void pushReminders(false);
+      }
+    };
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       offMail();
       offJob();
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
   return null;

@@ -26,7 +26,7 @@
 | 2026-11-27 | CLI / paths.ts | `npm --prefix backend-ts run cli` 不显式传 `--data-dir` 时，cwd 切到 `backend-ts/`，默认路径拼成 `backend-ts/backend-ts/.data` | 首次按 SKILL.md 源码命令跑会落错数据库目录 | `paths.ts` 默认数据目录改为基于模块路径而非 cwd 解析 |
 | 2026-11-27 | CLI / Windows PowerShell | PowerShell 下直接运行 `npm` 触发执行策略报错，且 `npm.cmd` 会剥离行内 JSON 参数的双引号 | Agent 首次调用报错多绕 2 轮 | Windows 下 SKILL.md 与 `agent-board.ts` 改用 `npm.cmd`，并突出 PowerShell 统一走 `@args.json` |
 | 2026-11-27 | find_files | Windows 用户将 Downloads 迁移到非默认盘符时，按 `C:/Users/<user>/Downloads` 查不到简历 | 多绕 2 轮查注册表 User Shell Folders 才找到文件 | `find_files` 支持 Downloads / Desktop 等系统 Known Folders 解析 |
-| 2026-11-27 | read_file | Windows 本机未装 poppler（`pdftotext`）时读 PDF 简历直接返回 `unsupported` | 首次安装用户无法通过 OfferU 工具导入 PDF 简历，只能依赖外置 Agent 自带 PDF 能力绕过 | 增加纯 JS PDF 文本提取回退，降低对本机 poppler 的强依赖 |
+| 2026-11-27 | read_file | Windows 本机未装 poppler（`pdftotext`）时读 PDF 简历直接返回 `unsupported` | 首次安装用户无法通过 OfferU 工具导入 PDF 简历，只能依赖外置 Agent 自带 PDF 能力绕过 | 增加纯 JS PDF 文本提取回退，降低对本机 poppler 的强依赖 | → 已修（`packages/core/src/attachments/documents.ts` 纯 TS PDF/DOCX 提取，伴侣无 poppler 自动回退且网页版直接可用） |
 | 2026-11-27 | CLI 启动延迟 | 每次通过 `npm --prefix backend-ts run -s cli` 调工具冷启动耗时约 18–35s | 批量写入建档串行跑耗时较长 | 优先支持直调 `tsx` / bundled `cli.mjs` 或提供批量写入能力 |
 | 2026-11-27 | 网页版设置 / 接入提示词 | 网页版（`offeru.avabbbb.com/#/settings`）放了「一键复制接入提示词」，用户按提示词装完本机 CLI 后回到网页版仍显示「未连接」，误以为接入失败 | 用户困惑「没看到连接上」，不知应改打开 `127.0.0.1:8766` 或配 S3/R2 同步 | 网页版提示词明确区分「切到本机工作台 `127.0.0.1:8766`」和「网页版配 S3/R2 同步」，避免把本机接入状态当网页版状态 |
 | 2026-11-27 | Agent 看板 | 内置 Agent 列表不含 Antigravity，且未添加自定义 Agent 前，`--actor` 调用不会记入看板 | 即使装好全局 Skill 并跑通 CLI，本机看板里也看不到已连接状态 | 看板支持未知 `--actor` 自动回显最近调用，或将 Antigravity 纳入常见主机列表 |

@@ -44,4 +44,4 @@
   - 内置 BYOK 路线在当前开发机未配置第三方 API Key（`BLOCKED`），真实模型验证走已授权的本机外部 Super Agent（`agy` + `codex` 双宿主）完成；
   - P2 简历 4-Arm 跨模型冻结 held-out 自动化盲评（`agy` 生成 + 独立 `codex` 盲评，4 案含 2 份杂乱新手档案）已全部通过门槛（`D=91.50`、`D-B=+25.75`、`0/4` 事实否决），但**人工招聘官盲评**仍标 `AWAITING_HUMAN_BLIND_REVIEW`；
   - P4 多轮重启稳定测试覆盖 5 轮崩溃恢复（实测墙钟时间 < 1s），未做多日连续驻留压测；
-  - 已登录态 Hark Pro 实机界面对比因本会话无桌面 Computer Use 工具且未接管用户 Firefox 凭据，标注 `BLOCKED`（已实机抓取 `hark.com` 与 `hark.com/using-hark` 公开产品架构）。
+  - 已通过本机 Firefox 161.0 WebDriver BiDi 完成已登录态 Hark (`app.hark.com/chat`) 界面结构对照与最新 Wave 2 网页版（`local-web`）真机渲染验证；5 个 Firefox 容器内 Gmail / QQ / 163 当前均处于未登录页，真实已登录收件箱 DOM 选择器实测留待用户在任意容器登录后复核。

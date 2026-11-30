@@ -7,7 +7,7 @@ vi.mock("@/lib/demo/keyVault", () => ({
   decryptSecret: async (secret?: { data: string }) => (secret?.data ? atob(secret.data) : ""),
 }));
 
-import { zipEntries, zipRead } from "@offeru/core";
+import { prepareAttachmentMessage, saveAttachment, zipEntries, zipRead, zipStore } from "@offeru/core";
 
 import { createLlmFetch, createLocalBackend, forwardToLocalBridge, isLocalApiRequest } from "./backend";
 import { connectLocalBridge, disconnectLocalBridge } from "@/lib/bridge";
@@ -103,6 +103,50 @@ describe("in-page backend", () => {
     expect(back).toMatchObject({ secrets: "restored", errors: [], ui: { "offeru.jobs.mode.v1": "board" }, restored: { attachments: 1 } });
     expect(back.created).toEqual([]);
   }, 30_000);
+
+  it("extracts PDF and DOCX attachments and uploaded resume files in the browser without poppler", async () => {
+    const backend = createLocalBackend(vi.fn() as never);
+    expect(typeof backend.deps.pdfText).toBe("function");
+
+    const stream = "BT /F1 12 Tf 72 720 Td (OfferU Browser PDF Resume) Tj ET";
+    const pdfBytes = new TextEncoder().encode(
+      `%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n2 0 obj << /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj\n%%EOF\n`,
+    );
+    const docxBytes = zipStore([
+      {
+        path: "word/document.xml",
+        content: '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>张同学 后端实习简历</w:t></w:r></w:p></w:body></w:document>',
+      },
+    ]);
+
+    const attDeps = { files: backend.deps.attachmentFiles!, pdfText: backend.deps.pdfText ?? undefined };
+    const savedPdf = await saveAttachment(attDeps, "resume.pdf", pdfBytes);
+    const savedDocx = await saveAttachment(attDeps, "resume.docx", docxBytes);
+    expect(savedPdf.kind).toBe("document");
+    expect(savedDocx.kind).toBe("document");
+    const prepared = await prepareAttachmentMessage(attDeps, "帮我看看简历", [savedPdf.id, savedDocx.id]);
+    expect(prepared.modelMessage).toContain("OfferU Browser PDF Resume");
+    expect(prepared.modelMessage).toContain("张同学 后端实习简历");
+
+    await backend.deps.files!.write("resume.pdf", pdfBytes);
+    await backend.deps.files!.write("resume.docx", docxBytes);
+    const post = (path: string, body: unknown) => backend.fetch(new Request(`http://localhost${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }));
+    const readPdf = await json(await post("/api/tools/read_file", { path: "resume.pdf" }));
+    expect(readPdf.text).toContain("OfferU Browser PDF Resume");
+    const readDocx = await json(await post("/api/tools/read_file", { path: "resume.docx" }));
+    expect(readDocx.text).toContain("张同学 后端实习简历");
+
+    const diskPath = await json(await post("/api/tools/read_file", { path: "/etc/hosts" }));
+    expect(diskPath.code).toBe("unsupported");
+    const winPath = await json(await post("/api/tools/read_file", { path: "C:\\Windows\\win.ini" }));
+    expect(winPath.code).toBe("unsupported");
+    const findRes = await json(await post("/api/tools/find_files", { dir: "/tmp", query: "简历" }));
+    expect(findRes.code).toBe("unsupported");
+  });
 
   it("only same-origin /api/* is intercepted", () => {
     expect(isLocalApiRequest(new URL("http://localhost/api/health"), "http://localhost")).toBe(true);

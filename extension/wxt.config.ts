@@ -25,7 +25,7 @@ export default defineConfig({
   manifest: {
     name: "OfferU 简历购物车助手",
     description: "一键存为岗位 + 智能填写网申表单",
-    permissions: ["storage", "activeTab", "tabs", "scripting", "contextMenus", "clipboardWrite", "offscreen"],
+    permissions: ["storage", "activeTab", "tabs", "scripting", "contextMenus", "clipboardWrite", "offscreen", "alarms", "notifications"],
     // 本机 OfferU 服务 + 模型/搜索直连白名单（与 Worker /llm-proxy 和 core/tools/net.ts 一致，不开放通配）。
     host_permissions: ["http://127.0.0.1/*", "http://localhost/*", ...llmRelayHostPermissions(), ...searchRelayHostPermissions()],
     // 招聘站点权限按需申请（见 docs/04-module-job-workspace.md），

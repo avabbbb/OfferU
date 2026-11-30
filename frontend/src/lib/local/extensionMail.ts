@@ -26,6 +26,24 @@ export interface ExtensionMailCapabilities {
   provider: WebmailId | null;
   scanInbox?: boolean;
   webJobQueue?: boolean;
+  reminders?: boolean;
+}
+
+export interface ReminderEventItem {
+  id: number;
+  title: string;
+  kind: "interview" | "test" | "deadline" | "todo";
+  at: string;
+  job_label?: string;
+  url?: string | null;
+}
+
+export interface ReminderStatus {
+  enabled: boolean;
+  tracked_count: number;
+  next_alarm_at: number | null;
+  inbox_nudge_minutes: number;
+  last_synced_at: number | null;
 }
 
 export interface QueuedWebJob {
@@ -65,6 +83,10 @@ export interface ExtensionMail {
   scanInbox(options?: { limit?: number; openIfNone?: boolean; openProvider?: WebmailId }): Promise<ScanInboxResult>;
   /** 取走插件在无本地伴侣时直送线上网页版的岗位快照队列。 */
   takeJobInbox(): Promise<QueuedWebJob[]>;
+  /** 同步即将到来的未完成日程到扩展后台 chrome.alarms（关掉 OfferU 网页也能弹系统提醒）。 */
+  syncReminders(payload: { events: ReminderEventItem[]; enabled?: boolean; inbox_nudge_minutes?: number }): Promise<ReminderStatus | null>;
+  /** 查询扩展后台离线提醒状态。 */
+  remindersStatus(): Promise<ReminderStatus | null>;
   /** 插件装好 / 有新邮件交过来时通知。 */
   onIncoming(listener: () => void): () => void;
   /** 插件装好 / 有新岗位从浏览器插件直送过来时通知。 */
@@ -85,6 +107,7 @@ function capable(value: unknown): ExtensionMailCapabilities | null {
     provider,
     scanInbox: Boolean(caps.scanInbox),
     webJobQueue: Boolean(caps.webJobQueue),
+    reminders: Boolean(caps.reminders),
   };
 }
 
@@ -168,6 +191,14 @@ export function createExtensionMail(win: ExtensionMailWindow, options: { helloTi
     async takeJobInbox() {
       const data = await ask("job-inbox-take", "job-inbox-ack", {}, requestTimeout);
       return data?.ok && Array.isArray(data.jobs) ? (data.jobs as QueuedWebJob[]) : [];
+    },
+    async syncReminders(payload) {
+      const data = await ask("reminders-sync", "reminders-sync-ack", payload, requestTimeout);
+      return data?.ok && data.status && typeof data.status === "object" ? (data.status as ReminderStatus) : null;
+    },
+    async remindersStatus() {
+      const data = await ask("reminders-status", "reminders-status-ack", {}, requestTimeout);
+      return data?.ok && data.status && typeof data.status === "object" ? (data.status as ReminderStatus) : null;
     },
     onIncoming(listener) {
       listeners.add(listener);

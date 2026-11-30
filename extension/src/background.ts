@@ -34,6 +34,13 @@ import {
 } from "./background/server-url.js";
 import { handleRelayPort, isOfferUOrigin, relayCapabilities, type RelayPort } from "./background/llm-relay.js";
 import { enqueueWebJob, handleMailMessage, isMailMessage, type KeyValueStore, type MailBackgroundDeps } from "./background/mail.js";
+import {
+  handleReminderAlarm,
+  handleReminderMessage,
+  handleReminderNotificationClick,
+  isReminderMessage,
+  type RemindersDeps,
+} from "./background/reminders.js";
 import { safeExtensionDebugPayload, safeExtensionError } from "./lib/safe-error.js";
 import {
   buildSmartFillProfileFieldValues,
@@ -1448,8 +1455,8 @@ chrome.runtime.onMessage.addListener(
         return true;
 
       default:
-        // 模型直连握手由下方单独的监听器回答
-        if ((message as { type?: string }).type === "OFFERU_LLM_HELLO" || isMailMessage(message)) return false;
+        // 模型直连握手 / 邮箱桥 / 日程提醒由下方单独的监听器回答
+        if ((message as { type?: string }).type === "OFFERU_LLM_HELLO" || isMailMessage(message) || isReminderMessage(message)) return false;
         sendResponse({ error: "Unknown message type" });
     }
   }
@@ -1549,4 +1556,46 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
     .then(sendResponse)
     .catch((error) => sendResponse({ ok: false, error: safeExtensionError(error, "插件出错了") }));
   return true;
+});
+
+// ---- 离线日程提醒与邮箱同步轻提醒（chrome.alarms + chrome.notifications，不自动发信）----
+const remindersDeps: RemindersDeps = {
+  extensionId: chrome.runtime.id,
+  local: mailDeps.local,
+  alarms: {
+    create: (name, info) => chrome.alarms.create(name, info),
+    clear: (name) => chrome.alarms.clear(name),
+    getAll: () => chrome.alarms.getAll(),
+  },
+  notifications: {
+    create: (id, options) => new Promise<string>((resolve) => chrome.notifications.create(id, options, (createdId) => {
+      void chrome.runtime.lastError;
+      resolve(createdId || id);
+    })),
+    clear: (id) => new Promise<boolean>((resolve) => chrome.notifications.clear(id, (wasCleared) => {
+      void chrome.runtime.lastError;
+      resolve(Boolean(wasCleared));
+    })),
+  },
+  offeruTabs: mailDeps.offeruTabs,
+  webmailTabs: () => mailDeps.webmailTabs ? mailDeps.webmailTabs() : Promise.resolve([]),
+  openTab: mailDeps.openTab,
+  focusTab: mailDeps.focusTab,
+  now: mailDeps.now,
+};
+
+chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
+  if (!isReminderMessage(message)) return undefined;
+  handleReminderMessage(message, sender, remindersDeps)
+    .then(sendResponse)
+    .catch((error) => sendResponse({ ok: false, error: safeExtensionError(error, "插件日程提醒失败") }));
+  return true;
+});
+
+chrome.alarms?.onAlarm?.addListener((alarm) => {
+  void handleReminderAlarm(alarm.name, remindersDeps).catch(() => undefined);
+});
+
+chrome.notifications?.onClicked?.addListener((notificationId) => {
+  void handleReminderNotificationClick(notificationId, remindersDeps).catch(() => undefined);
 });

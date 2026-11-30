@@ -10,9 +10,10 @@ import {
 } from "./agentAttachments";
 
 describe("classifyAttachmentFile", () => {
-  it("accepts images, PDF and PPTX by extension", () => {
+  it("accepts images, PDF, DOCX and PPTX by extension", () => {
     expect(classifyAttachmentFile({ name: "shot.PNG", size: 10 })).toEqual({ ok: true, kind: "image" });
     expect(classifyAttachmentFile({ name: "resume.pdf", size: 10 })).toEqual({ ok: true, kind: "document" });
+    expect(classifyAttachmentFile({ name: "resume.docx", size: 10 })).toEqual({ ok: true, kind: "document" });
     expect(classifyAttachmentFile({ name: "deck.pptx", size: 10 })).toEqual({ ok: true, kind: "document" });
   });
 

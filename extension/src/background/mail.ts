@@ -94,6 +94,7 @@ export async function mailCapabilities(deps: MailBackgroundDeps): Promise<MailCa
     handoff: true,
     scanInbox: true,
     webJobQueue: true,
+    reminders: true,
   };
 }
 

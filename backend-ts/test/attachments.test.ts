@@ -5,15 +5,19 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { deflateSync } from "node:zlib";
 
 import {
   MemoryAgentRunStore,
   classifyAttachment,
   displayName,
+  docxTextFromBytes,
   memoryFileStore,
+  pdfTextFromBytes,
   pptxText,
   prepareAttachmentMessage,
   saveAttachment,
+  zipStore,
   type ChatRequest,
   type LlmClient,
   type LlmStreamEvent,
@@ -147,5 +151,48 @@ describe("/api/agent/runtime/attachments", () => {
     const saved = await saveAttachment(deps, "cv.pdf", enc.encode(pdf));
     const prepared = await prepareAttachmentMessage(deps, "看", [saved.id]);
     expect(prepared.modelMessage).toContain("Hello OfferU");
+  });
+
+  it("extracts PDF (Latin + FlateDecode Chinese ToUnicode CMap) and DOCX purely in JS for browser local-web", async () => {
+    // 1. Plain PDF with literal text
+    const plainContent = "BT /F1 12 Tf 72 720 Td (Hello Browser OfferU) Tj ET";
+    const plainPdf = `%PDF-1.4\n1 0 obj\n<< /Length ${plainContent.length} >>\nstream\n${plainContent}\nendstream\nendobj\n%%EOF\n`;
+    expect(await pdfTextFromBytes(enc.encode(plainPdf))).toContain("Hello Browser OfferU");
+
+    // 2. FlateDecode compressed Chinese PDF with ToUnicode CMap (<0001>=简, <0002>=历)
+    const cmapText = "/CIDInit /ProcSet findresource begin\nbeginbfchar\n<0001> <7B80>\n<0002> <5386>\nendbfchar\nend";
+    const cjkStream = "BT /F1 12 Tf 72 720 Td <00010002> Tj ET";
+    const zCmap = deflateSync(Buffer.from(cmapText, "latin1"));
+    const zBody = deflateSync(Buffer.from(cjkStream, "latin1"));
+    const parts = [
+      Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode /Length ${zCmap.length} >>\nstream\n`, "latin1"),
+      zCmap,
+      Buffer.from(`\nendstream\nendobj\n2 0 obj\n<< /Filter /FlateDecode /Length ${zBody.length} >>\nstream\n`, "latin1"),
+      zBody,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ];
+    const cjkPdf = new Uint8Array(Buffer.concat(parts));
+    expect(await pdfTextFromBytes(cjkPdf)).toContain("简历");
+
+    // 3. Rejects encrypted PDF cleanly
+    await expect(pdfTextFromBytes(enc.encode("%PDF-1.4\n1 0 obj\n<< /Encrypt 2 0 R >>\nendobj\n%%EOF"))).rejects.toThrow("密码保护");
+
+    // 4. Pure-JS DOCX extraction (paragraphs + table) + Agent attachment save
+    const docXml = `<?xml version="1.0" encoding="UTF-8"?>
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:body>
+          <w:p><w:r><w:t>张三 · AI Agent 产品实习生</w:t></w:r></w:p>
+          <w:tbl><w:tr><w:tc><w:p><w:r><w:t>项目</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>准确率 100%</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+        </w:body>
+      </w:document>`;
+    const docxBytes = zipStore([{ path: "word/document.xml", content: docXml }]);
+    const extracted = await docxTextFromBytes(docxBytes);
+    expect(extracted).toContain("张三 · AI Agent 产品实习生");
+    expect(extracted).toContain("项目 | 准确率 100%");
+
+    const deps = { files: memoryFileStore(), pdfText: pdfTextFromBytes };
+    const savedDocx = await saveAttachment(deps, "resume.docx", docxBytes);
+    const preparedDocx = await prepareAttachmentMessage(deps, "帮我看看这份简历", [savedDocx.id]);
+    expect(preparedDocx.modelMessage).toContain("准确率 100%");
   });
 });

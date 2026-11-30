@@ -20,7 +20,7 @@
 import { createApp, type AppDeps } from "@offeru/backend/app";
 import { agentHost } from "@offeru/backend/routes/agent";
 import { ConfigRuntime } from "@offeru/backend/routes/config";
-import { staticSchoolLogos } from "@offeru/core";
+import { CoreError, extractDocumentText, pdfTextFromBytes, staticSchoolLogos } from "@offeru/core";
 
 import { BrowserDemoStore } from "@/lib/demo/store";
 import { LOCAL_BRIDGE_BASE, bridgeActive, bridgeHeaders } from "@/lib/bridge";
@@ -141,6 +141,17 @@ export function createLocalBackend(
   // All user data lives in this IndexedDB: ask the browser not to evict it (Settings → 数据 shows the answer).
   void requestPersistentStorage();
   const sync = new BrowserSyncController(store, { fetch: (input, init) => baseFetch(input, init) });
+  const uploadedFiles = indexedDbFileStore("offeru-local-files");
+  const readUploadedFile = async (rawPath: string) => {
+    const clean = String(rawPath ?? "").trim();
+    if (!clean || clean.includes("/") || clean.includes("\\") || clean.startsWith("~")) {
+      throw new CoreError("网页版只能读取已上传到 OfferU 的简历文件（不能直接扫本机磁盘路径）；请用「导入旧简历」或上传附件。", "unsupported");
+    }
+    const found = await uploadedFiles.read(clean);
+    if (!found) throw new CoreError(`找不到已上传的文件 ${clean}`, "not_found");
+    const { text, truncated } = await extractDocumentText(clean, found.bytes, pdfTextFromBytes);
+    return { path: clean, text, truncated };
+  };
   const deps: AppDeps = {
     store,
     runtime: "browser",
@@ -150,8 +161,15 @@ export function createLocalBackend(
     search: () => config.search(searchFetch),
     llmFetch,
     fetch: (input, init) => baseFetch(input, init),
-    files: indexedDbFileStore("offeru-local-files"),
+    files: uploadedFiles,
     attachmentFiles: indexedDbFileStore("offeru-local-attachments"),
+    pdfText: (bytes) => pdfTextFromBytes(bytes),
+    companion: {
+      readFile: readUploadedFile,
+      handlers: {
+        read_file: async (args) => readUploadedFile(String(args.path ?? "")),
+      },
+    },
     backups: indexedDbBackupFiles("offeru-local-backups"),
     schoolLogos: staticSchoolLogos(logoBase, (url) => baseFetch(url)),
     renderer: null,
