@@ -21,16 +21,17 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "read_file", "find_files",
   "web_search", "fetch_page",
   "reconcile_memory", "export_data",
-  "triage_jobs",
+  "triage_jobs", "discover_opportunities", "prepare_interview", "career_vault",
   "tool_manual", "skill_read",
   "request_user_input",
 ]);
 
-/** 带 action 的工具：只读模式只放行这些 action（mail 的 list / read，career_goal 的 get，dynamic_panel 的 list）。 */
+/** 带 action 的工具：只读模式只放行这些 action（mail 的 list / read，career_goal 的 get，dynamic_panel 的 list，career_specialty 的 list / export）。 */
 export const READ_ONLY_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
   mail: MAIL_READ_ACTIONS,
   career_goal: new Set(["get"]),
   dynamic_panel: new Set(["list"]),
+  career_specialty: new Set(["list", "export"]),
 };
 
 export function isSandboxMode(value: unknown): value is SandboxMode {

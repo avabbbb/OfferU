@@ -275,8 +275,10 @@ export function compactSession(messages: readonly ChatMessage[], fixedTokens: nu
   for (let i = 1; i < boundary; i += 1) {
     if (isFoldableProseMessage(next[i])) olderIndices.push(i);
   }
+  // Only fold older pure-prose turns when the session STILL exceeds the model window budget
+  // (or on aggressive overflow retry) — never force-compress every N turns when plenty of window remains.
   const shouldFoldProse = olderIndices.length >= (aggressive ? 2 : 4)
-    && (fixedTokens + estimateMessages(next) > budget || aggressive || olderIndices.length >= 10);
+    && (fixedTokens + estimateMessages(next) > budget || aggressive);
 
   if (shouldFoldProse) {
     const dropSet = new Set(olderIndices);

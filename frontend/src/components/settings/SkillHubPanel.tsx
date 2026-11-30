@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import useSWR from "swr";
-import { CheckCircle2, Download, FlaskConical, RotateCcw, Sparkles, Upload } from "lucide-react";
+import { CheckCircle2, Download, FlaskConical, Pencil, Plus, RotateCcw, Sparkles, Upload } from "lucide-react";
 
 import { Button, Dialog, Field, Input, Pill } from "@/components/ui";
 import { SettingsGroup } from "@/components/settings/SettingsLayout";
@@ -38,6 +38,58 @@ export function SkillHubPanel() {
   const [exportDialog, setExportDialog] = useState<{ title: string; markdown: string; permissions: string[] } | null>(null);
   const [distillOpen, setDistillOpen] = useState(false);
   const [distillFocus, setDistillFocus] = useState("");
+  const [quickInstruction, setQuickInstruction] = useState("");
+  const [editingSkill, setEditingSkill] = useState<DistilledSkillView | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editWhen, setEditWhen] = useState("");
+  const [editBody, setEditBody] = useState("");
+
+  const handleQuickCreateSpecialty = async () => {
+    const text = quickInstruction.trim();
+    if (!text) return;
+    setBusy(true);
+    setError("");
+    setStatusMsg("");
+    try {
+      const res = await careerOsApi.saveSpecialty({ instruction: text });
+      setQuickInstruction("");
+      setStatusMsg(`已生成个人专长草案「${res.skill.title}」（v${res.skill.spec.version}），请点击「A/B 验证」通过后再启用。`);
+      await mutate();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "创建个人专长失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openEditSpecialty = (skill: DistilledSkillView) => {
+    setEditingSkill(skill);
+    setEditTitle(skill.title);
+    setEditWhen(skill.spec.when);
+    setEditBody(skill.body);
+  };
+
+  const handleSaveEditedSpecialty = async () => {
+    if (!editingSkill || !editBody.trim()) return;
+    setBusy(true);
+    setError("");
+    setStatusMsg("");
+    try {
+      const res = await careerOsApi.saveSpecialty({
+        doc_id: editingSkill.id,
+        title: editTitle.trim() || editingSkill.title,
+        when: editWhen.trim() || editingSkill.spec.when,
+        body: editBody.trim(),
+      });
+      setEditingSkill(null);
+      setStatusMsg(`已保存「${res.skill.title}」v${res.skill.spec.version}（已保留上一版本，随时可一键回滚；验证通过后启用）。`);
+      await mutate();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存专长修改失败");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleImport = async () => {
     if (!importMd.trim()) return;
@@ -115,24 +167,45 @@ export function SkillHubPanel() {
 
   return (
     <SettingsGroup
-      label="Skill Hub · 求职方法论技能中心"
+      label="我的求职专长（Specialties）"
       testId="skill-hub-panel"
-      note="把有效的岗位对标、简历定制和面试复盘沉淀成可复用 Skill，支持权限校验导入、Open Agent Skills Markdown 导出、A/B 评测与一键回滚。"
+      note="用自然语言创建、修改和复用你的个人求职方法论；新版本支持 A/B 评测验证、确认启用与一键回滚，并可导出为通用 Markdown 技能。"
     >
       <div className="space-y-3 p-3">
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleQuickCreateSpecialty();
+          }}
+        >
+          <div className="min-w-0 flex-1">
+            <Input
+              value={quickInstruction}
+              onChange={(e) => setQuickInstruction(e.target.value)}
+              placeholder="用一句话沉淀你的求职方法，例：改产品简历时先对标同类 JD 并去掉空话…"
+              aria-label="用自然语言新建求职专长"
+            />
+          </div>
+          <Button type="submit" variant="primary" size="sm" disabled={busy || !quickInstruction.trim()}>
+            <Plus size={13} aria-hidden />
+            生成专长草案
+          </Button>
+        </form>
+
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            <Pill tone="purple">个人 Skill {skills.length} 个</Pill>
-            <Pill tone="gray">复盘反馈 {feedbacks.length} 条</Pill>
+            <Pill tone="purple">个人专长 {skills.length} 个</Pill>
+            <Pill tone="gray">复盘纠正 {feedbacks.length} 条</Pill>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => setImportOpen(true)}>
               <Upload size={13} aria-hidden />
-              导入 Skill
+              导入方法
             </Button>
             <Button variant="secondary" size="sm" disabled={busy} onClick={() => setDistillOpen(true)}>
               <Sparkles size={13} aria-hidden />
-              蒸馏新 Skill
+              从纠正提炼
             </Button>
           </div>
         </div>
@@ -175,6 +248,14 @@ export function SkillHubPanel() {
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <Button variant="ghost" size="sm" disabled={busy} onClick={() => openEditSpecialty(skill)}>
+                        <Pencil size={12} aria-hidden />
+                        编辑
+                      </Button>
+                      <Button variant="ghost" size="sm" disabled={busy} onClick={() => void handleExport(skill.spec.skill_id)}>
+                        <Download size={12} aria-hidden />
+                        导出
+                      </Button>
                       <Button variant="ghost" size="sm" disabled={busy} onClick={() => void runSkillAction(skill, "verify")}>
                         <FlaskConical size={12} aria-hidden />
                         A/B 验证
@@ -247,6 +328,39 @@ export function SkillHubPanel() {
             <Button variant="ghost" size="sm" onClick={() => setDistillOpen(false)}>取消</Button>
             <Button variant="primary" size="sm" disabled={busy} onClick={() => void handleDistill()}>
               {busy ? "蒸馏中…" : "开始蒸馏"}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(editingSkill)}
+        onOpenChange={(open) => { if (!open) setEditingSkill(null); }}
+        title={editingSkill ? `编辑个人专长 · ${editingSkill.title}` : "编辑个人专长"}
+        description="保存后会生成新版本草案并自动保留上一版本正文，验证通过后启用，不满意可一键回滚。"
+      >
+        <div className="space-y-3">
+          <Field label="专长名称">
+            {(id) => <Input id={id} value={editTitle} onChange={(e) => setEditTitle(e.target.value)} />}
+          </Field>
+          <Field label="触发时机">
+            {(id) => <Input id={id} value={editWhen} onChange={(e) => setEditWhen(e.target.value)} />}
+          </Field>
+          <Field label="方法论步骤与约束（Markdown）">
+            {(id) => (
+              <textarea
+                id={id}
+                rows={7}
+                value={editBody}
+                onChange={(e) => setEditBody(e.target.value)}
+                className="ou-input w-full py-2 text-xs"
+              />
+            )}
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setEditingSkill(null)}>取消</Button>
+            <Button variant="primary" size="sm" disabled={busy || !editBody.trim()} onClick={() => void handleSaveEditedSpecialty()}>
+              {busy ? "保存中…" : "保存为新版本"}
             </Button>
           </div>
         </div>

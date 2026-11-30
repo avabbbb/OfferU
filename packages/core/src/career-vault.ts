@@ -341,3 +341,141 @@ export async function importCareerVault(
     conflicts,
   };
 }
+
+export interface VaultSearchHit {
+  path: string;
+  record_id: number | null;
+  type: RecordType | "index";
+  job_id: number | null;
+  title: string;
+  snippet: string;
+  wikilink: string;
+}
+
+export type CareerVaultQueryResult =
+  | { action: "list"; total: number; files: Array<{ path: string; record_id: number | null; type: RecordType | "index"; job_id: number | null; title: string; wikilink: string }> }
+  | { action: "search"; query: string; total: number; hits: VaultSearchHit[] }
+  | { action: "read"; path: string; wikilink: string; content: string; truncated: boolean; linked_files: Array<{ path: string; wikilink: string }> };
+
+function vaultMetaFromFile(file: CareerVaultFile): { record_id: number | null; type: RecordType | "index"; job_id: number | null; title: string } {
+  if (file.path === "Vault-Index.md") return { record_id: null, type: "index", job_id: null, title: "OfferU Career Vault Index" };
+  try {
+    const { row } = parseVaultMarkdownWithMeta(file.content, file.path);
+    const title = String(row.data.title ?? (row.data.company ? `${row.data.company} · ${row.data.title ?? ""}` : row.data.name ?? file.path)).trim();
+    return { record_id: row.id, type: row.type, job_id: row.job_id, title };
+  } catch {
+    return { record_id: null, type: "index", job_id: null, title: file.path };
+  }
+}
+
+function toWikilink(path: string): string {
+  return `[[${path.replace(/\.md$/i, "")}]]`;
+}
+
+/**
+ * Obsidian-style Career Vault read-only query (list / plain keyword search / on-demand read + backlinks).
+ * Uses plain search & on-demand file reading over the single-source CoreStore projection (zero vector DB).
+ */
+export async function queryCareerVault(
+  store: CoreStore,
+  input: { action: "list" | "search" | "read"; query?: string | null; path?: string | null; job_id?: number | null; limit?: number },
+  now = new Date().toISOString().slice(0, 19),
+): Promise<CareerVaultQueryResult> {
+  const bundle = await exportCareerVault(store, now);
+  const limit = Math.max(1, Math.min(50, Math.trunc(input.limit ?? 20)));
+  const metas = bundle.files.map((file) => ({ file, meta: vaultMetaFromFile(file) }));
+
+  if (input.action === "list") {
+    const filtered = typeof input.job_id === "number"
+      ? metas.filter(({ meta }) => (meta.type === "job" && meta.record_id === input.job_id) || meta.job_id === input.job_id)
+      : metas;
+    return {
+      action: "list",
+      total: filtered.length,
+      files: filtered.slice(0, limit).map(({ file, meta }) => ({
+        path: file.path,
+        record_id: meta.record_id,
+        type: meta.type,
+        job_id: meta.job_id,
+        title: meta.title,
+        wikilink: toWikilink(file.path),
+      })),
+    };
+  }
+
+  if (input.action === "read") {
+    const targetPath = String(input.path ?? "").trim();
+    if (!targetPath) throw new CoreError("action=read 需要提供 Vault 文件路径 path", "invalid");
+    const found = metas.find(({ file }) => file.path === targetPath || file.path.toLowerCase() === targetPath.toLowerCase() || toWikilink(file.path) === targetPath);
+    if (!found) throw new CoreError(`Career Vault 中未找到文件 ${targetPath}`, "not_found");
+    const maxChars = 8000;
+    const truncated = found.file.content.length > maxChars;
+    const anchorJobId = found.meta.type === "job" ? found.meta.record_id : found.meta.job_id;
+    const linked = anchorJobId
+      ? metas
+        .filter(({ file, meta }) => file.path !== found.file.path && ((meta.type === "job" && meta.record_id === anchorJobId) || meta.job_id === anchorJobId))
+        .slice(0, 12)
+        .map(({ file }) => ({ path: file.path, wikilink: toWikilink(file.path) }))
+      : [];
+    return {
+      action: "read",
+      path: found.file.path,
+      wikilink: toWikilink(found.file.path),
+      content: truncated ? `${found.file.content.slice(0, maxChars)}\n…[已截断，完整共 ${found.file.content.length} 字]` : found.file.content,
+      truncated,
+      linked_files: linked,
+    };
+  }
+
+  // Plain keyword search (supports space-separated multi-term AND/OR scoring, zero vector DB).
+  const query = String(input.query ?? "").trim();
+  if (!query) throw new CoreError("action=search 需要提供关键词 query", "invalid");
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const scored: Array<{ score: number; hit: VaultSearchHit }> = [];
+
+  for (const { file, meta } of metas) {
+    if (file.path === "Vault-Index.md") continue;
+    if (typeof input.job_id === "number" && !((meta.type === "job" && meta.record_id === input.job_id) || meta.job_id === input.job_id)) {
+      continue;
+    }
+    const pathLower = file.path.toLowerCase();
+    const titleLower = meta.title.toLowerCase();
+    const bodyLower = file.content.toLowerCase();
+    let score = 0;
+    let firstIdx = -1;
+    for (const term of terms) {
+      if (titleLower.includes(term)) score += 4;
+      if (pathLower.includes(term)) score += 3;
+      const idx = bodyLower.indexOf(term);
+      if (idx >= 0) {
+        score += 2;
+        if (firstIdx < 0 || idx < firstIdx) firstIdx = idx;
+      }
+    }
+    if (score <= 0) continue;
+    const start = Math.max(0, firstIdx - 60);
+    const snippet = firstIdx >= 0
+      ? file.content.slice(start, start + 220).replace(/\s+/g, " ").trim()
+      : file.content.slice(0, 180).replace(/\s+/g, " ").trim();
+    scored.push({
+      score,
+      hit: {
+        path: file.path,
+        record_id: meta.record_id,
+        type: meta.type,
+        job_id: meta.job_id,
+        title: meta.title,
+        snippet,
+        wikilink: toWikilink(file.path),
+      },
+    });
+  }
+
+  scored.sort((a, b) => b.score - a.score || (b.hit.record_id ?? 0) - (a.hit.record_id ?? 0));
+  return {
+    action: "search",
+    query,
+    total: scored.length,
+    hits: scored.slice(0, limit).map((s) => s.hit),
+  };
+}

@@ -329,3 +329,228 @@ describe("Relevance-Ranked Top-K Memory Retrieval", () => {
     expect(prompt).toContain(`#${target.record.id} `);
   });
 });
+
+describe("Hark for Career: Remaining Workflows, Obsidian Career Vault & Hark Specialties", () => {
+  it("runs discover_opportunities, prepare_interview, debrief_interview, and career_vault over real HTTP & sandbox", async () => {
+    expect(isReadOnlyCall("discover_opportunities")).toBe(true);
+    expect(isReadOnlyCall("prepare_interview")).toBe(true);
+    expect(isReadOnlyCall("career_vault")).toBe(true);
+    expect(isReadOnlyCall("debrief_interview")).toBe(false);
+    expect(isReadOnlyCall("career_specialty", { action: "list" })).toBe(true);
+    expect(isReadOnlyCall("career_specialty", { action: "export" })).toBe(true);
+    expect(isReadOnlyCall("career_specialty", { action: "draft" })).toBe(false);
+
+    const store = new SqliteCoreStore(":memory:");
+    stores.push(store);
+
+    await saveRecord(store, {
+      type: "memory",
+      data: { kind: "project", title: "RAG 召回评测框架", body: "构建 80 题离线评测集，将引用准确率从 72% 提到 91%。", confirmed: true },
+    }, ctx);
+    const job = await saveRecord(store, {
+      type: "job",
+      data: {
+        company: "月之暗面",
+        title: "AI Agent 产品实习生",
+        status: "interview",
+        url: "https://jobs.kimi.com/post/1",
+        jd: "负责长上下文与 Agent 产品设计、评测与迭代。",
+      },
+    }, ctx);
+    const review = await saveRecord(store, {
+      type: "doc",
+      data: {
+        kind: "review",
+        job_id: job.record.id,
+        company: "月之暗面",
+        role: "AI Agent 产品实习生",
+        round_label: "一面",
+        title: "月之暗面一面复盘",
+        body: "被追问了在线 A/B 分流设计，这块当时只讲了离线评测，另外提到了我做过 Redis 缓存优化。",
+        questions: [{ question: "离线评测和线上 A/B 怎么衔接？", answer: "主要做了离线评测", reflection: "缺少线上实验设计案例" }],
+      },
+    }, ctx);
+
+    const debriefJson = JSON.stringify({
+      expression_gaps: [{ topic: "项目取舍说明", observation: "缺少失败案例阐述", drill: "用背景-取舍-指标三段重述" }],
+      evidence_gaps: [{ requirement: "在线 A/B 衔接", missing_proof: "缺少线上实验指标", question_for_candidate: "是否有小流量灰度数据？" }],
+      skill_gaps: [{ skill: "线上 A/B 实验设计", severity: "high", learning_action: "补齐样本量估算与护栏指标清单" }],
+      external_factors: [],
+      candidate_fact_drafts: [{ title: "Redis 缓存延迟优化", body: "在实习项目中通过 Redis 缓存降低接口 P99 延迟" }],
+    });
+
+    const fakeSearch = {
+      available: true,
+      name: "fake-search",
+      async search() {
+        return [
+          { title: "月之暗面 AI Agent 实习", url: "https://jobs.kimi.com/post/1", snippet: "已收藏重复岗", engine: "fake" },
+          { title: "BOSS直聘 AI 产品", url: "https://www.zhipin.com/job_detail/99.html", snippet: "风控平台必须跳过", engine: "fake" },
+          { title: "Anthropic AI Product Intern", url: "https://careers.anthropic.com/jobs/42", snippet: "公开官方招聘页", engine: "fake" },
+        ];
+      },
+    };
+
+    const llm = makeScriptedLlm([], [debriefJson]);
+    const app = createApp({
+      store,
+      runtime: "node",
+      storage: "sqlite",
+      agentRuns: new SqliteAgentRunStore(store),
+      llm: () => llm,
+      search: () => fakeSearch,
+    });
+
+    // 1. discover_opportunities strips BOSS (at webSearch/discovery boundary) & deduplicates saved job
+    const discRes = await app.request("/api/tools/discover_opportunities", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ queries: ["AI Agent 产品 官网招聘"] }),
+    });
+    expect(discRes.status).toBe(200);
+    const disc = await discRes.json() as { skipped_restricted_count: number; skipped_duplicate_count: number; candidates: Array<{ url: string; already_saved: boolean }> };
+    expect(disc.skipped_restricted_count).toBe(1);
+    expect(disc.skipped_duplicate_count).toBe(1);
+    expect(disc.candidates.filter((c) => !c.already_saved).map((c) => c.url)).toEqual(["https://careers.anthropic.com/jobs/42"]);
+    expect(disc.candidates.some((c) => c.url.includes("zhipin.com"))).toBe(false);
+
+    // 2. prepare_interview reuses confirmed evidence & past review
+    const prepRes = await app.request("/api/tools/prepare_interview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ job_id: job.record.id }),
+    });
+    expect(prepRes.status).toBe(200);
+    const prep = await prepRes.json() as { confirmed_evidence_ids: number[]; past_review_ids: number[]; focus_areas: Array<{ source: string }> };
+    expect(prep.confirmed_evidence_ids.length).toBeGreaterThan(0);
+    expect(prep.past_review_ids).toContain(review.record.id);
+    expect(prep.focus_areas.some((a) => a.source === "past_review")).toBe(true);
+
+    // 3. debrief_interview runs 4-dim attribution & stages candidate fact strictly as unconfirmed
+    const debriefRes = await app.request("/api/tools/debrief_interview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ review_id: review.record.id }),
+    });
+    expect(debriefRes.status).toBe(200);
+    const debrief = await debriefRes.json() as { skill_gaps: unknown[]; proposed_fact_memory_ids: number[] };
+    expect(debrief.skill_gaps.length).toBe(1);
+    expect(debrief.proposed_fact_memory_ids.length).toBe(1);
+    const stagedMem = await store.get("memory", debrief.proposed_fact_memory_ids[0]);
+    expect(stagedMem?.confirmed).toBe(false);
+
+    // 4. career_vault supports list / plain search / on-demand read + Obsidian backlinks
+    const vaultSearchRes = await app.request("/api/tools/career_vault", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "search", query: "离线评测 91%" }),
+    });
+    expect(vaultSearchRes.status).toBe(200);
+    const vaultSearch = await vaultSearchRes.json() as { hits: Array<{ path: string; wikilink: string }> };
+    expect(vaultSearch.hits.length).toBeGreaterThan(0);
+    expect(vaultSearch.hits[0].wikilink).toMatch(/^\[\[Memory\//);
+
+    const vaultListRes = await app.request("/api/tools/career_vault", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "list", job_id: job.record.id }),
+    });
+    const vaultList = await vaultListRes.json() as { files: Array<{ path: string }> };
+    const jobMd = vaultList.files.find((f) => f.path.endsWith("/job.md"));
+    expect(jobMd).toBeTruthy();
+
+    const vaultReadRes = await app.request("/api/tools/career_vault", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "read", path: jobMd!.path }),
+    });
+    expect(vaultReadRes.status).toBe(200);
+    const vaultRead = await vaultReadRes.json() as { content: string; linked_files: Array<{ path: string }> };
+    expect(vaultRead.content).toContain("长上下文与 Agent 产品设计");
+    expect(vaultRead.linked_files.some((f) => f.path.includes("review"))).toBe(true);
+  });
+
+  it("supports Hark Specialties natural-language create -> modify v2 -> A/B verify -> user activate -> 1-click rollback to v1", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    stores.push(store);
+
+    const verifyLlm = makeScriptedLlm([], [
+      JSON.stringify({
+        skill_id: "bigtech-pm-resume-review",
+        title: "大厂产品简历审查法",
+        when: "改写产品简历前先核查量化指标与空话",
+        keywords: ["产品简历", "量化指标", "去空话"],
+        example: "用大厂产品简历审查法帮我改这份简历",
+        body: "- 第1步：先列 3 条可量化指标\n- 第2步：去掉空话套话并逐条对照档案事实",
+      }),
+      "基线普通回答",
+      "按个人专长：先列 3 条可量化项目指标，再附上真实反问清单。",
+      JSON.stringify({ baseline_hits: [], candidate_hits: ["每次改产品简历都先列 3 条可量化指标"] }),
+    ]);
+    const app = createApp({ store, runtime: "node", storage: "sqlite", agentRuns: new SqliteAgentRunStore(store), llm: () => verifyLlm });
+
+    // 1. Create v1 specialty in natural language (deterministic works even without LLM, or via HTTP route)
+    const v1Res = await app.request("/api/agent/rsi/specialties", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "大厂产品简历审查法",
+        instruction: "每次改产品简历都先列 3 条可量化指标；去掉空话套话。",
+      }),
+    });
+    expect(v1Res.status).toBe(200);
+    const v1 = await v1Res.json() as { skill: { id: number; body: string; spec: { version: number; status: string; skill_id: string } } };
+    expect(v1.skill.spec.version).toBe(1);
+    expect(v1.skill.spec.status).toBe("draft");
+
+    // 2. Security gate: Agent cannot self-activate, and unverified draft cannot be activated
+    const agentAct = await app.request(`/api/agent/rsi/skills/${v1.skill.id}/activate`, {
+      method: "POST",
+      headers: { "x-offeru-actor": encodeURIComponent("助手") },
+    });
+    expect(agentAct.status).toBe(403);
+    const unverifiedAct = await app.request(`/api/agent/rsi/skills/${v1.skill.id}/activate`, { method: "POST" });
+    expect(unverifiedAct.status).toBe(409);
+
+    // 3. Edit into v2 (preserves v1 body for rollback)
+    const v2Res = await app.request("/api/agent/rsi/specialties", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        doc_id: v1.skill.id,
+        body: "- 第1步：先列 3 条可量化指标\n- 第2步：补充目标岗位反问清单",
+      }),
+    });
+    expect(v2Res.status).toBe(200);
+    const v2 = await v2Res.json() as { skill: { id: number; body: string; spec: { version: number; previous_body: string | null } } };
+    expect(v2.skill.spec.version).toBe(2);
+    expect(v2.skill.spec.previous_body).toBe(v1.skill.body);
+
+    // 4. Verify via A/B eval, user activates v2, then 1-click rollback restores v1 body & version
+    const verifyRes = await app.request(`/api/agent/rsi/skills/${v1.skill.id}/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rubric: ["每次改产品简历都先列 3 条可量化指标"] }),
+    });
+    expect(verifyRes.status).toBe(200);
+    const actRes = await app.request(`/api/agent/rsi/skills/${v1.skill.id}/activate`, { method: "POST" });
+    expect(actRes.status).toBe(200);
+    expect((await actRes.json() as { skill: { spec: { status: string } } }).skill.spec.status).toBe("active");
+
+    const rbRes = await app.request(`/api/agent/rsi/skills/${v1.skill.id}/rollback`, { method: "POST" });
+    expect(rbRes.status).toBe(200);
+    const rb = await rbRes.json() as { skill: { body: string; spec: { version: number; status: string } } };
+    expect(rb.skill.spec.version).toBe(1);
+    expect(rb.skill.body).toBe(v1.skill.body);
+
+    // 5. Export portable SKILL.md via career_specialty tool
+    const expRes = await app.request("/api/tools/career_specialty", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "export", skill_id: v1.skill.spec.skill_id }),
+    });
+    expect(expRes.status).toBe(200);
+    const exp = await expRes.json() as { markdown: string };
+    expect(exp.markdown).toContain("大厂产品简历审查法");
+  });
+});

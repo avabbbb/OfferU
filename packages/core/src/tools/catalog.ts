@@ -38,22 +38,27 @@ export const TOOL_BRIEFS: Record<string, string> = {
   career_goal: "读写用户的长期职业目标、目标方向、优先补强、阶段里程碑与学习任务（action=get/upsert/toggle）。",
   dynamic_panel: "读写绑定真实数据的动态业务面板（action=list/save），自动随岗位、复盘、记忆刷新。",
   promote_memory: "把某条岗位项目级记忆提升为跨会话、跨岗位继承的全局个人记忆（可撤销）。",
-  triage_jobs: "零 Token 确定性初筛所有岗位（只读）：排出每日聚焦 1–3 岗，不确定岗位进 uncertain 永不静默淘汰。",
-  run_role_intelligence: "执行岗位情报对标工作流（Skill 01）：抓取校验同级/+1/+2 完整 JD，产出能力矩阵与证据缺口并存 research 文档。",
-  tailor_resume_grounded: "执行「原汤化原食」简历定制工作流（Skill 02）：强制先过 Role Intelligence 与 Fact Veto 门控，产出四象限映射并写入官方简历。",
-  sync_inbox_emails: "执行求职邮件自动归档工作流：解析粘贴邮件或已连邮箱，去重、换算时区、遇同公司多岗歧义暂停待确认，可撤销。",
+  triage_jobs: "零 Token 初筛全部岗位（只读），输出今日聚焦 1–3 岗，不确定岗进 uncertain 不静默淘汰。",
+  run_role_intelligence: "岗位情报对标工作流（Skill 01）：抓检同级/+1/+2 完整 JD，存 doc(research)。",
+  tailor_resume_grounded: "原汤化原食简历定制（Skill 02）：强制过岗位情报与事实否决门控，写入官方简历。",
+  sync_inbox_emails: "求职邮件归档工作流：解析粘贴或已连邮箱，去重换时区、遇歧义停待确认，可撤销。",
+  discover_opportunities: "按目标搜公开招聘官网候选机会（只读），自动去重并跳过风控平台。",
+  prepare_interview: "生成岗位面试准备方案（只读）：复用岗位情报、已确认证据与历史复盘。",
+  debrief_interview: "结构化面试复盘工作流：四维归因、同步学习任务，新经历仅存待确认草案。",
+  career_vault: "Obsidian 风格 Career Vault 只读检索与阅读（list/search/read），带双链引用。",
+  career_specialty: "管理个人求职专长（Specialties）：list 查看、draft 建改草案、export 导出 Markdown。",
 };
 
 /** Capability index groups, in the order the system prompt lists them. */
 export const TOOL_GROUPS: Array<{ id: string; title: string; tools: string[] }> = [
-  { id: "records", title: "记录读写", tools: ["overview", "search", "list", "get", "save", "delete", "undo", "changes"] },
-  { id: "workflows", title: "可执行核心工作流（强门控）", tools: ["triage_jobs", "run_role_intelligence", "tailor_resume_grounded", "sync_inbox_emails"] },
+  { id: "records", title: "记录读写与 Vault 知识库", tools: ["overview", "search", "list", "get", "save", "delete", "undo", "changes", "career_vault"] },
+  { id: "workflows", title: "核心求职工作流（强门控复合工具）", tools: ["discover_opportunities", "triage_jobs", "run_role_intelligence", "tailor_resume_grounded", "prepare_interview", "debrief_interview", "sync_inbox_emails"] },
   { id: "jobs", title: "岗位", tools: ["add_job", "evaluate_jobs"] },
   { id: "resume", title: "简历与材料", tools: ["find_files", "read_file", "split_resume", "tailor_resume", "export_resume_pdf"] },
   { id: "research", title: "联网调研", tools: ["web_search", "fetch_page"] },
   { id: "apply", title: "投递与邮件", tools: ["apply_answer", "draft_email", "mail"] },
   { id: "memory", title: "记忆核对与备份", tools: ["reconcile_memory", "promote_memory", "export_data"] },
-  { id: "career_os", title: "职业目标与动态面板", tools: ["career_goal", "dynamic_panel"] },
+  { id: "career_os", title: "长期目标、动态面板与个人专长", tools: ["career_goal", "dynamic_panel", "career_specialty"] },
 ];
 
 export interface Capability {

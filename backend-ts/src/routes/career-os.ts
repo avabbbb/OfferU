@@ -56,6 +56,7 @@ import {
   todayIso,
   updateGoalItemStatus,
   upsertCareerGoal,
+  upsertPersonalSpecialty,
   verifyDistilledSkillAB,
   type AutonomyPolicy,
   type BackgroundTaskKind,
@@ -371,6 +372,25 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const id = positiveIdParam(c.req.param("id"), "skill_id");
     const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
     return c.json(await setDistilledSkillActivation(c.get("deps").store, id, "rollback", ctx));
+  });
+
+  app.post("/api/agent/rsi/specialties", async (c) => {
+    const deps = c.get("deps");
+    const body = await jsonBody(c) as Json;
+    const policy = await currentAutonomyPolicy(deps);
+    const engine = resolveReasoningEngine(deps, policy, typeof body.executor === "string" ? body.executor : undefined);
+    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const result = await upsertPersonalSpecialty(deps.store, {
+      doc_id: typeof body.doc_id === "number" ? body.doc_id : null,
+      skill_id: typeof body.skill_id === "string" ? body.skill_id : null,
+      instruction: typeof body.instruction === "string" ? body.instruction : null,
+      title: typeof body.title === "string" ? body.title : null,
+      when: typeof body.when === "string" ? body.when : null,
+      keywords: Array.isArray(body.keywords) ? body.keywords.map(String) : null,
+      example: typeof body.example === "string" ? body.example : null,
+      body: typeof body.body === "string" ? body.body : null,
+    }, ctx, engine);
+    return c.json(result);
   });
 
   // ---- 7. Autonomy Governance & Always-on Background Runtime ----

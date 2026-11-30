@@ -27,9 +27,14 @@ import { getActiveCareerGoal, listCareerGoals, updateGoalItemStatus, upsertCaree
 import { promoteMemoryToGlobal } from "../agent/memory-layer";
 import { listEvaluatedPanels, saveDynamicPanel } from "../agent/panels";
 import { llmClientToReasoningEngine } from "../agent/autonomy";
+import { discoverPublicOpportunities } from "../agent/discovery-jobs";
 import { ingestJobEmails, syncConnectedMailbox, type RawInboxEmail } from "../agent/inbox-sync";
+import { buildInterviewPrepPlan, debriefInterviewAndEvolve } from "../agent/interview-evolution";
 import { materializeGroundedResumeDoc, runGroundedResumeWorkflow, runRoleIntelligence } from "../agent/role-intelligence";
+import { listDistilledSkills, upsertPersonalSpecialty } from "../agent/rsi";
+import { exportSkillMarkdown, loadAllSkills, skillCatalog } from "../agent/skills";
 import { runZeroTokenJobTriage } from "../agent/triage";
+import { queryCareerVault } from "../career-vault";
 import { validateArgs, type ToolSpec } from "./schema";
 import { TOOL_SPECS } from "./specs";
 
@@ -239,6 +244,105 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
     },
     agent: true,
   },
+  {
+    name: "discover_opportunities",
+    description: "公开招聘机会发现（只读可执行工作流）：结合用户的长期职业目标或指定搜索词，从公开招聘官网检索候选岗位，自动按 URL 规范化去重、优先标注官方招聘站，并严格跳过风控平台（BOSS 直聘 / 小红书等）。不写库，候选机会由用户确认后再收藏。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        queries: {
+          anyOf: [{ items: { type: "string" }, maxItems: 4, type: "array" }, { type: "null" }],
+          default: null,
+          description: "自定义公开搜索词列表（最多 4 条；省略时自动使用长期目标中的目标方向或搜索词）",
+          title: "Queries",
+        },
+        limit_per_query: {
+          default: 5,
+          description: "每个搜索词最多返回几条公开候选（1–8，默认 5）",
+          maximum: 8,
+          minimum: 1,
+          title: "Limit Per Query",
+          type: "integer",
+        },
+      },
+      title: "DiscoverOpportunitiesIn",
+      type: "object",
+    },
+    agent: true,
+  },
+  {
+    name: "prepare_interview",
+    description: "生成岗位专属面试准备方案（只读可执行工作流）：自动复用该岗位已沉淀的 Role Intelligence、全部已确认档案证据（memory）以及既往面试复盘中的薄弱卡壳点，零重复调研，输出聚焦演练主题、苏格拉底缺口追问、带证据引用的自我介绍要点与反问面试官清单。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        job_id: { description: "要准备面试的目标岗位 id", minimum: 1, title: "Job Id", type: "integer" },
+      },
+      required: ["job_id"],
+      title: "PrepareInterviewIn",
+      type: "object",
+    },
+    agent: true,
+  },
+  {
+    name: "debrief_interview",
+    description: "执行结构化面试复盘与档案进化工作流：读取指定面试复盘文档（doc kind=review），严格按四维归因（表达短板 expression_gaps / 证据缺口 evidence_gaps / 真实能力差距 skill_gaps / 外部因素 external_factors）拆解原因，默认将最多 2 条可执行补强任务同步到当前长期职业目标，并将候选人真实口述的新经历严格以待确认草案（confirmed=false）暂存进档案（练习回答绝不自动变成已确认事实），全部改动可撤销。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        review_id: { description: "面试复盘文档 id（doc kind=review）", minimum: 1, title: "Review Id", type: "integer" },
+        sync_to_goal: {
+          default: true,
+          description: "是否将高优能力补强任务同步写入当前长期职业目标（默认 true）",
+          title: "Sync To Goal",
+          type: "boolean",
+        },
+      },
+      required: ["review_id"],
+      title: "DebriefInterviewIn",
+      type: "object",
+    },
+    agent: true,
+  },
+  {
+    name: "career_vault",
+    description: "Obsidian 风格 Career Vault 知识库只读检索与按需阅读（零向量库，普通关键词搜索 + 按需读文件 + 跨对象双链引用）：action=list 列出 Vault 文件树（可按 job_id 筛选单个岗位相关的全部文件）；action=search 按关键词检索档案、原始经历证据、JD、岗位研究、简历、面试记录与学习任务并返回摘要与 [[wikilink]]；action=read 按 path 读取完整 Markdown 文件及关联对象双链列表。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        action: { description: "list / search / read", enum: ["list", "search", "read"], title: "Action", type: "string" },
+        query: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "search：关键词（空格分开多词加权匹配）", title: "Query" },
+        path: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "read：Vault 文件路径或 [[wikilink]]", title: "Path" },
+        job_id: { anyOf: [{ type: "integer" }, { type: "null" }], default: null, description: "list / search：只看某个岗位关联的 Vault 文件", title: "Job Id" },
+        limit: { default: 20, description: "最多返回条数（1–50，默认 20）", maximum: 50, minimum: 1, title: "Limit", type: "integer" },
+      },
+      required: ["action"],
+      title: "CareerVaultIn",
+      type: "object",
+    },
+    agent: true,
+  },
+  {
+    name: "career_specialty",
+    description: "管理用户的个人求职专长（Hark Specialties，底层复用 doc kind=skill 与 Open Agent Skills Markdown）：action=list 查看全部个人专长及其版本与状态；action=draft 用自然语言或 Markdown 新建/修改一条个人专长草案（保留上一版本 previous_body 支持一键回滚；安全门控强制落为 draft，须经 A/B 评测并由用户本人确认启用，Agent 不可自行激活）；action=export 导出标准 SKILL.md 供其他工具复用。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        action: { description: "list / draft / export", enum: ["list", "draft", "export"], title: "Action", type: "string" },
+        doc_id: { anyOf: [{ type: "integer" }, { type: "null" }], default: null, description: "draft：要修改的已有专长文档 id", title: "Doc Id" },
+        skill_id: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "draft / export：专长唯一标识（如 role-intelligence 或自定义 id）", title: "Skill Id" },
+        instruction: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "draft：用户的自然语言求职习惯或修改要求", title: "Instruction" },
+        title: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "draft：专长中文名称（可选）", title: "Title" },
+        when: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "draft：触发时机说明（可选）", title: "When" },
+        keywords: { anyOf: [{ items: { type: "string" }, type: "array" }, { type: "null" }], default: null, description: "draft：触发关键词列表（可选）", title: "Keywords" },
+        body: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "draft：直接提供的 Markdown 方法论正文（可选）", title: "Body" },
+      },
+      required: ["action"],
+      title: "CareerSpecialtyIn",
+      type: "object",
+    },
+    agent: true,
+  },
 ];
 
 /** The ported tools (TOOL_SPECS), then the TS-only ones: what HTTP /api/tools and the CLI list. */
@@ -388,6 +492,74 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
       limit: typeof a.limit === "number" ? a.limit : 30,
       engine: null,
     });
+  },
+  discover_opportunities: (a, d) => discoverPublicOpportunities(d.store, d.search ?? null, {
+    queries: Array.isArray(a.queries) ? a.queries.map(String) : undefined,
+    limitPerQuery: typeof a.limit_per_query === "number" ? a.limit_per_query : 5,
+  }),
+  prepare_interview: (a, d) => buildInterviewPrepPlan(d.store, Number(a.job_id)),
+  debrief_interview: (a, d) => debriefInterviewAndEvolve(
+    d.store,
+    Number(a.review_id),
+    llmClientToReasoningEngine(d.llm),
+    d.ctx,
+    { syncToGoal: a.sync_to_goal !== false },
+  ),
+  career_vault: (a, d) => queryCareerVault(
+    d.store,
+    {
+      action: String(a.action) as "list" | "search" | "read",
+      query: typeof a.query === "string" ? a.query : null,
+      path: typeof a.path === "string" ? a.path : null,
+      job_id: typeof a.job_id === "number" ? a.job_id : null,
+      limit: typeof a.limit === "number" ? a.limit : 20,
+    },
+    d.ctx.now,
+  ),
+  career_specialty: async (a, d) => {
+    const action = String(a.action);
+    if (action === "list") {
+      return { specialties: await listDistilledSkills(d.store) };
+    }
+    if (action === "export") {
+      const wantedId = String(a.skill_id ?? "").trim();
+      const catalog = skillCatalog(await loadAllSkills(d.store));
+      const matched = catalog.find((entry) => entry.id === wantedId);
+      if (matched) {
+        return { skill_id: matched.id, title: matched.title, permissions: matched.permissions, markdown: exportSkillMarkdown(matched) };
+      }
+      const personal = (await listDistilledSkills(d.store)).find((s) => s.spec.skill_id === wantedId);
+      if (!personal) throw new CoreError(`未找到技能或专长 ${wantedId}`, "not_found");
+      const entry = {
+        id: personal.spec.skill_id,
+        title: personal.title,
+        when: personal.spec.when,
+        example: personal.spec.example,
+        body: personal.body,
+        keywords: personal.spec.keywords,
+        source: "distilled" as const,
+        version: personal.spec.version,
+        doc_id: personal.id,
+        status: personal.spec.status,
+        permissions: personal.spec.permissions ?? ["read:records"],
+        tools_required: ["get", "search", "save"],
+      };
+      return { skill_id: entry.id, title: entry.title, permissions: entry.permissions, markdown: exportSkillMarkdown(entry) };
+    }
+    return upsertPersonalSpecialty(
+      d.store,
+      {
+        doc_id: typeof a.doc_id === "number" ? a.doc_id : null,
+        skill_id: typeof a.skill_id === "string" ? a.skill_id : null,
+        instruction: typeof a.instruction === "string" ? a.instruction : null,
+        title: typeof a.title === "string" ? a.title : null,
+        when: typeof a.when === "string" ? a.when : null,
+        keywords: Array.isArray(a.keywords) ? a.keywords.map(String) : null,
+        body: typeof a.body === "string" ? a.body : null,
+      },
+      d.ctx,
+      llmClientToReasoningEngine(d.llm),
+    );
   },
 };
 

@@ -1911,6 +1911,20 @@ export const careerOsApi = {
     request<{ skill: DistilledSkillView }>(`/api/agent/rsi/skills/${id}/activate`, { method: "POST" }),
   rollbackSkill: (id: number) =>
     request<{ skill: DistilledSkillView }>(`/api/agent/rsi/skills/${id}/rollback`, { method: "POST" }),
+  saveSpecialty: (payload: {
+    doc_id?: number | null;
+    skill_id?: string | null;
+    instruction?: string | null;
+    title?: string | null;
+    when?: string | null;
+    keywords?: string[] | null;
+    example?: string | null;
+    body?: string | null;
+  }) =>
+    request<{ skill: DistilledSkillView; change_id: number | null; mode: "llm" | "deterministic" }>("/api/agent/rsi/specialties", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   autonomy: () => request<AutonomyStatusResponse>("/api/agent/autonomy"),
   updateAutonomy: (policy: AutonomyPolicy) =>
     request<{ ok: boolean; policy: AutonomyPolicy }>("/api/agent/autonomy", {

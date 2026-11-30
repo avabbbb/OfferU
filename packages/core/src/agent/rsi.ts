@@ -436,3 +436,139 @@ export async function setDistilledSkillActivation(
   }, ctx);
   return { skill: distilledSkillFromRecord(saved.record)!, change_id: saved.change_id };
 }
+
+/**
+ * Hark-style Specialty creator/editor:
+ * Lets the user (or built-in Agent) create or modify a personal career Specialty (`doc kind="skill"`)
+ * in natural language or direct Markdown, preserving prior version snapshots for 1-click rollback.
+ * Security invariant: ALWAYS lands in `status: "draft"` (never self-activates; requires Eval + user confirm).
+ */
+export async function upsertPersonalSpecialty(
+  store: CoreStore,
+  input: {
+    doc_id?: number | null;
+    skill_id?: string | null;
+    instruction?: string | null;
+    title?: string | null;
+    when?: string | null;
+    keywords?: string[] | null;
+    example?: string | null;
+    body?: string | null;
+  },
+  ctx: CoreContext,
+  engine?: ReasoningEngine | null,
+): Promise<{ skill: DistilledSkillView; change_id: number | null; mode: "llm" | "deterministic" }> {
+  let existing: DistilledSkillView | null = null;
+  if (typeof input.doc_id === "number" && input.doc_id > 0) {
+    const row = await store.get("doc", input.doc_id);
+    existing = row ? distilledSkillFromRecord(row) : null;
+  } else if (input.skill_id) {
+    const all = await listDistilledSkills(store);
+    const wanted = normalizeSkillId(input.skill_id);
+    existing = all.find((s) => s.spec.skill_id === wanted) ?? null;
+  }
+
+  const instruction = String(input.instruction ?? "").trim();
+  const explicitBody = String(input.body ?? "").trim();
+  if (!instruction && !explicitBody) {
+    throw new CoreError("请提供自然语言说明（instruction）或专长正文（body）", "invalid");
+  }
+
+  let title = String(input.title ?? existing?.title ?? "").trim();
+  let when = String(input.when ?? existing?.spec.when ?? "").trim();
+  let keywords = Array.isArray(input.keywords) && input.keywords.length
+    ? input.keywords.map((k) => String(k).trim()).filter(Boolean).slice(0, 10)
+    : [...(existing?.spec.keywords ?? [])];
+  let example = String(input.example ?? existing?.spec.example ?? "").trim();
+  let body = explicitBody;
+  let skillId = normalizeSkillId(input.skill_id ?? existing?.spec.skill_id ?? (title || instruction.slice(0, 28)));
+  let mode: "llm" | "deterministic" = "deterministic";
+
+  if (instruction && !explicitBody && engine) {
+    const systemPrompt = [
+      "你是 OfferU 个人求职专长（Specialty）整理助手。只输出严格合法的 JSON，不输出其他文字。",
+      "将用户的自然语言求职习惯或修改要求，整理成一份简洁、可读、可复用的求职方法论（Markdown 要点，不超过 12 条）。",
+      "硬性边界：严禁编造经历或数字；严禁自动发信或自动提交网申；若修改旧专长，需在保留原有合理规则的基础上融合新要求。",
+      '输出 JSON：{"skill_id":"kebab-case-id","title":"中文专长名","when":"一句话触发时机","keywords":["关键词1","关键词2"],"example":"用户示例问法","body":"- 步骤与约束..."}',
+    ].join("\n");
+    const userPrompt = [
+      existing ? `=== 现有专长（v${existing.spec.version}）===\n标题：${existing.title}\n触发：${existing.spec.when}\n正文：\n${existing.body}` : "=== 新建个人求职专长 ===",
+      `=== 用户自然语言要求 ===\n${instruction}`,
+    ].join("\n\n");
+    try {
+      const res = await engine.complete({ systemPrompt, userPrompt, expectJson: true, maxTokens: 900 });
+      const parsed = extractJsonPayload<{
+        skill_id?: string;
+        title?: string;
+        when?: string;
+        keywords?: string[];
+        example?: string;
+        body?: string;
+      }>(res.text);
+      if (parsed?.body?.trim()) {
+        skillId = existing?.spec.skill_id ?? normalizeSkillId(parsed.skill_id || skillId);
+        title = String(parsed.title || title || instruction.slice(0, 24)).trim();
+        when = String(parsed.when || when || instruction.slice(0, 40)).trim();
+        keywords = Array.isArray(parsed.keywords) && parsed.keywords.length
+          ? parsed.keywords.map((k) => String(k).trim()).filter(Boolean).slice(0, 10)
+          : keywords;
+        example = String(parsed.example || example || `用「${title}」帮我处理当前岗位`).trim();
+        body = String(parsed.body).trim();
+        mode = "llm";
+      }
+    } catch {
+      // Deterministic fallback below when LLM fails or returns non-JSON
+    }
+  }
+
+  if (!body) {
+    const prevBody = existing?.body ? `${existing.body.trim()}\n` : "";
+    const bulletLines = instruction
+      .split(/[。；;\n]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 2)
+      .map((s) => `- ${s}`);
+    body = `${prevBody}${bulletLines.length ? bulletLines.join("\n") : `- ${instruction}`}\n- 所有事实与数字必须引用已确认档案或记忆，不编造经历。`;
+  }
+  if (!title) title = instruction.slice(0, 24) || "个人求职专长";
+  if (!when) when = instruction.slice(0, 48) || title;
+  if (!keywords.length) {
+    keywords = [...new Set(
+      `${title} ${when}`
+        .split(/[\s，,、：:·/()-]+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length >= 2),
+    )].slice(0, 6);
+  }
+  if (!example) example = `按「${title}」的方法帮我处理当前岗位`;
+
+  const nextSpec: DistilledSkillSpec = {
+    skill_id: existing?.spec.skill_id ?? skillId,
+    when,
+    keywords,
+    example,
+    version: existing ? existing.spec.version + 1 : 1,
+    status: "draft", // Always draft until verified via A/B Eval and explicitly activated by the user
+    source_feedback_ids: existing?.spec.source_feedback_ids ?? [],
+    failure_attributions: existing?.spec.failure_attributions ?? [],
+    feedback_quotes: [...new Set([...(existing?.spec.feedback_quotes ?? []), ...(instruction ? [instruction] : [])])].slice(0, 8),
+    eval_report: null,
+    previous_body: existing ? existing.body : null,
+    activated_at: null,
+    rolled_back_at: null,
+    permissions: existing?.spec.permissions ?? ["read:records"],
+  };
+
+  const saved = await saveRecord(store, {
+    type: "doc",
+    ...(existing ? { id: existing.id } : {}),
+    data: {
+      kind: "skill",
+      title,
+      body,
+      skill_spec: nextSpec,
+    },
+  }, ctx);
+
+  return { skill: distilledSkillFromRecord(saved.record)!, change_id: saved.change_id, mode };
+}

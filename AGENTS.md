@@ -4,7 +4,7 @@
 
 ## 产品
 
-OfferU 是本地优先的求职工具，用户是国内校招生和实习生。主线只有：今天待办、岗位和投递状态、邀约邮件处理（用户把投递回执、笔试和面试邀约贴给 Agent，或桌面版连了邮箱由 Agent 用 `mail` 读，回写投递状态和带链接的事项）、档案和简历、官网投递助手、面试复盘。邮箱发送之前需要得到用户的确认，凭据留在本机。
+OfferU 的定位是 **Hark for Career**（**Hark 的自然主动体验 × Obsidian 的个人求职知识资产 × 专业求职方法论**；现有 Pi-style Runtime 只是轻量底座，**不做通用 Coding Agent，也不重复建设通用 Agent Harness / 多 Agent 编排 / 向量数据库 / 分布式调度**）。用户是国内校招生和实习生，内置 Agent 独立完成核心求职流程（外部 Coding Agent 是可选高级能力）。主线覆盖：邮箱同步与状态更新、公开机会发现与零 Token 初筛/深度评估、Role Intelligence、原汤化原食简历定制、面试准备与复盘进化、长期职业目标与学习计划、Hark Specialties 个人求职专长、Obsidian 风格 Career Vault 与官网填表助手。邮箱发送与网申提交永远由用户点头，凭据留在本机。
 
 ## 架构（TypeScript 后端是主线）
 
