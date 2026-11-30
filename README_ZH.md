@@ -27,6 +27,14 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/avabbbb/OfferU/blob/stats/stats/history.json"><img src="https://raw.githubusercontent.com/avabbbb/OfferU/stats/stats/card.svg" alt="OfferU repository stats, updated daily" /></a>
+  <br />
+  <img src="https://tally.yuki.sh/counters/github/avabbbb-offeru/badge?theme=rule34" alt="OfferU README views" />
+  <br />
+  <sub>仓库数据由 GitHub Actions 每日更新 · README 访问数为第三方计数器，不等于独立访客</sub>
+</p>
+
+<p align="center">
   <img src="./asset/demo/offeru-demo.gif" alt="OfferU 演示：Today → 岗位 → 岗位情报 → 简历 → Pipeline" width="960" />
 </p>
 
