@@ -226,7 +226,11 @@ export class FieldOverlay {
         --ink: #231d19; --text-2: #69625d; --text-3: #827a75;
         --glass: rgba(255,255,255,.9); --field: rgba(60,50,80,.05);
         --capsule-shadow: 0 1px 2px rgba(60,50,80,.06), 0 4px 12px rgba(60,50,80,.07);
-        --elev-3: 0 0 0 .5px rgba(60,50,80,.08), 0 12px 32px rgba(60,50,80,.16);
+        /* 圆角 / 阴影与网页版 design-tokens.css 同名同值（2026-11-30 改方加深）：浮层 12、卡片 10、控件 8；高于约 40px 的不做胶囊 */
+        --ou-radius-control: 8px; --ou-radius-card: 10px; --ou-radius-floating: 12px;
+        --ou-elev-menu: 0 0 0 .5px rgba(60,50,80,.07), 0 2px 6px rgba(60,50,80,.05), 0 24px 60px rgba(60,50,80,.18);
+        --ou-shadow-card-raised: 0 0 0 .5px rgba(60,50,80,.07), 0 1px 3px rgba(60,50,80,.10), 0 8px 20px rgba(60,50,80,.10), 0 24px 56px rgba(60,50,80,.18);
+        --ou-elev-2-hover: 0 0 0 .5px rgba(60,50,80,.08), 0 2px 4px rgba(60,50,80,.10), 0 12px 28px rgba(60,50,80,.12), 0 32px 72px rgba(60,50,80,.22);
         --green-bg: #e5f5e8; --green-dot: #63ab74; --green-text: #2e693e;
         --red-bg: #ffe8e5; --red-dot: #e66e68; --red-text: #953734;
         --fast: 120ms; --base: 200ms; --glide: 300ms;
@@ -236,7 +240,7 @@ export class FieldOverlay {
       @media (prefers-reduced-motion: reduce) { :host { --fast: 0ms; --base: 0ms; --glide: 0ms; } }
       .offeru-spot {
         position: fixed; left: 0; top: 0; width: 0; height: 0; box-sizing: border-box;
-        border-radius: 12px; background: rgba(201,214,242,.22);
+        border-radius: var(--ou-radius-card); background: rgba(201,214,242,.22);
         box-shadow: 0 0 0 4px rgba(201,214,242,.6), 0 8px 24px rgba(60,50,80,.08);
         opacity: 0; pointer-events: none;
         transition: transform var(--glide) var(--spring), width var(--glide) var(--spring),
@@ -246,9 +250,9 @@ export class FieldOverlay {
       .offeru-toolbar {
         position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
         display: flex; align-items: center; gap: 6px;
-        padding: 6px 6px 6px 16px; border-radius: 999px;
+        padding: 6px 6px 6px 16px; border-radius: var(--ou-radius-floating);
         background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%);
-        box-shadow: inset 0 1px 0 rgba(255,255,255,.7), var(--elev-3);
+        box-shadow: inset 0 1px 0 rgba(255,255,255,.7), var(--ou-elev-menu);
         color: var(--ink); font: 13px/1.4 var(--font);
         pointer-events: auto; max-width: calc(100vw - 24px);
         animation: offeru-rise var(--glide) var(--spring) both;
@@ -264,7 +268,7 @@ export class FieldOverlay {
       .offeru-progress i.is-failed { background: var(--red-dot); }
       .offeru-progress i.is-busy { background: var(--ink); animation: offeru-pulse 900ms var(--ease) infinite alternate; }
       .offeru-toolbar button {
-        font: inherit; font-weight: 600; border: 0; border-radius: 999px; padding: 7px 14px; cursor: pointer;
+        font: inherit; font-weight: 600; border: 0; border-radius: var(--ou-radius-control); padding: 7px 14px; cursor: pointer;
         background: transparent; color: var(--text-2);
         transition: background-color var(--fast) var(--ease), transform var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
       }
@@ -276,15 +280,15 @@ export class FieldOverlay {
       .offeru-chip {
         position: fixed; left: 0; top: 0; width: ${CHIP_WIDTH}px; box-sizing: border-box;
         display: flex; align-items: center; gap: 8px;
-        padding: 8px 8px 8px 12px; border-radius: 14px;
+        padding: 8px 8px 8px 12px; border-radius: var(--ou-radius-card);
         background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%);
-        box-shadow: inset 0 1px 0 rgba(255,255,255,.7), var(--elev-3);
+        box-shadow: inset 0 1px 0 rgba(255,255,255,.7), var(--ou-shadow-card-raised);
         color: var(--ink); font: 12px/1.4 var(--font);
         pointer-events: auto; cursor: pointer;
         transition: transform var(--glide) var(--spring), box-shadow var(--base) var(--ease);
       }
       .offeru-chip { animation: offeru-pop var(--glide) var(--spring) both; animation-delay: calc(var(--i, 0) * 35ms); }
-      .offeru-chip.is-active { box-shadow: inset 0 1px 0 rgba(255,255,255,.7), 0 0 0 .5px rgba(60,50,80,.1), 0 18px 44px rgba(60,50,80,.22); }
+      .offeru-chip.is-active { box-shadow: inset 0 1px 0 rgba(255,255,255,.7), var(--ou-elev-2-hover); }
       .offeru-chip-main { min-width: 0; flex: 1; }
       .offeru-chip-label { color: var(--text-3); font-size: 11px; margin-bottom: 1px; }
       .offeru-chip-preview { color: var(--ink); font-weight: 500; overflow-wrap: anywhere; }

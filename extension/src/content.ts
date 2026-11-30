@@ -78,7 +78,9 @@ const EDGE_DOCK_SIDE_WIDTH = Math.max(60, Math.round(DOCK_COMPACT_WIDTH / 2) - E
 const EDGE_DOCK_SIDE_HEIGHT = DOCK_COMPACT_HEIGHT;
 const EDGE_DOCK_TOP_BOTTOM_WIDTH = Math.max(60, Math.round(DOCK_COMPACT_WIDTH / 2) - EDGE_DOCK_LENGTH_REDUCTION);
 const EDGE_DOCK_TOP_BOTTOM_HEIGHT = DOCK_COMPACT_HEIGHT;
-const EDGE_DOCK_TOP_BOTTOM_RADIUS = 16;
+// 浮动坞 44–50px 高：按网页版规则（高于约 40px 不做胶囊）用 12px 浮层圆角
+const DOCK_RADIUS = 12;
+const EDGE_DOCK_TOP_BOTTOM_RADIUS = DOCK_RADIUS;
 const DOCK_EDGE_SNAP_DISTANCE = 56;
 const DOCK_RIGHT_GAP = 16;
 
@@ -599,13 +601,13 @@ function createFloatingDock(): void {
       all: initial;
       font-family: inherit;
       border: 1px solid #dbe2ea;
-      border-radius: 999px;
+      border-radius: ${DOCK_RADIUS}px;
       background: #fffffff2;
       color: #111827;
       width: ${DOCK_COMPACT_WIDTH}px;
       height: ${DOCK_COMPACT_HEIGHT}px;
       padding: 0 12px;
-      box-shadow: 0 8px 18px rgba(15, 23, 42, 0.18);
+      box-shadow: 0 0 0 0.5px rgba(15, 23, 42, 0.06), 0 2px 6px rgba(15, 23, 42, 0.08), 0 12px 28px rgba(15, 23, 42, 0.2);
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -691,10 +693,10 @@ function createFloatingDock(): void {
       width: ${DOCK_PANEL_WIDTH}px;
       min-height: ${DOCK_PANEL_HEIGHT}px;
       border: 1px solid #ffffff;
-      border-radius: 20px;
+      border-radius: ${DOCK_RADIUS}px;
       background: #ffffffe6;
       backdrop-filter: blur(10px);
-      box-shadow: 0 12px 28px rgba(2, 6, 23, 0.14);
+      box-shadow: 0 0 0 0.5px rgba(2, 6, 23, 0.06), 0 2px 6px rgba(2, 6, 23, 0.05), 0 24px 60px rgba(2, 6, 23, 0.2);
       padding: 10px;
       opacity: 0;
       visibility: hidden;
@@ -716,7 +718,7 @@ function createFloatingDock(): void {
     .smart-fill-btn {
       all: initial;
       font-family: inherit;
-      border-radius: 14px;
+      border-radius: 10px;
       min-height: 44px;
       box-sizing: border-box;
       padding: 8px 10px;
@@ -919,7 +921,7 @@ function createFloatingDock(): void {
       padding: 0 10px;
       background: #ffffff;
       border-color: #ffffff;
-      box-shadow: 0 6px 14px rgba(2, 6, 23, 0.14);
+      box-shadow: 0 0 0 0.5px rgba(2, 6, 23, 0.06), 0 2px 6px rgba(2, 6, 23, 0.08), 0 10px 24px rgba(2, 6, 23, 0.16);
       opacity: 1;
     }
     .dock.mode-edge.side-left .compact,
@@ -941,11 +943,11 @@ function createFloatingDock(): void {
       max-height: ${EDGE_DOCK_TOP_BOTTOM_HEIGHT}px;
     }
     .dock.mode-edge.side-right .compact {
-      border-radius: 999px 0 0 999px;
+      border-radius: ${DOCK_RADIUS}px 0 0 ${DOCK_RADIUS}px;
       border-right: 0;
     }
     .dock.mode-edge.side-left .compact {
-      border-radius: 0 999px 999px 0;
+      border-radius: 0 ${DOCK_RADIUS}px ${DOCK_RADIUS}px 0;
       border-left: 0;
     }
     .dock.mode-edge.side-top .compact {
@@ -1003,8 +1005,8 @@ function createFloatingDock(): void {
     .dock.mode-expanded .compact {
       width: ${DOCK_EXPANDED_WIDTH}px;
       height: ${DOCK_EXPANDED_HEIGHT}px;
-      border-radius: 999px;
-      box-shadow: 0 10px 22px rgba(15, 23, 42, 0.24);
+      border-radius: ${DOCK_RADIUS}px;
+      box-shadow: 0 0 0 0.5px rgba(15, 23, 42, 0.06), 0 2px 6px rgba(15, 23, 42, 0.08), 0 16px 36px rgba(15, 23, 42, 0.24);
     }
     .dock.mode-dragging .compact {
       cursor: grabbing;

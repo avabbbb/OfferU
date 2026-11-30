@@ -11,6 +11,13 @@
   --ok-text: #16a34a;
   --warn-bg: #fef3c7;
   --warn-text: #d97706;
+  /* 圆角：与网页版 design-tokens.css 同名同值（2026-11-30 全站改方：面板 12 / 卡片 10 / 输入 8）。
+   * 高于约 40px 的东西不做胶囊；≤36px 的小按钮、chip、分段、开关仍是胶囊。 */
+  --ou-radius-control: 8px;
+  --ou-radius-card: 10px;
+  --ou-radius-floating: 12px;
+  --ou-radius-panel: 12px;
+  --ou-radius-pill: 999px;
 }
 
 :root[data-theme="dark"] {
@@ -26,6 +33,9 @@
   --ok-text: #86efac;
   --warn-bg: #4b3a12;
   --warn-text: #fde68a;
+  /* 深色加强阴影，抄自 design-tokens.css 的深色值 */
+  --ou-shadow-card-raised: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 16px rgba(0, 0, 0, 0.3), 0 22px 48px rgba(0, 0, 0, 0.42);
+  --ou-shadow-field-raised: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 * {
@@ -63,7 +73,7 @@ input {
 .popup-shell {
   width: 100%;
   height: 546px;
-  border-radius: 12px;
+  border-radius: var(--ou-radius-panel);
   border: 1px solid #e4e7ec;
   background: var(--surface);
   box-shadow: 0 10px 28px rgba(2, 6, 23, 0.14);
@@ -107,7 +117,7 @@ input {
   width: 36px;
   height: 36px;
   min-height: 36px;
-  border-radius: 12px;
+  border-radius: var(--ou-radius-card);
   border: 1px solid transparent;
   background: transparent;
   color: #9aa3b2;
@@ -542,7 +552,7 @@ input {
 
 .empty-state {
   border: 1px dashed #d1d5db;
-  border-radius: 9px;
+  border-radius: var(--ou-radius-card);
   background: var(--surface-soft);
   color: #6b7280;
   font-size: 11px;
@@ -554,7 +564,7 @@ input {
 .job-card,
 .resume-card {
   border: 1px solid #e5e7eb;
-  border-radius: 10px;
+  border-radius: var(--ou-radius-card);
   background: #fff;
   padding: 9px 10px;
   display: flex;
@@ -719,7 +729,7 @@ input {
 
 .btn {
   height: 36px;
-  border-radius: 9px;
+  border-radius: var(--ou-radius-card);
   border: 1px solid transparent;
   font-size: 12px;
   font-weight: 700;
@@ -764,7 +774,7 @@ input {
 
 .settings-card {
   border: 1px solid #e5e7eb;
-  border-radius: 9px;
+  border-radius: var(--ou-radius-card);
   background: #fff;
   padding: 8px 10px;
 }
@@ -826,7 +836,7 @@ input {
 
 .segment-group {
   border: 1px solid #e5e7eb;
-  border-radius: 9px;
+  border-radius: var(--ou-radius-card);
   overflow: hidden;
   display: grid;
   gap: 0;
@@ -1218,6 +1228,12 @@ input {
 }
 
 :root[data-theme="dark"] .job-card,
+:root[data-theme="dark"] .resume-card,
+:root[data-theme="dark"] .settings-card {
+  box-shadow: var(--ou-shadow-card-raised);
+}
+
+:root[data-theme="dark"] .job-card,
 :root[data-theme="dark"] .resume-card {
   background: #0f172a;
   border-color: #374151;
@@ -1226,7 +1242,7 @@ input {
 :root[data-theme="dark"] .job-card.is-selected,
 :root[data-theme="dark"] .resume-card.is-selected {
   border-color: #3b82f6;
-  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.3);
+  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.3), var(--ou-shadow-card-raised);
 }
 
 :root[data-theme="dark"] .card-title,
@@ -1553,7 +1569,7 @@ input {
   width: 100%;
   min-height: 110px;
   border: 1px solid #d6dde8;
-  border-radius: 10px;
+  border-radius: var(--ou-radius-control);
   padding: 8px 10px;
   resize: vertical;
   font-size: 12px;
@@ -1613,7 +1629,11 @@ input {
   --ou-capsule-shadow: 0 1px 2px rgba(60, 50, 80, 0.06), 0 4px 12px rgba(60, 50, 80, 0.07);
   --ou-tile-bg: rgba(255, 255, 255, 0.72);
   --ou-elev-1: 0 1px 2px rgba(60, 50, 80, 0.04), 0 6px 20px rgba(60, 50, 80, 0.06);
-  --ou-elev-2-hover: 0 2px 4px rgba(60, 50, 80, 0.06), 0 18px 44px rgba(60, 50, 80, 0.16);
+  --ou-elev-2-hover: 0 0 0 0.5px rgba(60, 50, 80, 0.08), 0 2px 4px rgba(60, 50, 80, 0.10), 0 12px 28px rgba(60, 50, 80, 0.12), 0 32px 72px rgba(60, 50, 80, 0.22);
+  /* 2026-11-30 加强阴影（与网页版同值）：卡片 / 纸面静止用 card-raised，输入框用 field-raised，悬停 field-hover */
+  --ou-shadow-card-raised: 0 0 0 0.5px rgba(60, 50, 80, 0.07), 0 1px 3px rgba(60, 50, 80, 0.10), 0 8px 20px rgba(60, 50, 80, 0.10), 0 24px 56px rgba(60, 50, 80, 0.18);
+  --ou-shadow-field-raised: 0 0 0 0.5px rgba(60, 50, 80, 0.07), 0 1px 2px rgba(60, 50, 80, 0.10), 0 4px 12px rgba(60, 50, 80, 0.10);
+  --ou-shadow-field-hover: 0 0 0 0.5px rgba(60, 50, 80, 0.09), 0 1px 2px rgba(60, 50, 80, 0.10), 0 6px 18px rgba(60, 50, 80, 0.14);
   --ou-elev-3: 0 0 0 0.5px rgba(60, 50, 80, 0.08), 0 12px 32px rgba(60, 50, 80, 0.16);
   --ou-elev-4: 0 0 0 0.5px rgba(60, 50, 80, 0.08), 0 28px 72px rgba(60, 50, 80, 0.24);
   --ou-line-separator: rgba(60, 50, 80, 0.08);
@@ -1652,7 +1672,7 @@ input {
 /* 窗体：一整块磨砂玻璃，无描边 */
 :root:not([data-theme="dark"]) .popup-shell {
   border: 0;
-  border-radius: 22px;
+  border-radius: var(--ou-radius-panel);
   background: var(--ou-glass-bg);
   -webkit-backdrop-filter: blur(24px) saturate(170%);
   backdrop-filter: blur(24px) saturate(170%);
@@ -1667,7 +1687,7 @@ input {
   background: var(--ou-action-primary); box-shadow: var(--ou-capsule-shadow);
 }
 :root:not([data-theme="dark"]) .tab-btn {
-  border: 0; border-radius: 14px; color: var(--ou-text-tertiary);
+  border: 0; border-radius: var(--ou-radius-card); color: var(--ou-text-tertiary);
   transition: background-color var(--ou-motion-base) var(--ou-ease-standard),
     box-shadow var(--ou-motion-base) var(--ou-ease-standard),
     color var(--ou-motion-fast) var(--ou-ease-standard),
@@ -1683,9 +1703,9 @@ input {
 :root:not([data-theme="dark"]) .main-shell {
   margin: 8px 8px 8px 0;
   height: calc(100% - 16px);
-  border-radius: 18px;
+  border-radius: var(--ou-radius-panel);
   background: var(--ou-bg-surface);
-  box-shadow: var(--ou-elev-1);
+  box-shadow: var(--ou-shadow-card-raised);
 }
 :root:not([data-theme="dark"])[data-embed="drawer"] .main-shell { margin: 0; height: 100%; border-radius: 0; }
 :root:not([data-theme="dark"]) .topbar { border-bottom: 0; }
@@ -1735,18 +1755,18 @@ input {
 :root:not([data-theme="dark"]) .splitter,
 :root:not([data-theme="dark"]) .list-wrap { border: 0; background: transparent; padding: 2px; }
 :root:not([data-theme="dark"]) .empty-state {
-  border: 0; border-radius: 14px; background: var(--ou-bg-field); color: var(--ou-text-tertiary);
+  border: 0; border-radius: var(--ou-radius-card); background: var(--ou-bg-field); color: var(--ou-text-tertiary);
 }
 :root:not([data-theme="dark"]) .job-card,
 :root:not([data-theme="dark"]) .resume-card {
-  border: 0; border-radius: 16px; background: var(--ou-capsule-bg); box-shadow: var(--ou-elev-1);
+  border: 0; border-radius: var(--ou-radius-card); background: var(--ou-capsule-bg); box-shadow: var(--ou-shadow-card-raised);
   transition: box-shadow var(--ou-motion-base) var(--ou-ease-standard), transform var(--ou-motion-base) var(--ou-ease-standard);
 }
 :root:not([data-theme="dark"]) .job-card:hover,
 :root:not([data-theme="dark"]) .resume-card:hover { box-shadow: var(--ou-elev-2-hover); transform: translateY(-1px); }
 :root:not([data-theme="dark"]) .job-card.is-selected,
-:root:not([data-theme="dark"]) .resume-card.is-selected { box-shadow: 0 0 0 1.5px var(--ou-action-primary), var(--ou-elev-1); }
-:root:not([data-theme="dark"]) .resume-thumb { border: 0; border-radius: 10px; background: var(--ou-bg-field); }
+:root:not([data-theme="dark"]) .resume-card.is-selected { box-shadow: 0 0 0 1.5px var(--ou-action-primary), var(--ou-shadow-card-raised); }
+:root:not([data-theme="dark"]) .resume-thumb { border: 0; border-radius: var(--ou-radius-control); background: var(--ou-bg-field); }
 :root:not([data-theme="dark"]) .resume-thumb-media.placeholder { background: var(--ou-bg-field); color: var(--ou-text-tertiary); }
 :root:not([data-theme="dark"]) .pick-button { border-radius: 999px; border-color: var(--ou-line-control);
   transition: background-color var(--ou-motion-fast) var(--ou-ease-standard), transform var(--ou-motion-base) var(--ou-ease-spring-soft); }
@@ -1780,7 +1800,7 @@ input {
 
 /* 设置：白卡无描边，行间不画线，输入框是浅灰填充 */
 :root:not([data-theme="dark"]) .settings-title { color: var(--ou-text-primary); font-weight: 650; }
-:root:not([data-theme="dark"]) .settings-card { border: 0; border-radius: 16px; background: var(--ou-capsule-bg); box-shadow: var(--ou-elev-1); padding: 10px 12px; }
+:root:not([data-theme="dark"]) .settings-card { border: 0; border-radius: var(--ou-radius-card); background: var(--ou-capsule-bg); box-shadow: var(--ou-shadow-card-raised); padding: 10px 12px; }
 :root:not([data-theme="dark"]) .settings-card .settings-row + .settings-row { border-top: 0; }
 :root:not([data-theme="dark"]) .settings-label { color: var(--ou-text-primary); }
 :root:not([data-theme="dark"]) .settings-value,
@@ -1792,9 +1812,15 @@ input {
 :root:not([data-theme="dark"]) .filter-field input,
 :root:not([data-theme="dark"]) .search-row input,
 :root:not([data-theme="dark"]) .desktop-launcher-row input {
-  border: 0; border-radius: 12px; background: var(--ou-bg-field); color: var(--ou-text-primary);
+  border: 0; border-radius: var(--ou-radius-control); background: var(--ou-capsule-bg); color: var(--ou-text-primary);
+  box-shadow: var(--ou-shadow-field-raised);
   transition: box-shadow var(--ou-motion-fast) var(--ou-ease-standard), background-color var(--ou-motion-fast) var(--ou-ease-standard);
 }
+:root:not([data-theme="dark"]) .settings-card.stack input:hover:not(:focus),
+:root:not([data-theme="dark"]) .settings-card.stack select:hover:not(:focus),
+:root:not([data-theme="dark"]) .filter-field input:hover:not(:focus),
+:root:not([data-theme="dark"]) .search-row input:hover:not(:focus),
+:root:not([data-theme="dark"]) .desktop-launcher-row input:hover:not(:focus) { box-shadow: var(--ou-shadow-field-hover); }
 :root:not([data-theme="dark"]) .settings-card.stack input:focus,
 :root:not([data-theme="dark"]) .settings-card.stack select:focus,
 :root:not([data-theme="dark"]) .filter-field input:focus,
@@ -1819,5 +1845,5 @@ input {
 :root:not([data-theme="dark"]) .footer-link { color: var(--ou-text-secondary); font-weight: 600; border-radius: 999px; padding: 6px 14px; }
 :root:not([data-theme="dark"]) .footer-link:hover { color: var(--ou-text-primary); background: var(--ou-bg-hover); text-decoration: none; }
 
-:root:not([data-theme="dark"]) .modal-content { border: 0; border-radius: 20px; background: var(--ou-glass-strong);
+:root:not([data-theme="dark"]) .modal-content { border: 0; border-radius: var(--ou-radius-panel); background: var(--ou-glass-strong);
   -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); box-shadow: var(--ou-elev-4); }

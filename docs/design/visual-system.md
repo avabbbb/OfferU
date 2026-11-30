@@ -144,7 +144,7 @@ v1 里「橙色主按钮」改为「墨黑主按钮」：Apple HIG 要求强调�
 | `--ou-radius-button` / `--ou-radius-pill` | 999px | ≤36px 的按钮（胶囊）、图标按钮（圆）、chip、状态胶囊、小分段 |
 
 - HeroUI（只剩 Button / Textarea / Modal / Spinner 几处）的圆角在 `tailwind.config.js` 里对齐：small 8 / medium 10 / large 12（它默认 8 / 12 / 14）。旧组件里的 Tailwind `rounded-xl / rounded-2xl` 改成了 `rounded-[var(--ou-radius-card / panel)]`。
-- 浏览器插件（`extension/popup.css`、填表浮层、邮件浮层）有自己的一套字面值，不读这些 Token，这次没动。
+- 浏览器插件（`extension/static/popup.css`、填表浮层 `src/content/smartfill-v2/ui/field-overlay.ts`、邮件浮层 `src/mail/overlay.ts`、浮动坞 `src/content.ts`）读不到网页版 Token（弹窗是独立页面，浮层在 Shadow DOM 里），各自在 `:root` / `:host` 上抄一份**同名同值**的 `--ou-radius-control/card/floating/panel`、`--ou-shadow-card-raised`、`--ou-shadow-field-raised/-hover`、`--ou-elev-menu`、`--ou-elev-2-hover`（2026-11-30 跟着全站改方加深）。对应关系：弹窗外壳、主纸面、弹窗 12；简历卡、设置卡、空状态、侧栏图标钮 10；输入框、下拉 8，静止白底 + field-raised；填表工具条、「交给 OfferU」胶囊（约 44px 高）、写信结果卡、浮动坞 12，里面的按钮用 8；字段旁的预览卡 10 + card-raised。≤36px 的按钮、chip、分段、开关仍是胶囊。改网页版这几个 Token 的值时，插件里这几处要一起改。
 
 ## 5. 层级（Elevation）L0–L4
 

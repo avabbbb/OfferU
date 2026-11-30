@@ -11,7 +11,9 @@ const STYLE = `
     --ink: #231d19; --text-2: #69625d; --text-3: #827a75;
     --glass: rgba(255,255,255,.92); --field: rgba(60,50,80,.05);
     --capsule-shadow: 0 1px 2px rgba(60,50,80,.06), 0 4px 12px rgba(60,50,80,.07);
-    --elev-3: 0 0 0 .5px rgba(60,50,80,.08), 0 12px 32px rgba(60,50,80,.16);
+    /* 圆角 / 阴影与网页版 design-tokens.css 同名同值（2026-11-30 改方加深）：浮层 12、卡片 10、控件 8；高于约 40px 的不做胶囊 */
+    --ou-radius-control: 8px; --ou-radius-card: 10px; --ou-radius-floating: 12px;
+    --ou-elev-menu: 0 0 0 .5px rgba(60,50,80,.07), 0 2px 6px rgba(60,50,80,.05), 0 24px 60px rgba(60,50,80,.18);
     --green-bg: #e5f5e8; --green-text: #2e693e;
     --yellow-bg: #fff3d6; --yellow-text: #7a5512;
     --red-bg: #ffe8e5; --red-text: #953734;
@@ -23,11 +25,11 @@ const STYLE = `
   .card, .pill {
     position: fixed; right: 20px; bottom: 20px; box-sizing: border-box;
     background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%);
-    box-shadow: inset 0 1px 0 rgba(255,255,255,.7), var(--elev-3);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.7), var(--ou-elev-menu);
     color: var(--ink); font: 13px/1.5 var(--font);
     animation: rise var(--glide) var(--spring);
   }
-  .card { width: min(340px, calc(100vw - 32px)); padding: 16px; border-radius: 20px; display: flex; flex-direction: column; gap: 10px; }
+  .card { width: min(340px, calc(100vw - 32px)); padding: 16px; border-radius: var(--ou-radius-floating); display: flex; flex-direction: column; gap: 10px; }
   .title { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 8px; }
   .lead { color: var(--text-2); margin: 0; }
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -49,7 +51,9 @@ const STYLE = `
   button.primary { background: var(--ink); color: #fff; }
   button.primary:hover:not(:disabled) { background: #000; color: #fff; }
   button:disabled { opacity: .5; cursor: default; }
-  .pill { display: flex; align-items: center; gap: 4px; padding: 5px; border-radius: 999px; }
+  /* 约 44px 高，按规则不做胶囊；里面的按钮跟着用控件圆角，和外框同心 */
+  .pill { display: flex; align-items: center; gap: 4px; padding: 5px; border-radius: var(--ou-radius-floating); }
+  .pill button { border-radius: var(--ou-radius-control); }
   .pill .hint { padding: 0 6px 0 10px; color: var(--text-2); font-size: 12px; white-space: nowrap; }
   @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 `;
