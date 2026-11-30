@@ -39,6 +39,7 @@
     "hono": "^4.13.18",
     "localforage": "^1.10.0",
     "lucide-react": "^0.400.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
     "react-markdown": "^10.1.0",

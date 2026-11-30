@@ -8,7 +8,8 @@ import { homedir } from "node:os";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inflateRawSync } from "node:zlib";
 
-import { CoreError, pdfTextFromBytes, type ToolHandler } from "@offeru/core";
+import { CoreError, type ToolHandler } from "@offeru/core";
+import { extractNodePdfText } from "./pdfjs";
 
 export type LocalFileText = { path: string; text: string; truncated: boolean };
 
@@ -96,7 +97,7 @@ async function pdfText(file: string): Promise<string> {
   } catch (error) {
     const missing = (error as NodeJS.ErrnoException)?.code === "ENOENT";
     if (missing) {
-      return pdfTextFromBytes(readFileSync(file));
+      return extractNodePdfText(new Uint8Array(readFileSync(file)));
     }
     throw new CoreError(`PDF 读取失败：${error instanceof Error ? error.message : String(error)}`, "invalid");
   }

@@ -27,6 +27,7 @@ export interface ExtensionMailCapabilities {
   scanInbox?: boolean;
   webJobQueue?: boolean;
   reminders?: boolean;
+  autoInboxSync?: boolean;
 }
 
 export interface ReminderEventItem {
@@ -38,12 +39,29 @@ export interface ReminderEventItem {
   url?: string | null;
 }
 
+export interface ExtensionTaskLogItem {
+  id: string;
+  kind: "event_reminder" | "auto_inbox_sync";
+  status: "ok" | "retrying" | "failed";
+  attempts: number;
+  summary: string;
+  at: number;
+  error?: string;
+}
+
 export interface ReminderStatus {
   enabled: boolean;
   tracked_count: number;
   next_alarm_at: number | null;
   inbox_nudge_minutes: number;
   last_synced_at: number | null;
+  auto_sync_enabled?: boolean;
+  auto_sync_interval_minutes?: number;
+  auto_sync_providers?: WebmailId[];
+  queued_emails_count?: number;
+  processed_count?: number;
+  last_auto_sync_at?: number | null;
+  recent_runs?: ExtensionTaskLogItem[];
 }
 
 export interface QueuedWebJob {
@@ -55,6 +73,7 @@ export interface QueuedWebJob {
 export interface ScanInboxResult {
   ok: boolean;
   scanned_tabs: number;
+  stage2_fetched?: number;
   messages: HandoffMessage[];
   opened?: boolean;
   error?: string;
@@ -62,7 +81,36 @@ export interface ScanInboxResult {
 
 export interface ComposeAttachment { name: string; type: string; base64: string }
 export interface ComposeRequest { provider: WebmailId; to: string; cc: string[]; subject: string; body: string; attachment: ComposeAttachment | null }
-export interface HandoffMessage { provider: WebmailId; from: string; subject: string; date: string; text: string; links: string[]; url: string }
+export interface HandoffMessage {
+  provider: WebmailId;
+  from: string;
+  subject: string;
+  date: string;
+  text: string;
+  links: string[];
+  url: string;
+  messageId?: string;
+  threadId?: string;
+  bodyScope?: "full" | "snippet";
+}
+
+function fnv1aHex(input: string, seed = 0x811c9dc5): string {
+  let hash = seed >>> 0;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
+/** 不依赖收件箱列表位置的稳定邮件 ID（优先使用插件提取的服务商真实 messageId）。 */
+export function stableEmailFingerprint(msg: Pick<HandoffMessage, "provider" | "from" | "subject" | "date" | "messageId" | "threadId">): string {
+  const raw = String(msg.messageId ?? "").trim();
+  if (raw) return raw.slice(0, 120);
+  const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+  const base = `${msg.provider}|${String(msg.threadId ?? "").trim()}|${norm(msg.from)}|${norm(msg.subject)}|${norm(msg.date)}`;
+  return `${msg.provider}:fp:${fnv1aHex(base, 0x811c9dc5)}${fnv1aHex(base, 0x9e3779b1)}`;
+}
 
 export interface ExtensionMailWindow {
   location: { origin: string };
@@ -79,12 +127,19 @@ export interface ExtensionMail {
   compose(request: ComposeRequest): Promise<void>;
   /** 取走用户「交给 OfferU」的邮件。 */
   takeInbox(): Promise<HandoffMessage[]>;
-  /** 只读扫描当前已打开的 Gmail / QQ / 163 邮箱收件箱可见列表（不拿密码/不发信）。 */
-  scanInbox(options?: { limit?: number; openIfNone?: boolean; openProvider?: WebmailId }): Promise<ScanInboxResult>;
+  /** 两阶段只读扫描当前已打开的 Gmail / QQ / 163 邮箱收件箱（求职相关邮件自动取完整正文与链接）。 */
+  scanInbox(options?: { limit?: number; openIfNone?: boolean; openProvider?: WebmailId; fetchFullBody?: boolean }): Promise<ScanInboxResult>;
   /** 取走插件在无本地伴侣时直送线上网页版的岗位快照队列。 */
   takeJobInbox(): Promise<QueuedWebJob[]>;
-  /** 同步即将到来的未完成日程到扩展后台 chrome.alarms（关掉 OfferU 网页也能弹系统提醒）。 */
-  syncReminders(payload: { events: ReminderEventItem[]; enabled?: boolean; inbox_nudge_minutes?: number }): Promise<ReminderStatus | null>;
+  /** 同步即将到来的未完成日程与后台自动同步设置到扩展 chrome.alarms 持久化账本。 */
+  syncReminders(payload: {
+    events: ReminderEventItem[];
+    enabled?: boolean;
+    inbox_nudge_minutes?: number;
+    auto_sync_enabled?: boolean;
+    auto_sync_interval_minutes?: number;
+    auto_sync_providers?: WebmailId[];
+  }): Promise<ReminderStatus | null>;
   /** 查询扩展后台离线提醒状态。 */
   remindersStatus(): Promise<ReminderStatus | null>;
   /** 插件装好 / 有新邮件交过来时通知。 */
@@ -108,6 +163,7 @@ function capable(value: unknown): ExtensionMailCapabilities | null {
     scanInbox: Boolean(caps.scanInbox),
     webJobQueue: Boolean(caps.webJobQueue),
     reminders: Boolean(caps.reminders),
+    autoInboxSync: Boolean(caps.autoInboxSync),
   };
 }
 
@@ -175,6 +231,7 @@ export function createExtensionMail(win: ExtensionMailWindow, options: { helloTi
         {
           limit: opts.limit ?? 25,
           open_if_none: Boolean(opts.openIfNone),
+          fetch_full_body: opts.fetchFullBody !== false,
           ...(opts.openProvider ? { open_provider: opts.openProvider } : {}),
         },
         requestTimeout,
@@ -183,6 +240,7 @@ export function createExtensionMail(win: ExtensionMailWindow, options: { helloTi
       return {
         ok: Boolean(data.ok),
         scanned_tabs: Number(data.scanned_tabs ?? 0),
+        stage2_fetched: Number(data.stage2_fetched ?? 0),
         messages: Array.isArray(data.messages) ? (data.messages as HandoffMessage[]) : [],
         opened: Boolean(data.opened),
         error: typeof data.error === "string" ? data.error : undefined,

@@ -124,9 +124,9 @@ describe("resume on the web (browser transport)", () => {
     const files = graph(resolve(here, "../src/app.ts"), resolve(here, "../../packages/core/src"));
     const offenders = [...files].flatMap(([file, specs]) => specs.filter((s) => s.startsWith("node:") || ["fs", "path", "child_process"].includes(s)).map((s) => `${file}: ${s}`));
     expect(offenders).toEqual([]);
-    expect([...files.keys()].some((f) => f.includes("routes/resume"))).toBe(true);
+    expect([...files.keys()].some((f) => f.replace(/\\/g, "/").includes("routes/resume"))).toBe(true);
     // school-logo PNGs are not bundled: only the search index is in the graph
-    expect([...files.keys()].some((f) => f.includes("assets/school_logos"))).toBe(false);
+    expect([...files.keys()].some((f) => f.replace(/\\/g, "/").includes("assets/school_logos"))).toBe(false);
   });
 
   it("render → tailor (SSE, user's key) → impact → logos → pdf falls back to window.print (501)", async () => {
@@ -159,7 +159,7 @@ describe("resume on the web (browser transport)", () => {
     const job = (await (await post("/api/tools/save", { type: "job", data: { company: "美团", title: "后端", jd: "Go 后端" } })).json()) as { record: { id: number } };
     const doc = (await (await post("/api/tools/save", { type: "doc", data: { kind: "resume", title: "主简历", body: "# 张三\n\n## 教育\n" } })).json()) as { record: { id: number } };
     const events = SSE_EVENTS(await (await post(`/api/resume/${doc.record.id}/tailor`, { job_id: job.record.id })).text());
-    expect(events.map((e) => e.type)).toEqual(["start", "delta", "delta", "review", "done"]);
+    expect(events.map((e) => e.type)).toEqual(["start", "research", "delta", "delta", "review", "done"]);
     expect(events.at(-1).body).toContain("接口 QPS 提升 30%");
 
     const impact = await post("/api/resume/impact", { answers: [{ old: "- 接口 QPS 提升 30%", question: "?", answer: "QPS 提升一倍" }] });

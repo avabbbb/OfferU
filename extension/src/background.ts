@@ -39,6 +39,7 @@ import {
   handleReminderMessage,
   handleReminderNotificationClick,
   isReminderMessage,
+  recoverAutomationOnStartup,
   type RemindersDeps,
 } from "./background/reminders.js";
 import { safeExtensionDebugPayload, safeExtensionError } from "./lib/safe-error.js";
@@ -1579,10 +1580,20 @@ const remindersDeps: RemindersDeps = {
   },
   offeruTabs: mailDeps.offeruTabs,
   webmailTabs: () => mailDeps.webmailTabs ? mailDeps.webmailTabs() : Promise.resolve([]),
+  requestTab: mailDeps.requestTab,
+  notifyTab: mailDeps.notifyTab,
   openTab: mailDeps.openTab,
   focusTab: mailDeps.focusTab,
   now: mailDeps.now,
 };
+
+chrome.runtime.onStartup?.addListener(() => {
+  void recoverAutomationOnStartup(remindersDeps).catch(() => undefined);
+});
+
+chrome.runtime.onInstalled.addListener(() => {
+  void recoverAutomationOnStartup(remindersDeps).catch(() => undefined);
+});
 
 chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
   if (!isReminderMessage(message)) return undefined;

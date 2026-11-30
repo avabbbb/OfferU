@@ -1,10 +1,10 @@
 // 邮箱网页（Gmail / QQ / 163）上的内容脚本主体。
 // 1. 写信：本标签页是 OfferU 打开的，就向后台取待填草稿，等写信表单出现后填好，浮层告诉用户检查后自己点发送。
 // 2. 读信：用户打开了一封邮件时，右下角出「交给 OfferU」；点了才读这一封交给 OfferU。不扫描收件箱。
-import { base64ToBytes, type ComposeRequest } from "./contract.js";
+import { base64ToBytes, isJobRelevantEmail, stableMessageId, type ComposeRequest } from "./contract.js";
 import { attachmentFile, fallbackText, fillCompose, waitForAttachmentName, waitForCompose, type FillReport } from "./compose.js";
 import { copyText, MailOverlay } from "./overlay.js";
-import { adapterForHost, type WebmailAdapter } from "./providers/index.js";
+import { adapterForHost, type InboxScanRow, type OpenMessage, type WebmailAdapter } from "./providers/index.js";
 
 export interface WebmailRuntime {
   send(message: unknown): Promise<Record<string, unknown> | undefined>;
@@ -89,30 +89,153 @@ export function watchOpenMessages(doc: Document, adapter: WebmailAdapter, runtim
   return () => observer.disconnect();
 }
 
+function stripRowElement(row: InboxScanRow): OpenMessage {
+  const { rowElement: _rowEl, ...rest } = row;
+  return rest;
+}
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * 两阶段只读扫描：
+ * - 第一阶段：读当前收件箱可见列表 + 稳定 messageId（绝不依赖列表下标）+ 零 Token 求职相关性预筛。
+ * - 第二阶段（仅 fetchFullBody=true 且非写信页时）：只对新发现的求职相关邮件（最多 5 封且摘要缺少链接/完整正文）
+ *   短暂打开读信区提取完整正文与所有会议/笔试链接，随后返回收件箱；绝不触碰无关邮件或发送/删除按钮。
+ */
+export async function scanWebmailTwoStage(
+  win: Pick<Window, "document" | "location" | "history">,
+  adapter: WebmailAdapter,
+  options: {
+    limit?: number;
+    fetchFullBody?: boolean;
+    jobOnly?: boolean;
+    skipMessageIds?: readonly string[];
+    maxDeepFetch?: number;
+    settleMs?: number;
+    sleep?: (ms: number) => Promise<void>;
+  } = {},
+): Promise<{
+  ok: true;
+  provider: WebmailAdapter["id"];
+  url: string;
+  messages: OpenMessage[];
+  stage2_fetched: number;
+  skipped_known: number;
+}> {
+  const limit = Math.max(1, Math.min(40, Number(options.limit) || 25));
+  const skipSet = new Set(options.skipMessageIds ?? []);
+  const pause = options.sleep ?? wait;
+  const settleMs = options.settleMs ?? 250;
+  const maxDeepFetch = Math.max(0, Math.min(5, options.maxDeepFetch ?? 5));
+  const results: OpenMessage[] = [];
+  const seen = new Set<string>();
+  let skippedKnown = 0;
+  let stage2Fetched = 0;
+
+  const open = adapter.readOpen(win.document);
+  if (open && (open.subject || open.text)) {
+    const id = stableMessageId({ ...open, provider: adapter.id });
+    if (skipSet.has(id)) {
+      skippedKnown += 1;
+    } else if (!options.jobOnly || isJobRelevantEmail(open)) {
+      seen.add(id);
+      results.push({ ...open, messageId: id, bodyScope: "full" });
+    }
+  }
+
+  const rawRows = adapter.scanInbox?.(win.document, limit) ?? [];
+  const candidates: Array<{ id: string; row: InboxScanRow; jobRelevant: boolean }> = [];
+  for (const row of rawRows) {
+    const id = stableMessageId({ ...row, provider: adapter.id });
+    if (seen.has(id)) continue;
+    if (skipSet.has(id)) {
+      skippedKnown += 1;
+      continue;
+    }
+    const jobRelevant = isJobRelevantEmail(row);
+    if (options.jobOnly && !jobRelevant) continue;
+    seen.add(id);
+    candidates.push({ id, row, jobRelevant });
+    if (results.length + candidates.length >= limit) break;
+  }
+
+  const canDeepFetch = Boolean(options.fetchFullBody) && !adapter.findCompose(win.document) && !open;
+
+  for (const candidate of candidates) {
+    let finalMsg: OpenMessage = { ...stripRowElement(candidate.row), messageId: candidate.id, bodyScope: "snippet" };
+    const needsFullBody = canDeepFetch
+      && candidate.jobRelevant
+      && stage2Fetched < maxDeepFetch
+      && candidate.row.rowElement
+      && !/https?:\/\//i.test(finalMsg.text);
+
+    if (needsFullBody && candidate.row.rowElement) {
+      try {
+        candidate.row.rowElement.click();
+        let opened: OpenMessage | null = null;
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          await pause(settleMs);
+          const probe = adapter.readOpen(win.document);
+          if (probe && probe.text && (!candidate.row.subject || probe.subject.includes(candidate.row.subject.slice(0, 12)))) {
+            opened = probe;
+            break;
+          }
+        }
+        if (opened) {
+          finalMsg = {
+            ...finalMsg,
+            from: opened.from || finalMsg.from,
+            subject: opened.subject || finalMsg.subject,
+            date: opened.date || finalMsg.date,
+            text: opened.text || finalMsg.text,
+            links: opened.links.length ? opened.links : finalMsg.links,
+            messageId: candidate.id,
+            threadId: opened.threadId ?? finalMsg.threadId,
+            bodyScope: "full",
+          };
+          stage2Fetched += 1;
+        }
+        if (!adapter.returnToInbox?.(win.document)) {
+          try { win.history?.back(); } catch { /* ignore */ }
+        }
+        await pause(settleMs);
+      } catch {
+        // 第二阶段任一步骤异常均安全退回第一阶段摘要，不影响整体同步
+      }
+    }
+    results.push(finalMsg);
+  }
+
+  return {
+    ok: true,
+    provider: adapter.id,
+    url: win.location.href,
+    messages: results.slice(0, limit),
+    stage2_fetched: stage2Fetched,
+    skipped_known: skippedKnown,
+  };
+}
+
 export function startWebmail(win: Window, runtime: WebmailRuntime): boolean {
   if (win.top !== win) return false;
   const adapter = adapterForHost(win.location.hostname);
   if (!adapter) return false;
   const overlay = new MailOverlay(win.document);
   runtime.onMessage?.((message) => {
-    const req = message as { type?: string; limit?: number } | null;
+    const req = message as {
+      type?: string;
+      limit?: number;
+      fetchFullBody?: boolean;
+      jobOnly?: boolean;
+      skipMessageIds?: string[];
+    } | null;
     if (req?.type !== "OFFERU_MAIL_SCAN_PAGE") return undefined;
-    const limit = Math.max(1, Math.min(40, Number(req.limit) || 25));
-    const items = [];
-    const seen = new Set<string>();
-    const open = adapter.readOpen(win.document);
-    if (open && (open.subject || open.text)) {
-      seen.add(`${open.from}::${open.subject}`);
-      items.push(open);
-    }
-    for (const row of adapter.scanInbox?.(win.document, limit) ?? []) {
-      const key = `${row.from}::${row.subject}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      items.push(row);
-      if (items.length >= limit) break;
-    }
-    return { ok: true, provider: adapter.id, url: win.location.href, messages: items };
+    return scanWebmailTwoStage(win, adapter, {
+      limit: req.limit,
+      fetchFullBody: Boolean(req.fetchFullBody),
+      jobOnly: Boolean(req.jobOnly),
+      skipMessageIds: Array.isArray(req.skipMessageIds) ? req.skipMessageIds : undefined,
+    });
   });
   void runPendingCompose(win.document, adapter, runtime, overlay)
     .catch(() => undefined)

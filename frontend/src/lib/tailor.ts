@@ -12,15 +12,38 @@ export type TailorAsk = { old: string; why: string; question: string };
 export type TailorCheck = { line: string; kind: string; detail: string };
 // dropped：终稿留了某条确认过的经历，它的数字或强动词却不见了；omitted：整条没写进去的经历标题（按相关性取舍，不提醒）。
 export type TailorDropped = { memory_id: number; title: string; missing: string[] };
-export type TailorChecks = { block: TailorCheck[]; warn: TailorCheck[]; unchecked: string; dropped?: TailorDropped[]; omitted?: string[] };
+export type TailorRoleIntelligenceSummary = {
+  doc_id: number;
+  reused: boolean;
+  sample_count: number;
+  valid_full_jd_count: number;
+  confidence: "high" | "medium" | "low";
+  common_ground: string[];
+  role_delta: string[];
+};
+export type TailorGroundedRubric = {
+  ai_fluff_hits: string[];
+  fact_veto_triggered: boolean;
+  fact_veto_reason: string | null;
+};
+export type TailorChecks = {
+  block: TailorCheck[];
+  warn: TailorCheck[];
+  unchecked: string;
+  dropped?: TailorDropped[];
+  omitted?: string[];
+  rubric?: TailorGroundedRubric;
+};
 
 export type TailorEvent =
   | { type: "start"; job: string }
+  | { type: "research"; message: string }
   | { type: "delta"; text: string }
   | { type: "review"; round: number; pages: number | null }
   | {
     type: "done"; doc_id: number; body: string; resume: unknown; change_id: number; pages: number | null;
     rounds: TailorRound[]; notes: Record<string, string>; grounding: TailorEdit[]; asks?: TailorAsk[]; checks?: TailorChecks;
+    role_intelligence?: TailorRoleIntelligenceSummary | null;
   }
   | { type: "error"; message: string };
 

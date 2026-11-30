@@ -74,7 +74,7 @@ describe("mail bridge contract", () => {
     h.fromPage({ type: "mail-scan-inbox", id: "5", limit: 20, open_if_none: true, open_provider: "gmail" });
     h.fromPage({ type: "job-inbox-take", id: "6" });
     expect(h.sent).toEqual([
-      { type: "OFFERU_MAIL_SCAN_INBOX", limit: 20, open_if_none: true, open_provider: "gmail" },
+      { type: "OFFERU_MAIL_SCAN_INBOX", limit: 20, open_if_none: true, open_provider: "gmail", fetch_full_body: undefined },
       { type: "OFFERU_JOB_INBOX_TAKE" },
     ]);
     expect(h.push({ type: "OFFERU_MAIL_INCOMING" })).toBe(true);
@@ -93,7 +93,15 @@ describe("mail bridge contract", () => {
     h.fromPage({ type: "reminders-sync", id: "r1", events: [{ id: 1, title: "一面", kind: "interview", at: "2026-12-10T14:00" }], enabled: true });
     h.fromPage({ type: "reminders-status", id: "r2" });
     expect(h.sent).toEqual([
-      { type: "OFFERU_REMINDERS_SYNC", events: [{ id: 1, title: "一面", kind: "interview", at: "2026-12-10T14:00" }], enabled: true, inbox_nudge_minutes: undefined },
+      {
+        type: "OFFERU_REMINDERS_SYNC",
+        events: [{ id: 1, title: "一面", kind: "interview", at: "2026-12-10T14:00" }],
+        enabled: true,
+        inbox_nudge_minutes: undefined,
+        auto_sync_enabled: undefined,
+        auto_sync_interval_minutes: undefined,
+        auto_sync_providers: undefined,
+      },
       { type: "OFFERU_REMINDERS_STATUS" },
     ]);
     expect(h.posted.slice(1)).toEqual([

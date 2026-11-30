@@ -61,12 +61,16 @@ export const qqAdapter: WebmailAdapter = {
     const date = queryFirst(docs, READ_DATE);
     const address = from?.getAttribute("e") || from?.getAttribute("title") || "";
     const name = from?.textContent?.trim() || "";
+    const msgHost = body.closest<HTMLElement>("[mid], [mailid], [data-mid], [data-id]");
+    const messageId = msgHost?.getAttribute("mid") || msgHost?.getAttribute("mailid") || msgHost?.getAttribute("data-mid") || msgHost?.getAttribute("data-id") || undefined;
     return {
       from: address && name && !name.includes(address) ? `${name} <${address}>` : address || name,
       subject: subject.textContent?.trim() ?? "",
       date: date?.textContent?.trim() ?? "",
       text: readableText(body),
       links: linksIn(body),
+      ...(messageId ? { messageId } : {}),
+      bodyScope: "full",
     };
   },
   scanInbox(doc, limit = 25) {
@@ -74,12 +78,22 @@ export const qqAdapter: WebmailAdapter = {
     for (const scope of reachableDocuments(doc)) {
       const rows = Array.from(scope.querySelectorAll<HTMLElement>(".mail-list-item, .list_item, table.i tr, [class*='mail-item']")).slice(0, limit);
       for (const row of rows) {
-        const subject = row.querySelector<HTMLElement>(".mail-list-subject, .tt, .gt u, [class*='subject']")?.textContent?.trim() || "";
+        const subjectEl = row.querySelector<HTMLElement>(".mail-list-subject, .tt, .gt u, [class*='subject']");
+        const subject = subjectEl?.textContent?.trim() || "";
         const senderEl = row.querySelector<HTMLElement>(".mail-list-sender, .tl, [e*='@'], [title*='@'], [class*='sender'], [class*='from']");
         const addr = senderEl?.getAttribute("e") || senderEl?.getAttribute("title") || "";
         const name = senderEl?.textContent?.trim() || "";
         const snippet = row.querySelector<HTMLElement>(".mail-list-abstract, .mail-list-summary, .b_size, [class*='abstract'], [class*='summary']")?.textContent?.trim() || "";
         const date = row.querySelector<HTMLElement>(".mail-list-time, .dt, [class*='time'], [class*='date']")?.textContent?.trim() || "";
+        const idNode = row.querySelector<HTMLElement>("[mid], [mailid], [data-mid], [data-id], input[name='mailid']");
+        const messageId = row.getAttribute("mid")
+          || row.getAttribute("mailid")
+          || row.getAttribute("data-mid")
+          || row.getAttribute("data-id")
+          || idNode?.getAttribute("mid")
+          || idNode?.getAttribute("mailid")
+          || idNode?.getAttribute("value")
+          || undefined;
         if (!subject && !snippet) continue;
         out.push({
           from: addr && name && !name.includes(addr) ? `${name} <${addr}>` : addr || name,
@@ -87,10 +101,23 @@ export const qqAdapter: WebmailAdapter = {
           date,
           text: snippet || subject,
           links: [],
+          ...(messageId ? { messageId } : {}),
+          bodyScope: "snippet" as const,
+          rowElement: subjectEl ?? row,
         });
         if (out.length >= limit) return out;
       }
     }
     return out;
+  },
+  returnToInbox(doc) {
+    for (const scope of reachableDocuments(doc)) {
+      const backBtn = queryFirst<HTMLElement>(scope, ['a[name="back"]', '.btn_back', '[class*="back-btn"]', 'button[aria-label*="返回"]']) ?? findClickableByText(scope, ["返回"]);
+      if (backBtn) {
+        backBtn.click();
+        return true;
+      }
+    }
+    return false;
   },
 };

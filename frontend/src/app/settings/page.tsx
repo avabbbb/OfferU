@@ -54,6 +54,7 @@ import { useConfig, updateConfig } from "@/lib/hooks";
 import { syncApi } from "@/lib/syncClient";
 import { isMailUnsupported, mailApi } from "@/lib/mailClient";
 import { AgentConnectionPanel } from "@/components/workbench/AgentConnectionPanel";
+import { SkillHubPanel } from "@/components/settings/SkillHubPanel";
 import { DemoBridgeDialog } from "@/components/workbench/DemoBridgeDialog";
 import { DemoDataDialog } from "@/components/workbench/DemoDataDialog";
 import { JobSourceConnectionsCard } from "@/components/settings/JobSourceConnectionsCard";
@@ -1404,7 +1405,12 @@ export default function SettingsPage() {
   const renderDetail = (key: SectionKey): ReactNode => {
     switch (key) {
       case "agent":
-        return <AgentConnectionPanel embedded />;
+        return (
+          <>
+            <AgentConnectionPanel embedded />
+            {!SHOWCASE && <SkillHubPanel />}
+          </>
+        );
       case "models":
         return modelSection;
       case "mail":

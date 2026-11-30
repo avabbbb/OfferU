@@ -1,31 +1,71 @@
-// P2 Evidence-Grounded Role Intelligence & 「原汤化原食」 Resume Tailoring Workflow (MASTER GOAL V2):
-// Enforces a strict two-skill workflow with hard preconditions and factual veto gates:
-//   Skill 01 (Role Intelligence): benchmarks target JD against peer, +1, and +2 roles ->
-//     Common Ground (must-have) / Role Delta (differentiator) / Senior Benchmark / Evidence Gap,
-//     with explicit sample count, sources, confidence, and fact-vs-inference separation.
-//   Skill 02 (原汤化原食 Resume Tailoring): maps complete Profile memories into 4 quadrants:
-//     - full_match: adopt mature domain terminology directly
-//     - partial_match: keep domain vocabulary, honestly scope down ownership/scale
-//     - gap_important: turn into Socratic evidence-mining asks & Goal learning tasks
-//     - gap_minor: deprioritize, never pad fluff
-//   Quality Gate: Resume Quality Rubric V1 (6 weighted dimensions + Fact Hallucination Veto Gate).
+// P2 Evidence-Grounded Role Intelligence & 「原汤化原食」 Resume Tailoring Workflow (MASTER GOAL V4):
+// Enforces a strict two-skill workflow with real full-JD web research, sample validation,
+// peer/+1/+2 benchmarking, capability citation matrix, and factual veto gates:
+//   Skill 01 (Role Intelligence):
+//     - Multi-tier public career search (peer, +1, +2)
+//     - Actual full-JD page fetching via injected HttpFetch (NEVER equates snippet count with valid JD count!)
+//     - Deterministic sample validation: source verification, expired/closed detection, role relevance filtering, tier classification
+//     - Auto-backfill round-2 search when valid full-JD samples are insufficient; explicit low-confidence reasons when thin
+//     - Outputs Common Ground / Role Delta / Senior Benchmark / Evidence Gap / Capability Citation Matrix
+//   Skill 02 (原汤化原食 Resume Tailoring):
+//     - Maps complete confirmed Profile memories into 4 quadrants (full_match, partial_match, gap_important, gap_minor)
+//     - Unified with official Resume Editor (`runTailor` / `doc.resume`) + Socratic asks + Fact Veto Gate.
 
 import { label } from "../labels";
 import { saveRecord } from "../operations";
-import { webSearch, type SearchClient } from "../tools/net";
+import { fetchPage, PASTE_ONLY_DOMAINS, RESTRICTED_DOMAINS, webSearch, type HttpFetch, type SearchClient } from "../tools/net";
 import { CoreError, type CoreContext, type CoreStore, type StoredRecord } from "../types";
 import { extractJsonPayload, wrapUntrustedExternalContent, type ReasoningEngine } from "./autonomy";
 import { getActiveCareerGoal } from "./goals";
 
 export type MatchQuadrant = "full_match" | "partial_match" | "gap_important" | "gap_minor";
+export type RoleBenchmarkTier = "target" | "peer" | "+1" | "+2";
+
+export interface RoleIntelligenceSample {
+  sample_id: string;
+  label: string;
+  kind: "target_jd" | "local_peer_jd" | "public_full_jd" | "public_search_snippet";
+  tier: RoleBenchmarkTier;
+  url?: string;
+  date?: string;
+  source_verified: boolean;
+  full_jd_fetched: boolean;
+  expired: boolean;
+  role_relevance_score: number;
+  excluded_reason?: string;
+  excerpt: string;
+}
+
+export interface RoleIntelligenceSampleQuality {
+  valid_full_jd_count: number;
+  snippet_only_count: number;
+  excluded_sample_count: number;
+  peer_count: number;
+  plus1_count: number;
+  plus2_count: number;
+  web_search_used: boolean;
+  backfill_rounds: number;
+  confidence_reasons: string[];
+}
+
+export interface CapabilityCitationItem {
+  capability: string;
+  peer_frequency: string;
+  senior_frequency: string;
+  tier_signal: "common_ground" | "role_delta" | "senior_benchmark";
+  citations: Array<{ sample_id: string; label: string; url?: string; quote: string }>;
+}
 
 export interface RoleIntelligenceSpec {
-  version: 1;
+  version: 1 | 2;
   job_id: number;
   target_role: string;
   sample_count: number;
   confidence: "high" | "medium" | "low";
-  sources: Array<{ label: string; kind: "local_peer_jd" | "public_search" | "target_jd"; url?: string; date?: string }>;
+  sources: Array<{ label: string; kind: "local_peer_jd" | "public_search" | "public_full_jd" | "target_jd"; url?: string; date?: string; tier?: RoleBenchmarkTier; full_jd_fetched?: boolean }>;
+  samples?: RoleIntelligenceSample[];
+  sample_quality?: RoleIntelligenceSampleQuality;
+  capability_matrix?: CapabilityCitationItem[];
   common_ground: Array<{ skill: string; evidence_note: string }>;
   role_delta: Array<{ skill: string; why_differentiating: string; is_inference: boolean }>;
   senior_benchmark: Array<{ level: "+1" | "+2"; capability: string; authentic_phrasing: string }>;
@@ -67,6 +107,7 @@ export interface GroundedTailoringWorkflowResult {
   job_label: string;
   role_intelligence_doc_id: number;
   reused_role_intelligence: boolean;
+  resume_doc_id?: number;
   is_draft_only: boolean;
   draft_notice: string | null;
   conflicts_detected: string[];
@@ -112,7 +153,7 @@ function detectMemoryConflicts(memories: readonly StoredRecord[]): string[] {
   return conflicts;
 }
 
-const AI_FLUFF_PATTERNS = [
+export const AI_FLUFF_PATTERNS = [
   "赋能",
   "抓手",
   "闭环思维",
@@ -123,17 +164,222 @@ const AI_FLUFF_PATTERNS = [
   "拥有极强的学习能力",
 ];
 
+// ---------- Deterministic JD Sample Validation & Multi-Tier Web Fetching ----------
+
+const EXPIRED_JD_RE = /(岗位已下线|职位已下线|职位已关闭|岗位已关闭|已停止招聘|该职位已招满|招聘已结束|job\s+(?:is\s+)?closed|no longer accepting applications|position has been filled|listing expired)/i;
+const JD_STRUCTURE_RE = /(岗位职责|工作职责|职位描述|任职要求|任职资格|岗位要求|加分项|responsibilities|requirements|qualifications|what you['’]?ll do)/i;
+const PLUS2_TIER_RE = /(专家|负责人|总监|首席|架构师|技术总监|产品总监|staff\b|principal\b|director\b|head of|lead\b|p8|p9|t11|t12|8年以上|10年以上)/i;
+const PLUS1_TIER_RE = /(高级|资深|高阶|senior\b|sr\.?\b|p6|p7|t9|t10|3-5年|3年以上|5年以上)/i;
+const GENERIC_ROLE_WORDS = new Set(["工程师", "经理", "实习生", "实习", "专员", "岗", "校招", "社招", "春招", "秋招", "招聘", "jd", "2025", "2026", "2027", "届"]);
+
+/** Extract core role domain tokens (Chinese bi-grams/keywords + English words) for relevance scoring. */
+export function extractRoleTokens(text: string): string[] {
+  const lower = text.toLowerCase();
+  const tokens = new Set<string>();
+  for (const m of lower.matchAll(/[a-z][a-z0-9+#.-]{1,20}/g)) {
+    if (!GENERIC_ROLE_WORDS.has(m[0])) tokens.add(m[0]);
+  }
+  const domainKeywords = [
+    "产品", "后端", "前端", "全栈", "算法", "大模型", "智能体", "数据", "分析", "研发", "开发",
+    "测试", "运维", "安全", "架构", "设计", "交互", "视觉", "运营", "增长", "商业化", "策略",
+    "风控", "推荐", "搜索", "广告", "支付", "客户端", "嵌入式", "量化", "投研", "咨询", "财务",
+    "供应链", "市场", "销售", "人力", "法务", "机器学习", "深度学习", "自然语言", "多模态", "音频", "视频",
+  ];
+  for (const kw of domainKeywords) {
+    if (lower.includes(kw)) tokens.add(kw);
+  }
+  return [...tokens];
+}
+
+export function scoreRoleRelevance(targetTitle: string, targetJd: string, candidateTitle: string, candidateText: string): number {
+  const titleTokens = extractRoleTokens(targetTitle);
+  const targetTokens = extractRoleTokens(`${targetTitle} ${targetJd.slice(0, 400)}`);
+  if (targetTokens.length === 0) return 0.5;
+  const hay = `${candidateTitle} ${candidateText.slice(0, 1400)}`.toLowerCase();
+  const titleLower = candidateTitle.toLowerCase();
+
+  let titleHits = 0;
+  for (const tok of titleTokens) {
+    if (titleLower.includes(tok)) titleHits += 1;
+    else if (hay.includes(tok)) titleHits += 0.8;
+  }
+  const titleScore = titleTokens.length > 0 ? Math.min(1, titleHits / titleTokens.length) : 0;
+
+  let weightedHits = 0;
+  let totalWeight = 0;
+  const titleSet = new Set(titleTokens);
+  for (const tok of targetTokens) {
+    const w = titleSet.has(tok) ? 2 : 1;
+    totalWeight += w;
+    if (titleLower.includes(tok)) weightedHits += w;
+    else if (hay.includes(tok)) weightedHits += w * 0.75;
+  }
+  const overallScore = totalWeight > 0 ? Math.min(1, weightedHits / totalWeight) : 0.5;
+  return Number(Math.max(titleScore, overallScore).toFixed(2));
+}
+
+export function classifyBenchmarkTier(title: string, text: string, hint: RoleBenchmarkTier = "peer"): RoleBenchmarkTier {
+  const titleAndHead = `${title} ${text.slice(0, 220)}`;
+  if (PLUS2_TIER_RE.test(titleAndHead)) return "+2";
+  if (PLUS1_TIER_RE.test(titleAndHead)) return "+1";
+  return hint === "target" ? "peer" : hint;
+}
+
+function isRestrictedUrl(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return [...RESTRICTED_DOMAINS, ...PASTE_ONLY_DOMAINS].some((d) => host === d || host.endsWith(`.${d}`));
+  } catch {
+    return true;
+  }
+}
+
+export function validateJdSample(params: {
+  sample_id: string;
+  label: string;
+  kind: RoleIntelligenceSample["kind"];
+  tierHint: RoleBenchmarkTier;
+  url?: string;
+  date?: string;
+  targetTitle: string;
+  targetJd: string;
+  text: string;
+  sourceVerified: boolean;
+  fetchedFullPage: boolean;
+}): RoleIntelligenceSample {
+  const cleanText = params.text.replace(/\s+/g, " ").trim();
+  const expired = EXPIRED_JD_RE.test(cleanText);
+  const hasJdStructure = JD_STRUCTURE_RE.test(cleanText) && cleanText.length >= 90;
+  const fullJdFetched = params.kind === "target_jd"
+    || params.kind === "local_peer_jd"
+    || (params.fetchedFullPage && hasJdStructure);
+  const effectiveKind: RoleIntelligenceSample["kind"] = params.kind === "public_full_jd" && !fullJdFetched
+    ? "public_search_snippet"
+    : params.kind;
+  const relevance = params.kind === "target_jd"
+    ? 1
+    : scoreRoleRelevance(params.targetTitle, params.targetJd, params.label, cleanText);
+  const tier = params.kind === "target_jd" ? "target" : classifyBenchmarkTier(params.label, cleanText, params.tierHint);
+
+  let excludedReason: string | undefined;
+  if (params.kind !== "target_jd") {
+    if (expired) excludedReason = "岗位已下线或招聘已结束";
+    else if (cleanText.length < 40) excludedReason = "正文过短，缺少有效职责或要求";
+    else if (relevance < 0.25) excludedReason = `岗位方向相关性不足（score=${relevance}）`;
+  }
+
+  return {
+    sample_id: params.sample_id,
+    label: params.label,
+    kind: effectiveKind,
+    tier,
+    ...(params.url ? { url: params.url } : {}),
+    ...(params.date ? { date: params.date } : {}),
+    source_verified: params.sourceVerified,
+    full_jd_fetched: fullJdFetched,
+    expired,
+    role_relevance_score: relevance,
+    ...(excludedReason ? { excluded_reason: excludedReason } : {}),
+    excerpt: cleanText.slice(0, fullJdFetched ? 1200 : 300),
+  };
+}
+
+export function computeSampleQuality(
+  samples: readonly RoleIntelligenceSample[],
+  meta: { webSearchUsed: boolean; backfillRounds: number },
+): { confidence: "high" | "medium" | "low"; quality: RoleIntelligenceSampleQuality } {
+  const nonTarget = samples.filter((s) => s.kind !== "target_jd");
+  const valid = nonTarget.filter((s) => !s.excluded_reason);
+  const excluded = nonTarget.filter((s) => Boolean(s.excluded_reason));
+
+  const validFullJds = valid.filter((s) => s.full_jd_fetched);
+  const snippetsOnly = valid.filter((s) => !s.full_jd_fetched);
+  const peerCount = valid.filter((s) => s.tier === "peer").length;
+  const plus1Count = valid.filter((s) => s.tier === "+1").length;
+  const plus2Count = valid.filter((s) => s.tier === "+2").length;
+  const seniorFullCount = validFullJds.filter((s) => s.tier === "+1" || s.tier === "+2").length;
+  const seniorAnyCount = plus1Count + plus2Count;
+
+  const reasons: string[] = [];
+  let confidence: "high" | "medium" | "low";
+  if (validFullJds.length >= 3 && (seniorFullCount >= 1 || seniorAnyCount >= 2)) {
+    confidence = "high";
+    reasons.push(`已校验 ${validFullJds.length} 份有效完整 JD（同级 ${peerCount} / +1 ${plus1Count} / +2 ${plus2Count}），具备完整职级对标依据。`);
+  } else if (validFullJds.length >= 1 || (snippetsOnly.length >= 3 && seniorAnyCount >= 1)) {
+    confidence = "medium";
+    if (validFullJds.length < 3) reasons.push(`有效完整 JD 仅 ${validFullJds.length} 份（摘要 ${snippetsOnly.length} 份），建议继续补充公开招聘官网完整 JD。`);
+    if (seniorFullCount === 0) reasons.push("缺少 +1/+2 完整 JD 原文，高阶职级对标以摘要与行业常规为主。");
+  } else {
+    confidence = "low";
+    if (!meta.webSearchUsed) reasons.push("未启用联网搜索，且本地有效对照岗位不足。");
+    reasons.push(`有效完整对照 JD 仅 ${validFullJds.length} 份（已排除 ${excluded.length} 份过期或无关样本），严禁将搜索摘要数量等同于完整 JD 样本。`);
+  }
+
+  return {
+    confidence,
+    quality: {
+      valid_full_jd_count: validFullJds.length,
+      snippet_only_count: snippetsOnly.length,
+      excluded_sample_count: excluded.length,
+      peer_count: peerCount,
+      plus1_count: plus1Count,
+      plus2_count: plus2Count,
+      web_search_used: meta.webSearchUsed,
+      backfill_rounds: meta.backfillRounds,
+      confidence_reasons: reasons,
+    },
+  };
+}
+
+function cleanRoleForSearch(title: string): string {
+  return title
+    .replace(/[（(][^）)]*[）)]/g, " ")
+    .replace(/\b(202\d届?|校招|实习生?|暑期|日常|春招|秋招|senior|sr\.?|junior|staff|principal)\b/gi, " ")
+    .replace(/(?:高级|资深|高阶|初级|专家|负责人)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim() || title.trim() || "AI 产品经理";
+}
+
+/** Format Role Intelligence spec into a compact prompt block for unified official resume tailoring (`runTailor`). */
+export function formatRoleIntelligenceForTailor(spec: RoleIntelligenceSpec): string {
+  const lines: string[] = [
+    `目标岗位：${spec.target_role} · 样本 ${spec.sample_count} 份 · 置信度 ${spec.confidence}`,
+  ];
+  if (spec.sample_quality) {
+    const q = spec.sample_quality;
+    lines.push(`样本质量：有效完整 JD ${q.valid_full_jd_count} 份（同级 ${q.peer_count} / +1 ${q.plus1_count} / +2 ${q.plus2_count}），摘要 ${q.snippet_only_count} 份，排除无关/过期 ${q.excluded_sample_count} 份。`);
+  }
+  if (spec.common_ground.length) {
+    lines.push("Common Ground（基础必备能力）：" + spec.common_ground.map((x) => `${x.skill}（${x.evidence_note}）`).join("；"));
+  }
+  if (spec.role_delta.length) {
+    lines.push("Role Delta（差异化信号·推断）：" + spec.role_delta.map((x) => `${x.skill}（${x.why_differentiating}）`).join("；"));
+  }
+  if (spec.senior_benchmark.length) {
+    lines.push("Senior Benchmark（+1/+2 行业专业表达参考，仅借鉴语言结构，绝不编造经历）："
+      + spec.senior_benchmark.map((x) => `[${x.level}] ${x.capability} → ${x.authentic_phrasing}`).join("；"));
+  }
+  if (spec.evidence_gaps.length) {
+    lines.push("Evidence Gaps（证据缺口，禁止编造，需留在审稿追问 asks 里）："
+      + spec.evidence_gaps.map((x) => `${x.requirement}（追问：${x.mining_question}）`).join("；"));
+  }
+  lines.push(
+    "原汤化原食四象限写法：完全匹配项直接用成熟行业术语与「场景聚焦+动作+可核查结果」结构呈现；部分匹配项保留专业语言框架但如实限定角色范围（参与/协助/模块负责）；重要缺口严禁编造，留给追问；禁用「赋能」「抓手」「闭环思维」「具备出色的产品规划能力」等空泛 AI 套话。",
+  );
+  return lines.join("\n");
+}
+
 /**
  * Step 1 (Hard Precondition): Role Intelligence Skill execution.
- * Benchmarks target JD against peer JDs already in CoreStore + optional public search results,
- * preserving sample count, source list, confidence, and strict fact-vs-inference labeling.
+ * Benchmarks target JD against validated local peer JDs + multi-tier real public full-JD fetching,
+ * preserving sample quality, citations, confidence reasons, and strict fact-vs-inference labeling.
  */
 export async function runRoleIntelligence(
   store: CoreStore,
   jobId: number,
   engine: ReasoningEngine | null,
   ctx: CoreContext,
-  options: { search?: SearchClient | null } = {},
+  options: { search?: SearchClient | null; fetch?: HttpFetch | null } = {},
 ): Promise<{ doc_id: number; spec: RoleIntelligenceSpec; change_id: number | null; duration_ms: number }> {
   const job = await store.get("job", jobId);
   if (!job) throw new CoreError(`岗位 #${jobId} 不存在`, "not_found");
@@ -146,55 +392,149 @@ export async function runRoleIntelligence(
     getActiveCareerGoal(store),
   ]);
 
-  const peerJobs = allJobs.filter((j) => j.id !== job.id && String(j.jd ?? "").trim().length > 20).slice(0, 5);
-  const sources: RoleIntelligenceSpec["sources"] = [
-    { label: `目标岗位 #${job.id} ${label(job)}`, kind: "target_jd", url: typeof job.url === "string" ? job.url : undefined, date: job.updated_at.slice(0, 10) },
-    ...peerJobs.map((p) => ({
-      label: `同类对照岗位 #${p.id} ${label(p)}`,
-      kind: "local_peer_jd" as const,
-      url: typeof p.url === "string" ? p.url : undefined,
-      date: p.updated_at.slice(0, 10),
-    })),
+  const targetTitle = String(job.title ?? label(job));
+  const targetJd = String(job.jd ?? "");
+  let sampleSeq = 1;
+  const nextSampleId = () => `S${sampleSeq++}`;
+
+  const samples: RoleIntelligenceSample[] = [
+    validateJdSample({
+      sample_id: nextSampleId(),
+      label: `目标岗位 #${job.id} ${label(job)}`,
+      kind: "target_jd",
+      tierHint: "target",
+      url: typeof job.url === "string" ? job.url : undefined,
+      date: job.updated_at.slice(0, 10),
+      targetTitle,
+      targetJd,
+      text: targetJd,
+      sourceVerified: true,
+      fetchedFullPage: true,
+    }),
   ];
 
-  // Optional public web search for +1/+2 benchmark JDs (gracefully skipped if search not configured)
-  const searchSnippets: string[] = [];
+  for (const p of allJobs.filter((j) => j.id !== job.id && String(j.jd ?? "").trim().length > 20).slice(0, 6)) {
+    samples.push(validateJdSample({
+      sample_id: nextSampleId(),
+      label: `本地对照岗位 #${p.id} ${label(p)}`,
+      kind: "local_peer_jd",
+      tierHint: "peer",
+      url: typeof p.url === "string" ? p.url : undefined,
+      date: p.updated_at.slice(0, 10),
+      targetTitle,
+      targetJd,
+      text: String(p.jd ?? ""),
+      sourceVerified: Boolean(p.url),
+      fetchedFullPage: true,
+    }));
+  }
+
+  let webSearchUsed = false;
+  let backfillRounds = 0;
+
   if (options.search) {
-    try {
-      const q = `${String(job.title ?? "AI 产品")} 高级 OR 资深 JD 职责 要求`;
-      const res = await webSearch(options.search, q, 4);
-      for (const item of res.items.slice(0, 4)) {
-        sources.push({ label: item.title, kind: "public_search", url: item.url, date: ctx.today });
-        searchSnippets.push(`${item.title} (${item.url}): ${item.snippet}`);
+    webSearchUsed = true;
+    const coreRole = cleanRoleForSearch(targetTitle);
+    const seenUrls = new Set<string>(samples.map((s) => s.url).filter(Boolean) as string[]);
+    let fetchBudget = 6;
+
+    const runSearchRound = async (queries: Array<{ q: string; tierHint: RoleBenchmarkTier }>) => {
+      for (const { q, tierHint } of queries) {
+        try {
+          const res = await webSearch(options.search, q, 4);
+          for (const item of res.items.slice(0, 4)) {
+            const url = String(item.url ?? "").trim();
+            if (!url || seenUrls.has(url) || isRestrictedUrl(url)) continue;
+            seenUrls.add(url);
+            let fullText = `${item.title}\n${item.snippet}`;
+            let fetchedFull = false;
+            if (options.fetch && fetchBudget > 0) {
+              fetchBudget -= 1;
+              try {
+                const page = await fetchPage(options.fetch, url);
+                if (page.text && page.text.length >= 90) {
+                  fullText = `${page.title || item.title}\n${page.text}`;
+                  fetchedFull = true;
+                }
+              } catch {
+                // Keep snippet fallback, explicitly marked full_jd_fetched=false!
+              }
+            }
+            samples.push(validateJdSample({
+              sample_id: nextSampleId(),
+              label: item.title || url,
+              kind: fetchedFull ? "public_full_jd" : "public_search_snippet",
+              tierHint,
+              url,
+              date: ctx.today,
+              targetTitle,
+              targetJd,
+              text: fullText,
+              sourceVerified: fetchedFull,
+              fetchedFullPage: fetchedFull,
+            }));
+          }
+        } catch {
+          // Single query failure shouldn't abort remaining tiers
+        }
       }
-    } catch {
-      // Proceed with local peer JDs and honestly report sample count & confidence!
+    };
+
+    // Round 1: peer + +1 + +2 targeted official/public JD search
+    await runSearchRound([
+      { q: `${coreRole} 岗位职责 任职要求 招聘 JD`, tierHint: "peer" },
+      { q: `高级 OR 资深 ${coreRole} 岗位职责 任职要求 JD`, tierHint: "+1" },
+      { q: `专家 OR 负责人 ${coreRole} 岗位职责 JD`, tierHint: "+2" },
+    ]);
+
+    // Round 2 Auto-Backfill when valid full-JD or senior coverage is insufficient
+    const round1Check = computeSampleQuality(samples, { webSearchUsed, backfillRounds: 0 });
+    if (round1Check.quality.valid_full_jd_count < 2 || (round1Check.quality.plus1_count + round1Check.quality.plus2_count) === 0) {
+      backfillRounds = 1;
+      await runSearchRound([
+        { q: `"${coreRole}" 字节 OR 腾讯 OR 阿里 OR 美团 招聘 岗位职责`, tierHint: "peer" },
+        { q: `"高级${coreRole}" OR "资深${coreRole}" 任职资格`, tierHint: "+1" },
+      ]);
     }
   }
 
+  const validSamples = samples.filter((s) => !s.excluded_reason);
+  const { confidence, quality } = computeSampleQuality(samples, { webSearchUsed, backfillRounds });
   const confirmedMemories = memories.filter(isConfirmedFactMemory);
-  const sampleCount = sources.length;
-  const confidence: RoleIntelligenceSpec["confidence"] = sampleCount >= 4 ? "high" : sampleCount >= 2 ? "medium" : "low";
+
+  const sources: RoleIntelligenceSpec["sources"] = validSamples.map((s) => ({
+    label: s.label,
+    kind: s.kind === "public_search_snippet" ? "public_search" : s.kind,
+    url: s.url,
+    date: s.date,
+    tier: s.tier,
+    full_jd_fetched: s.full_jd_fetched,
+  }));
+  const sampleCount = validSamples.length;
 
   const systemPrompt = [
-    "你是 OfferU 的 Role Intelligence（岗位情报与职级对标）专家。只输出严格合法的 JSON，不输出任何其他文字。",
-    "任务：对比目标岗位 JD、同级对照 JD 以及高一/高二级（+1/+2）能力要求，输出：",
-    "1) common_ground：同类岗位共同要求的基础必要能力；",
+    "你是 OfferU 的 Role Intelligence（岗位情报与职级对标，覆盖同级 / +1 / +2）专家。只输出严格合法的 JSON，不输出任何其他文字。",
+    "任务：严格基于下方已验证样本（标有 sample_id 如 S1/S2、tier 如 peer/+1/+2、是否完整 JD），对比目标岗位与同级/+1/+2 样本，输出：",
+    "1) common_ground：同类岗位共同要求的基础必要能力（注明 sample_id 依据）；",
     "2) role_delta：目标岗位尤其看重的差异化信号（必须标明 is_inference: true，不宣称一定是面试官个人偏好）；",
     "3) senior_benchmark：+1 / +2 职级的能力与行业成熟专业表达（供原汤化原食借鉴术语与结构，绝不照搬虚假业绩）；",
-    "4) evidence_gaps：对照候选人已确认档案，找出当前证据缺失或薄弱处，生成一句苏格拉底式经历挖掘提问。",
+    "4) evidence_gaps：对照候选人已确认档案，找出当前证据缺失或薄弱处，生成一句苏格拉底式经历挖掘提问；",
+    "5) capability_matrix：核心能力出现频次与原文引用矩阵（每条列出同级频次、高阶频次、原文 sample_id 与简短原话 quote）。",
     "输出 JSON 格式：",
-    '{"common_ground":[{"skill":"能力名","evidence_note":"来源依据"}],"role_delta":[{"skill":"差异化能力","why_differentiating":"原因","is_inference":true}],"senior_benchmark":[{"level":"+1","capability":"高阶能力","authentic_phrasing":"招聘市场成熟专业表达"}],"evidence_gaps":[{"requirement":"缺口要求","priority":"high","mining_question":"向候选人追问的具体问题"}]}',
+    '{"common_ground":[{"skill":"能力名","evidence_note":"S1/S2 来源依据"}],"role_delta":[{"skill":"差异化能力","why_differentiating":"原因","is_inference":true}],"senior_benchmark":[{"level":"+1","capability":"高阶能力","authentic_phrasing":"招聘市场成熟专业表达"}],"evidence_gaps":[{"requirement":"缺口要求","priority":"high","mining_question":"向候选人追问的具体问题"}],"capability_matrix":[{"capability":"能力名","peer_frequency":"2/3","senior_frequency":"2/2","tier_signal":"common_ground","citations":[{"sample_id":"S2","quote":"原文简短摘录"}]}]}',
   ].join("\n");
 
+  const validNonTarget = validSamples.filter((s) => s.kind !== "target_jd");
   const userPrompt = [
     `目标岗位：#${job.id} ${label(job)}`,
     `长期职业目标：${activeGoal ? activeGoal.title : "未设定"}`,
-    `目标 JD：\n${wrapUntrustedExternalContent(`job:${job.id}`, String(job.jd ?? ""), 1500)}`,
+    `样本质量摘要：有效完整对照 JD ${quality.valid_full_jd_count} 份（同级 ${quality.peer_count} / +1 ${quality.plus1_count} / +2 ${quality.plus2_count}），仅摘要 ${quality.snippet_only_count} 份，已剔除无关/过期 ${quality.excluded_sample_count} 份，当前置信度 ${confidence}。`,
+    `目标 JD [S1]：\n${wrapUntrustedExternalContent(`job:${job.id}`, targetJd, 1500)}`,
     "",
-    "=== 同类对照 JD ===",
-    ...(peerJobs.length ? peerJobs.map((p) => `- #${p.id} ${label(p)}：${wrapUntrustedExternalContent(`job:${p.id}`, String(p.jd ?? ""), 350)}`) : ["（暂无其他本地对照岗位，请标注样本有限）"]),
-    ...(searchSnippets.length ? ["", "=== 公开检索参考 ===", ...searchSnippets.map((s, i) => wrapUntrustedExternalContent(`search:${i}`, s, 300))] : []),
+    "=== 已校验的同级 / +1 / +2 对照样本 ===",
+    ...(validNonTarget.length
+      ? validNonTarget.map((s) => `- [${s.sample_id}] [${s.tier}] [${s.full_jd_fetched ? "完整JD" : "摘要"}] ${s.label}（相关性 ${s.role_relevance_score}）：${wrapUntrustedExternalContent(s.sample_id, s.excerpt, s.full_jd_fetched ? 700 : 280)}`)
+      : ["（暂无已校验的外部或本地对照样本，请如实基于 S1 标注样本受限）"]),
     "",
     "=== 候选人已确认档案记忆 ===",
     ...(confirmedMemories.length
@@ -202,19 +542,43 @@ export async function runRoleIntelligence(
       : ["（暂无已确认记忆）"]),
   ].join("\n");
 
-  const res = await engine.complete({ systemPrompt, userPrompt, expectJson: true, maxTokens: 1600 });
+  const res = await engine.complete({ systemPrompt, userPrompt, expectJson: true, maxTokens: 2000 });
   const parsed = extractJsonPayload<Partial<RoleIntelligenceSpec>>(res.text);
   if (!parsed || (!Array.isArray(parsed.common_ground) && !Array.isArray(parsed.role_delta))) {
     throw new CoreError("Role Intelligence 未能返回结构化 JSON，请重试。", "upstream");
   }
 
+  const sampleById = new Map(validSamples.map((s) => [s.sample_id, s]));
+  const rawMatrix = Array.isArray(parsed.capability_matrix) ? parsed.capability_matrix : [];
+  const capabilityMatrix: CapabilityCitationItem[] = rawMatrix.slice(0, 10).map((row) => ({
+    capability: String(row.capability ?? "").trim(),
+    peer_frequency: String(row.peer_frequency ?? "").trim() || `${quality.peer_count} 份同级参考`,
+    senior_frequency: String(row.senior_frequency ?? "").trim() || `${quality.plus1_count + quality.plus2_count} 份高阶参考`,
+    tier_signal: (row.tier_signal === "role_delta" || row.tier_signal === "senior_benchmark" ? row.tier_signal : "common_ground") as CapabilityCitationItem["tier_signal"],
+    citations: Array.isArray(row.citations)
+      ? row.citations.slice(0, 3).map((cit) => {
+          const sid = String(cit.sample_id ?? "").trim();
+          const matched = sampleById.get(sid);
+          return {
+            sample_id: sid || "S1",
+            label: matched?.label ?? String(cit.label ?? "目标岗位"),
+            ...(matched?.url ? { url: matched.url } : {}),
+            quote: String(cit.quote ?? "").trim().slice(0, 180),
+          };
+        }).filter((c) => c.quote)
+      : [],
+  })).filter((r) => r.capability);
+
   const spec: RoleIntelligenceSpec = {
-    version: 1,
+    version: 2,
     job_id: job.id,
     target_role: label(job),
     sample_count: sampleCount,
     confidence,
     sources,
+    samples,
+    sample_quality: quality,
+    capability_matrix: capabilityMatrix,
     common_ground: (parsed.common_ground ?? []).slice(0, 8).map((x) => ({
       skill: String(x.skill ?? "").trim(),
       evidence_note: String(x.evidence_note ?? "").trim(),
@@ -240,7 +604,8 @@ export async function runRoleIntelligence(
 
   const markdown = [
     `# Role Intelligence 岗位对标研究 · ${label(job)}`,
-    `> 样本数：${sampleCount} 份 · 置信度：${confidence}（事实与推断已明确区分）`,
+    `> 有效样本：${sampleCount} 份（其中有效完整对照 JD ${quality.valid_full_jd_count} 份 · 同级 ${quality.peer_count} / +1 ${quality.plus1_count} / +2 ${quality.plus2_count} · 仅摘要 ${quality.snippet_only_count} 份 · 剔除无关/过期 ${quality.excluded_sample_count} 份）· 置信度：**${confidence}**`,
+    ...quality.confidence_reasons.map((r) => `> ${r}`),
     "",
     "## Common Ground（必要基础能力）",
     ...spec.common_ground.map((item) => `- **${item.skill}**：${item.evidence_note}`),
@@ -251,11 +616,20 @@ export async function runRoleIntelligence(
     "## Senior Benchmark（+1 / +2 专业表达参考）",
     ...spec.senior_benchmark.map((item) => `- [${item.level}] **${item.capability}**：${item.authentic_phrasing}`),
     "",
+    ...(capabilityMatrix.length
+      ? [
+          "## 能力频次与原文引用矩阵",
+          ...capabilityMatrix.map((row) =>
+            `- **${row.capability}**（同级：${row.peer_frequency}｜高阶：${row.senior_frequency}）${row.citations.length ? ` — ${row.citations.map((c) => `[${c.sample_id}]「${c.quote}」`).join("；")}` : ""}`),
+          "",
+        ]
+      : []),
     "## Evidence Gap（个人证据缺口与追问）",
     ...spec.evidence_gaps.map((item) => `- (${item.priority}) **${item.requirement}** → 追问：${item.mining_question}`),
     "",
-    "## 样本来源",
-    ...sources.map((s, idx) => `- S${idx + 1} [${s.kind}] ${s.label}${s.date ? ` · ${s.date}` : ""}${s.url ? ` · ${s.url}` : ""}`),
+    "## 样本来源与校验清单",
+    ...samples.map((s) =>
+      `- ${s.sample_id} [${s.tier}] [${s.full_jd_fetched ? "完整JD" : "摘要"}] ${s.label}（相关性 ${s.role_relevance_score}${s.excluded_reason ? ` · 已剔除：${s.excluded_reason}` : ""}）${s.url ? ` · ${s.url}` : ""}`),
   ].join("\n");
 
   const saved = await saveRecord(store, {
@@ -287,8 +661,6 @@ export function evaluateResumeRubricDeterministically(
   const fabricatedIds = citedIds.filter((id) => !confirmedMemoryIds.has(id));
   const aiFluffHits = AI_FLUFF_PATTERNS.filter((phrase) => joined.includes(phrase));
 
-  // Detect ungrounded quantitative metrics fabricated out of thin air when evidence corpus is provided.
-  // Match exact numeric tokens (not arbitrary substrings, so e.g. "2025年" cannot mask fabricated "25%").
   const ungroundedMetrics: string[] = [];
   if (confirmedEvidenceText !== undefined && bullets.length > 0) {
     const evidenceLower = confirmedEvidenceText.toLowerCase();
@@ -351,7 +723,7 @@ export function evaluateResumeRubricDeterministically(
 
 /**
  * Full P2 Workflow Enforcer:
- * 1) Hard precondition: ensures Role Intelligence exists for jobId (runs Skill 01 automatically if missing).
+ * 1) Hard precondition: ensures Role Intelligence exists for jobId (runs Skill 01 automatically with web full-JD research if missing).
  * 2) Runs Skill 02 (原汤化原食 four-quadrant mapping & evidence-constrained tailoring).
  * 3) Runs Resume Quality Rubric V1 + Fact Veto Gate; returns status=waiting_for_user if critical asks remain.
  */
@@ -360,14 +732,13 @@ export async function runGroundedResumeWorkflow(
   jobId: number,
   engine: ReasoningEngine | null,
   ctx: CoreContext,
-  options: { search?: SearchClient | null; refreshRoleIntelligence?: boolean } = {},
+  options: { search?: SearchClient | null; fetch?: HttpFetch | null; refreshRoleIntelligence?: boolean } = {},
 ): Promise<GroundedTailoringWorkflowResult> {
   const t0 = Date.now();
   const job = await store.get("job", jobId);
   if (!job) throw new CoreError(`岗位 #${jobId} 不存在`, "not_found");
   if (!engine) throw new CoreError("需要可用大模型或本机外部 Super Agent 才能执行原汤化原食定制工作流。", "not_configured");
 
-  // Step 1: Hard Precondition Gate — Role Intelligence MUST exist (pick NEWEST fresh <= 14d doc) before tailoring!
   const jobDocs = (await store.all("doc", jobId)).sort((a, b) => b.id - a.id);
   const existingRi = !options.refreshRoleIntelligence
     ? jobDocs.find((d) => {
@@ -387,12 +758,11 @@ export async function runGroundedResumeWorkflow(
     riSpec = existingRi.role_intelligence as RoleIntelligenceSpec;
     reusedRoleIntelligence = true;
   } else {
-    const generated = await runRoleIntelligence(store, jobId, engine, ctx, { search: options.search });
+    const generated = await runRoleIntelligence(store, jobId, engine, ctx, { search: options.search, fetch: options.fetch });
     riDocId = generated.doc_id;
     riSpec = generated.spec;
   }
 
-  // Step 2: Skill 02 — 原汤化原食 Four-Quadrant Evidence Mapping & Scoped Rewriting
   const allMemories = await store.all("memory");
   const memories = allMemories.filter(isConfirmedFactMemory);
   const confirmedIds = new Set(memories.map((m) => m.id));
@@ -458,7 +828,6 @@ export async function runGroundedResumeWorkflow(
     ...riSpec.role_delta.map((x) => x.skill),
   ];
 
-  // Step 3: Resume Quality Rubric V1 + Fact Veto Gate
   const rubric = evaluateResumeRubricDeterministically(tailoredBullets, mapping, confirmedIds, targetKeywords, evidenceCorpus);
   const isDraftOnly = memories.length === 0 || riSpec.confidence === "low" || conflictsDetected.length > 0;
   const draftNotice = memories.length === 0
@@ -466,7 +835,7 @@ export async function runGroundedResumeWorkflow(
     : conflictsDetected.length > 0
       ? `检测到 ${conflictsDetected.length} 处档案证据冲突，请先人工核实后再定稿。`
       : riSpec.confidence === "low"
-        ? "同类对照岗位样本不足（confidence=low）：当前产出仅供草稿参考，建议补充同级/+1 对标岗位后再定稿。"
+        ? `同类对照岗位样本不足（confidence=low${riSpec.sample_quality?.confidence_reasons?.[0] ? `：${riSpec.sample_quality.confidence_reasons[0]}` : ""}）：当前产出仅供草稿参考。`
         : null;
   const status: GroundedTailoringWorkflowResult["status"] = rubric.fact_veto_triggered
     ? "blocked_fact_veto"

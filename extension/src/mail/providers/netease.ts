@@ -54,12 +54,16 @@ export const neteaseAdapter: WebmailAdapter = {
     if (!subject || !body) return null;
     const email = queryFirst(docs, READ_FROM)?.textContent?.replace(/[<>]/g, "").trim() ?? "";
     const name = queryFirst(docs, READ_FROM_NAME)?.textContent?.trim() ?? "";
+    const msgHost = body.closest<HTMLElement>("[mid], [data-mid], [data-id]");
+    const messageId = msgHost?.getAttribute("mid") || msgHost?.getAttribute("data-mid") || msgHost?.getAttribute("data-id") || undefined;
     return {
       from: name && email ? `${name} <${email}>` : email || name,
       subject: subject.textContent?.trim() ?? "",
       date: queryFirst(docs, READ_DATE)?.textContent?.trim() ?? "",
       text: readableText(body),
       links: linksIn(body),
+      ...(messageId ? { messageId } : {}),
+      bodyScope: "full",
     };
   },
   scanInbox(doc, limit = 25) {
@@ -67,12 +71,17 @@ export const neteaseAdapter: WebmailAdapter = {
     for (const scope of reachableDocuments(doc)) {
       const rows = Array.from(scope.querySelectorAll<HTMLElement>('[id*="_divList"] [role="listitem"], .tv0, .nui-list-item, [class*="mailItem"]')).slice(0, limit);
       for (const row of rows) {
-        const subject = row.querySelector<HTMLElement>('.da0, [class*="subject"], [aria-label*="主题"]')?.textContent?.trim() || "";
+        const subjectEl = row.querySelector<HTMLElement>('.da0, [class*="subject"], [aria-label*="主题"]');
+        const subject = subjectEl?.textContent?.trim() || "";
         const senderEl = row.querySelector<HTMLElement>('.cW0, .nui-user, [class*="from"], [title*="@"]');
         const addr = senderEl?.getAttribute("title") || "";
         const name = senderEl?.textContent?.trim() || "";
         const snippet = row.querySelector<HTMLElement>('.da1, [class*="summary"], [class*="abstract"]')?.textContent?.trim() || "";
         const date = row.querySelector<HTMLElement>('.cZ0, [class*="time"], [class*="date"]')?.textContent?.trim() || "";
+        const messageId = row.getAttribute("mid")
+          || row.getAttribute("data-mid")
+          || row.getAttribute("data-id")
+          || (row.id && row.id.includes("_") ? row.id : undefined);
         if (!subject && !snippet) continue;
         out.push({
           from: addr && name && !name.includes(addr) ? `${name} <${addr}>` : addr || name,
@@ -80,10 +89,23 @@ export const neteaseAdapter: WebmailAdapter = {
           date,
           text: snippet || subject,
           links: [],
+          ...(messageId ? { messageId } : {}),
+          bodyScope: "snippet" as const,
+          rowElement: subjectEl ?? row,
         });
         if (out.length >= limit) return out;
       }
     }
     return out;
+  },
+  returnToInbox(doc) {
+    for (const scope of reachableDocuments(doc)) {
+      const backBtn = queryFirst<HTMLElement>(scope, ['[aria-label*="返回"]', '.nui-ico-back']) ?? findClickableByText(scope, ["返回"]);
+      if (backBtn) {
+        backBtn.click();
+        return true;
+      }
+    }
+    return false;
   },
 };

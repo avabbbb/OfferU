@@ -17,4 +17,4 @@ export function adapterForHost(hostname: string): WebmailAdapter | null {
 /** 内容脚本的 matches：只在这几个邮箱域名上运行。 */
 export const WEBMAIL_MATCHES: readonly string[] = WEBMAIL_ADAPTERS.flatMap((adapter) => adapter.hosts.map((host) => `https://${host}/*`));
 
-export type { ComposeFields, OpenMessage, WebmailAdapter } from "./types.js";
+export type { ComposeFields, InboxScanRow, OpenMessage, WebmailAdapter } from "./types.js";

@@ -20,7 +20,8 @@
 import { createApp, type AppDeps } from "@offeru/backend/app";
 import { agentHost } from "@offeru/backend/routes/agent";
 import { ConfigRuntime } from "@offeru/backend/routes/config";
-import { CoreError, extractDocumentText, pdfTextFromBytes, staticSchoolLogos } from "@offeru/core";
+import { CoreError, extractDocumentText, staticSchoolLogos } from "@offeru/core";
+import { extractBrowserPdfText } from "./pdfJsReader";
 
 import { BrowserDemoStore } from "@/lib/demo/store";
 import { LOCAL_BRIDGE_BASE, bridgeActive, bridgeHeaders } from "@/lib/bridge";
@@ -149,13 +150,34 @@ export function createLocalBackend(
     }
     const found = await uploadedFiles.read(clean);
     if (!found) throw new CoreError(`找不到已上传的文件 ${clean}`, "not_found");
-    const { text, truncated } = await extractDocumentText(clean, found.bytes, pdfTextFromBytes);
+    const { text, truncated } = await extractDocumentText(clean, found.bytes, extractBrowserPdfText);
     return { path: clean, text, truncated };
   };
+  const buildVersion = String(import.meta.env.VITE_APP_VERSION || "0.2.0");
+  const buildCommit = String(import.meta.env.VITE_BUILD_COMMIT || "unknown");
+  const buildTimestamp = String(import.meta.env.VITE_BUILD_TIME || "");
+  const buildDirty = String(import.meta.env.VITE_BUILD_DIRTY || "") === "true";
+
   const deps: AppDeps = {
     store,
     runtime: "browser",
     storage: "indexeddb",
+    runtimeInfo: {
+      appVersion: buildVersion,
+      buildMode: "local-web",
+      runtimeMode: "browser",
+      identity: () => ({
+        runtime_instance_id: null,
+        version: buildVersion,
+        commit: buildCommit,
+        build_timestamp: buildTimestamp || null,
+        dirty: buildCommit !== "unknown" ? buildDirty : null,
+        source_fingerprint: buildCommit !== "unknown" ? `web-${buildCommit}` : null,
+        data_root: "IndexedDB（浏览器本地）",
+        runtime_type: "local-web",
+        build_source: buildCommit !== "unknown" ? "package" : "unknown",
+      }),
+    },
     config,
     llm: (choice) => config.llm(choice),
     search: () => config.search(searchFetch),
@@ -163,7 +185,7 @@ export function createLocalBackend(
     fetch: (input, init) => baseFetch(input, init),
     files: uploadedFiles,
     attachmentFiles: indexedDbFileStore("offeru-local-attachments"),
-    pdfText: (bytes) => pdfTextFromBytes(bytes),
+    pdfText: (bytes) => extractBrowserPdfText(bytes),
     companion: {
       readFile: readUploadedFile,
       handlers: {

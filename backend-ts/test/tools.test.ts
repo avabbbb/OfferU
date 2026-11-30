@@ -108,8 +108,20 @@ describe("read_file / find_files (companion) match Python", () => {
     }
   }
 
-  const swap = (value: unknown, from: string, to: string): any =>
-    JSON.parse(JSON.stringify(value).split(from.replace(/\\/g, "\\\\")).join(to));
+  const swap = (value: unknown, from: string, to: string): any => {
+    const raw = JSON.stringify(value)
+      .split(from.replace(/\\/g, "\\\\"))
+      .join(to.replace(/\\/g, "\\\\"));
+    const parsed = JSON.parse(raw);
+    if (to !== "<ROOT>") return parsed;
+    const norm = (v: unknown): unknown => {
+      if (typeof v === "string") return v.includes("<ROOT>") ? v.replace(/\\/g, "/") : v;
+      if (Array.isArray(v)) return v.map(norm);
+      if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, val]) => [k, norm(val)]));
+      return v;
+    };
+    return norm(parsed);
+  };
   const dropModified = (value: any): any => {
     if (Array.isArray(value)) return value.map(dropModified);
     if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).filter(([k]) => k !== "modified").map(([k, v]) => [k, dropModified(v)]));
@@ -140,10 +152,15 @@ describe("read_file / find_files (companion) match Python", () => {
     expect(await files.readFile("some/where/up.txt")).toEqual({ path: join(tmp, "files", "up.txt"), text: "上传的简历", truncated: false });
   });
 
-  it("PDF without pdftotext is a clear unsupported error", async () => {
+  it("PDF without pdftotext falls back to PDF.js / pure-TS extraction and rejects empty PDFs cleanly", async () => {
     process.env.OFFERU_PDFTOTEXT = join(tmp, "no-such-binary");
+    const stream = "BT /F1 12 Tf 72 720 Td (OfferU Companion PDF Fallback) Tj ET";
+    writeFileSync(join(tmp, "valid.pdf"), `%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n2 0 obj << /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj\n%%EOF\n`);
+    const ok = await createLocalFiles(tmp).readFile(join(tmp, "valid.pdf"));
+    expect(ok.text).toContain("OfferU Companion PDF Fallback");
+
     writeFileSync(join(tmp, "a.pdf"), "%PDF-1.4");
-    await expect(createLocalFiles(tmp).readFile(join(tmp, "a.pdf"))).rejects.toMatchObject({ code: "unsupported" });
+    await expect(createLocalFiles(tmp).readFile(join(tmp, "a.pdf"))).rejects.toMatchObject({ code: "invalid" });
   });
 
   it("fnmatch translation", () => {
@@ -288,15 +305,15 @@ describe("CLI surface", () => {
         cwd: join(here, ".."), env: { ...process.env, OFFERU_DATA_DIR: tmp, OFFERU_DB_PATH: join(tmp, "offeru.db"), ...env },
       }, (error, stdout) => done({ code: error ? Number(error.code) : 0, out: stdout }));
     });
-    const [listed, listedJson, help, unknown, recipe, saved, failed] = await Promise.all([
+    const [listed, listedJson, help, unknown, recipe] = await Promise.all([
       run(["tool"]),
       run(["tool", "--json"]),
       run(["tool", "save", "get", "--help"]),
       run(["tool", "nope", "--help"]),
       run(["recipe", "resume.tailor"]),
-      run(["tool", "save", "\uFEFF{\"type\":\"memory\",\"data\":{\"title\":\"SQL\"}}"]),
-      run(["tool", "get", "{\"type\":\"job\",\"id\":9}"]),
     ]);
+    const saved = await run(["tool", "save", "\uFEFF{\"type\":\"memory\",\"data\":{\"title\":\"SQL\"}}"]);
+    const failed = await run(["tool", "get", "{\"type\":\"job\",\"id\":9}"]);
     // The index is one line per tool (no schemas) and marks the user-only restore.
     expect(listed.out).toContain(`  overview: ${toolBrief(TOOL_SPECS[0])}`);
     expect(listed.out).not.toContain("tool_manual");

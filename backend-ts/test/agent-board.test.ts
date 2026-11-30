@@ -20,18 +20,33 @@ function setup() {
   const home = mkdtempSync(join(tmpdir(), "home-"));
   const dataDir = mkdtempSync(join(tmpdir(), "data-"));
   const bin = mkdtempSync(join(tmpdir(), "bin-"));
+  const exeExt = process.platform === "win32" ? ".cmd" : "";
   for (const name of ["codex", "workbuddy"]) {
-    writeFileSync(join(bin, name), "#!/bin/sh\n");
-    chmodSync(join(bin, name), 0o755);
+    const file = join(bin, `${name}${exeExt}`);
+    writeFileSync(file, process.platform === "win32" ? "@echo off\r\n" : "#!/bin/sh\n");
+    chmodSync(file, 0o755);
   }
   const launched: string[] = [];
   const board = new NodeAgentBoard({
-    dataDir, home, env: { PATH: bin }, toolCommand: "offeru-test",
+    dataDir, home, env: { PATH: bin, ...(process.platform === "win32" ? { PATHEXT: ".cmd;.exe" } : {}) }, toolCommand: "offeru-test",
     processListing: async () => golden.processes,
     openTerminal: async (exe) => { launched.push(exe); },
   });
-  const scrub = (value: unknown): unknown => JSON.parse(JSON.stringify(value, (key, v) => (key === "at" ? undefined : v)).split(home).join("~"));
-  return { board, home, dataDir, bin, launched, scrub };
+  const homeEsc = home.replace(/\\/g, "\\\\");
+  const scrub = (value: unknown): unknown => {
+    const text = JSON.stringify(value, (key, v) => (key === "at" ? undefined : v))
+      .split(homeEsc).join("~")
+      .split(home).join("~");
+    const parsed = JSON.parse(text);
+    const normPaths = (v: unknown): unknown => {
+      if (typeof v === "string") return v.startsWith("~/") || v.startsWith("~\\") ? v.replace(/\\/g, "/") : v;
+      if (Array.isArray(v)) return v.map(normPaths);
+      if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, val]) => [k, normPaths(val)]));
+      return v;
+    };
+    return normPaths(parsed);
+  };
+  return { board, home, dataDir, bin, exeExt, launched, scrub };
 }
 
 async function attempt(fn: () => Promise<unknown>, scrub: (v: unknown) => unknown) {
@@ -92,7 +107,7 @@ describe("agent board matches Python agent_board.py", () => {
 
 describe("/api/agent-board", () => {
   it("serves the board on the companion; launch needs the pairing token", async () => {
-    const { board, launched, bin } = setup();
+    const { board, launched, bin, exeExt } = setup();
     const store = new SqliteCoreStore(":memory:");
     const app = createApp({ store, runtime: "node", storage: "sqlite", agentBoard: board, pairingToken: () => "secret" });
     expect((await app.request("/api/agent-board")).status).toBe(200);
@@ -101,8 +116,8 @@ describe("/api/agent-board", () => {
     expect((await app.request("/api/agent-board/codex/hidden", { method: "POST", body: JSON.stringify({ hidden: "yes" }) })).status).toBe(400);
     expect((await app.request("/api/agent-board/codex/launch", { method: "POST" })).status).toBe(403);
     const ok = await app.request("/api/agent-board/codex/launch", { method: "POST", headers: { Authorization: "Bearer secret" } });
-    expect(await ok.json()).toEqual({ launched: true, executable: join(bin, "codex") });
-    expect(launched).toEqual([join(bin, "codex")]);
+    expect(await ok.json()).toEqual({ launched: true, executable: join(bin, `codex${exeExt}`) });
+    expect(launched).toEqual([join(bin, `codex${exeExt}`)]);
     store.close();
   });
 

@@ -11,7 +11,7 @@ import { tool, type Job } from "@/lib/core";
 import { Sparkles } from "lucide-react";
 
 import { Button, Select } from "@/components/ui";
-import { captureImpact, tailorNotes, tailorResume, type ImpactDraft, type ImpactDropped, type TailorAsk, type TailorChecks, type TailorEdit } from "@/lib/tailor";
+import { captureImpact, tailorNotes, tailorResume, type ImpactDraft, type ImpactDropped, type TailorAsk, type TailorChecks, type TailorEdit, type TailorRoleIntelligenceSummary } from "@/lib/tailor";
 
 type Props = {
   docId: number; jobId: number | null; jobs: Job[]; disabled: boolean; onDone: (docId: number) => Promise<unknown>;
@@ -21,7 +21,14 @@ type Props = {
 
 // 主简历改写完会跳到定制简历：Editor 按 doc id 重挂，TailorBar 跟着重挂，组件状态会丢。
 // 结果按写入的 doc id 暂存在模块里，新挂载的 TailorBar 取回。
-type Result = { message: string; grounding: TailorEdit[]; asks: TailorAsk[]; job: number | null; checks?: TailorChecks | null };
+type Result = {
+  message: string;
+  grounding: TailorEdit[];
+  asks: TailorAsk[];
+  job: number | null;
+  checks?: TailorChecks | null;
+  roleIntelligence?: TailorRoleIntelligenceSummary | null;
+};
 const results = new Map<number, Result>();
 
 export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: Props) {
@@ -34,6 +41,7 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
   const [message, setMessage] = useState<string | null>(() => saved?.message ?? null);
   const [grounding, setGrounding] = useState<TailorEdit[]>(() => saved?.grounding ?? []);
   const [checks, setChecks] = useState<TailorChecks | null>(() => saved?.checks ?? null);
+  const [roleIntelligence, setRoleIntelligence] = useState<TailorRoleIntelligenceSummary | null>(() => saved?.roleIntelligence ?? null);
   const [kept, setKept] = useState<Set<number>>(new Set());
   // 追问：asks → 你回答 → drafts（给你看）→ 存进档案 → 可以再改一下
   const [asks, setAsks] = useState<TailorAsk[]>(() => saved?.asks ?? []);
@@ -69,6 +77,7 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
     setMessage(null);
     setGrounding([]);
     setChecks(null);
+    setRoleIntelligence(null);
     setKept(new Set());
     resetAsks([]);
     results.delete(docId);
@@ -76,10 +85,12 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
     let written = null as number | null;
     let edits: TailorEdit[] = [];
     let verified = null as TailorChecks | null;
+    let riSummary = null as TailorRoleIntelligenceSummary | null;
     let questions: TailorAsk[] = [];
     try {
       await tailorResume(docId, target, controller.signal, (event) => {
-        if (event.type === "delta") setChars((n) => n + event.text.length);
+        if (event.type === "research") setPhase(event.message);
+        else if (event.type === "delta") { setPhase(null); setChars((n) => n + event.text.length); }
         else if (event.type === "review") {
           setPhase("审稿第 " + event.round + " 轮" + (event.pages ? "（预计 " + event.pages.toFixed(1) + " 页）" : "") + "…");
         } else if (event.type === "error") outcome = event.message;
@@ -92,11 +103,13 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
           setGrounding(edits);
           verified = event.checks ?? null;
           setChecks(verified);
+          riSummary = event.role_intelligence ?? null;
+          setRoleIntelligence(riSummary);
           resetAsks(questions);
         }
       }, { reviewOnly });
       if (written != null) {
-        results.set(written, { message: outcome ?? "", grounding: edits, asks: questions, job: target, checks: verified });
+        results.set(written, { message: outcome ?? "", grounding: edits, asks: questions, job: target, checks: verified, roleIntelligence: riSummary });
         await onDone(written);
       }
       setMessage(outcome ?? "连接断了，简历没动");
@@ -183,6 +196,12 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
         )}
       </div>
       {message && <p className="tb-message" role="status">{message}</p>}
+      {roleIntelligence && (
+        <p className="tb-message" role="status">
+          岗位对标（原汤化原食）：参考 {roleIntelligence.sample_count} 份样本（有效完整 JD {roleIntelligence.valid_full_jd_count} 份 · 置信度 {roleIntelligence.confidence}）
+          {roleIntelligence.common_ground.length > 0 ? ` · 核心共性：${roleIntelligence.common_ground.join(" / ")}` : ""}
+        </p>
+      )}
       {grounding.length > 0 && (
         <ul className="tb-list">
           {grounding.map((edit, index) => (
@@ -195,7 +214,7 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
           ))}
         </ul>
       )}
-      {checks && (checks.block.length > 0 || checks.warn.length > 0 || checks.unchecked || (checks.dropped?.length ?? 0) > 0) && (
+      {checks && (checks.block.length > 0 || checks.warn.length > 0 || checks.unchecked || (checks.dropped?.length ?? 0) > 0 || (checks.rubric?.ai_fluff_hits?.length ?? 0) > 0) && (
         <ul className="tb-list tb-checks" aria-label="改写结果核对">
           <li className="tb-lead">程序把改好的简历逐行对了一遍档案和原简历，只提醒，简历没动：</li>
           {checks.unchecked && <li>{checks.unchecked}</li>}
@@ -205,6 +224,9 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
           {checks.warn.map((check, i) => (
             <li key={"w" + i} className="tb-flag" data-tone="warn">留意：「{check.line}」{check.detail}</li>
           ))}
+          {(checks.rubric?.ai_fluff_hits?.length ?? 0) > 0 && (
+            <li className="tb-flag" data-tone="warn">检测到空泛 AI 套话：{checks.rubric!.ai_fluff_hits.join("、")}，建议改为具体动作和真实结果</li>
+          )}
           {(checks.dropped ?? []).map((item) => (
             <li key={"d" + item.memory_id} className="tb-flag" data-tone="warn">「{item.title}」留在简历里，但档案里的 {item.missing.join("、")} 没写进去，确认是有意删的再投</li>
           ))}

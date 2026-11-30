@@ -65,14 +65,14 @@ frontend/src/lib/demo/    展示站 demo 的 BrowserDemoStore（网页版复用�
 | 抓网页 / 按链接存岗位 | ✅ 贴 JD 文本 + **插件「存为岗位」离线直达线上网页**（链接抓取受 CORS 限制） | ❌ | ✅ | 插件在无本地伴侣时自动将抓取的岗位推送到已打开的线上 OfferU 标签页写入 IndexedDB；Worker 仍不做通用代理 |
 | 简历渲染 HTML、模板、校徽 | ✅ 校徽按需取静态文件 | 静态文件 | ✅ | |
 | 简历 PDF / PNG | 浏览器打印 | ❌ | ✅ Playwright | |
-| 上传文件、Agent 附件 | ✅ IndexedDB + 纯 TS PDF / Word（`.docx`）正文提取 | ❌ | ✅ 磁盘（poppler 缺失时自动回退纯 TS PDF 提取） | 网页版无需本机 poppler 即可直接解析 PDF / `.docx` / `.pptx` 附件 |
+| 上传文件、Agent 附件 | ✅ IndexedDB + 按需懒加载 **PDF.js**（Apache-2.0）+ 纯 TS `.docx` / `.pptx` 提取 | ❌ | ✅ 磁盘（poppler 缺失时自动回退 PDF.js + 纯 TS 提取） | 经真 Chrome 多栏/中文/长文简历对比评测引入懒加载 PDF.js（100% 完整度，0 初始包开销） |
 | 本机文件工具（read_file / find_files） | 仅 `read_file` 可读已上传文件，任意磁盘路径与 `find_files` 回 501 | ❌ | ✅ | 网页版不越界读本机磁盘，只解已上传进 IndexedDB 的简历 |
 | BOSS 扫码登录 | ❌ 501 | ❌ | ✅ 需本机自装 boss CLI | 安装包不再附带 boss 可执行文件 |
 | Agent 看板（外置 Agent） | ❌ 501 | ❌ | ✅ | |
 | 外置 Agent 命令行（`offeru tool`） | ❌ | ❌ | ✅ | MCP 已于 2026-11-24 移除 |
 | S3 / R2 加密同步（`/api/sync/*`） | ✅ 页面内引擎，设置存 IndexedDB；打开 / 切回页面时自动同步一次 | ❌ | ✅ `<data>/sync.json`（0600） | 网页版连外置 Agent 的唯一办法：Agent 在本机 `offeru sync configure` + `offeru sync pair` 发链接，用户在 `#/sync/pair` 输入口令。存储桶要允许网页版来源的 CORS。见 [sync.md](./sync.md) |
 | 邮箱 IMAP / SMTP（`mail` 工具、`/api/mail/*`） | ❌ 501 | ❌ 501 | ✅ 授权码存 `<data>/offeru-mail.json`（0600） | 读收件箱、存草稿箱、发信；发信只由用户在界面点「确认发送」，Agent 调用只回 needs_confirmation。没连邮箱时邀约邮件照样贴给 Agent |
-| 邮箱与离线提醒 via 浏览器插件（写信 + 读信 + 扫描收件箱 + `chrome.alarms` 提醒） | ✅ 装了插件：Gmail / QQ / 163 网页 + 系统通知提醒 | ❌ | — | 不用邮件 API / OAuth / 授权码：插件在用户已登录的邮箱网页里填收件人、标题、正文并附简历 PDF（发送由用户自己点）；读信点「交给 OfferU」或今天页点「扫描已打开邮箱」直接走 0-Token `/api/agent/inbox/sync` 自动更新状态与日程并支持一键撤销；同时通过 `chrome.alarms` 在面试/笔试前 30 分钟及截止日当天推送系统通知（关掉 OfferU 标签页仍提醒），检测到已开邮箱且久未同步时轻提醒。选择器随邮箱改版可能失效，退回粘贴/复制。见 DESIGN §10.2 |
+| 邮箱与后台自动化 via 浏览器插件（写信 + 读信 + 两阶段自动同步 + `chrome.alarms` 离线提醒） | ✅ 装了插件：Gmail / QQ / 163 网页 + 持久化任务账本与系统通知 | ❌ | — | 不用邮件 API / OAuth / 授权码：插件在用户已登录的邮箱网页里填草稿（发送由用户自己点）；支持稳定 `messageId` 去重与两阶段扫描（先零 Token 预筛跳过无关邮件，再仅对新求职邮件提取正文与链接），开启后台自动同步后按授权范围增量拉取、持久化队列（MV3 休眠/浏览器重启恢复）并推送成果通知；关掉 OfferU 标签页仍按时弹面试/笔试/截止提醒（彻底关闭浏览器时暂停，重开自动恢复）。选择器随邮箱改版可能失效，退回粘贴/复制。见 DESIGN §10.2 |
 
 ## 5. 加工具 / 加路由
 

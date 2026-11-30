@@ -1,8 +1,21 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, searchForWorkspaceRoot } from "vite";
+
+function resolveGitBuildMeta(): { commit: string; dirty: boolean; timestamp: string } {
+  const timestamp = new Date().toISOString();
+  try {
+    const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: __dirname, encoding: "utf8" }).trim() || "unknown";
+    const porcelain = execFileSync("git", ["status", "--porcelain"], { cwd: __dirname, encoding: "utf8" }).trim();
+    return { commit, dirty: Boolean(porcelain), timestamp };
+  } catch {
+    return { commit: "unknown", dirty: false, timestamp };
+  }
+}
+const GIT_BUILD_META = resolveGitBuildMeta();
 
 const REACTION_CATALOG_ID = "virtual:offeru-interview-reactions";
 const RESOLVED_REACTION_CATALOG_ID = `\0${REACTION_CATALOG_ID}`;
@@ -97,6 +110,9 @@ export default defineConfig(({ mode }) => {
     },
     define: {
       "import.meta.env.VITE_APP_VERSION": JSON.stringify(APP_VERSION),
+      "import.meta.env.VITE_BUILD_COMMIT": JSON.stringify(process.env.OFFERU_BUILD_COMMIT || GIT_BUILD_META.commit),
+      "import.meta.env.VITE_BUILD_TIME": JSON.stringify(process.env.OFFERU_BUILD_TIME || GIT_BUILD_META.timestamp),
+      "import.meta.env.VITE_BUILD_DIRTY": JSON.stringify(String(GIT_BUILD_META.dirty)),
       "process.env.NEXT_PUBLIC_API_URL": JSON.stringify(
         env.VITE_API_URL || env.NEXT_PUBLIC_API_URL || "",
       ),

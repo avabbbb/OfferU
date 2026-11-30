@@ -18,6 +18,10 @@ export default defineContentScript({
           chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             const out = listener(message);
             if (out === undefined) return false;
+            if (out && typeof (out as Promise<unknown>).then === "function") {
+              (out as Promise<unknown>).then(sendResponse, () => sendResponse({ ok: false, error: "扫描邮箱页失败" }));
+              return true;
+            }
             sendResponse(out);
             return false;
           });

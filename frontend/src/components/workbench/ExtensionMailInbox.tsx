@@ -6,7 +6,7 @@ import { mutate as globalMutate } from "swr";
 import { careerOsApi } from "@/lib/api";
 import { composeToAgent } from "@/lib/agentCompose";
 import { refreshAll, tool, write, type Event, type Overview } from "@/lib/core";
-import { getExtensionMail, handoffPrompt, type HandoffMessage, type ReminderEventItem } from "@/lib/local/extensionMail";
+import { getExtensionMail, handoffPrompt, stableEmailFingerprint, type HandoffMessage, type ReminderEventItem } from "@/lib/local/extensionMail";
 
 function toReminderEvents(overview: Overview | null | undefined): ReminderEventItem[] {
   if (!overview?.todos) return [];
@@ -31,11 +31,10 @@ function toReminderEvents(overview: Overview | null | undefined): ReminderEventI
   return out.slice(0, 50);
 }
 
-function handoffToRawEmail(msg: HandoffMessage, index: number) {
+function handoffToRawEmail(msg: HandoffMessage) {
   const linkTail = msg.links.length ? `\n\n邮件链接：\n${msg.links.join("\n")}` : "";
-  const idSeed = `${msg.provider}_${msg.from}_${msg.subject}_${msg.date}`.replace(/\s+/g, "_").slice(0, 80);
   return {
-    id: `ext_${idSeed}_${index}`,
+    id: stableEmailFingerprint(msg),
     from: msg.from || `${msg.provider} <hr@company.com>`,
     subject: msg.subject || "求职进度通知",
     date: msg.date || undefined,
@@ -88,7 +87,7 @@ export function ExtensionMailInbox() {
         const fallbackForAgent: HandoffMessage[] = [];
         try {
           const synced = await careerOsApi.syncInbox({
-            emails: messages.map((m, idx) => handoffToRawEmail(m, idx)),
+            emails: messages.map((m) => handoffToRawEmail(m)),
           });
           await Promise.all([
             globalMutate("career-os-inbox-feed"),

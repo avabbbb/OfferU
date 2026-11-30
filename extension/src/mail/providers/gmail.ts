@@ -49,12 +49,23 @@ export const gmailAdapter: WebmailAdapter = {
     const email = sender?.getAttribute("email") || "";
     const dates = Array.from(doc.querySelectorAll<HTMLElement>(".g3"));
     const date = dates[dates.length - 1];
+    const msgContainer = body.closest<HTMLElement>("[data-legacy-message-id], [data-message-id]");
+    const messageId = msgContainer?.getAttribute("data-legacy-message-id")
+      || msgContainer?.getAttribute("data-message-id")
+      || undefined;
+    const threadId = subject.getAttribute("data-legacy-thread-id")
+      || subject.getAttribute("data-thread-perm-id")
+      || msgContainer?.closest<HTMLElement>("[data-legacy-thread-id], [data-thread-id]")?.getAttribute("data-legacy-thread-id")
+      || undefined;
     return {
       from: email ? (name && name !== email ? `${name} <${email}>` : email) : name,
       subject: subject.textContent?.trim() ?? "",
       date: date?.getAttribute("title") || date?.textContent?.trim() || "",
       text: readableText(body),
       links: linksIn(body),
+      ...(messageId ? { messageId } : {}),
+      ...(threadId ? { threadId } : {}),
+      bodyScope: "full",
     };
   },
   scanInbox(doc, limit = 25) {
@@ -64,10 +75,21 @@ export const gmailAdapter: WebmailAdapter = {
       const senderEl = row.querySelector<HTMLElement>("span.yP[email], span.zF[email], .yX .yW span[email], .yX .yW span");
       const email = senderEl?.getAttribute("email") || "";
       const name = senderEl?.getAttribute("name") || senderEl?.textContent?.trim() || "";
-      const subject = row.querySelector<HTMLElement>("span.bog, .y6 span")?.textContent?.trim() || "";
+      const subjectEl = row.querySelector<HTMLElement>("span.bog, .y6 span");
+      const subject = subjectEl?.textContent?.trim() || "";
       const snippet = row.querySelector<HTMLElement>("span.y2")?.textContent?.replace(/^\s*[-–—]\s*/, "").trim() || "";
       const dateEl = row.querySelector<HTMLElement>("td.xW span[title], td.xW span");
       const date = dateEl?.getAttribute("title") || dateEl?.textContent?.trim() || "";
+      const msgNode = row.querySelector<HTMLElement>("[data-legacy-message-id], [data-message-id]");
+      const threadNode = row.querySelector<HTMLElement>("[data-legacy-thread-id], [data-thread-id]");
+      const messageId = row.getAttribute("data-legacy-message-id")
+        || msgNode?.getAttribute("data-legacy-message-id")
+        || msgNode?.getAttribute("data-message-id")
+        || undefined;
+      const threadId = row.getAttribute("data-legacy-thread-id")
+        || threadNode?.getAttribute("data-legacy-thread-id")
+        || threadNode?.getAttribute("data-thread-id")
+        || undefined;
       if (!subject && !snippet) continue;
       out.push({
         from: email ? (name && name !== email ? `${name} <${email}>` : email) : name,
@@ -75,8 +97,18 @@ export const gmailAdapter: WebmailAdapter = {
         date,
         text: snippet || subject,
         links: [],
+        ...(messageId ? { messageId } : {}),
+        ...(threadId ? { threadId } : {}),
+        bodyScope: "snippet" as const,
+        rowElement: subjectEl ?? row,
       });
     }
     return out;
+  },
+  returnToInbox(doc) {
+    const backBtn = queryFirst<HTMLElement>(doc, ['div[aria-label="返回收件箱"]', 'div[aria-label="Back to Inbox"]', 'div[act="19"]', '[data-tooltip="返回收件箱"]', '[data-tooltip="Back to Inbox"]']);
+    if (!backBtn) return false;
+    backBtn.click();
+    return true;
   },
 };

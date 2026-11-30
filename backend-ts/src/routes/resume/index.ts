@@ -145,6 +145,10 @@ export function registerResume(app: Hono<AppEnv>): void {
     const events = runTailor({
       store: deps.store,
       llm: deps.llm?.() ?? null,
+      search: deps.search?.() ?? null,
+      fetch: deps.fetch ?? null,
+      engine: deps.superAgent?.engine() ?? null,
+      ensureRoleIntelligence: body.ensure_role_intelligence !== false,
       files: deps.files,
       measure: deps.renderer ? (html) => deps.renderer!.pageCount(html) : null,
       actor: "Agent",

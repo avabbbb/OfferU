@@ -26,7 +26,8 @@
     "imapflow": "^2.12.2",
     "jpeg-js": "^0.4.4",
     "mailparser": "^3.15.0",
-    "nodemailer": "^10.6.1"
+    "nodemailer": "^10.6.1",
+    "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261115.1",

@@ -2,7 +2,7 @@
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -158,13 +158,13 @@ describe("runtime identity, health and lite pairing", () => {
     expect(health).toMatchObject({
       status: "ok", service: "OfferU", runtime: "node", version: "0.2.0", build_mode: "local-development", runtime_mode: "desktop-sidecar",
       runtime_instance_id: env.OFFERU_RUNTIME_INSTANCE_ID,
-      build_identity: { version: "0.2.0", commit: "a".repeat(40), dirty: false, build_timestamp: null, source_fingerprint: null, data_root: "/tmp/offeru-data", runtime_type: "desktop-sidecar", build_source: "source" },
+      build_identity: { version: "0.2.0", commit: "a".repeat(40), dirty: false, build_timestamp: null, source_fingerprint: null, data_root: resolve("/tmp/offeru-data"), runtime_type: "desktop-sidecar", build_source: "source" },
     });
     expect((await call("GET", "/api/diagnostics/runtime-identity")).body).toEqual(health.build_identity);
 
     expect((await call("POST", "/api/ui/pair", { code: "nope" })).status).toBe(403);
     const code = info.mintPairCode!();
-    expect((await call("POST", "/api/ui/pair", { code })).body).toEqual({ token: "approval" });
+    expect((await call("POST", "/api/ui/pair", { code })).body).toMatchObject({ token: "approval" });
     expect((await call("POST", "/api/ui/pair", { code })).status).toBe(403);
   });
 

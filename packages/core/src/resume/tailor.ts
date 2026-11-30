@@ -12,6 +12,14 @@ import { streamOrChat, type LlmClient, type LlmMessage } from "../llm";
 import { postingBlock } from "../research/job-eval";
 import { saveRecordInTx } from "../operations";
 import type { CoreContext, CoreStore, Json, StoredRecord } from "../types";
+import type { HttpFetch, SearchClient } from "../tools/net";
+import type { ReasoningEngine } from "../agent/autonomy";
+import {
+  AI_FLUFF_PATTERNS,
+  formatRoleIntelligenceForTailor,
+  runRoleIntelligence,
+  type RoleIntelligenceSpec,
+} from "../agent/role-intelligence";
 import { resumeFromMarkdown, type Resume } from "./model";
 import { pyStr, truthy } from "./py";
 import { resumeDocHtml, type FileSource } from "./render";
@@ -35,15 +43,39 @@ export type TailorRound = {
   round: number; pages: number | null; applied: TailorEdit[]; skipped: TailorEdit[];
   seconds: Record<string, number>; error?: string;
 };
-export type TailorChecks = { block: CheckLine[]; warn: CheckLine[]; unchecked: string; dropped: DroppedFacts[]; omitted: string[]; ledger?: LedgerIssue[] };
+export type TailorRoleIntelligenceSummary = {
+  doc_id: number;
+  reused: boolean;
+  sample_count: number;
+  valid_full_jd_count: number;
+  confidence: "high" | "medium" | "low";
+  common_ground: string[];
+  role_delta: string[];
+};
+export type TailorGroundedRubric = {
+  ai_fluff_hits: string[];
+  fact_veto_triggered: boolean;
+  fact_veto_reason: string | null;
+};
+export type TailorChecks = {
+  block: CheckLine[];
+  warn: CheckLine[];
+  unchecked: string;
+  dropped: DroppedFacts[];
+  omitted: string[];
+  ledger?: LedgerIssue[];
+  rubric?: TailorGroundedRubric;
+};
 export type TailorEvent =
   | { type: "start"; job: string }
+  | { type: "research"; message: string }
   | { type: "delta"; text: string }
   | { type: "review"; round: number; pages: number | null }
   | {
     type: "done"; doc_id: number; body: string; resume: Resume; change_id: number | null; pages: number | null;
     rounds: TailorRound[]; notes: Record<string, string>; asks: TailorAsk[]; checks: TailorChecks;
     timings: Record<string, number>; grounding: TailorEdit[];
+    role_intelligence?: TailorRoleIntelligenceSummary | null;
   }
   /** `draft`: a finished body that was not saved (the inputs changed meanwhile), so the page can offer it. */
   | { type: "error"; message: string; draft?: string; conflict?: boolean };
@@ -54,6 +86,13 @@ export interface TailorDeps {
   store: CoreStore;
   /** Reviews (JSON) and, without `stream`, the draft as one piece. */
   llm?: LlmClient | null;
+  /** Optional web search & fetch for automatic Role Intelligence precondition. */
+  search?: SearchClient | null;
+  fetch?: HttpFetch | null;
+  /** Optional unified reasoning engine for Role Intelligence (falls back to wrapping `llm`). */
+  engine?: ReasoningEngine | null;
+  /** Run Role Intelligence automatically before drafting when no fresh (<=14d) research doc exists. */
+  ensureRoleIntelligence?: boolean;
   /** Streaming draft; defaults to llm.chatStream (or one llm.chat call as a single delta). */
   stream?: DraftStream | null;
   /** Pages of an A4 render of the given HTML; null/undefined or a throw = can't measure (the review is told so). */
@@ -124,10 +163,63 @@ function jdBlock(job: StoredRecord): string {
   return `## 岗位：${label(job)}\n### 拆好的要求和关键词\n${block}\n\n### JD 原文\n${cut(jd, 4000)}`;
 }
 
+/** 最新的有效 Role Intelligence 文档（14 天内）；没有返回 null。 */
+async function latestRoleIntelligence(store: CoreStore, jobId: number, nowIsoStr?: string): Promise<{ doc_id: number; spec: RoleIntelligenceSpec } | null> {
+  const docs = (await store.all("doc", jobId)).sort((a, b) => b.id - a.id);
+  const nowMs = nowIsoStr ? Date.parse(nowIsoStr) : Date.now();
+  for (const d of docs) {
+    if (d.kind !== "research" || !d.role_intelligence || typeof d.role_intelligence !== "object") continue;
+    const spec = d.role_intelligence as RoleIntelligenceSpec;
+    const genAt = Date.parse(String(spec.generated_at ?? ""));
+    if (Number.isFinite(genAt) && Number.isFinite(nowMs) && (nowMs - genAt) > 14 * 86_400_000) continue;
+    return { doc_id: d.id, spec };
+  }
+  return null;
+}
+
+function summarizeRi(docId: number, spec: RoleIntelligenceSpec, reused: boolean): TailorRoleIntelligenceSummary {
+  return {
+    doc_id: docId,
+    reused,
+    sample_count: spec.sample_count,
+    valid_full_jd_count: spec.sample_quality?.valid_full_jd_count ?? Math.max(0, spec.sample_count - 1),
+    confidence: spec.confidence,
+    common_ground: spec.common_ground.slice(0, 5).map((x) => x.skill),
+    role_delta: spec.role_delta.slice(0, 4).map((x) => x.skill),
+  };
+}
+
+function llmAsEngine(llm: LlmClient): ReasoningEngine {
+  return {
+    origin: "builtin_llm",
+    name: llm.provider || "builtin_llm",
+    model: llm.model,
+    async complete(req) {
+      const t0 = Date.now();
+      const text = await llm.chat(
+        [{ role: "system", content: req.systemPrompt }, { role: "user", content: req.userPrompt }],
+        { maxTokens: req.maxTokens ?? 1800, json: Boolean(req.expectJson) },
+      );
+      return {
+        text: String(text ?? "").trim(),
+        executor: llm.provider || "builtin_llm",
+        origin: "builtin_llm",
+        model: llm.model,
+        tokens_used: Math.max(1, Math.round((req.systemPrompt.length + req.userPrompt.length + String(text ?? "").length) / 3)),
+        duration_ms: Date.now() - t0,
+      };
+    },
+  };
+}
+
 export async function tailorMessages(store: CoreStore, doc: Json, job: StoredRecord): Promise<LlmMessage[]> {
-  const notes = await evaluationNotes(store, job.id);
-  const ruled = await tailorRules(store);
+  const [notes, ruled, ri] = await Promise.all([
+    evaluationNotes(store, job.id),
+    tailorRules(store),
+    latestRoleIntelligence(store, job.id),
+  ]);
   const user = jdBlock(job) + "\n\n"
+    + (ri ? `## Role Intelligence 岗位对标与原汤化原食指引（事实仍以档案为准）\n${formatRoleIntelligenceForTailor(ri.spec)}\n\n` : "")
     + (notes ? `## 岗位评估（参考，事实仍以档案为准）\n${notes}\n\n` : "")
     + (ruled ? `## 用户的口径和偏好（必须遵守）\n${ruled}\n\n` : "")
     + `## 档案和经历（唯一的事实来源）\n${await tailorFacts(store)}\n\n`
@@ -137,8 +229,9 @@ export async function tailorMessages(store: CoreStore, doc: Json, job: StoredRec
 
 export async function reviewMessages(store: CoreStore, doc: Json, job: StoredRecord, body: string, pages: number | null): Promise<LlmMessage[]> {
   const measured = pages ? `按导出 PDF 的版式量，预计 ${pages.toFixed(2)} 页` : "量不了（本机没有可用的 Chromium），篇幅只按内容判断";
-  const ruled = await tailorRules(store);
+  const [ruled, ri] = await Promise.all([tailorRules(store), latestRoleIntelligence(store, job.id)]);
   const user = jdBlock(job) + "\n\n"
+    + (ri ? `## Role Intelligence 岗位对标参考（检查行业术语、四象限降级边界与反 AI 套话）\n${formatRoleIntelligenceForTailor(ri.spec)}\n\n` : "")
     + (ruled ? `## 用户的口径和偏好（必须遵守）\n${ruled}\n\n` : "")
     + `## 档案和经历（事实来源）\n${await tailorFacts(store)}\n\n`
     + `## 原简历（事实来源）\n${str(doc.body) || "（空）"}\n\n`
@@ -368,6 +461,31 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
     yield { type: "start", job: label(job) };
     const started = Date.now();
     const timings: Record<string, number> = {};
+    const ctxNow = deps.context ? deps.context() : defaultContext(actor);
+
+    // Unified Official Pipeline Step 0: Ensure Role Intelligence exists before drafting (14d cache).
+    let activeRi = await latestRoleIntelligence(store, job.id, ctxNow.now);
+    let riReused = Boolean(activeRi);
+    if (!activeRi && !reviewOnly && deps.ensureRoleIntelligence) {
+      const riEngine = deps.engine ?? (llm ? llmAsEngine(llm) : null);
+      if (riEngine) {
+        yield { type: "research", message: "正在执行 Role Intelligence 岗位对标研究（同级 / +1 / +2）…" };
+        const riStart = Date.now();
+        try {
+          const generated = await runRoleIntelligence(store, job.id, riEngine, ctxNow, {
+            search: deps.search ?? null,
+            fetch: deps.fetch ?? null,
+          });
+          activeRi = { doc_id: generated.doc_id, spec: generated.spec };
+          riReused = false;
+        } catch {
+          // Graceful fallback: proceed with target JD + evaluation notes if RI fails or mock model lacks RI JSON
+        }
+        timings.role_intelligence = since(riStart);
+        if (aborted()) return;
+      }
+    }
+
     // 核对来源里的原简历；只审稿且审的就是这份时不算
     const origin = reviewOnly && base && base.id === doc.id ? "" : str(doc.body);
     const parts: string[] = [];
@@ -443,10 +561,38 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
     }
 
     asks = pickAsks(asks, body);
+    // Merge Role Intelligence evidence_gaps as Socratic asks when room remains (never exceeding MAX_ASKS)
+    if (!reviewOnly && activeRi && asks.length < MAX_ASKS) {
+      const existingQs = new Set(asks.map((a) => a.question));
+      for (const gap of activeRi.spec.evidence_gaps) {
+        if (asks.length >= MAX_ASKS) break;
+        if (!gap.mining_question || existingQs.has(gap.mining_question)) continue;
+        existingQs.add(gap.mining_question);
+        asks.push({
+          old: gap.requirement,
+          why: `岗位对标缺口（${gap.priority === "high" ? "高优先级" : "常规"}）`,
+          question: gap.mining_question,
+        });
+      }
+    }
     let mark = Date.now();
     const sources = ((await tailorFacts(store)) + "\n\n" + origin).trim();
     const memories = await store.all("memory");
-    const checks: TailorChecks = { ...checkResumeFacts(body, sources), dropped: retainedFacts(body, memories), omitted: omittedMemories(body, memories) };
+    const factChecks = checkResumeFacts(body, sources);
+    const aiFluffHits = AI_FLUFF_PATTERNS.filter((phrase) => body.includes(phrase));
+    const includeRubric = Boolean(activeRi || aiFluffHits.length > 0 || factChecks.block.length > 0);
+    const checks: TailorChecks = {
+      ...factChecks,
+      dropped: retainedFacts(body, memories),
+      omitted: omittedMemories(body, memories),
+      ...(includeRubric ? {
+        rubric: {
+          ai_fluff_hits: aiFluffHits,
+          fact_veto_triggered: factChecks.block.length > 0,
+          fact_veto_reason: factChecks.block[0] ? `「${factChecks.block[0].line}」${factChecks.block[0].detail}` : null,
+        },
+      } : {}),
+    };
     // Evidence ledger (research/evidence-ledger.ts): new claims need confirmed evidence, confirmed facts stay,
     // model scores are not achievements, the evaluation matches the current JD. Advisory, like the checks above.
     const ledger = await buildJobEvidenceLedger(store, job.id);
@@ -464,7 +610,14 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
         return { conflict: "生成期间这份定制简历被改过了，本次结果没有覆盖它" };
       }
       return { result: await saveRecordInTx(store, {
-        type: "doc", id: targetId ?? null, data: { ...extra, body, pending_asks: reviewOnly ? null : asks },
+        type: "doc",
+        id: targetId ?? null,
+        data: {
+          ...extra,
+          body,
+          pending_asks: reviewOnly ? null : asks,
+          ...(activeRi ? { role_intelligence_doc_id: activeRi.doc_id } : {}),
+        },
       }, { ...ctx, actor }) };
     });
     if ("conflict" in saved) {
@@ -482,6 +635,7 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
       type: "done", doc_id: record.id, body: str(record.body), resume: record.resume as Resume, change_id: result.change_id, pages,
       rounds, notes, asks, checks, timings,
       grounding: rounds.flatMap((entry) => entry.applied.filter((edit) => edit.category === "grounding")),
+      ...(activeRi ? { role_intelligence: summarizeRi(activeRi.doc_id, activeRi.spec, riReused) } : {}),
     };
   } finally {
     locks.delete(job.id);

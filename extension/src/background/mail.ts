@@ -31,6 +31,7 @@ export function isMailMessage(message: unknown): message is { type: MailMessageT
 export const PROVIDER_KEY = "offeruMailProvider";
 export const WEB_ORIGIN_KEY = "offeruWebOrigin";
 export const INBOX_KEY = "offeruMailInbox";
+export const AUTO_INBOX_QUEUE_KEY = "offeruAutoMailQueueV1";
 export const JOB_INBOX_KEY = "offeruWebJobInbox";
 export const composeKey = (tabId: number) => `offeruMailCompose:${tabId}`;
 export const COMPOSE_TTL_MS = 15 * 60 * 1000;
@@ -95,6 +96,7 @@ export async function mailCapabilities(deps: MailBackgroundDeps): Promise<MailCa
     scanInbox: true,
     webJobQueue: true,
     reminders: true,
+    autoInboxSync: true,
   };
 }
 
@@ -165,9 +167,20 @@ export async function handleMailMessage(message: unknown, sender: MailSender, de
     }
 
     case "OFFERU_MAIL_INBOX_TAKE": {
-      const inbox = ((await deps.session.get(INBOX_KEY)) as HandoffMessage[] | undefined) ?? [];
+      const sessionInbox = ((await deps.session.get(INBOX_KEY)) as HandoffMessage[] | undefined) ?? [];
+      const durableInbox = ((await deps.local.get(AUTO_INBOX_QUEUE_KEY)) as HandoffMessage[] | undefined) ?? [];
       await deps.session.remove(INBOX_KEY);
-      return { ok: true, messages: inbox };
+      if (durableInbox.length) await deps.local.remove(AUTO_INBOX_QUEUE_KEY);
+      const merged: HandoffMessage[] = [];
+      const seenIds = new Set<string>();
+      for (const msg of [...sessionInbox, ...durableInbox]) {
+        const norm = normalizeHandoff(msg);
+        const key = norm.messageId || `${norm.provider}::${norm.from}::${norm.subject}::${norm.date}`;
+        if (seenIds.has(key)) continue;
+        seenIds.add(key);
+        merged.push(norm);
+      }
+      return { ok: true, messages: merged };
     }
 
     case "OFFERU_JOB_INBOX_TAKE": {
@@ -192,14 +205,23 @@ export async function handleMailMessage(message: unknown, sender: MailSender, de
         return { ok: false, scanned_tabs: 0, messages: [], error: "未找到已打开的 Gmail / QQ / 163 邮箱标签页。先打开你已登录的邮箱网页再扫描。" };
       }
       const limit = Math.max(1, Math.min(40, Number(message.limit) || 25));
+      const fetchFullBody = message.fetch_full_body !== false;
+      const skipMessageIds = Array.isArray(message.skip_message_ids) ? message.skip_message_ids.map(String) : undefined;
       const collected: HandoffMessage[] = [];
       const seen = new Set<string>();
       let scannedTabs = 0;
+      let stage2Fetched = 0;
       for (const tab of tabs) {
         if (!deps.requestTab) continue;
-        const reply = await deps.requestTab(tab.id, { type: "OFFERU_MAIL_SCAN_PAGE", limit }).catch(() => null);
+        const reply = await deps.requestTab(tab.id, {
+          type: "OFFERU_MAIL_SCAN_PAGE",
+          limit,
+          fetchFullBody,
+          skipMessageIds,
+        }).catch(() => null);
         if (!reply || !reply.ok || !Array.isArray(reply.messages)) continue;
         scannedTabs += 1;
+        stage2Fetched += Number(reply.stage2_fetched ?? 0);
         const host = (() => { try { return new URL(tab.url).hostname; } catch { return ""; } })();
         const adapter = adapterForHost(host);
         if (!adapter) continue;
@@ -212,15 +234,18 @@ export async function handleMailMessage(message: unknown, sender: MailSender, de
             text: String(raw.text ?? ""),
             links: Array.isArray(raw.links) ? raw.links.map(String) : [],
             url: typeof reply.url === "string" ? reply.url : tab.url,
+            ...(raw.messageId ? { messageId: String(raw.messageId) } : {}),
+            ...(raw.threadId ? { threadId: String(raw.threadId) } : {}),
+            ...(raw.bodyScope === "full" || raw.bodyScope === "snippet" ? { bodyScope: raw.bodyScope } : {}),
           });
           if (!item.subject && !item.text) continue;
-          const key = `${item.provider}::${item.from}::${item.subject}`;
+          const key = item.messageId || `${item.provider}::${item.from}::${item.subject}::${item.date}`;
           if (seen.has(key)) continue;
           seen.add(key);
           collected.push(item);
         }
       }
-      return { ok: true, scanned_tabs: scannedTabs, messages: collected.slice(0, 40) };
+      return { ok: true, scanned_tabs: scannedTabs, stage2_fetched: stage2Fetched, messages: collected.slice(0, 40) };
     }
 
     case "OFFERU_MAIL_COMPOSE_TAKE": {

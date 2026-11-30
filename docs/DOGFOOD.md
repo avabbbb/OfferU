@@ -35,6 +35,9 @@
 | 2026-11-30 | role-intelligence（P2） | 首轮 4-Arm 真模型盲评中 Arm D 虽获 Fact 25/25，但因机械保留原始记忆流水账缺少目标岗位专业语境桥接，Match 仅 13/20（总分 84 低于 Arm C 的 90） | 简历可信但扫读匹配度偏弱 | 升级 Skill 02 提示词要求用 Role Intelligence 语境小标题结构化桥接并严守事实边界；补齐无出处量化指标硬否决与记忆冲突检测（盲评 V2 Arm D 升至 92，两案均分 91.5） | → 已修（本分支） |
 | 2026-11-30 | mock-interview（P3） | 真模型评价简短/含糊回答时常同时返回 `missing_evidence: true` 与原文摘录，触发 `validateContentEvaluation` 严格校验返回 HTTP 400 中断模拟面试 | 真实模型跑模拟面试遇到简短回答直接报错无法继续 | 在 `evaluateAnswer` 提示词明确互斥规则并在校验前做规范化收敛（保留 `scoring.ts` 严格门控不变），并自动复用岗位 Role Intelligence 与生成单句追问 | → 已修（本分支） |
 | 2026-11-30 | vault（P4） | `nowIso()` 秒级时间戳导致同一秒内并发编辑的 Vault 过期文件未能触发冲突拦截 | 快速编辑后回写旧 Markdown 文件可能覆盖新数据 | Vault YAML frontmatter 增加确定性 `base_hash` 指纹，导入时同时比对 `updated_at` 与 `base_hash` 拦截并发冲突 | → 已修（本分支） |
+| 2026-11-30 | 文档解析（V4 PDF Eval） | 自研纯 TS PDF 解析器在真 Chrome 打印的中文多字重子集字体与 3 页长文简历上发生全局 CMap 冲突，长文完整度仅 40% 且乱序 | 网页版上传复杂 PDF 简历漏关键经历与数字 | 用真 Chrome 打印 6 份简历与 `pdfjs-dist`（Apache-2.0）头对头对比，PDF.js 达 100% 完整度/0% 乱码；浏览器与伴侣缺 poppler 改用按需懒加载 `pdfjs-dist`，纯 TS DOCX 与 Mammoth 持平且快 22x 予保留 | → 已修（本提交） |
+| 2026-11-30 | role-intelligence（V4） | `scoreRoleRelevance` 把 JD 工具词全算进分母误伤高阶 `+1/+2` JD，且 `cleanRoleForSearch` 未去掉「高级/资深」前缀导致三轮查询重复 | 30 案基准初跑有效完整 JD 仅 0.07 份 | 拆出标题核心域匹配分并剥离职级前缀，30 案基准跃升至 3.00 份/案且 60/60 过期与无关样本全部剔除 | → 已修（本提交） |
+| 2026-11-30 | dev-tools / Firefox BiDi | 调 `session.end` 导致本机 Firefox 进程直接退出，影响用户会话 | 每次探针后需重启 Firefox | 沉淀 `scripts/dev/firefox-bidi.mjs`（禁止 `session.end`、强制域名白名单、只关临时标签）并加回归测试 `firefox-bidi.test.ts` | → 已修（本提交） |
 
 ## 用户偏好（人工信号）
 

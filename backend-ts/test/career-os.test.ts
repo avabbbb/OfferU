@@ -806,4 +806,114 @@ describe("Hark+ Career OS core & HTTP routes", () => {
     const restoredFull = await config2.get();
     expect(restoredFull.search_config.brave_api_key).toBe("BSA_super_secret_search_key_999");
   });
+
+  it("deepens Role Intelligence with real full-JD fetch, expired/irrelevant exclusion, and unifies official resume doc", async () => {
+    const store = makeStore();
+    const ctx = { actor: "你", now: "2026-11-30T10:00:00", today: "2026-11-30" };
+    await saveRecord(store, { type: "profile", data: { name: "林同学", email: "lin@example.com", city: "上海" } }, ctx);
+    const m1 = await saveRecord(store, { type: "memory", data: { kind: "project", title: "多 Agent 编排平台", body: "主导多 Agent 状态机和 32 题自动化 Eval 流水线落地", confirmed: true } }, ctx);
+    const job = await saveRecord(store, {
+      type: "job",
+      data: { company: "飞书", title: "AI Agent 产品经理", status: "saved", jd: "岗位职责：负责 AI Agent 编排、Eval 评测和工具链落地；任职要求：熟悉 LLM 工作流。" },
+    }, ctx);
+
+    const search = {
+      available: true,
+      provider: "tavily" as const,
+      async search(query: string) {
+        if (query.includes("高级") || query.includes("资深")) {
+          return [
+            { title: "高级 AI Agent 产品经理 - 字节跳动招聘", url: "https://jobs.bytedance.com/ai-agent-sr", snippet: "负责多 Agent 架构与 Eval 体系", engine: "tavily" },
+            { title: "高级销售总监 - 某公司", url: "https://careers.example.com/sales-director", snippet: "负责大客户签单与渠道管理", engine: "tavily" },
+          ];
+        }
+        return [
+          { title: "AI Agent 产品经理（已下线）", url: "https://careers.example.com/expired-pm", snippet: "岗位已下线", engine: "tavily" },
+          { title: "AI Agent 产品经理 - 腾讯招聘", url: "https://careers.tencent.com/ai-agent-pm", snippet: "负责智能体工作流", engine: "tavily" },
+          { title: "专家 AI Agent 架构负责人 - 阿里", url: "https://talent.alibaba.com/ai-agent-lead", snippet: "负责大模型智能体平台规划", engine: "tavily" },
+        ];
+      },
+    };
+    const pages: Record<string, string> = {
+      "https://jobs.bytedance.com/ai-agent-sr": "<html><title>高级 AI Agent 产品经理</title><body>岗位职责：1. 负责字节跳动多 Agent 编排框架与工具调用协议规划；2. 建立自动化 Eval 评测基准和线上幻觉拦截机制。任职要求：3年以上 AI 产品或 LLM Agent 落地经验，深入理解 Prompt/Tool Use/RAG 与端到端指标体系。</body></html>",
+      "https://careers.example.com/sales-director": "<html><title>高级销售总监</title><body>岗位职责：负责华东区 B2B 软件大客户开拓、年度销售回款目标达成与渠道代理商团队管理。任职要求：8年以上企业级软件销售经验。</body></html>",
+      "https://careers.example.com/expired-pm": "<html><title>AI Agent 产品经理</title><body>抱歉，该岗位已下线，不再接受投递申请。</body></html>",
+      "https://careers.tencent.com/ai-agent-pm": "<html><title>AI Agent 产品经理</title><body>岗位职责：1. 负责 AI Agent 对话与工作流编排设计；2. 与算法研发协同推进工具调用准确率优化与评测体系建设。任职要求：熟悉大模型能力边界与 Agent 产品方法论，有真实 AI 项目交付案例。</body></html>",
+      "https://talent.alibaba.com/ai-agent-lead": "<html><title>专家 AI Agent 架构负责人</title><body>岗位职责：1. 负责集团级智能体平台技术产品路线图与跨 BU 商业化落地；2. 主导 Agent 评测治理标准与长程自主任务安全架构。任职要求：5年以上 AI 平台或核心产品负责人经验，有大型系统演进案例。</body></html>",
+    };
+    const fakeFetch = async (input: string) => {
+      const html = pages[input];
+      if (!html) return new Response("not found", { status: 404 });
+      return new Response(html, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } });
+    };
+
+    const superAgent = fakeSuperAgent((prompt) => {
+      if (prompt.includes("岗位情报与职级对标")) {
+        return JSON.stringify({
+          common_ground: [{ skill: "Agent 工作流编排", evidence_note: "S1/S2/S4 完整 JD 均要求" }],
+          role_delta: [{ skill: "Eval 自动化评测与幻觉拦截", why_differentiating: "高阶与飞书岗位重点强调", is_inference: true }],
+          senior_benchmark: [{ level: "+1", capability: "端到端评测基准建设", authentic_phrasing: "搭建多 Agent 编排与自动化 Eval 评测体系" }],
+          evidence_gaps: [{ requirement: "线上留存或任务完成率指标", priority: "high", mining_question: "你的 32 题 Eval 流水线上线后把任务通过率提升了多少？" }],
+          capability_matrix: [{
+            capability: "Agent 工作流编排与评测",
+            peer_frequency: "2/2",
+            senior_frequency: "2/2",
+            tier_signal: "common_ground",
+            citations: [{ sample_id: "S2", quote: "负责字节跳动多 Agent 编排框架与工具调用协议规划" }],
+          }],
+        });
+      }
+      return JSON.stringify({
+        quadrant_mapping: [{
+          requirement: "Agent 工作流编排",
+          quadrant: "full_match",
+          matched_memory_ids: [m1.record.id],
+          authentic_phrasing: "多 Agent 编排与自动化 Eval 评测流水线",
+          scoped_bullet: "主导多 Agent 状态机与 32 题自动化 Eval 流水线落地。",
+        }],
+        tailored_bullets: [
+          "主导多 Agent 状态机与 32 题自动化 Eval 流水线落地。",
+          "围绕 LLM 工具调用与编排流程完成核心模块设计与验证。",
+          "建立自动化评测回归集支撑策略迭代。",
+        ],
+        socratic_asks: ["你的 32 题 Eval 流水线把通过率提升了多少？"],
+      });
+    });
+
+    const app = createApp({
+      store,
+      runtime: "node",
+      storage: "sqlite",
+      superAgent,
+      search: () => search,
+      fetch: fakeFetch as never,
+    });
+
+    const res = await app.request(`/api/agent/jobs/${job.record.id}/tailor-grounded`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(res.status).toBe(200);
+    const out = await res.json() as {
+      resume_doc_id?: number;
+      role_intelligence: {
+        confidence: string;
+        sample_quality: { valid_full_jd_count: number; excluded_sample_count: number; plus1_count: number; plus2_count: number; web_search_used: boolean };
+        capability_matrix: Array<{ capability: string; citations: Array<{ sample_id: string }> }>;
+      };
+    };
+    expect(out.role_intelligence.sample_quality.web_search_used).toBe(true);
+    expect(out.role_intelligence.sample_quality.valid_full_jd_count).toBeGreaterThanOrEqual(3);
+    expect(out.role_intelligence.sample_quality.excluded_sample_count).toBeGreaterThanOrEqual(2);
+    expect(out.role_intelligence.sample_quality.plus1_count).toBeGreaterThanOrEqual(1);
+    expect(out.role_intelligence.sample_quality.plus2_count).toBeGreaterThanOrEqual(1);
+    expect(out.role_intelligence.confidence).toBe("high");
+    expect(out.role_intelligence.capability_matrix[0].citations[0].sample_id).toBe("S2");
+    expect(out.resume_doc_id).toBeGreaterThan(0);
+    const resumeDoc = await store.get("doc", out.resume_doc_id!);
+    expect(resumeDoc?.kind).toBe("resume");
+    expect(resumeDoc?.job_id).toBe(job.record.id);
+    expect(String(resumeDoc?.body ?? "")).toContain("32 题自动化 Eval");
+  });
 });

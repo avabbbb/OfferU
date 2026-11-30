@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Info } from "lucide-react";
 import { getRuntimeIdentity, type RuntimeIdentity } from "@/lib/runtimeIdentityApi";
+import { useExtensionMail } from "@/lib/local/extensionMail";
 import { SettingsGroup } from "./SettingsLayout";
 
 function shown(value: string | null): string {
@@ -10,6 +11,12 @@ function shown(value: string | null): string {
 }
 
 function sourceLabel(identity: RuntimeIdentity): { title: string; detail: string } {
+  if (identity.runtime_type === "local-web" && identity.commit && identity.commit !== "unknown") {
+    return {
+      title: `网页版构建已确认（${identity.commit}）`,
+      detail: "用于核对线上 Web 与 GitHub main、浏览器插件版本是否一致。",
+    };
+  }
   if (identity.build_source === "package") {
     return {
       title: "安装包构建身份已读取",
@@ -38,6 +45,7 @@ export default function BuildIdentityPanel() {
   const [identity, setIdentity] = useState<RuntimeIdentity | null>(null);
   const [error, setError] = useState(false);
   const [requestId, setRequestId] = useState(0);
+  const [extState] = useExtensionMail(true);
 
   useEffect(() => {
     let cancelled = false;
@@ -53,15 +61,28 @@ export default function BuildIdentityPanel() {
   const source = identity ? sourceLabel(identity) : null;
   const runtimeType = identity?.runtime_type === "desktop-sidecar"
     ? "桌面随包运行时（desktop-sidecar）"
-    : identity?.runtime_type === "local"
-      ? "本地源码运行时（local）"
-      : "未知";
+    : identity?.runtime_type === "local-web"
+      ? "网页版浏览器运行时（local-web）"
+      : identity?.runtime_type === "local"
+        ? "本地源码运行时（local）"
+        : "未知";
+
+  const extSummary = extState.status === "ready"
+    ? `已连接 v${extState.caps.version || "0.1.0"}（${[
+      extState.caps.scanInbox ? "邮箱扫描" : "",
+      extState.caps.reminders ? "后台自动化" : "",
+      extState.caps.webJobQueue ? "离线收岗" : "",
+    ].filter(Boolean).join(" / ") || "基础能力"}）`
+    : extState.status === "checking"
+      ? "检测中…"
+      : "未检测到插件（可在浏览器加载 extension/.output/chrome-mv3）";
 
   const rows: Array<[string, string, boolean?]> = identity ? [
     ["应用版本", shown(identity.version)],
     ["运行类型", runtimeType],
     ["源码提交", shown(identity.commit), true],
     ["构建时间（UTC）", shown(identity.build_timestamp)],
+    ["浏览器插件", extSummary],
     ["源码状态", dirtyLabel(identity.dirty)],
     ["数据位置", shown(identity.data_root), true],
     ["源码指纹", shown(identity.source_fingerprint), true],

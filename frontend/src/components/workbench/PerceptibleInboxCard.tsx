@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import useSWR, { mutate as globalMutate } from "swr";
 import { ArrowRight, Calendar, ExternalLink, Inbox, Mail, RefreshCw, RotateCcw } from "lucide-react";
@@ -8,7 +8,7 @@ import { ArrowRight, Calendar, ExternalLink, Inbox, Mail, RefreshCw, RotateCcw }
 import { Button, Dialog, Field, Input, Pill } from "@/components/ui";
 import { careerOsApi, type InboxAutomationItemView, type InboxFeedResponse } from "@/lib/api";
 import { JOB_STATUS, refreshAll, write, type JobStatus } from "@/lib/core";
-import { getExtensionMail, useExtensionMail } from "@/lib/local/extensionMail";
+import { getExtensionMail, stableEmailFingerprint, useExtensionMail, type ReminderStatus } from "@/lib/local/extensionMail";
 
 const INTENT_META: Record<InboxAutomationItemView["intent"], { label: string; tone: "orange" | "blue" | "green" | "red" | "gray" }> = {
   interview_invite: { label: "面试邀约", tone: "orange" },
@@ -46,6 +46,34 @@ export function PerceptibleInboxCard() {
   const [undoneIds, setUndoneIds] = useState<Record<string, boolean>>({});
   const [extMailState] = useExtensionMail(!data?.connected);
   const extReady = extMailState.status === "ready";
+  const [autoStatus, setAutoStatus] = useState<ReminderStatus | null>(null);
+
+  useEffect(() => {
+    if (!extReady || !extMailState.caps.reminders) return;
+    const ext = getExtensionMail();
+    if (!ext) return;
+    let cancelled = false;
+    void ext.remindersStatus().then((st) => {
+      if (!cancelled && st) setAutoStatus(st);
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [extReady, extMailState]);
+
+  const toggleAutoInboxSync = async () => {
+    const ext = getExtensionMail();
+    if (!ext) return;
+    const nextEnabled = !(autoStatus?.auto_sync_enabled ?? true);
+    setBusy(true);
+    try {
+      const updated = await ext.syncReminders({ events: [], auto_sync_enabled: nextEnabled });
+      if (updated) setAutoStatus(updated);
+      setStatusMsg(nextEnabled
+        ? "已开启插件后台自动同步（浏览器开启时每 15 分钟自动增量扫描已打开的授权邮箱并静默更新看板）。"
+        : "已暂停插件后台自动同步，你仍可随时手动点击「扫描已打开邮箱」。");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const items = data?.items ?? [];
 
@@ -54,11 +82,12 @@ export function PerceptibleInboxCard() {
     if (!ext) return;
     setBusy(true);
     setError("");
-    setStatusMsg("正在通过插件只读扫描已打开的 Gmail / QQ / 163 收件箱…");
+    setStatusMsg("正在两阶段扫描已打开的 Gmail / QQ / 163 邮箱（求职邮件自动提取完整正文与链接）…");
     try {
       const scan = await ext.scanInbox({
         limit: 25,
         openIfNone: true,
+        fetchFullBody: true,
         openProvider: extMailState.status === "ready" ? (extMailState.caps.provider ?? undefined) : undefined,
       });
       if (!scan.ok) {
@@ -75,15 +104,16 @@ export function PerceptibleInboxCard() {
         return;
       }
       const res = await careerOsApi.syncInbox({
-        emails: scan.messages.map((m, idx) => ({
-          id: `ext_scan_${m.provider}_${`${m.from}_${m.subject}_${m.date}`.replace(/\s+/g, "_").slice(0, 72)}_${idx}`,
+        emails: scan.messages.map((m) => ({
+          id: stableEmailFingerprint(m),
           from: m.from || `${m.provider} <hr@company.com>`,
           subject: m.subject || "求职进度通知",
           date: m.date || undefined,
           text: `${m.text}${m.links.length ? `\n${m.links.join("\n")}` : ""}`.trim(),
         })),
       });
-      setStatusMsg(`插件扫描 ${scan.scanned_tabs} 个邮箱页（${scan.messages.length} 封可见邮件）→ ${res.summary}`);
+      const deepNote = scan.stage2_fetched ? `（深度提取 ${scan.stage2_fetched} 封正文）` : "";
+      setStatusMsg(`插件扫描 ${scan.scanned_tabs} 个邮箱页（${scan.messages.length} 封邮件${deepNote}）→ ${res.summary}`);
       await mutate();
       await globalMutate("agent-proactive");
       void refreshAll();
@@ -187,10 +217,17 @@ export function PerceptibleInboxCard() {
               {busy ? "扫描中…" : "增量扫描邮箱"}
             </Button>
           ) : extReady ? (
-            <Button variant="primary" size="sm" disabled={busy} onClick={() => void scanOpenWebmail()}>
-              <RefreshCw size={13} aria-hidden />
-              {busy ? "扫描中…" : "扫描已打开邮箱"}
-            </Button>
+            <>
+              {extMailState.caps.autoInboxSync && (
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => void toggleAutoInboxSync()}>
+                  {(autoStatus?.auto_sync_enabled ?? true) ? "后台自动同步：开" : "后台自动同步：关"}
+                </Button>
+              )}
+              <Button variant="primary" size="sm" disabled={busy} onClick={() => void scanOpenWebmail()}>
+                <RefreshCw size={13} aria-hidden />
+                {busy ? "扫描中…" : "立即扫描邮箱"}
+              </Button>
+            </>
           ) : (
             <Link href="/settings" className="ou-button ou-button-ghost ou-button-sm">
               连接邮箱

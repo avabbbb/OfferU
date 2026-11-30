@@ -12,6 +12,11 @@ export interface ComposeFields {
 
 export type OpenMessage = Omit<HandoffMessage, "provider" | "url">;
 
+export interface InboxScanRow extends OpenMessage {
+  /** 内部用于第二阶段按授权读取完整正文的点击目标（不跨进程序列化）。 */
+  rowElement?: HTMLElement;
+}
+
 /**
  * 一个邮箱网页的适配器。选择器都放在各自文件里，邮箱改版时只改这一个文件；
  * 每个都先试稳定属性（name / aria-label），再退回按标签文字找。
@@ -28,8 +33,10 @@ export interface WebmailAdapter {
   openCompose(doc: Document): boolean;
   /** 当前打开的这一封邮件；不在读信页返回 null。 */
   readOpen(doc: Document): OpenMessage | null;
-  /** 可选：只读扫描当前收件箱列表可见行（发件人/主题/摘要/时间），不碰密码或发信。 */
-  scanInbox?(doc: Document, limit?: number): OpenMessage[];
+  /** 第一阶段：只读扫描当前收件箱列表可见行（稳定 ID + 发件人/主题/摘要/时间），不碰密码或发信。 */
+  scanInbox?(doc: Document, limit?: number): InboxScanRow[];
+  /** 第二阶段（仅对求职相关邮件、授权下）：返回收件箱列表视图（不删/不改邮件状态）。 */
+  returnToInbox?(doc: Document): boolean;
 }
 
 export function matchesHost(adapter: WebmailAdapter, hostname: string): boolean {

@@ -33,6 +33,9 @@ export async function tailorResume(deps: ToolDeps, args: Args): Promise<Json> {
   for await (const event of runTailor({
     store: deps.store,
     llm: deps.llm,
+    search: deps.search ?? null,
+    fetch: deps.fetch ?? null,
+    ensureRoleIntelligence: true,
     files: deps.files ?? null,
     measure: deps.measure ?? null,
     actor: deps.ctx.actor,
@@ -53,7 +56,15 @@ export async function tailorResume(deps: ToolDeps, args: Args): Promise<Json> {
     pages: done.pages,
     asks: done.asks,
     notes: done.notes,
-    checks: { block: done.checks.block, warn: done.checks.warn, dropped: done.checks.dropped, omitted: done.checks.omitted, ledger: done.checks.ledger ?? [] },
+    checks: {
+      block: done.checks.block,
+      warn: done.checks.warn,
+      dropped: done.checks.dropped,
+      omitted: done.checks.omitted,
+      ledger: done.checks.ledger ?? [],
+      ...(done.checks.rubric ? { rubric: done.checks.rubric } : {}),
+    },
+    ...(done.role_intelligence ? { role_intelligence: done.role_intelligence } : {}),
     rounds: done.rounds.map((round) => ({ round: round.round, applied: round.applied.length, skipped: round.skipped.length, error: round.error ?? null })),
     chars: done.body.length,
     next: done.checks.block.length

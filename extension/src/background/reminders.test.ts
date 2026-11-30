@@ -4,13 +4,19 @@ import {
   handleReminderAlarm,
   handleReminderMessage,
   handleReminderNotificationClick,
+  recoverAutomationOnStartup,
+  REMINDER_AUTO_NOTIF_PREFIX,
   REMINDER_EVENT_ALARM_PREFIX,
   REMINDER_EVENT_NOTIF_PREFIX,
   REMINDER_NUDGE_NOTIF_PREFIX,
+  REMINDER_RETRY_ALARM,
   REMINDER_TICK_ALARM,
   type RemindersDeps,
 } from "./reminders.js";
-import type { MailSender } from "./mail.js";
+import { AUTO_INBOX_QUEUE_KEY, type MailSender } from "./mail.js";
+import { stableMessageId } from "../mail/contract.js";
+import { scanWebmailTwoStage } from "../mail/webmail-content.js";
+import { adapterFor } from "../mail/providers/index.js";
 
 function setup(startIso = "2026-12-10T10:00:00") {
   const data = new Map<string, unknown>();
@@ -109,7 +115,7 @@ describe("extension background reminders (chrome.alarms + notifications)", () =>
     // 13:30 (30 min before interview): fires interview notification once
     h.setClock("2026-12-10T13:30:00");
     const first = await handleReminderAlarm(`${REMINDER_EVENT_ALARM_PREFIX}11`, h.deps);
-    expect(first).toEqual({ fired: 1, nudged: false });
+    expect(first).toEqual({ fired: 1, nudged: false, auto_synced: 0 });
     expect(h.notifications).toHaveLength(1);
     expect(h.notifications[0].id).toBe(`${REMINDER_EVENT_NOTIF_PREFIX}11`);
     expect(h.notifications[0].title).toContain("面试提醒");
@@ -129,18 +135,23 @@ describe("extension background reminders (chrome.alarms + notifications)", () =>
     expect(h.notifications[1].title).toContain("投递截止提醒");
   });
 
-  it("nudges user when a webmail tab is open and sync is stale, and focuses/opens OfferU on click", async () => {
+  it("nudges user when auto_sync is off and sync is stale, and focuses/opens OfferU on click", async () => {
     const h = setup("2026-12-10T10:00:00");
-    await handleReminderMessage({ type: "OFFERU_REMINDERS_SYNC", events: [], inbox_nudge_minutes: 60 }, offeruSender, h.deps);
+    await handleReminderMessage({
+      type: "OFFERU_REMINDERS_SYNC",
+      events: [],
+      auto_sync_enabled: false,
+      inbox_nudge_minutes: 60,
+    }, offeruSender, h.deps);
     h.setWebmailTabs([{ id: 7, url: "https://mail.google.com/mail/u/0/#inbox" }]);
 
     // Too soon (30 min): no nudge
     h.advanceMs(30 * 60_000);
-    expect(await handleReminderAlarm(REMINDER_TICK_ALARM, h.deps)).toEqual({ fired: 0, nudged: false });
+    expect(await handleReminderAlarm(REMINDER_TICK_ALARM, h.deps)).toEqual({ fired: 0, nudged: false, auto_synced: 0 });
 
     // Past 60 min: fires gentle inbox sync nudge
     h.advanceMs(35 * 60_000);
-    expect(await handleReminderAlarm(REMINDER_TICK_ALARM, h.deps)).toEqual({ fired: 0, nudged: true });
+    expect(await handleReminderAlarm(REMINDER_TICK_ALARM, h.deps)).toEqual({ fired: 0, nudged: true, auto_synced: 0 });
     expect(h.notifications[0].id.startsWith(REMINDER_NUDGE_NOTIF_PREFIX)).toBe(true);
     expect(h.notifications[0].title).toContain("邮箱同步提醒");
 
@@ -155,16 +166,119 @@ describe("extension background reminders (chrome.alarms + notifications)", () =>
     expect(h.clearedNotifs).toContain(`${REMINDER_EVENT_NOTIF_PREFIX}11`);
   });
 
-  it("clears all reminder alarms when disabled", async () => {
+  it("autonomously syncs new job emails in background, deduplicates by stable ID, retries on failure, and recovers on startup", async () => {
+    const h = setup("2026-12-10T10:00:00");
+    const notifiedTabs: number[] = [];
+    let shouldFail = true;
+    h.deps.notifyTab = async (tabId) => { notifiedTabs.push(tabId); return true; };
+    h.deps.requestTab = async (_tabId, msg) => {
+      if (shouldFail) return null;
+      const req = msg as { skipMessageIds?: string[] };
+      const all = [
+        { messageId: "gm-101", from: "米哈游招聘 <hr@mihoyo.com>", subject: "【米哈游】AI Agent 一面面试邀请", date: "10:15", text: "会议链接 https://meeting.tencent.com/dm/888", links: ["https://meeting.tencent.com/dm/888"], bodyScope: "full" },
+        { messageId: "gm-102", from: "广告 <promo@shop.example>", subject: "双十二促销优惠券", date: "10:16", text: "满 300 减 50", links: [], bodyScope: "snippet" },
+      ];
+      return {
+        ok: true,
+        url: "https://mail.google.com/mail/u/0/#inbox",
+        messages: all.filter((m) => !(req.skipMessageIds ?? []).includes(`gmail:msg:${m.messageId}`)),
+      };
+    };
+
+    await handleReminderMessage({
+      type: "OFFERU_REMINDERS_SYNC",
+      events: [],
+      enabled: true,
+      auto_sync_enabled: true,
+      auto_sync_interval_minutes: 15,
+    }, offeruSender, h.deps);
+    h.setWebmailTabs([{ id: 7, url: "https://mail.google.com/mail/u/0/#inbox" }]);
+    h.setOfferuTabs([{ id: 9, url: "https://offeru.avabbbb.com/#/" }]);
+
+    // 1) Transient tab failure schedules retry alarm and records retrying status
+    const failRun = await handleReminderAlarm(REMINDER_TICK_ALARM, h.deps);
+    expect(failRun.auto_synced).toBe(0);
+    expect(h.alarms.has(REMINDER_RETRY_ALARM)).toBe(true);
+
+    // 2) Retry succeeds -> queues job email (filters out promo), notifies user with outcome, pings live OfferU tab
+    shouldFail = false;
+    h.advanceMs(2 * 60_000);
+    const okRun = await handleReminderAlarm(REMINDER_RETRY_ALARM, h.deps);
+    expect(okRun.auto_synced).toBe(1);
+    expect(notifiedTabs).toEqual([9]);
+    expect(h.notifications[0].id.startsWith(REMINDER_AUTO_NOTIF_PREFIX)).toBe(true);
+    expect(h.notifications[0].title).toContain("自动更新了 1 条求职进展");
+    const queued = await h.deps.local.get(AUTO_INBOX_QUEUE_KEY) as Array<{ messageId?: string }>;
+    expect(queued).toHaveLength(1);
+    expect(queued[0].messageId).toBe("gmail:msg:gm-101");
+
+    // 3) Repeat tick skips already-processed ID (idempotent, 0 duplicate notifications!)
+    h.advanceMs(20 * 60_000);
+    const secondRun = await handleReminderAlarm(REMINDER_TICK_ALARM, h.deps);
+    expect(secondRun.auto_synced).toBe(0);
+    expect(h.notifications).toHaveLength(1);
+
+    // 4) Startup recovery restores alarms & re-notifies OfferU tab for any queued emails
+    h.alarms.clear();
+    await recoverAutomationOnStartup(h.deps);
+    expect(h.alarms.has(REMINDER_TICK_ALARM)).toBe(true);
+    expect(notifiedTabs).toEqual([9, 9]);
+  });
+
+  it("performs two-stage webmail scan (only clicks job-relevant rows, stable IDs immune to row shift)", async () => {
+    const id1 = stableMessageId({ provider: "gmail", from: "HR <hr@a.com>", subject: "一面邀请", date: "10:00" });
+    const id2 = stableMessageId({ provider: "gmail", from: "HR <hr@a.com>", subject: "一面邀请", date: "10:00" });
+    expect(id1).toBe(id2);
+
+    let clickedPromo = false;
+    let returned = false;
+    document.body.innerHTML = `
+      <table>
+        <tr class="zA" data-legacy-message-id="m-promo"><td class="yX"><div class="yW"><span class="yP" email="news@shop.com">商城</span></div></td><td class="y6"><span class="bog">周末优惠券</span><span class="y2"> - 满减</span></td><td class="xW"><span>10:01</span></td></tr>
+        <tr class="zA" data-legacy-message-id="m-job"><td class="yX"><div class="yW"><span class="yP" email="hr@bytedance.com">字节校招</span></div></td><td class="y6"><span class="bog">【字节跳动】AI 产品一面邀请</span><span class="y2"> - 请点击查看会议详情</span></td><td class="xW"><span>10:00</span></td></tr>
+      </table>
+      <div id="reader"></div>
+      <div aria-label="返回收件箱" id="back-btn"></div>
+    `;
+    document.querySelector('[data-legacy-message-id="m-promo"] span.bog')!.addEventListener("click", () => { clickedPromo = true; });
+    document.querySelector('[data-legacy-message-id="m-job"] span.bog')!.addEventListener("click", () => {
+      document.getElementById("reader")!.innerHTML = `
+        <h2 class="hP">【字节跳动】AI 产品一面邀请</h2>
+        <span class="gD" email="hr@bytedance.com" name="字节校招">字节校招</span>
+        <span class="g3">2026-12-10 10:00</span>
+        <div class="a3s">请于 2026-12-12 15:00 加入 <a href="https://vc.feishu.cn/j/9988">飞书会议</a></div>
+      `;
+    });
+    document.getElementById("back-btn")!.addEventListener("click", () => {
+      returned = true;
+      document.getElementById("reader")!.innerHTML = "";
+    });
+
+    const scan = await scanWebmailTwoStage(
+      { document, location: { href: "https://mail.google.com/mail/u/0/#inbox" } as Location, history: { back: () => undefined } as History },
+      adapterFor("gmail"),
+      { fetchFullBody: true, jobOnly: true, settleMs: 0, sleep: async () => undefined },
+    );
+    expect(clickedPromo).toBe(false);
+    expect(returned).toBe(true);
+    expect(scan.stage2_fetched).toBe(1);
+    expect(scan.messages).toHaveLength(1);
+    expect(scan.messages[0].messageId).toBe("gmail:msg:m-job");
+    expect(scan.messages[0].bodyScope).toBe("full");
+    expect(scan.messages[0].links).toEqual(["https://vc.feishu.cn/j/9988"]);
+  });
+
+  it("clears all reminder alarms when both reminders and auto_sync are disabled", async () => {
     const h = setup("2026-12-10T10:00:00");
     await handleReminderMessage({
       type: "OFFERU_REMINDERS_SYNC",
       events: [{ id: 1, title: "笔试", kind: "test", at: "2026-12-10T15:00" }],
       enabled: true,
+      auto_sync_enabled: true,
     }, offeruSender, h.deps);
     expect(h.alarms.size).toBe(2);
 
-    await handleReminderMessage({ type: "OFFERU_REMINDERS_SYNC", events: [], enabled: false }, offeruSender, h.deps);
+    await handleReminderMessage({ type: "OFFERU_REMINDERS_SYNC", events: [], enabled: false, auto_sync_enabled: false }, offeruSender, h.deps);
     expect(h.alarms.size).toBe(0);
   });
 });
