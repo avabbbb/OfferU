@@ -1728,6 +1728,21 @@ export interface LayeredMemorySummary {
   job_labels: Record<number, string>;
 }
 
+export interface PanelVersionSnapshotView {
+  version_id: string;
+  saved_at: string;
+  title: string;
+  note: string;
+}
+
+export interface PanelReplyMessageView {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  action?: "answer" | "updated_panel" | "restored_version";
+  at: string;
+}
+
 export interface EvaluatedDynamicPanel {
   id: number;
   title: string;
@@ -1738,8 +1753,13 @@ export interface EvaluatedDynamicPanel {
     subtitle?: string;
     prompt_origin?: string;
     filter_tags?: string[];
+    filter?: { tag?: string; company?: string; status?: string; limit?: number };
     auto_refresh: boolean;
     pinned?: boolean;
+    size?: "compact" | "wide";
+    order?: number;
+    history?: PanelVersionSnapshotView[];
+    replies?: PanelReplyMessageView[];
   };
   computed_at: string;
   active_tag: string;
@@ -1840,6 +1860,21 @@ export const careerOsApi = {
     request<{ panel: EvaluatedDynamicPanel; change_id: number | null; reasoning: { executor: string; origin: string; duration_ms: number; tokens_used: number } }>(
       "/api/agent/panels/generate",
       { method: "POST", body: JSON.stringify({ prompt }) },
+    ),
+  replyPanel: (id: number, message: string) =>
+    request<{ panel: EvaluatedDynamicPanel; action: "answer" | "updated_panel" | "restored_version"; reply: string; change_id: number | null; executor: string }>(
+      `/api/agent/panels/${id}/reply`,
+      { method: "POST", body: JSON.stringify({ message }) },
+    ),
+  restorePanel: (id: number, versionId = "latest") =>
+    request<{ panel: EvaluatedDynamicPanel; change_id: number | null; restored_version_id: string }>(
+      `/api/agent/panels/${id}/restore`,
+      { method: "POST", body: JSON.stringify({ version_id: versionId }) },
+    ),
+  updatePanelLayout: (id: number, patch: { pinned?: boolean; size?: "compact" | "wide"; order?: number; title?: string }) =>
+    request<{ panel: EvaluatedDynamicPanel; change_id: number | null }>(
+      `/api/agent/panels/${id}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
     ),
   proactiveThink: (force = true) =>
     request<{ ran_reasoning: boolean; skipped_reason?: string; created_insights: ProactiveInsightView[]; deduplicated_count: number; executor?: string; origin?: string; duration_ms: number }>(
@@ -2021,6 +2056,7 @@ export interface GroundedTailoringResultView {
   job_id: number;
   job_label: string;
   role_intelligence_doc_id: number;
+  resume_doc_id?: number;
   reused_role_intelligence?: boolean;
   is_draft_only?: boolean;
   draft_notice?: string | null;

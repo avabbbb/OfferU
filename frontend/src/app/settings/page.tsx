@@ -58,6 +58,7 @@ import { SkillHubPanel } from "@/components/settings/SkillHubPanel";
 import { DemoBridgeDialog } from "@/components/workbench/DemoBridgeDialog";
 import { DemoDataDialog } from "@/components/workbench/DemoDataDialog";
 import { JobSourceConnectionsCard } from "@/components/settings/JobSourceConnectionsCard";
+import { ConnectionsOverview } from "@/components/settings/ConnectionsOverview";
 import { SearchSettingsCard } from "@/components/settings/SearchSettingsCard";
 import { PlatformConsentCard } from "@/components/settings/PlatformConsentCard";
 import { BossLoginCard } from "@/components/boss-login";
@@ -1418,6 +1419,7 @@ export default function SettingsPage() {
       case "accounts":
         return (
           <>
+            <ConnectionsOverview onSelectSection={(sec) => openSection(sec)} />
             {!SHOWCASE && <SearchSettingsCard />}
             {!SHOWCASE && <BossLoginCard />}
             <JobSourceConnectionsCard />

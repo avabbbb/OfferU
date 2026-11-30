@@ -157,7 +157,7 @@ export function CareerGoalCard() {
         <div className="min-w-0 flex-1 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <Target size={15} aria-hidden className="text-[var(--ou-color-purple)]" />
-            <span className="text-xs font-medium text-[var(--ou-text-secondary)]">长期职业目标 · Career OS</span>
+            <span className="text-xs font-medium text-[var(--ou-text-secondary)]">长期职业目标</span>
             {active && (
               <Pill tone="purple">
                 {active.spec.review_cadence === "daily" ? "每日复盘" : active.spec.review_cadence === "biweekly" ? "双周复盘" : "每周复盘"}

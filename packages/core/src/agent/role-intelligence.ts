@@ -294,25 +294,27 @@ export function computeSampleQuality(
 
   const validFullJds = valid.filter((s) => s.full_jd_fetched);
   const snippetsOnly = valid.filter((s) => !s.full_jd_fetched);
-  const peerCount = valid.filter((s) => s.tier === "peer").length;
-  const plus1Count = valid.filter((s) => s.tier === "+1").length;
-  const plus2Count = valid.filter((s) => s.tier === "+2").length;
-  const seniorFullCount = validFullJds.filter((s) => s.tier === "+1" || s.tier === "+2").length;
-  const seniorAnyCount = plus1Count + plus2Count;
+  // Count peer / +1 / +2 strictly over validated full JDs so peer + plus1 + plus2 === valid_full_jd_count always holds!
+  const peerCount = validFullJds.filter((s) => s.tier === "peer").length;
+  const plus1Count = validFullJds.filter((s) => s.tier === "+1").length;
+  const plus2Count = validFullJds.filter((s) => s.tier === "+2").length;
+  const seniorFullCount = plus1Count + plus2Count;
+  const seniorAnyCount = valid.filter((s) => s.tier === "+1" || s.tier === "+2").length;
 
   const reasons: string[] = [];
   let confidence: "high" | "medium" | "low";
   if (validFullJds.length >= 3 && (seniorFullCount >= 1 || seniorAnyCount >= 2)) {
     confidence = "high";
-    reasons.push(`已校验 ${validFullJds.length} 份有效完整 JD（同级 ${peerCount} / +1 ${plus1Count} / +2 ${plus2Count}），具备完整职级对标依据。`);
+    const snippetNote = snippetsOnly.length > 0 ? `，另含 ${snippetsOnly.length} 份摘要参考` : "";
+    reasons.push(`已校验 ${validFullJds.length} 份有效完整 JD（同级 ${peerCount} / +1 ${plus1Count} / +2 ${plus2Count}${snippetNote}），具备完整职级对标依据。`);
   } else if (validFullJds.length >= 1 || (snippetsOnly.length >= 3 && seniorAnyCount >= 1)) {
     confidence = "medium";
-    if (validFullJds.length < 3) reasons.push(`有效完整 JD 仅 ${validFullJds.length} 份（摘要 ${snippetsOnly.length} 份），建议继续补充公开招聘官网完整 JD。`);
+    if (validFullJds.length < 3) reasons.push(`有效完整 JD 仅 ${validFullJds.length} 份（同级 ${peerCount} / +1 ${plus1Count} / +2 ${plus2Count}；另有摘要 ${snippetsOnly.length} 份），建议继续补充公开招聘官网完整 JD。`);
     if (seniorFullCount === 0) reasons.push("缺少 +1/+2 完整 JD 原文，高阶职级对标以摘要与行业常规为主。");
   } else {
     confidence = "low";
     if (!meta.webSearchUsed) reasons.push("未启用联网搜索，且本地有效对照岗位不足。");
-    reasons.push(`有效完整对照 JD 仅 ${validFullJds.length} 份（已排除 ${excluded.length} 份过期或无关样本），严禁将搜索摘要数量等同于完整 JD 样本。`);
+    reasons.push(`有效完整对照 JD 仅 ${validFullJds.length} 份（另有摘要 ${snippetsOnly.length} 份，已排除 ${excluded.length} 份过期或无关样本），严禁将搜索摘要数量等同于完整 JD 样本。`);
   }
 
   return {

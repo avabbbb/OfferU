@@ -5,7 +5,7 @@
 //   面试 ← 准备（题库、面经、模拟面试）、复盘（真实面试逐题记录）
 // =============================================
 
-import { Briefcase, FileText, MessagesSquare, Settings, Sun } from "lucide-react";
+import { Briefcase, FileText, MessagesSquare, Settings, Sparkles, Sun } from "lucide-react";
 
 export interface SectionTab {
   href: string;
@@ -23,6 +23,7 @@ export interface PrimaryNavItem {
 
 export const PRIMARY_NAV: PrimaryNavItem[] = [
   { href: "/", label: "今天", icon: Sun, tabs: [{ href: "/", label: "今天", match: ["/"] }] },
+  { href: "/chat", label: "对话", icon: Sparkles, tabs: [{ href: "/chat", label: "对话", match: ["/chat"] }] },
   { href: "/jobs", label: "岗位", icon: Briefcase, tabs: [{ href: "/jobs", label: "岗位", match: ["/jobs"] }] },
   // 简历自己的「我的简历 / 岗位定制 / 档案」切换在页内（ResumeHub），这里只占一个入口，避免两排标签。
   { href: "/resume", label: "简历", icon: FileText, tabs: [{ href: "/resume", label: "简历", match: ["/resume", "/optimize"] }, { href: "/profile", label: "档案", match: ["/profile"] }] },

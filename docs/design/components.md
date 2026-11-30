@@ -213,3 +213,12 @@ Notion 式：整张表放在 20px 圆角的实白纸上（`.ou-jobs-sheet`，L2 
 ## ContextUsageRing（改编自 Motif context-usage）
 
 放在 Agent 输入框角落：20px 圆环 + 百分比；80% 起琥珀、100% 红，颜色之外始终有百分比文字。点开是 L3 Popover：「已用 / 上限」「百分比」、一条用量条、「还剩 N tokens」。数据需要后端在 run 事件里给 token 用量，接上之前不在界面显示。
+
+## Hark+ Agent Experience 组件（2026-11-30）
+
+配合 [personal-agent-hark.md](personal-agent-hark.md)，新增以下基于 `components/ui` 与 `--ou-*` Token 的产品级组合组件（0 裸控件、0 任意阴影、0 卡片套卡片）：
+
+- **ActionHandoffCard**（`components/workbench/ActionHandoffCard.tsx`）：统一的视觉 Handoff 执行卡，覆盖 `running / awaiting_approval / completed / error` 四态与可逆撤销态；展示中文步骤列表、耗时、结果依据展开与「撤销」按钮（撤销后切灰态、步骤划线并隐藏主结果 CTA）。
+- **HomeActionDeck**（`components/workbench/HomeActionDeck.tsx`）：首页 Zone 2 行动队列，合并去重面试准备、新经历确认、简历与每日精修卡片；默认最多展示 3 项，严格只在首卡使用 `ou-button-primary` 墨黑胶囊；390/768/1024px 自适应单列、1440/1920px 均衡三列，空态单项自动全宽。
+- **DynamicPanelsSection（Panels 2.0）**（`components/workbench/DynamicPanelsSection.tsx`）：每个声明式面板底部内嵌单行追问/改造输入框（支持真实模型与确定性命令，如「只看前 3 项并加宽」）、紫色 OfferU 内联回复气泡、快捷改造胶囊、顶部 `Menu`（置顶/宽窄切换/排序/删除）与版本历史 `Popover`（一键恢复任一历史快照）。
+- **ConnectionsOverview**（`components/settings/ConnectionsOverview.tsx`）：设置页「数据连接」单列细线分隔总览（邮箱 / 浏览器插件 / 简历档案 / AI 模型 / 外部工具），统一状态 `Pill` 与胶囊操作，不嵌套白卡、不截断状态标签、主视图零开发者术语。

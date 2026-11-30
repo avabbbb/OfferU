@@ -291,7 +291,7 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
       role: "assistant",
       content: SHOWCASE
         ? "这是 OfferU 网页演示 Agent。它只使用演示数据，不连接你电脑里的 Coding Agent；真实本地数据与外置 Agent 请在本机安装 OfferU。"
-        : "改简历、排待办、读邮件里的邀约都可以直接说。要用本机的 Coding Agent，去「接入与同步」连上。",
+        : "改简历、排待办、读邮件里的邀约都可以直接说。需要接入外部助手时，可在「设置 › 我的 Agent」配置。",
     },
   ]);
   const [input, setInput] = useState("");
@@ -1233,7 +1233,7 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
         </div>
       </div>
 
-      {activeProjectJobId && (
+      {activeProjectJobId && Boolean(onClose) && (
         <div className="flex items-center justify-between gap-2 px-3.5 pb-1" data-testid="agent-project-bar">
           <Link href={`/jobs/${activeProjectJobId}`} className="inline-flex items-center gap-1.5 hover:opacity-85">
             <Pill tone="purple">项目：{jobLabels[activeProjectJobId] || `岗位 #${activeProjectJobId}`}</Pill>
@@ -1494,7 +1494,9 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
           )}
         </div>
       </div>
-      <AgentTurnTimeline ref={timelineRef} scrollerRef={scrollRef} turns={turns} onJump={() => { stickRef.current = false; }} />
+      {turns.length >= 3 && (
+        <AgentTurnTimeline ref={timelineRef} scrollerRef={scrollRef} turns={turns} onJump={() => { stickRef.current = false; }} />
+      )}
       <AgentScrollToLatest visible={awayFromBottom} onClick={scrollToLatest} />
       <AgentImageViewer />
       <AgentSkillHub open={skillHubOpen} onOpenChange={setSkillHubOpen}
@@ -1557,7 +1559,7 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
           <p className="font-semibold text-[var(--foreground)]">{agentRecovery(error).title}</p>
           <p className="break-words text-[var(--primary-red)]">{error}</p>
           <p className="text-[var(--foreground-muted)]">{agentRecovery(error).hint}</p>
-          {agentRecovery(error).configure && <Link href={MODEL_SETTINGS_ROUTE} className="ou-button ou-button-primary ou-button-sm no-underline">配置内置 Agent</Link>}
+          {agentRecovery(error).configure && <Link href={MODEL_SETTINGS_ROUTE} className="ou-button ou-button-primary ou-button-sm no-underline">去配置模型</Link>}
         </div>
       )}
 
@@ -1792,7 +1794,7 @@ function PanelMessageBubble({
   const response = message.response;
 
   if (!isUser && isWelcomeMessage(message)) {
-    return alone ? <AgentEmptyState note={message.content} onSuggestion={onSuggestion} /> : <p className="agent-welcome-note">{message.content}</p>;
+    return alone ? <AgentEmptyState note={message.content} onSuggestion={onSuggestion} /> : null;
   }
 
   return (

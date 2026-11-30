@@ -37,12 +37,15 @@ import {
   parseImportedSkillMarkdown,
   promoteMemoryToGlobal,
   recordRsiFeedback,
+  replyToPanel,
+  restorePanelVersion,
   runGroundedResumeWorkflow,
   runProactiveReasoningLoop,
   runRoleIntelligence,
   runZeroTokenJobTriage,
   saveDynamicPanel,
   saveRecord,
+  updatePanelLayout,
   setDistilledSkillActivation,
   setInsightStatus,
   skillCatalog,
@@ -253,6 +256,35 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const result = await generateDynamicPanel(deps.store, String(body.prompt ?? ""), engine, ctx);
     await getLedger(deps).store.addDailyUsage(todayIso(), 1, result.reasoning.tokens_used);
     return c.json(result);
+  });
+
+  app.post("/api/agent/panels/:id/reply", async (c) => {
+    const deps = c.get("deps");
+    const id = positiveIdParam(c.req.param("id"), "panel_id");
+    const body = await jsonBody(c) as Json;
+    const policy = await currentAutonomyPolicy(deps);
+    const engine = resolveReasoningEngine(deps, policy, typeof body.executor === "string" ? body.executor : undefined);
+    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    return c.json(await replyToPanel(deps.store, id, String(body.message ?? ""), engine, ctx));
+  });
+
+  app.post("/api/agent/panels/:id/restore", async (c) => {
+    const id = positiveIdParam(c.req.param("id"), "panel_id");
+    const body = await jsonBody(c) as Json;
+    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    return c.json(await restorePanelVersion(c.get("deps").store, id, String(body.version_id ?? "latest"), ctx));
+  });
+
+  app.patch("/api/agent/panels/:id", async (c) => {
+    const id = positiveIdParam(c.req.param("id"), "panel_id");
+    const body = await jsonBody(c) as Json;
+    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    return c.json(await updatePanelLayout(c.get("deps").store, id, {
+      ...(typeof body.pinned === "boolean" ? { pinned: body.pinned } : {}),
+      ...(body.size === "wide" || body.size === "compact" ? { size: body.size } : {}),
+      ...(typeof body.order === "number" ? { order: body.order } : {}),
+      ...(typeof body.title === "string" ? { title: body.title } : {}),
+    }, ctx));
   });
 
   // ---- 4. Hybrid Proactive Loop & Insights ----

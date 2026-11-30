@@ -972,4 +972,119 @@ describe("Hark+ Career OS core & HTTP routes", () => {
     expect(out.quadrant_mapping[0].scoped_bullet).toBe("");
     expect(out.socratic_asks.length).toBeGreaterThanOrEqual(1);
   });
+
+  it("reconciles Role Intelligence full-JD tier counts strictly with valid_full_jd_count and supports Panels 2.0 Reply, Layout, and Version Restore", async () => {
+    const store = makeStore();
+    const ctx = { actor: "你", now: nowIso(), today: todayIso() };
+    await saveRecord(store, { type: "job", data: { company: "字节跳动", title: "AI Agent 产品经理", status: "interview", jd: "负责多 Agent 编排与评测" } }, ctx);
+    await saveRecord(store, { type: "job", data: { company: "腾讯", title: "大模型产品经理", status: "applied", jd: "负责大模型评测" } }, ctx);
+
+    // 1. Check JD sample count math when both full JDs AND snippet-only samples exist
+    const search = {
+      available: true,
+      provider: "tavily",
+      async search(query: string) {
+        if (query.includes("高级") || query.includes("资深")) {
+          return [
+            { title: "高级 AI Agent 产品经理 - 阿里", url: "https://careers.alibaba.com/p1-full", snippet: "高阶职责", engine: "tavily" },
+            { title: "资深 AI Agent 产品经理 - 摘要", url: "https://careers.example.com/p1-snippet", snippet: "资深 AI Agent 产品经理，负责跨团队策略规划与评测体系建设，要求 5 年经验。", engine: "tavily" },
+          ];
+        }
+        return [
+          { title: "AI Agent 产品经理 - 字节", url: "https://jobs.bytedance.com/peer-full-1", snippet: "同级职责", engine: "tavily" },
+          { title: "AI Agent 产品经理 - 腾讯", url: "https://careers.tencent.com/peer-full-2", snippet: "同级职责", engine: "tavily" },
+        ];
+      },
+    };
+    const fakeFetch = async (url: string) => {
+      if (url.includes("p1-snippet")) {
+        return new Response("<html><body><!doctype html></body></html>", { status: 200, headers: { "Content-Type": "text/html" } });
+      }
+      return new Response("<html><body>岗位职责：1. 负责 AI Agent 多工具编排、状态恢复、工具调用稳定性与自动化 Eval 评测流水线建设；2. 推动核心业务指标与线上留存转化持续提升。任职要求：熟悉 LLM 工作流与多智能体架构，具备完整产品化落地与跨团队协作经验。</body></html>", { status: 200, headers: { "Content-Type": "text/html" } });
+    };
+    const superAgent = fakeSuperAgent((prompt) => {
+      if (prompt.includes("岗位情报与职级对标")) {
+        return JSON.stringify({
+          common_ground: [{ skill: "Agent 编排", evidence_note: "S1/S2" }],
+          role_delta: [{ skill: "自动化评测", why_differentiating: "S2", is_inference: true }],
+          senior_benchmark: [{ level: "+1", capability: "跨团队评测体系", authentic_phrasing: "建立端到端评测门控" }],
+          evidence_gaps: [{ requirement: "评测指标", priority: "high", mining_question: "你的 Eval 指标如何设计？" }],
+        });
+      }
+      return JSON.stringify({
+        mode: "answer",
+        reply: "当前已跟踪字节跳动和腾讯两个岗位，建议优先补强 Agent 评测证据。",
+      });
+    });
+
+    const app = createApp({ store, runtime: "node", storage: "sqlite", superAgent, search: () => search, fetch: fakeFetch as never });
+    const riRes = await app.request("/api/agent/jobs/1/role-intelligence", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
+    expect(riRes.status).toBe(200);
+    const riOut = await riRes.json() as {
+      spec: { sample_quality: { valid_full_jd_count: number; snippet_only_count: number; peer_count: number; plus1_count: number; plus2_count: number } };
+    };
+    const sq = riOut.spec.sample_quality;
+    expect(sq.valid_full_jd_count).toBeGreaterThanOrEqual(3);
+    expect(sq.snippet_only_count).toBeGreaterThanOrEqual(1);
+    expect(sq.peer_count + sq.plus1_count + sq.plus2_count).toBe(sq.valid_full_jd_count);
+
+    // 2. Panels 2.0: Create -> Reply mutate -> Reply Q&A -> Layout Patch -> Restore prior version
+    const createdRes = await app.request("/api/agent/panels", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "我的职业能力差距", spec: { version: 1, kind: "competency_gap", auto_refresh: true, pinned: true } }),
+    });
+    expect(createdRes.status).toBe(200);
+    const created = await createdRes.json() as { panel: { id: number } };
+
+    const mutateRes = await app.request(`/api/agent/panels/${created.panel.id}/reply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "只看最近 3 条并切换为宽幅" }),
+    });
+    expect(mutateRes.status).toBe(200);
+    const mutated = await mutateRes.json() as {
+      action: string;
+      panel: {
+        spec: { size?: string; filter?: { limit?: number }; history?: Array<{ version_id: string }>; replies?: Array<{ role: string }> };
+        data: { kind: string; rows?: unknown[] };
+      };
+    };
+    expect(mutated.action).toBe("updated_panel");
+    expect(mutated.panel.spec.size).toBe("wide");
+    expect(mutated.panel.spec.filter?.limit).toBe(3);
+    expect(mutated.panel.data.rows?.length).toBe(3);
+    expect(mutated.panel.spec.history?.length).toBe(1);
+    expect(mutated.panel.spec.replies?.length).toBe(2);
+
+    const qaRes = await app.request(`/api/agent/panels/${created.panel.id}/reply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "当前最需要补强哪一项？" }),
+    });
+    expect(qaRes.status).toBe(200);
+    const qa = await qaRes.json() as { action: string; reply: string };
+    expect(qa.action).toBe("answer");
+    expect(qa.reply).toContain("字节跳动");
+
+    const patchRes = await app.request(`/api/agent/panels/${created.panel.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pinned: false, order: 2 }),
+    });
+    expect(patchRes.status).toBe(200);
+    const patched = await patchRes.json() as { panel: { spec: { pinned?: boolean; order?: number } } };
+    expect(patched.panel.spec.pinned).toBe(false);
+    expect(patched.panel.spec.order).toBe(2);
+
+    const restoreRes = await app.request(`/api/agent/panels/${created.panel.id}/restore`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ version_id: "latest" }),
+    });
+    expect(restoreRes.status).toBe(200);
+    const restored = await restoreRes.json() as { panel: { spec: { size?: string; filter?: { limit?: number } } } };
+    expect(restored.panel.spec.size).toBeUndefined();
+    expect(restored.panel.spec.filter?.limit).toBeUndefined();
+  });
 });

@@ -61,7 +61,7 @@ frontend/src/lib/demo/    展示站 demo 的 BrowserDemoStore（网页版复用�
 | 内置 Agent（运行、流式、恢复） | ✅ 运行记录存 IndexedDB | ❌ | ✅ SQLite | 关页面会中断运行，重开后标记可恢复 |
 | 模型调用 | 直连，失败走 `/llm-proxy` | 转发 | 直连 | 本地模型（localhost）始终直连 |
 | 联网搜索（Bocha / Tavily / Serper / Exa / Brave） | ✅ 设置加密存 IndexedDB + 插件 5 域名白名单转发 | ❌ | ✅ 设置文件或环境变量（自动回退链） | Key 在「设置 › 账号与来源」配置；网页版配合插件零 CORS 障碍直连搜索服务商，不经 Worker |
-| Career OS 主动工作流（`/api/agent/*`：邮箱归档、初筛、Role Intelligence、原汤化原食、面试自进化、动态面板、Skill RSI） | ✅ 规则、BYOK 推理与插件网页邮箱/搜索均可用 | ❌ 501 | ✅ 规则 + BYOK 或继承本机外部 Super Agent（`agy` 等） | 伴侣侧另有 SQLite 后台任务账本与 L0–L3 常驻调度器（关闭页面仍可运行，电脑关机不常驻） |
+| Career OS 主动工作流（`/api/agent/*`：邮箱归档、初筛、Role Intelligence、原汤化原食、面试自进化、动态面板 2.0 `reply/restore/layout`、Skill RSI） | ✅ 规则、BYOK 推理与插件网页邮箱/搜索均可用 | ❌ 501 | ✅ 规则 + BYOK 或继承本机外部 Super Agent（`agy` 等） | 伴侣侧另有 SQLite 后台任务账本与 L0–L3 常驻调度器（关闭页面仍可运行，电脑关机不常驻） |
 | 抓网页 / 按链接存岗位 | ✅ 贴 JD 文本 + **插件「存为岗位」离线直达线上网页**（链接抓取受 CORS 限制） | ❌ | ✅ | 插件在无本地伴侣时自动将抓取的岗位推送到已打开的线上 OfferU 标签页写入 IndexedDB；Worker 仍不做通用代理 |
 | 简历渲染 HTML、模板、校徽 | ✅ 校徽按需取静态文件 | 静态文件 | ✅ | |
 | 简历 PDF / PNG | 浏览器打印 | ❌ | ✅ Playwright | |

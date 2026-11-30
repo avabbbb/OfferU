@@ -9,8 +9,8 @@ import { SettingsGroup } from "@/components/settings/SettingsLayout";
 import { careerOsApi, type DistilledSkillView } from "@/lib/api";
 
 const BUILTIN_EXPORTABLE = [
-  { id: "role-intelligence", label: "Role Intelligence 岗位对标" },
-  { id: "resume-tailoring-grounded", label: "原汤化原食简历定制" },
+  { id: "role-intelligence", label: "岗位对标研究方法" },
+  { id: "resume-tailoring-grounded", label: "真实证据简历定制方法" },
 ];
 
 const STATUS_META: Record<string, { label: string; tone: "green" | "orange" | "gray" | "purple" }> = {

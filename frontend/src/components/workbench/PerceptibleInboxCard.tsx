@@ -159,7 +159,11 @@ export function PerceptibleInboxCard() {
       setFromText("");
       setSubjectText("");
       setBodyText("");
-      setStatusMsg(`${res.summary}（耗时 ${res.duration_ms}ms）`);
+      setStatusMsg(
+        res.items?.length
+          ? `已归档 ${res.items.length} 条求职进度，随时可撤销。`
+          : res.summary,
+      );
       await mutate();
       await globalMutate("agent-proactive");
     } catch (cause) {
@@ -194,27 +198,27 @@ export function PerceptibleInboxCard() {
         <div className="flex flex-wrap items-center gap-2">
           <Inbox size={15} aria-hidden className="text-[var(--ou-color-purple)]" />
           <h2 className="text-sm font-semibold text-[var(--ou-text-primary)]">
-            {items.length > 0 ? `Agent 已自动更新 ${items.length} 项求职进度` : "邮箱自动追踪 · 无需手动维护表格"}
+            {items.length > 0 ? `OfferU 已自动更新 ${items.length} 项求职进度` : "自动追踪邮箱里的笔试与面试"}
           </h2>
           {data?.connected ? (
-            <Pill tone="green">已连邮箱 · {data.account}</Pill>
+            <Pill tone="green">已连接 · {data.account}</Pill>
           ) : extReady ? (
             <Pill tone="purple">
-              {extMailState.caps.reminders ? "插件已就绪 · 网页邮箱同步 & 离线提醒" : "插件已就绪 · 支持网页邮箱同步"}
+              {extMailState.caps.reminders ? "插件已就绪 · 自动同步与提醒" : "插件已就绪 · 网页邮箱同步"}
             </Pill>
           ) : (
-            <Pill tone="gray">支持插件网页邮箱 / IMAP / 粘贴邀约</Pill>
+            <Pill tone="gray">Gmail · QQ · 163</Pill>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Button variant="secondary" size="sm" disabled={busy} onClick={() => setPasteOpen(true)}>
             <Mail size={13} aria-hidden />
             粘贴邀约自动归档
           </Button>
           {data?.connected ? (
-            <Button variant="primary" size="sm" disabled={busy} onClick={() => void syncMailbox()}>
+            <Button variant="secondary" size="sm" disabled={busy} onClick={() => void syncMailbox()}>
               <RefreshCw size={13} aria-hidden />
-              {busy ? "扫描中…" : "增量扫描邮箱"}
+              {busy ? "同步中…" : "立即同步"}
             </Button>
           ) : extReady ? (
             <>
@@ -223,13 +227,13 @@ export function PerceptibleInboxCard() {
                   {(autoStatus?.auto_sync_enabled ?? true) ? "后台自动同步：开" : "后台自动同步：关"}
                 </Button>
               )}
-              <Button variant="primary" size="sm" disabled={busy} onClick={() => void scanOpenWebmail()}>
+              <Button variant="secondary" size="sm" disabled={busy} onClick={() => void scanOpenWebmail()}>
                 <RefreshCw size={13} aria-hidden />
-                {busy ? "扫描中…" : "立即扫描邮箱"}
+                {busy ? "同步中…" : "立即扫描邮箱"}
               </Button>
             </>
           ) : (
-            <Link href="/settings" className="ou-button ou-button-ghost ou-button-sm">
+            <Link href="/settings?section=accounts" className="ou-button ou-button-ghost ou-button-sm">
               连接邮箱
             </Link>
           )}
@@ -241,17 +245,31 @@ export function PerceptibleInboxCard() {
 
       {items.length === 0 ? (
         <p className="text-xs leading-relaxed text-[var(--ou-text-secondary)]">
-          连接 QQ / 163 / Gmail 邮箱或直接贴入一封笔试/面试邀约邮件，Agent 将自动匹配岗位、推进状态、提取面试时间与会议链接并生成提醒，全部改动附原文依据且可一键撤销。
+          连上常用邮箱或直接贴入一封邀约邮件，OfferU 会自动匹配岗位、推进进度并提取时间与会议链接，每笔改动都可一键撤销。
         </p>
       ) : (
-        <ul className="grid gap-2.5 md:grid-cols-3">
+        <ul
+          className={
+            items.length === 1
+              ? "grid grid-cols-1 gap-2.5"
+              : items.length === 2
+                ? "grid grid-cols-1 gap-2.5 lg:grid-cols-2"
+                : "grid grid-cols-1 gap-2.5 xl:grid-cols-3"
+          }
+        >
           {items.slice(0, 3).map((item) => {
             const meta = INTENT_META[item.intent] ?? { label: "进度更新", tone: "blue" as const };
             const beforeLabel = item.before_status ? (JOB_STATUS[item.before_status as JobStatus] ?? item.before_status) : "新建";
             const afterLabel = item.after_status ? (JOB_STATUS[item.after_status as JobStatus] ?? item.after_status) : "待确认";
             const undone = Boolean(undoneIds[item.email_id]);
+            const cleanQuote = (item.source_quote || "").replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
+            const cleanTime = item.event_at ? item.event_at.replace("T", " ").slice(0, 16) : "";
             return (
-              <li key={item.email_id} className="ou-sheet flex flex-col justify-between gap-2 p-3" data-testid={`inbox-item-${item.email_id}`}>
+              <li
+                key={item.email_id}
+                className="flex flex-col justify-between gap-2 rounded-[var(--ou-radius-card)] bg-[var(--ou-bg-field)] p-3"
+                data-testid={`inbox-item-${item.email_id}`}
+              >
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <Pill tone={item.needs_confirmation ? "orange" : meta.tone}>
@@ -273,12 +291,12 @@ export function PerceptibleInboxCard() {
                     <p className="truncate text-xs font-semibold text-[var(--ou-text-primary)]">{item.job_label}</p>
                   )}
                   <p className="line-clamp-2 text-xs text-[var(--ou-text-secondary)]">
-                    {item.needs_confirmation && item.ambiguity_reason ? item.ambiguity_reason : `依据：${item.source_quote}`}
+                    {item.needs_confirmation && item.ambiguity_reason ? item.ambiguity_reason : `依据：${cleanQuote || item.subject}`}
                   </p>
-                  {item.event_at && (
+                  {cleanTime && (
                     <p className="inline-flex items-center gap-1 text-xs text-[var(--ou-text-secondary)]">
                       <Calendar size={12} aria-hidden />
-                      <span>{item.event_at.replace("T", " ")}{item.event_timezone ? ` (${item.event_timezone})` : ""}</span>
+                      <span>{cleanTime}</span>
                     </p>
                   )}
                 </div>

@@ -36,7 +36,10 @@ export function ToolExecutionList({ executions }: { executions: Record<string, T
   const rows = Object.values(executions);
   const running = rows.some((tool) => tool.status === "running");
   const failed = rows.some((tool) => tool.status === "error");
-  const [open, setOpen] = useState(false);
+  // Hark-style Handoff transparency: auto-show live steps while running so users observe real progress,
+  // then fold smoothly into a calm summary when done (or keep open if user manually toggled).
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const open = manualOpen ?? running;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!running) return;
@@ -47,12 +50,12 @@ export function ToolExecutionList({ executions }: { executions: Record<string, T
   if (rows.length === 0) return null;
   const summary = toolGroupSummary(rows, now);
   return (
-    <div className="agent-tool-group">
+    <div className="agent-tool-group" data-testid="agent-handoff-stream" data-running={running || undefined}>
       <button
         type="button"
         className="agent-tool-summary"
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => setManualOpen((prev) => !(prev ?? running))}
       >
         {running ? (
           <AgentOrbIcon state="working" />

@@ -5,6 +5,7 @@ import { AppErrorBoundary } from "@/components/layout/AppErrorBoundary";
 import { PageLoading } from "@/components/layout/PageState";
 
 const TodayPage = lazy(() => import("@/app/page"));
+const ChatPage = lazy(() => import("@/app/chat/page"));
 const JobsPage = lazy(() => import("@/app/jobs/page"));
 const JobDetailPage = lazy(() => import("@/app/jobs/[id]/page"));
 const ResumePage = lazy(() => import("@/app/resume/page"));
@@ -26,6 +27,7 @@ export function OfferURoutes() {
     <Suspense fallback={<RouteFallback />}>
       <Routes>
         <Route path="/" element={<TodayPage />} />
+        <Route path="/chat" element={<ChatPage />} />
         <Route path="/jobs" element={<JobsPage />} />
         <Route path="/jobs/:id" element={<JobDetailPage />} />
         <Route path="/resume" element={<ResumePage />} />
@@ -40,7 +42,7 @@ export function OfferURoutes() {
         
         <Route path="/profile" element={<ProfilePage />} />
         <Route path="/settings" element={<SettingsPage />} />
-        <Route path="/agent" element={<Navigate replace to="/" />} />
+        <Route path="/agent" element={<Navigate replace to="/chat" />} />
         <Route path="/analytics" element={<Navigate replace to="/" />} />
         <Route path="/scraper" element={<Navigate replace to="/jobs" />} />
         <Route path="*" element={<Navigate replace to="/" />} />

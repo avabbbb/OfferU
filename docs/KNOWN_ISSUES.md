@@ -40,9 +40,9 @@
 
 - `npm run design:audit` 对比 `main` 报出 `DemoAgentPanel.tsx` / `DemoDataDialog.tsx` / `DemoModeBar.tsx` 等历史 demo 组件违规（非本轮新增，本轮新增违规为 0），需在合回 `main` 前清理。
 - **真实外部账户 / 人工验收未覆盖项**：
-  - 线上域名 `offeru.avabbbb.com` 的 Cloudflare Workers 生产部署因本机尚未执行 `wrangler login` 或配置 `CLOUDFLARE_API_TOKEN` 暂标 `BLOCKED`（`wrangler deploy --dry-run` 已绿，完成一次性登录认证后即可立即发布）；
+  - 线上域名 `offeru.avabbbb.com` 的 Cloudflare Workers 生产部署按用户分工交由外部负责（本仓库每次提交前均验证 `wrangler deploy --dry-run` 0 错误与无状态 Worker 边界）；
   - QQ / 163 / Gmail 真实账号在线 IMAP/SMTP 收发未人工实测（仅在隔离假邮箱与 32 封合成邮件基准中验证）；
   - 内置 BYOK 路线在当前开发机未配置第三方 API Key（`BLOCKED`），真实模型验证走已授权的本机外部 Super Agent（`agy` + `codex` 双宿主）完成；
   - P2 简历跨模型逐案随机 5-Arm 盲评（`agy` 生产流生成 + 独立 OpenAI `gpt-6.1-sol` 盲评，含强基线 `B+`）已在 5 案多样化子集完成 R1→R2 Outer RSI（Arm D 从 `76.4` 升至 `90.2`，`0/5` 事实否决，3/5 胜 `B+`，`D-B=+21.0`，`c05` 仍以 `78 vs 95` 待继续精简追问）；完整 30 案跨模型实跑与**人工招聘官盲评**仍标 `PENDING / AWAITING_HUMAN_BLIND_REVIEW`；
   - P4 多轮重启稳定测试覆盖 5 轮崩溃恢复（实测墙钟时间 < 1s），未做多日连续驻留压测；
-  - 已通过本机 Firefox 161.0 WebDriver BiDi 完成已登录态 Hark (`app.hark.com/chat`) 界面结构对照与最新网页版（`local-web`）真机渲染验证，并在全新隔离 Chromium Profile（0 EXE + 加载 MV3 插件）跑通 Golden Path E2E；5 个 Firefox 容器内 Gmail / QQ / 163 当前均处于未登录页，真实已登录收件箱 DOM 选择器实测留待用户在任意容器登录后复核。
+  - 已通过本机 Firefox 161.0 WebDriver BiDi 完成已登录态 Hark (`app.hark.com/chat`) 深度拆解对照与最新网页版（`local-web`）真机渲染验证，并在全新隔离 Chromium Profile（0 EXE + 加载 MV3 插件）跑通 Golden Path E2E 与 Hark+ 5 档视口 Before-vs-After UX 评测（独立视觉评审 `44 → 67 → 87 / 100 PASS`）；5 个 Firefox 容器内 Gmail / QQ / 163 当前均处于未登录页，真实已登录收件箱 DOM 选择器实测留待用户在任意容器登录后复核；UX 评审残留 2 项非阻塞 P2 细节（侧栏底部「使用我的 Agent」窄副标题截断、未配模型时失败消息的发送失败徽标）留待后续微调。

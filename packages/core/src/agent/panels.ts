@@ -35,6 +35,24 @@ export interface DynamicPanelFilter {
   limit?: number;
 }
 
+export type PanelSize = "compact" | "wide";
+
+export interface PanelVersionSnapshot {
+  version_id: string;
+  saved_at: string;
+  title: string;
+  note: string;
+  spec: Omit<DynamicPanelSpec, "history" | "replies">;
+}
+
+export interface PanelReplyMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  action?: "answer" | "updated_panel" | "restored_version";
+  at: string;
+}
+
 export interface DynamicPanelSpec {
   version: 1;
   kind: DynamicPanelKind;
@@ -49,7 +67,13 @@ export interface DynamicPanelSpec {
   /** Columns to project for record_table. */
   columns?: string[];
   pinned?: boolean;
+  size?: PanelSize;
+  order?: number;
   auto_refresh: boolean;
+  /** Prior snapshots saved before Reply mutations, enabling 1-click version restore. */
+  history?: PanelVersionSnapshot[];
+  /** Inline Hark-style Reply context history bound to this panel. */
+  replies?: PanelReplyMessage[];
 }
 
 export interface CompetencyGapRow {
@@ -178,6 +202,53 @@ export function normalizePanelSpec(raw: unknown): DynamicPanelSpec {
     ? obj.columns.map((c) => String(c ?? "").trim()).filter(Boolean).slice(0, 8)
     : undefined;
 
+  const size: PanelSize | undefined = obj.size === "wide" || obj.size === "compact" ? obj.size : undefined;
+  const order = typeof obj.order === "number" && Number.isFinite(obj.order) ? Math.trunc(obj.order) : undefined;
+
+  const history: PanelVersionSnapshot[] | undefined = Array.isArray(obj.history)
+    ? obj.history
+      .filter((h): h is Record<string, unknown> => Boolean(h) && typeof h === "object")
+      .map((h) => {
+        const snapSpecRaw = h.spec && typeof h.spec === "object" ? h.spec as Record<string, unknown> : null;
+        if (!snapSpecRaw) return null;
+        try {
+          const cleanSnap = normalizePanelSpec({ ...snapSpecRaw, history: undefined, replies: undefined });
+          const { history: _h, replies: _r, ...baseSnap } = cleanSnap;
+          return {
+            version_id: String(h.version_id ?? "").trim() || `v_${Date.now().toString(36)}`,
+            saved_at: String(h.saved_at ?? "").trim(),
+            title: String(h.title ?? "").trim().slice(0, 80) || "历史版本",
+            note: String(h.note ?? "").trim().slice(0, 140),
+            spec: baseSnap,
+          } satisfies PanelVersionSnapshot;
+        } catch {
+          return null;
+        }
+      })
+      .filter((h): h is PanelVersionSnapshot => h !== null)
+      .slice(-8)
+    : undefined;
+
+  const replies: PanelReplyMessage[] | undefined = Array.isArray(obj.replies)
+    ? obj.replies
+      .filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === "object")
+      .map((r): PanelReplyMessage => {
+        const action: PanelReplyMessage["action"] =
+          r.action === "answer" || r.action === "updated_panel" || r.action === "restored_version"
+            ? r.action
+            : undefined;
+        return {
+          id: String(r.id ?? "").trim() || `r_${Date.now().toString(36)}`,
+          role: r.role === "user" ? "user" : "assistant",
+          text: String(r.text ?? "").trim().slice(0, 800),
+          ...(action ? { action } : {}),
+          at: String(r.at ?? "").trim(),
+        };
+      })
+      .filter((r) => r.text.length > 0)
+      .slice(-10)
+    : undefined;
+
   return {
     version: 1,
     kind: kindRaw,
@@ -188,7 +259,11 @@ export function normalizePanelSpec(raw: unknown): DynamicPanelSpec {
     ...(dimensions?.length ? { dimensions } : {}),
     ...(columns?.length ? { columns } : {}),
     pinned: obj.pinned !== false,
+    ...(size ? { size } : {}),
+    ...(order !== undefined ? { order } : {}),
     auto_refresh: obj.auto_refresh !== false,
+    ...(history?.length ? { history } : {}),
+    ...(replies?.length ? { replies } : {}),
   };
 }
 
@@ -344,7 +419,7 @@ export async function evaluateDynamicPanel(
         ...DEFAULT_DIMENSIONS,
       ].filter((dim, idx, arr) => arr.findIndex((other) => other.name === dim.name) === idx).slice(0, 6);
 
-    const rows: CompetencyGapRow[] = dims.map((dim) => {
+    const allRows: CompetencyGapRow[] = dims.map((dim) => {
       const matchedMems = confirmedMemories.filter((m) => matchCount(lowerText(m.title, m.body, m.tags, m.quote), dim.keywords) > 0);
       const matchedJobs = scopedJobs.filter((j) => matchCount(lowerText(j.title, j.jd, j.posting, j.tags), dim.keywords) > 0);
       const matchedReviews = reviews.filter((r) => matchCount(lowerText(r.title, r.body, r.questions), dim.keywords) > 0);
@@ -366,6 +441,11 @@ export async function evaluateDynamicPanel(
         review_mentions: matchedReviews.length,
       };
     });
+
+    const limit = spec.filter?.limit;
+    const rows = typeof limit === "number" && limit > 0
+      ? [...allRows].sort((a, b) => b.gap - a.gap).slice(0, limit)
+      : allRows;
 
     const biggestGap = [...rows].sort((a, b) => b.gap - a.gap)[0];
     const headline = biggestGap && biggestGap.gap > 0
@@ -526,10 +606,16 @@ export async function listEvaluatedPanels(
 ): Promise<EvaluatedDynamicPanel[]> {
   const docs = (await store.all("doc"))
     .filter((d) => d.kind === "panel" && d.panel_spec)
-    .sort((a, b) => Number(Boolean((b.panel_spec as { pinned?: boolean })?.pinned !== false))
-      - Number(Boolean((a.panel_spec as { pinned?: boolean })?.pinned !== false))
-      || b.updated_at.localeCompare(a.updated_at)
-      || b.id - a.id);
+    .sort((a, b) => {
+      const sa = a.panel_spec as { pinned?: boolean; order?: number };
+      const sb = b.panel_spec as { pinned?: boolean; order?: number };
+      const pinDiff = Number(Boolean(sb?.pinned !== false)) - Number(Boolean(sa?.pinned !== false));
+      if (pinDiff !== 0) return pinDiff;
+      const oa = typeof sa?.order === "number" ? sa.order : Number.MAX_SAFE_INTEGER;
+      const ob = typeof sb?.order === "number" ? sb.order : Number.MAX_SAFE_INTEGER;
+      if (oa !== ob) return oa - ob;
+      return b.updated_at.localeCompare(a.updated_at) || b.id - a.id;
+    });
   const out: EvaluatedDynamicPanel[] = [];
   for (const doc of docs) {
     try {
@@ -620,5 +706,341 @@ export async function generateDynamicPanel(
       duration_ms: res.duration_ms,
       tokens_used: res.tokens_used,
     },
+  };
+}
+
+function makeSnapshot(title: string, spec: DynamicPanelSpec, now: string, note: string): PanelVersionSnapshot {
+  const { history: _h, replies: _r, ...base } = spec;
+  return {
+    version_id: `v_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    saved_at: now,
+    title,
+    note: note.slice(0, 140),
+    spec: base,
+  };
+}
+
+function summarizeEvaluatedPanelForReply(panel: EvaluatedDynamicPanel): string {
+  const lines = [
+    `标题：${panel.title}`,
+    `类型：${panel.spec.kind}`,
+    `当前摘要：${panel.headline_insight}`,
+  ];
+  if (panel.data.kind === "competency_gap") {
+    for (const r of panel.data.rows.slice(0, 6)) {
+      lines.push(`- ${r.dimension}：证据 ${r.evidence_score} / 需求 ${r.demand_score}（差距 ${r.gap}）`);
+    }
+  } else if (panel.data.kind === "pipeline_funnel") {
+    for (const s of panel.data.steps) lines.push(`- ${s.label}：${s.count} 个（${Math.round(s.ratio * 100)}%）`);
+  } else if (panel.data.kind === "interview_weakness") {
+    for (const w of panel.data.rows.slice(0, 6)) lines.push(`- ${w.topic}：出现 ${w.mentions} 次`);
+  } else if (panel.data.kind === "resume_impact") {
+    for (const r of panel.data.rows.slice(0, 6)) lines.push(`- ${r.title}（${r.job_label} / ${r.job_status}）`);
+  } else if (panel.data.kind === "learning_tracker") {
+    for (const item of panel.data.items.slice(0, 8)) lines.push(`- [${item.status === "done" ? "已完成" : "待完成"}] ${item.title}`);
+  } else if (panel.data.kind === "record_table") {
+    lines.push(`- 共 ${panel.data.total} 条，当前展示 ${panel.data.rows.length} 条`);
+  }
+  return lines.join("\n");
+}
+
+function tryDeterministicPanelReply(
+  doc: StoredRecord,
+  currentSpec: DynamicPanelSpec,
+  evaluated: EvaluatedDynamicPanel,
+  message: string,
+): { mode: "update_panel" | "restore_latest" | "answer"; reply: string; nextTitle?: string; nextSpec?: DynamicPanelSpec } | null {
+  const text = message.trim();
+  if (/恢复上一版|撤销改造|还原面板|回退面板/.test(text)) {
+    return { mode: "restore_latest", reply: "已为你恢复该面板的上一版配置。" };
+  }
+
+  let changed = false;
+  const nextFilter: DynamicPanelFilter = { ...(currentSpec.filter ?? {}) };
+  let nextKind: DynamicPanelKind = currentSpec.kind;
+  let nextSize: PanelSize | undefined = currentSpec.size;
+  let nextPinned: boolean | undefined = currentSpec.pinned;
+  const notes: string[] = [];
+
+  // Limit extraction: e.g. "只看最近3次" / "前5条"
+  const limitMatch = text.match(/(?:最近|前|限制|只看)\s*(\d{1,2})\s*(?:次|条|个|份|项)?/);
+  if (limitMatch) {
+    const n = Math.max(1, Math.min(50, Number(limitMatch[1])));
+    nextFilter.limit = n;
+    changed = true;
+    notes.push(`显示数量调整为最近 ${n} 条`);
+  }
+
+  // Clear filters
+  if (/取消筛选|清除筛选|全部岗位|显示全部|看全部/.test(text)) {
+    delete nextFilter.company;
+    delete nextFilter.tag;
+    delete nextFilter.status;
+    changed = true;
+    notes.push("已清除筛选条件，展示全部关联数据");
+  } else {
+    // Company or keyword filter: "只看字节" / "按米哈游筛选" / "只看腾讯"
+    const companyMatch = text.match(/(?:只看|筛选|过滤|聚焦)\s*([^\s，。,.！？!?、]{2,14}?)(?:的|公司|岗位|面试|数据|$)/);
+    if (companyMatch && !/最近|前\d|全部|高分|优先|状态/.test(companyMatch[1])) {
+      const kw = companyMatch[1].trim();
+      if (kw) {
+        nextFilter.company = kw;
+        changed = true;
+        notes.push(`已聚焦「${kw}」相关记录`);
+      }
+    }
+  }
+
+  // Layout size & pin commands
+  if (/宽屏|宽幅|展宽|拉宽|放大|整行/.test(text)) {
+    nextSize = "wide";
+    changed = true;
+    notes.push("已切换为宽幅展示");
+  } else if (/紧凑|半宽|收窄|缩小/.test(text)) {
+    nextSize = "compact";
+    changed = true;
+    notes.push("已切换为紧凑双列展示");
+  }
+  if (/取消置顶|移出首页/.test(text)) {
+    nextPinned = false;
+    changed = true;
+    notes.push("已从首页置顶区移入面板库");
+  } else if (/置顶|固定到首页/.test(text)) {
+    nextPinned = true;
+    changed = true;
+    notes.push("已置顶到首页");
+  }
+
+  // Kind switching
+  if (/漏斗|转化/.test(text) && /切换|改成|换成|转为/.test(text)) {
+    nextKind = "pipeline_funnel";
+    changed = true;
+    notes.push("已切换为投递转化漏斗视图");
+  } else if (/面试短板|短板/.test(text) && /切换|改成|换成|转为/.test(text)) {
+    nextKind = "interview_weakness";
+    changed = true;
+    notes.push("已切换为面试短板聚合视图");
+  } else if (/能力差距|差距/.test(text) && /切换|改成|换成|转为/.test(text)) {
+    nextKind = "competency_gap";
+    changed = true;
+    notes.push("已切换为能力差距对比视图");
+  } else if (/简历效果|简历版本/.test(text) && /切换|改成|换成|转为/.test(text)) {
+    nextKind = "resume_impact";
+    changed = true;
+    notes.push("已切换为简历版本效果视图");
+  } else if (/学习|补强|计划/.test(text) && /切换|改成|换成|转为/.test(text)) {
+    nextKind = "learning_tracker";
+    changed = true;
+    notes.push("已切换为成长补强看板视图");
+  }
+
+  if (changed) {
+    const nextSpec = normalizePanelSpec({
+      ...currentSpec,
+      kind: nextKind,
+      filter: nextFilter,
+      ...(nextSize ? { size: nextSize } : {}),
+      ...(nextPinned !== undefined ? { pinned: nextPinned } : {}),
+    });
+    return {
+      mode: "update_panel",
+      reply: `${notes.join("；")}。后续数据变化仍会自动同步，也可以随时一键恢复上一版。`,
+      nextTitle: String(doc.title ?? evaluated.title),
+      nextSpec,
+    };
+  }
+  return null;
+}
+
+/** Update panel layout / pin / order / title (undoable). */
+export async function updatePanelLayout(
+  store: CoreStore,
+  panelId: number,
+  patch: { pinned?: boolean; size?: PanelSize; order?: number; title?: string },
+  ctx: CoreContext,
+): Promise<{ panel: EvaluatedDynamicPanel; change_id: number | null }> {
+  const doc = await store.get("doc", panelId);
+  if (!doc || doc.kind !== "panel" || !doc.panel_spec) {
+    throw new CoreError(`面板 #${panelId} 不存在`, "not_found");
+  }
+  const current = normalizePanelSpec(doc.panel_spec);
+  const nextTitle = typeof patch.title === "string" && patch.title.trim()
+    ? patch.title.trim().slice(0, 80)
+    : String(doc.title ?? "动态面板");
+  const nextSpec = normalizePanelSpec({
+    ...current,
+    ...(typeof patch.pinned === "boolean" ? { pinned: patch.pinned } : {}),
+    ...(patch.size === "wide" || patch.size === "compact" ? { size: patch.size } : {}),
+    ...(typeof patch.order === "number" && Number.isFinite(patch.order) ? { order: Math.trunc(patch.order) } : {}),
+  });
+  return saveDynamicPanel(store, { id: panelId, title: nextTitle, spec: nextSpec }, ctx);
+}
+
+/** Restore a prior panel version snapshot from spec.history (reversible). */
+export async function restorePanelVersion(
+  store: CoreStore,
+  panelId: number,
+  versionId: string,
+  ctx: CoreContext,
+): Promise<{ panel: EvaluatedDynamicPanel; change_id: number | null; restored_version_id: string }> {
+  const doc = await store.get("doc", panelId);
+  if (!doc || doc.kind !== "panel" || !doc.panel_spec) {
+    throw new CoreError(`面板 #${panelId} 不存在`, "not_found");
+  }
+  const current = normalizePanelSpec(doc.panel_spec);
+  const history = current.history ?? [];
+  const target = versionId === "latest"
+    ? history[history.length - 1]
+    : history.find((item) => item.version_id === versionId);
+  if (!target) {
+    throw new CoreError("没有找到可恢复的历史版本", "not_found");
+  }
+  const currentTitle = String(doc.title ?? "动态面板");
+  const backup = makeSnapshot(currentTitle, current, ctx.now, `恢复「${target.title}」前的快照`);
+  const nextHistory = [...history.filter((item) => item.version_id !== target.version_id), backup].slice(-8);
+  const restoredReply: PanelReplyMessage = {
+    id: `r_${Date.now().toString(36)}`,
+    role: "assistant",
+    text: `已恢复至历史版本（${target.note || target.saved_at}）。`,
+    action: "restored_version",
+    at: ctx.now,
+  };
+  const nextReplies: PanelReplyMessage[] = [...(current.replies ?? []), restoredReply].slice(-10);
+  const nextSpec = normalizePanelSpec({
+    ...target.spec,
+    history: nextHistory,
+    replies: nextReplies,
+  });
+  const saved = await saveDynamicPanel(store, { id: panelId, title: target.title, spec: nextSpec }, ctx);
+  return { ...saved, restored_version_id: target.version_id };
+}
+
+/**
+ * Hark-style Panel Reply:
+ * Ask a contextual question grounded in this panel's live data OR redesign the declarative PanelSpec
+ * in natural language while saving a reversible version snapshot (zero arbitrary JS execution).
+ */
+export async function replyToPanel(
+  store: CoreStore,
+  panelId: number,
+  message: string,
+  engine: ReasoningEngine | null,
+  ctx: CoreContext,
+): Promise<{
+  panel: EvaluatedDynamicPanel;
+  action: "answer" | "updated_panel" | "restored_version";
+  reply: string;
+  change_id: number | null;
+  executor: string;
+}> {
+  const cleanMsg = String(message ?? "").trim();
+  if (!cleanMsg) throw new CoreError("请输入你想询问或改造面板的内容", "invalid");
+
+  const doc = await store.get("doc", panelId);
+  if (!doc || doc.kind !== "panel" || !doc.panel_spec) {
+    throw new CoreError(`面板 #${panelId} 不存在`, "not_found");
+  }
+  const currentSpec = normalizePanelSpec(doc.panel_spec);
+  const evaluated = await evaluateDynamicPanel(store, doc, ctx);
+  const currentTitle = String(doc.title ?? evaluated.title);
+
+  // Fast deterministic path for explicit restore / filter / layout commands (works cleanly even offline)
+  const deterministic = tryDeterministicPanelReply(doc, currentSpec, evaluated, cleanMsg);
+  if (deterministic?.mode === "restore_latest") {
+    const restored = await restorePanelVersion(store, panelId, "latest", ctx);
+    return {
+      panel: restored.panel,
+      action: "restored_version",
+      reply: deterministic.reply,
+      change_id: restored.change_id,
+      executor: "deterministic",
+    };
+  }
+
+  let mode: "answer" | "update_panel" = "answer";
+  let replyText = "";
+  let nextTitle = currentTitle;
+  let nextSpec: DynamicPanelSpec = currentSpec;
+  let executor = "deterministic";
+
+  if (deterministic?.mode === "update_panel" && deterministic.nextSpec) {
+    mode = "update_panel";
+    replyText = deterministic.reply;
+    nextTitle = deterministic.nextTitle ?? currentTitle;
+    nextSpec = deterministic.nextSpec;
+  } else if (engine) {
+    const systemPrompt = [
+      "你是 OfferU 的动态面板上下文助手（支持直接回答面板数据问题，或在安全声明式规范内改造面板）。",
+      "只输出严格合法的 JSON，不要输出额外文字：",
+      '{"mode":"answer|update_panel","reply":"给用户的自然中文回复（基于真实面板数据，不编造）","next_title":"仅update_panel时可选新标题","next_spec":{"kind":"competency_gap|pipeline_funnel|interview_weakness|resume_impact|learning_tracker|record_table","subtitle":"一句话说明","filter":{"tag":"可选","company":"可选","status":"可选","limit":5},"dimensions":[{"name":"维度","keywords":["词1","词2"]}],"size":"compact|wide","pinned":true,"auto_refresh":true}}',
+      "规则：",
+      "- 如果用户只是追问当前数据的结论、差距或建议，mode=answer，reply 严格引用面板真实数字。",
+      "- 如果用户要求按公司/标签筛选、限制最近 N 条、换视图类型、加减能力维度或改布局，mode=update_panel，返回合法的声明式 next_spec（绝不写代码）。",
+    ].join("\n");
+    const userPrompt = [
+      `当前面板实时数据：\n${summarizeEvaluatedPanelForReply(evaluated)}`,
+      `当前规范 JSON：${JSON.stringify({ ...currentSpec, history: undefined, replies: undefined })}`,
+      `用户追问/改造需求：${cleanMsg}`,
+    ].join("\n\n");
+    const res = await engine.complete({ systemPrompt, userPrompt, expectJson: true, maxTokens: 1200 });
+    executor = res.executor;
+    const parsed = extractJsonPayload<{
+      mode?: string;
+      reply?: string;
+      next_title?: string;
+      next_spec?: Record<string, unknown>;
+    }>(res.text);
+    if (parsed) {
+      replyText = String(parsed.reply ?? "").trim() || "已根据面板最新数据为你处理。";
+      if (parsed.mode === "update_panel" && parsed.next_spec) {
+        mode = "update_panel";
+        nextTitle = String(parsed.next_title ?? "").trim() || currentTitle;
+        nextSpec = normalizePanelSpec({
+          ...currentSpec,
+          ...parsed.next_spec,
+          prompt_origin: cleanMsg,
+          auto_refresh: true,
+        });
+      }
+    } else {
+      replyText = res.text.trim().slice(0, 600) || evaluated.headline_insight;
+    }
+  } else {
+    // Grounded offline Q&A using the real live panel rows (honest, never fakes AI)
+    const summary = summarizeEvaluatedPanelForReply(evaluated);
+    replyText = `基于当前实时数据：${evaluated.headline_insight}\n${summary.split("\n").slice(3, 6).join("；") || "暂无更多明细。"}（可直接输入如「只看最近3条」「只看某公司」「切换为宽幅」「恢复上一版」即时改造；配置模型后可进行自由对话分析。）`;
+  }
+
+  const nextHistory = mode === "update_panel"
+    ? [...(currentSpec.history ?? []), makeSnapshot(currentTitle, currentSpec, ctx.now, `改造前：${cleanMsg.slice(0, 40)}`)].slice(-8)
+    : (currentSpec.history ?? []);
+
+  const userEntry: PanelReplyMessage = {
+    id: `u_${Date.now().toString(36)}`,
+    role: "user",
+    text: cleanMsg,
+    at: ctx.now,
+  };
+  const replyAction: "answer" | "updated_panel" = mode === "update_panel" ? "updated_panel" : "answer";
+  const assistantEntry: PanelReplyMessage = {
+    id: `a_${(Date.now() + 1).toString(36)}`,
+    role: "assistant",
+    text: replyText,
+    action: replyAction,
+    at: ctx.now,
+  };
+  const finalSpec = normalizePanelSpec({
+    ...nextSpec,
+    history: nextHistory,
+    replies: [...(currentSpec.replies ?? []), userEntry, assistantEntry].slice(-10),
+  });
+
+  const saved = await saveDynamicPanel(store, { id: panelId, title: nextTitle, spec: finalSpec }, ctx);
+  return {
+    panel: saved.panel,
+    action: replyAction,
+    reply: replyText,
+    change_id: saved.change_id,
+    executor,
   };
 }

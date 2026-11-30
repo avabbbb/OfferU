@@ -1,22 +1,34 @@
-# OfferU Personal Agent 设计与验收清单（对标 Hark 级体验）
+# OfferU Personal Agent 设计与验收清单（Hark+ Agent Experience）
 
-> 2026-11-27。在严格遵守 OfferU 本地优先、五种记录模型（`profile / memory / job / event / doc`）、无服务端用户存储、不碰风控平台的前提下，补齐对标 Hark Pro 的 5 项 Personal Agent 核心体验。
+> 2026-11-30 更新（V4 Extension）。在严格遵守 OfferU 本地优先、五种记录模型（`profile / memory / job / event / doc`）、无服务端用户存储、保留 **v3 Glass** 视觉体系（冷暖渐变画布、磨砂侧栏、12/10/8px 方正卡片与清晰层级阴影、墨黑主按钮）与专业编辑器密度的前提下，对照实机已登录态 Hark Pro（`app.hark.com`）完成 Personal Agent 体验升级。
 
-## 1. 对标映射
+## 1. 对标映射（借鉴 Hark，但不照搬）
 
 | Hark 核心体验 | OfferU 落地模块 | 代码位置 |
 | --- | --- | --- |
-| **Action Buttons（主动建议 + 一键触发）** | 确定性主动建议引擎 + 今天页 / Agent 空状态一键卡片 | [proactive.ts](../../packages/core/src/agent/proactive.ts)、`GET /api/agent/proactive`、[ProactiveActionStrip.tsx](../../frontend/src/components/workbench/ProactiveActionStrip.tsx) |
-| **Projects（按目标隔离的工作空间）** | 按岗位编码的专属对话线程（`conv_job_<id>_<hex>`，零表迁移）+ 系统提示自动注入岗位上下文 + 历史列表按项目筛选 | [run-state.ts](../../packages/core/src/agent/run-state.ts)、[prompt.ts](../../packages/core/src/agent/prompt.ts)、[AgentHistoryList.tsx](../../frontend/src/components/workbench/AgentHistoryList.tsx) |
-| **Memory Layer（透明记忆与偏好治理）** | Agent 顶栏 / `/memory` 记忆抽屉：待确认记忆一键生效、生效偏好列表与「记住一条偏好」、已确认记忆检索与可撤销「忘记」 | [AgentMemoryDialog.tsx](../../frontend/src/components/workbench/AgentMemoryDialog.tsx) |
-| **Panels（交互式产出迷你面板）** | 从真实工具结果自动生成可点击的岗位卡、日程卡（直达链接 + 一键完成）、文档卡、新记忆确认条与改动一键撤销条 | [AgentOutputPanels.tsx](../../frontend/src/components/workbench/AgentOutputPanels.tsx)、[agentToolPresentation.ts](../../frontend/src/lib/agentToolPresentation.ts) |
-| **Live Execution Transparency（实时可视化执行窗）** | 将 24 个核心工具的运行态与完成态翻译为中文步骤标题、参数摘要与结果统计 | [EmbeddedAgentStreamView.tsx](../../frontend/src/components/workbench/EmbeddedAgentStreamView.tsx) |
+| **Calm 3-Zone Agent-First Home** | 首页收敛为三区：**Zone 1 自动化成果**（邮箱归档与一键撤销）→ **Zone 2 现在最值得做的事**（去重后最多 3 张行动卡，严格 1 个墨黑主 CTA）→ **Zone 3 长期关注的数据面板**；顶部提供个性化问候、目标胶囊与单行常驻 Personal Agent 输入框；低频工作区（投递看板 / 全部待办 / 目标与学习计划 / 最近改动）收进页脚渐进式披露抽屉；新用户空态自动把「建立第一份职业档案」提到最前 | [page.tsx](../../frontend/src/app/page.tsx)、[HomeActionDeck.tsx](../../frontend/src/components/workbench/HomeActionDeck.tsx)、[PerceptibleInboxCard.tsx](../../frontend/src/components/workbench/PerceptibleInboxCard.tsx) |
+| **Action Buttons + 视觉 Handoff** | 点击行动按钮后就地切换为统一 `ActionHandoffCard`（`running / awaiting_approval / completed / error`），展示中文步骤时间线、耗时、结果依据与一键安全撤销（撤销后步骤置灰划线并回滚数据）；Agent 流式工具调用在运行中自动展开实时步骤、完成后平滑收起 | [ActionHandoffCard.tsx](../../frontend/src/components/workbench/ActionHandoffCard.tsx)、[EmbeddedAgentStreamView.tsx](../../frontend/src/components/workbench/EmbeddedAgentStreamView.tsx)、[proactive.ts](../../packages/core/src/agent/proactive.ts) |
+| **Generative Panels 2.0（内联 Reply + 布局 + 回滚）** | 声明式数据面板（0 任意 JS 执行）新增面板内联「追问或改造这个面板…」输入框（支持真实模型与确定性命令，如「只看前 3 项并加宽」）、紫色 OfferU 内联回复气泡、快捷改造胶囊、宽幅/紧凑切换、置顶/排序持久化，以及每次变更自动快照与**历史版本一键恢复** | [panels.ts](../../packages/core/src/agent/panels.ts)、[career-os.ts](../../backend-ts/src/routes/career-os.ts)、[DynamicPanelsSection.tsx](../../frontend/src/components/workbench/DynamicPanelsSection.tsx) |
+| **Top-Level Continuous Chat + Projects** | 将「对话」（`/chat`）升至一级导航（`今天 / 对话 / 岗位 / 简历 / 面试 / 设置`），提供全屏持续对话工作区；顶部单行岗位项目切换栏支持在「全局助手」与任意在跟岗位之间无缝切换（按 `conv_job_<id>_<hex>` 隔离并自动注入岗位上下文，零表迁移） | [chat/page.tsx](../../frontend/src/app/chat/page.tsx)、[navModel.ts](../../frontend/src/components/layout/navModel.ts)、[AgentPanel.tsx](../../frontend/src/components/workbench/AgentPanel.tsx) |
+| **Human-Friendly Connections（无术语连接总览）** | 设置页首屏改为单列清晰列表式「数据连接」总览（邮箱 / 浏览器插件 / 简历与档案 / AI 模型服务 / 外部工具与同步），去除主视图中的 `Career OS / IMAP / IndexedDB / Token / web_search / EXE` 等开发者黑话；高级密钥配置默认折叠 | [ConnectionsOverview.tsx](../../frontend/src/components/settings/ConnectionsOverview.tsx)、[SearchSettingsCard.tsx](../../frontend/src/components/settings/SearchSettingsCard.tsx) |
+| **Memory Layer & Output Panels** | Agent 顶栏 `/memory` 记忆抽屉与结构化产出面板（岗位卡 / 日程卡 / 文档卡 / 确认条 / 一键撤销），实时中文步骤翻译 | [AgentMemoryDialog.tsx](../../frontend/src/components/workbench/AgentMemoryDialog.tsx)、[AgentOutputPanels.tsx](../../frontend/src/components/workbench/AgentOutputPanels.tsx) |
 
-## 2. 验收清单
+## 2. 实机 Before-vs-After UX 评测与 Outer RSI 验收（2026-11-30）
 
-1. **主动建议 & 一键执行**：打开今天页或新开 Agent 对话，自动出现基于真实库数据的优先动作（如「N 条职业记忆待确认」「评估 N 个未打分岗位」「48 小时内笔面试准备」）；点「全部确认」一次生效且可撤销；点其他动作自动打开 Agent 并带入对应岗位项目上下文执行。
-2. **岗位项目隔离**：从带 `job_id` 的动作或岗位卡片触发对话，会话自动使用 `conv_job_<id>_*`，Agent 顶栏显示紫色项目胶囊，后端系统提示自动注入该岗位状态、分数、关联文档与日程，历史对话支持按「岗位项目」筛选，分叉对话保持同一项目归属。
-3. **长期记忆透明可控**：点 Agent 顶栏大脑图标或输入 `/memory`，可见待确认记忆、生效偏好与已确认记忆；支持一键确认、记住新偏好、忘记任意一条（均写入 `changes` 表可撤销）。
-4. **交互式产出面板**：Agent 写入岗位、日程、文档、记忆后，消息流下方直接出现结构化迷你面板，支持直达详情页、一键定制简历、标记日程完成、确认新记忆和一键撤销。
-5. **实时中文执行步骤**：Agent 调用工具时不再显示裸英文名（如 `save`、`list`），而是展示中文动作、关键参数与结果条数。
-6. **跨形态一致**：所有能力基于 `packages/core` 与无状态 HTTP 路由，在网页版（IndexedDB）、网页直连本机伴侣（`offeru start --web`）与本机桌面伴侣上行为完全一致。
+基于全自动 5 档视口（`390 / 768 / 1024 / 1440 / 1920px`）+ T1–T5 端到端交互评测与独立只读上下文 `Independent Visual & UX Critic` 两轮逐图盲审：
+
+| 维度 | BEFORE（`2f8d7a3c`） | AFTER R1（首轮） | AFTER R2（Outer RSI 修复后） |
+| --- | --- | --- | --- |
+| 首屏信息密度与主 CTA | 9 个堆叠块，首屏 0 个墨黑主按钮，需滚动找操作 | 收敛至 3 区，首屏 1 个墨黑主 CTA | **1.28 屏**（1151px @1440）、**严格 1 个墨黑主 CTA**、空态首反馈 **277ms** |
+| 全 5 档响应式布局 | 390px 移动端错位 | 768px 3 列过挤、1024px 底栏折行 | **5/5 视口 0px 横向溢出**，768/1024px 自适应单列，1440/1920px 均衡三列 |
+| Generative Panels 2.0 实测 | 仅静态预览，无追问/布局/回滚 | `limit: 3` 仅改文本未切片（P0 被拦） | 真实切片 **5 → 3 条**（按最大差距排序）+ 宽幅 + 紫色回复 + **一键恢复回 5 条** |
+| 主视图零开发者术语 | 首页可见 `Career OS / Token / IMAP` | 设置与动作仍残留 `IndexedDB / web_search` | 首页与「数据连接」主视图 **0** 开发者黑话 |
+| 独立视觉与 UX 评审总分 | **44 / 100** | **67 / 100**（`CONDITIONAL FAIL`，拦出 5 P0 + 5 P1） | **87 / 100（`PASS`，0 P0 阻塞，0 回归）** |
+
+## 3. 验收清单
+
+1. **首页冷静清晰**：1440px 首页三区结构完整，首屏唯一墨黑主按钮，新用户空态自动优先展示「建立第一份职业档案」，低频看板/待办/目标/改动折叠在页脚抽屉。
+2. **行动优先与可逆 Handoff**：点击「全部确认」就地出现 `ActionHandoffCard`，展示执行步骤与耗时；点「撤销」回滚所有改动、步骤置灰划线并显示已撤销状态。
+3. **动态面板 2.0 真实重绘与回滚**：在能力差距面板输入「只看前 3 项并加宽」，图表条数真实从 5 条减至 3 条且面板切为宽幅，点「历史」可一键恢复至 5 条紧凑版。
+4. **一级 `/chat` 与岗位项目隔离**：从侧栏或移动端底栏进入「对话」，单行切换「全局助手」或具体岗位项目，会话上下文与历史自动按岗位隔离。
+5. **跨形态与合规边界**：所有面板规则与路由位于 `packages/core` 与 `backend-ts/src/routes/career-os.ts`，无任意脚本执行，网页版（IndexedDB）与本机伴侣（SQLite）行为一致，Worker 保持严格无状态。

@@ -188,11 +188,11 @@ function WorkbenchFrame({ children }: { children: React.ReactNode }) {
             <div key={pathname} className="ou-page-enter">{children}</div>
           </div>
         </main>
-        {pathname !== "/settings" && <div className="fixed bottom-[72px] left-4 z-40 max-w-[calc(100vw-2rem)] md:hidden">
+        {pathname !== "/settings" && pathname !== "/" && pathname !== "/chat" && <div className="fixed bottom-[72px] left-4 z-[var(--ou-layer-sticky)] max-w-[calc(100vw-2rem)] md:hidden">
           <AgentConnectionStatus compact />
         </div>}
         <Suspense fallback={null}>
-          <ContextRail />
+          {pathname !== "/chat" && (pathname !== "/" || Boolean(selection)) && <ContextRail />}
           <CommandPalette />
         </Suspense>
       </div>
