@@ -12,6 +12,7 @@ import { registerSync } from "./sync";
 import { registerInterviews } from "./interviews";
 import { registerAgentExtras } from "./agent-extras";
 import { registerMail } from "./mail";
+import { registerCareerOs } from "./career-os";
 
 /**
  * Route modules, one per migrated domain. Each workstream owns its own module
@@ -39,4 +40,5 @@ export function registerRoutes(app: Hono<AppEnv>): void {
   registerInterviews(app);
   registerAgentExtras(app);
   registerMail(app);
+  registerCareerOs(app);
 }

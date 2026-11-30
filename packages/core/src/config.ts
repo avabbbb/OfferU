@@ -11,6 +11,7 @@ import { ENDPOINT_PROTOCOL_TEMPLATES, providerDefaultModel, providerDefaultUrl, 
 import type { HttpFetch } from "./tools/net";
 import { normalizeContextWindow } from "./llm-context";
 import { MAX_STEPS, normalizeMaxSteps } from "./agent/limits";
+import { defaultAutonomyPolicy, normalizeAutonomyPolicy, type AutonomyPolicy } from "./agent/autonomy";
 
 /** What an adapter persists. Same field names as Python config.json. */
 export interface StoredConfig extends LlmSettings {
@@ -31,6 +32,8 @@ export interface StoredConfig extends LlmSettings {
   /** Built-in Agent tool-step budget per Run (1–40, default 12). */
   agent_max_steps: number;
   llm_fallback_to_agent: boolean;
+  /** Hark+ Autonomy Governance policy (L0–L3, daily token/run budgets, executor preference). */
+  autonomy_policy: AutonomyPolicy;
 }
 
 export interface StoredLlmApiConfig extends LlmApiConfig {
@@ -107,6 +110,7 @@ export function defaultConfig(): StoredConfig {
     llm_api_configs: [], active_llm_config_id: "", active_llm_base_url: "", active_llm_api_key: "",
     tier_model_map: {}, disabled_llm_providers: [],
     ssl_verify: true, llm_timeout: 60, max_concurrent_agent_runs: 3, agent_context_window: 0, agent_max_steps: MAX_STEPS, llm_fallback_to_agent: false,
+    autonomy_policy: defaultAutonomyPolicy(),
   };
 }
 
@@ -166,6 +170,7 @@ export function normalizeConfig(raw: Partial<StoredConfig> | null | undefined): 
   cfg.agent_context_window = normalizeContextWindow(cfg.agent_context_window);
   cfg.agent_max_steps = normalizeMaxSteps(cfg.agent_max_steps);
   cfg.llm_fallback_to_agent = Boolean(cfg.llm_fallback_to_agent);
+  cfg.autonomy_policy = normalizeAutonomyPolicy(cfg.autonomy_policy);
   cfg.llm_api_configs = (Array.isArray(cfg.llm_api_configs) ? cfg.llm_api_configs : []).map((item) => entry(item ?? {}));
 
   const active = (cfg.active_llm_config_id && cfg.llm_api_configs.find((item) => item.id === cfg.active_llm_config_id))

@@ -8,6 +8,7 @@ import type { BossLoginService } from "./routes/companion/boss-login";
 import type { ConfigRuntime } from "./routes/config";
 import type { RuntimeInfo } from "./routes/agent-extras";
 import type { MailRuntime } from "./routes/mail";
+import type { AutonomySchedulerController, SuperAgentService } from "./routes/career-os";
 import { TOOL_NAMES, type ToolRuntime } from "./tools";
 
 /**
@@ -70,6 +71,10 @@ export interface AppDeps {
   sync?: SyncController;
   /** Companion only: the user's mailbox over IMAP / SMTP (account in <data>/offeru-mail.json). Absent = /api/mail answers 501, the mail tool unsupported. */
   mail?: MailRuntime | null;
+  /** Companion only: authenticated local Super Agents (agy / claude / codex / omp / opencode) inherited for headless reasoning. */
+  superAgent?: SuperAgentService | null;
+  /** Companion only: Always-on background autonomous scheduler (timers + event triggers + crash recovery). */
+  autonomyScheduler?: AutonomySchedulerController | null;
 }
 
 export type AppEnv = { Variables: { deps: AppDeps; actor: string } };

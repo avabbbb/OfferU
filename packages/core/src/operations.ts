@@ -336,6 +336,14 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
   }
 
   const existing = id !== undefined ? (await store.get(type, id)) : null;
+  // Security gate (C2): Only USER_ACTOR may mark a doc(kind="skill") as active!
+  if (type === "doc" && ctx.actor !== USER_ACTOR) {
+    const nextKind = typeof data.kind === "string" ? data.kind : typeof existing?.kind === "string" ? existing.kind : "";
+    const nextSpec = data.skill_spec && typeof data.skill_spec === "object" ? (data.skill_spec as Record<string, unknown>) : null;
+    if (nextKind === "skill" && nextSpec?.status === "active") {
+      throw new CoreError("只有用户本人能启用个人/第三方技能（status=active），Agent 只能创建或更新 draft/verified 草案。", "forbidden");
+    }
+  }
   // Resume docs keep doc.resume as the source of truth and derive body from it (Python _with_resume).
   if (type === "doc") data = normalizeResumeDoc(data, typeof existing?.kind === "string" ? existing.kind : undefined);
   const verb = type === "event" && data.done === true && id !== undefined ? "完成" : id === undefined ? "新建" : "更新";

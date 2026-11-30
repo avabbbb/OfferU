@@ -3,8 +3,9 @@
 // counts as a write; the full text comes from the shared registry.
 
 import { TOOL_MANUAL_SPEC, toolManual, type ToolSpec } from "../tools";
+import type { CoreStore } from "../types";
 import type { AgentTool } from "./loop";
-import { readSkill, SKILL_READ_SPEC } from "./skills";
+import { loadAllSkills, readSkill, SKILL_READ_SPEC } from "./skills";
 
 export function toolManualTool(specs: () => ToolSpec[]): AgentTool {
   return {
@@ -18,12 +19,13 @@ export function toolManualTool(specs: () => ToolSpec[]): AgentTool {
   };
 }
 
-/** skill_read: one skill's full method (agent/skills.ts). Read-only. */
-export function skillReadTool(): AgentTool {
+/** skill_read: one skill's full method (built-in + active distilled skills). Read-only. */
+export function skillReadTool(store?: CoreStore): AgentTool {
   return {
     ...SKILL_READ_SPEC,
     async execute(args) {
-      const result = readSkill(args?.id);
+      const pool = store ? await loadAllSkills(store) : undefined;
+      const result = readSkill(args?.id, pool);
       return { text: JSON.stringify(result), isError: !result.ok, details: null };
     },
   };

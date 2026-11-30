@@ -34,7 +34,7 @@ version: 2026-11-26
 
 ## 数据
 
-profile 档案；memory 职业记忆（一条一件事）；job 岗位；event 截止、笔试、面试；doc 文档（kind：resume、evaluation、research、apply_chat、email、review、note）。
+profile 档案；memory 职业记忆（一条一件事；挂 job_id 为岗位项目记忆，不挂为跨岗位全局记忆，可用 promote_memory 提升为全局）；job 岗位；event 截止、笔试、面试；doc 文档（kind：resume、evaluation、research、apply_chat、email、review、note、goal、panel、skill、insight）。长期职业目标用 career_goal，动态业务面板用 dynamic_panel。
 
 ## 主线：岗位收集到投递
 

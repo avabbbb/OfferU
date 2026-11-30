@@ -17,10 +17,13 @@ import {
   type AttachmentDeps,
   agentActionUndoPreview,
   agentActions,
-  buildProactiveActions,
+  buildHybridProactiveSnapshot,
   canonicalAgentRunEvent,
   agentContextWindow,
   isReasoningEffort,
+  listDistilledSkills,
+  listRsiFeedback,
+  loadAllSkills,
   normalizeMaxSteps,
   llmModelCatalog,
   type ReasoningEffort,
@@ -247,16 +250,26 @@ export function registerAgent(app: Hono<AppEnv>): void {
 
   app.get("/api/agent/runtime", (c) => c.json(agentHost(c.get("deps")).status()));
 
-  // Skill Hub：技能目录（agent/skills.ts 注册表，只读）+ 沙箱模式说明。
-  app.get("/api/agent/skills", (c) => c.json({
-    skills: skillCatalog(),
-    sandbox: { modes: SANDBOX_MODES, default: "workspace_write", read_only_tools: [...READ_ONLY_TOOLS] },
-  }));
+  // Skill Hub：内置技能 + 用户沉淀的个人技能（支持验证、启用与回滚）+ 沙箱模式说明。
+  app.get("/api/agent/skills", async (c) => {
+    const store = c.get("deps").store;
+    const [allSkills, distilled, feedbacks] = await Promise.all([
+      loadAllSkills(store),
+      listDistilledSkills(store),
+      listRsiFeedback(store),
+    ]);
+    return c.json({
+      skills: skillCatalog(allSkills),
+      distilled,
+      feedbacks,
+      sandbox: { modes: SANDBOX_MODES, default: "workspace_write", read_only_tools: [...READ_ONLY_TOOLS] },
+    });
+  });
 
-  // Hark-style Proactive Action Buttons: deterministic prioritized actions derived from real records.
+  // Hark+ Hybrid Proactive Action Buttons: merges active AI-reasoned insights with deterministic actions.
   app.get("/api/agent/proactive", async (c) => {
     const ctx = { actor: c.get("actor"), now: nowIso(), today: todayIso() };
-    return c.json(await buildProactiveActions(c.get("deps").store, ctx));
+    return c.json(await buildHybridProactiveSnapshot(c.get("deps").store, ctx));
   });
 
   // Hosted CLI providers (codex / claude) are a companion feature not ported yet.

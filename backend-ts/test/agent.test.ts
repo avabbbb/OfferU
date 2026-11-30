@@ -100,7 +100,7 @@ describe("POST /api/agent/runtime/runs", () => {
     expect(seen[0].tools?.map((tool) => tool.name)).toEqual([
       "overview", "search", "list", "get", "save", "delete", "undo", "changes",
       "web_search", "fetch_page", "tailor_resume", "split_resume", "add_job", "evaluate_jobs", "apply_answer", "draft_email", "reconcile_memory",
-      "export_data", "tool_manual", "skill_read", "delegate_research", "request_user_input",
+      "export_data", "career_goal", "dynamic_panel", "promote_memory", "tool_manual", "skill_read", "delegate_research", "request_user_input",
     ]);
 
     // user-only guard: the Agent may not confirm a memory; the error goes back to the model
@@ -333,7 +333,15 @@ describe("SSE", () => {
     const { call } = setup([]);
     const response = await call("GET", "/api/agent/skills");
     expect(response.status).toBe(200);
-    expect(response.body.skills.map((skill: any) => skill.id)).toEqual(["interview-practice", "role-research", "resume-tailoring", "job-evaluation", "email-writing"]);
+    expect(response.body.skills.map((skill: any) => skill.id)).toEqual([
+      "interview-practice",
+      "role-research",
+      "resume-tailoring",
+      "job-evaluation",
+      "email-writing",
+      "role-intelligence",
+      "resume-tailoring-grounded",
+    ]);
     const interview = response.body.skills[0];
     expect(interview).toMatchObject({ title: "模拟面试与面试准备", example: expect.stringContaining("模拟面试") });
     expect(interview.keywords).toContain("模拟面试");

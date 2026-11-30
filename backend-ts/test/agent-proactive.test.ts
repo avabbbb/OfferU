@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  addDays,
   AgentConversations,
   MemoryAgentRunStore,
   agentSystemPrompt,
@@ -8,13 +9,15 @@ import {
   jobIdFromConversationId,
   projectConversationId,
   saveRecord,
+  todayIso,
 } from "@offeru/core";
 
 import { createApp } from "../src/app";
 import { SqliteCoreStore } from "../src/store";
 
-const CTX = { actor: "你", now: "2026-11-27T09:00:00", today: "2026-11-27" };
-const AGENT_CTX = { actor: "助手", now: "2026-11-27T09:00:00", today: "2026-11-27" };
+const TODAY = todayIso();
+const CTX = { actor: "你", now: `${TODAY}T09:00:00`, today: TODAY };
+const AGENT_CTX = { actor: "助手", now: `${TODAY}T09:00:00`, today: TODAY };
 
 describe("proactive action engine (Hark-style action buttons)", () => {
   it("guides onboarding on an empty store and surfaces 1-tap memory confirmation", async () => {
@@ -50,9 +53,9 @@ describe("proactive action engine (Hark-style action buttons)", () => {
       const savedJob = await saveRecord(store, { type: "job", data: { company: "字节跳动", title: "AI 产品", status: "saved" } }, CTX);
       const scoredJob = await saveRecord(store, { type: "job", data: { company: "飞书", title: "Agent 产品", status: "saved", score: 88 } }, CTX);
       const interviewJob = await saveRecord(store, { type: "job", data: { company: "小红书", title: "AI 技术产品", status: "interview" } }, CTX);
-      await saveRecord(store, { type: "event", data: { title: "飞书笔试", kind: "test", at: "2026-11-28T14:00", job_id: scoredJob.record.id } }, CTX);
-      await saveRecord(store, { type: "event", data: { title: "旧待办", kind: "todo", at: "2026-11-25" } }, CTX);
-      await saveRecord(store, { type: "event", data: { title: "小红书一面", kind: "interview", at: "2026-11-26T10:00", done: true, job_id: interviewJob.record.id } }, CTX);
+      await saveRecord(store, { type: "event", data: { title: "飞书笔试", kind: "test", at: `${addDays(TODAY, 1)}T14:00`, job_id: scoredJob.record.id } }, CTX);
+      await saveRecord(store, { type: "event", data: { title: "旧待办", kind: "todo", at: addDays(TODAY, -2) } }, CTX);
+      await saveRecord(store, { type: "event", data: { title: "小红书一面", kind: "interview", at: `${addDays(TODAY, -1)}T10:00`, done: true, job_id: interviewJob.record.id } }, CTX);
 
       const snapshot = await buildProactiveActions(store, CTX);
       expect(snapshot.actions[0].kind).toBe("overdue_event");

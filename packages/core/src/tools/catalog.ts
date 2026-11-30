@@ -35,6 +35,9 @@ export const TOOL_BRIEFS: Record<string, string> = {
   reconcile_memory: "只读核对职业记忆的前后矛盾、重复和久未补全；不要自己拿 proposed 去 save，让用户在档案页采纳。",
   export_data: "导出全部数据为一个 JSON 备份。",
   mail: "用户的邮箱（桌面版）：list 看收件箱、read 读一封（带链接）、draft 存进邮箱草稿箱；send 只会等用户在界面上确认，Agent 发不出去。",
+  career_goal: "读写用户的长期职业目标、目标方向、优先补强、阶段里程碑与学习任务（action=get/upsert/toggle）。",
+  dynamic_panel: "读写绑定真实数据的动态业务面板（action=list/save），自动随岗位、复盘、记忆刷新。",
+  promote_memory: "把某条岗位项目级记忆提升为跨会话、跨岗位继承的全局个人记忆（可撤销）。",
 };
 
 /** Capability index groups, in the order the system prompt lists them. */
@@ -44,7 +47,8 @@ export const TOOL_GROUPS: Array<{ id: string; title: string; tools: string[] }> 
   { id: "resume", title: "简历与材料", tools: ["find_files", "read_file", "split_resume", "tailor_resume", "export_resume_pdf"] },
   { id: "research", title: "联网调研", tools: ["web_search", "fetch_page"] },
   { id: "apply", title: "投递与邮件", tools: ["apply_answer", "draft_email", "mail"] },
-  { id: "memory", title: "记忆核对与备份", tools: ["reconcile_memory", "export_data"] },
+  { id: "memory", title: "记忆核对与备份", tools: ["reconcile_memory", "promote_memory", "export_data"] },
+  { id: "career_os", title: "职业目标与动态面板", tools: ["career_goal", "dynamic_panel"] },
 ];
 
 export interface Capability {

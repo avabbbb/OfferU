@@ -3,7 +3,9 @@ import {
   CoreError,
   createBackup,
   dataSafetyStatus,
+  exportCareerVault,
   exportData,
+  importCareerVault,
   importData,
   listBackups,
   nowIso,
@@ -95,5 +97,23 @@ export function registerData(app: Hono<AppEnv>): void {
   app.get("/api/agent/data/safety/status", async (c) => {
     const deps = c.get("deps");
     return c.json(await dataSafetyStatus(backups(deps), { exists: deps.storage !== "none", filename: "offeru.db" }, deps.storage === "sqlite" ? "managed_local" : deps.storage));
+  });
+
+  // ---- P4 Career Vault: Obsidian-compatible Lossless Markdown Export & Writeback ----
+
+  app.get("/api/data/vault/export", async (c) => {
+    const bundle = await exportCareerVault(c.get("deps").store, nowIso());
+    return c.json(bundle);
+  });
+
+  app.post("/api/data/vault/import", async (c) => {
+    const deps = c.get("deps");
+    const text = await c.req.text();
+    if (text.length > MAX_SNAPSHOT_BYTES) throw new CoreError("Vault 导入文件太大（超过 64 MB）");
+    const body = text ? JSON.parse(text) as { files?: Array<{ path: string; content: string }>; force?: boolean } : {};
+    if (!Array.isArray(body.files)) throw new CoreError("请提供 files 数组（path + content）");
+    const ctx = ctxOf(c.get("actor"));
+    const result = await importCareerVault(deps.store, body.files, ctx, { force: Boolean(body.force) });
+    return c.json(result);
   });
 }

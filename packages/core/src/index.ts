@@ -15,6 +15,7 @@ export * from "./llm-config";
 export * from "./agent";
 export * from "./attachments";
 export * from "./data";
+export * from "./vault";
 export * from "./data-backups";
 export * from "./agent-board";
 export * from "./config";

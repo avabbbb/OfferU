@@ -17,8 +17,14 @@ import type { ToolRuntime } from "./tools";
  * the same env names Python Settings read. Read per call.
  */
 export function searchFromEnv(env: NodeJS.ProcessEnv = process.env): SearchClient | null {
-  const keys = { bochaApiKey: env.BOCHA_API_KEY?.trim(), tavilyApiKey: env.TAVILY_API_KEY?.trim(), serperApiKey: env.SERPER_API_KEY?.trim() };
-  if (!keys.bochaApiKey && !keys.tavilyApiKey && !keys.serperApiKey) return null;
+  const keys = {
+    bochaApiKey: env.BOCHA_API_KEY?.trim(),
+    tavilyApiKey: env.TAVILY_API_KEY?.trim(),
+    serperApiKey: env.SERPER_API_KEY?.trim(),
+    exaApiKey: env.EXA_API_KEY?.trim(),
+    braveApiKey: env.BRAVE_API_KEY?.trim(),
+  };
+  if (!keys.bochaApiKey && !keys.tavilyApiKey && !keys.serperApiKey && !keys.exaApiKey && !keys.braveApiKey) return null;
   return createSearchClient(keys, (input, init) => globalThis.fetch(input, init));
 }
 

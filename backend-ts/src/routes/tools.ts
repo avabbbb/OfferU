@@ -27,9 +27,14 @@ export function toolRuntime(deps: AppDeps): ToolRuntime {
 export function registerTools(app: Hono<AppEnv>): void {
   app.get("/api/tools", (c) => c.json({ tools: TOOL_LIST }));
 
+  const NOTIFY_TOOLS = new Set(["save", "add_job", "evaluate_jobs", "career_goal", "promote_memory", "delete"]);
+
   app.post("/api/tools/:name{[a-z_]+}", async (c) => {
+    const name = c.req.param("name");
     const args = await jsonBody(c);
-    const result = await callTool(c.req.param("name"), args ?? {}, toolRuntime(c.get("deps")), c.get("actor"), c.req.raw.signal);
+    const deps = c.get("deps");
+    const result = await callTool(name, args ?? {}, toolRuntime(deps), c.get("actor"), c.req.raw.signal);
+    if (NOTIFY_TOOLS.has(name)) deps.autonomyScheduler?.notifyRecordChange(`tool:${name}`);
     return c.json(result as object);
   });
 }

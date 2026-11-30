@@ -23,6 +23,9 @@ import { fetchPage, webSearch } from "./net";
 import { exportData, importData } from "../data";
 import { nowIso } from "../labels";
 import { mailTool } from "../mail/tool";
+import { getActiveCareerGoal, listCareerGoals, updateGoalItemStatus, upsertCareerGoal, type GoalItemStatus, type GoalLearningTask, type GoalMilestone, type GoalReviewCadence } from "../agent/goals";
+import { promoteMemoryToGlobal } from "../agent/memory-layer";
+import { listEvaluatedPanels, saveDynamicPanel } from "../agent/panels";
 import { validateArgs, type ToolSpec } from "./schema";
 import { TOOL_SPECS } from "./specs";
 
@@ -74,6 +77,63 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
       },
       required: ["action"],
       title: "MailIn",
+      type: "object",
+    },
+    agent: true,
+  },
+  {
+    name: "career_goal",
+    description: "管理用户的长期职业目标（doc kind=goal）。action=get 读取当前生效目标与全部目标；action=upsert 新建或更新长期目标、方向、优先补强、策略、里程碑、学习任务和公开岗位搜索词；action=toggle 更新某条里程碑或学习任务状态（todo/in_progress/done）。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        action: { description: "get / upsert / toggle", enum: ["get", "upsert", "toggle"], title: "Action", type: "string" },
+        id: { anyOf: [{ type: "integer" }, { type: "null" }], default: null, description: "目标文档 id", title: "Id" },
+        title: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "长期目标标题", title: "Title" },
+        target_roles: { anyOf: [{ items: { type: "string" }, type: "array" }, { type: "null" }], default: null, title: "Target Roles" },
+        priority_focus: { anyOf: [{ items: { type: "string" }, type: "array" }, { type: "null" }], default: null, title: "Priority Focus" },
+        strategy: { anyOf: [{ type: "string" }, { type: "null" }], default: null, title: "Strategy" },
+        review_cadence: { anyOf: [{ enum: ["daily", "weekly", "biweekly"], type: "string" }, { type: "null" }], default: null, title: "Review Cadence" },
+        milestones: { anyOf: [{ items: { type: "object" }, type: "array" }, { type: "null" }], default: null, title: "Milestones" },
+        learning_tasks: { anyOf: [{ items: { type: "object" }, type: "array" }, { type: "null" }], default: null, title: "Learning Tasks" },
+        discovery_queries: { anyOf: [{ items: { type: "string" }, type: "array" }, { type: "null" }], default: null, title: "Discovery Queries" },
+        bucket: { anyOf: [{ enum: ["milestones", "learning_tasks"], type: "string" }, { type: "null" }], default: null, title: "Bucket" },
+        item_id: { anyOf: [{ type: "string" }, { type: "null" }], default: null, title: "Item Id" },
+        status: { anyOf: [{ enum: ["todo", "in_progress", "done"], type: "string" }, { type: "null" }], default: null, title: "Status" },
+      },
+      required: ["action"],
+      title: "CareerGoalIn",
+      type: "object",
+    },
+    agent: true,
+  },
+  {
+    name: "dynamic_panel",
+    description: "管理绑定真实数据的动态业务面板（doc kind=panel）。action=list 读取全部面板并基于最新记录实时计算；action=save 创建或更新一个声明式 PanelSpec（competency_gap / pipeline_funnel / interview_weakness / resume_impact / learning_tracker / record_table），后续记录变化自动更新。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        action: { description: "list / save", enum: ["list", "save"], title: "Action", type: "string" },
+        id: { anyOf: [{ type: "integer" }, { type: "null" }], default: null, title: "Id" },
+        title: { anyOf: [{ type: "string" }, { type: "null" }], default: null, title: "Title" },
+        spec: { anyOf: [{ type: "object" }, { type: "null" }], default: null, title: "Spec" },
+      },
+      required: ["action"],
+      title: "DynamicPanelIn",
+      type: "object",
+    },
+    agent: true,
+  },
+  {
+    name: "promote_memory",
+    description: "将一条挂在具体岗位下的项目级记忆（memory.job_id!=null）提升为用户级全局记忆（跨会话、跨岗位自动继承），并保留原岗位来源标签，可撤销。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        id: { description: "要提升为全局的记忆 id", title: "Id", type: "integer" },
+      },
+      required: ["id"],
+      title: "PromoteMemoryIn",
       type: "object",
     },
     agent: true,
@@ -142,6 +202,44 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
   export_data: (_, d) => exportData(d.store, nowIso()),
   import_data: (a, d) => importData(d.store, a.snapshot, d.ctx),
   mail: (a, d) => mailTool(a, d),
+  career_goal: async (a, d) => {
+    const action = String(a.action);
+    if (action === "get") {
+      return { active: await getActiveCareerGoal(d.store), goals: await listCareerGoals(d.store) };
+    }
+    if (action === "toggle") {
+      return updateGoalItemStatus(
+        d.store,
+        Number(a.id),
+        String(a.bucket) as "milestones" | "learning_tasks",
+        String(a.item_id ?? ""),
+        String(a.status ?? "done") as GoalItemStatus,
+        d.ctx,
+      );
+    }
+    return upsertCareerGoal(d.store, {
+      ...(typeof a.id === "number" ? { id: a.id } : {}),
+      title: String(a.title ?? ""),
+      ...(Array.isArray(a.target_roles) ? { target_roles: a.target_roles.map(String) } : {}),
+      ...(Array.isArray(a.priority_focus) ? { priority_focus: a.priority_focus.map(String) } : {}),
+      ...(typeof a.strategy === "string" ? { strategy: a.strategy } : {}),
+      ...(typeof a.review_cadence === "string" ? { review_cadence: a.review_cadence as GoalReviewCadence } : {}),
+      ...(Array.isArray(a.milestones) ? { milestones: a.milestones as GoalMilestone[] } : {}),
+      ...(Array.isArray(a.learning_tasks) ? { learning_tasks: a.learning_tasks as GoalLearningTask[] } : {}),
+      ...(Array.isArray(a.discovery_queries) ? { discovery_queries: a.discovery_queries.map(String) } : {}),
+    }, d.ctx);
+  },
+  dynamic_panel: async (a, d) => {
+    if (String(a.action) === "list") {
+      return { panels: await listEvaluatedPanels(d.store, d.ctx) };
+    }
+    return saveDynamicPanel(d.store, {
+      ...(typeof a.id === "number" ? { id: a.id } : {}),
+      title: String(a.title ?? ""),
+      spec: a.spec,
+    }, d.ctx);
+  },
+  promote_memory: (a, d) => promoteMemoryToGlobal(d.store, Number(a.id), d.ctx),
 };
 
 /** Who owns the tools core does not implement, for the "unsupported" message. */

@@ -25,8 +25,12 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "request_user_input",
 ]);
 
-/** 带 action 的工具：只读模式只放行这些 action（mail 的 list / read）。 */
-export const READ_ONLY_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = { mail: MAIL_READ_ACTIONS };
+/** 带 action 的工具：只读模式只放行这些 action（mail 的 list / read，career_goal 的 get，dynamic_panel 的 list）。 */
+export const READ_ONLY_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  mail: MAIL_READ_ACTIONS,
+  career_goal: new Set(["get"]),
+  dynamic_panel: new Set(["list"]),
+};
 
 export function isSandboxMode(value: unknown): value is SandboxMode {
   return value === "read_only" || value === "workspace_write";

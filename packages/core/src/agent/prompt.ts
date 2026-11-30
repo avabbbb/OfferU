@@ -6,7 +6,9 @@
 import { DOC_KIND, JOB_STATUS, MEMORY_KIND, label } from "../labels";
 import { overview } from "../operations";
 import { capabilityIndex } from "../tools/catalog";
-import { CORE_RULES, matchSkills, skillPrompt } from "./skills";
+import { goalPromptBlock } from "./goals";
+import { hierarchicalMemoryIndex } from "./memory-layer";
+import { CORE_RULES, loadAllSkills, matchSkills, skillPrompt } from "./skills";
 import { MAX_STEPS } from "./limits";
 
 export { MAX_STEPS } from "./limits";
@@ -119,18 +121,23 @@ export async function agentSystemPrompt(store: CoreStore, ctx: CoreContext, opti
   let memory = "";
   if (arm === "index") {
     const ruled = await preferenceRules(store);
-    memory = `用户的记忆索引（只有标题，新的在前）：\n${await memoryIndex(store)}\n`
+    memory = `用户的分层记忆索引（全局跨岗位继承 + 当前项目专属；只有标题，要细节请 get / search）：\n${await hierarchicalMemoryIndex(store, options.activeJobId)}\n`
       + (ruled ? `用户的口径和偏好（必须遵守，不当作事实）：\n${ruled}\n` : "");
   } else if (arm === "full") {
     memory = `用户的记忆（全文，新的在前；标「待确认」的还不能当事实）：\n${await memoryFull(store)}\n`;
   }
-  const project = await projectContextBlock(store, options.activeJobId);
+  const [goalBlock, project, allSkills] = await Promise.all([
+    goalPromptBlock(store),
+    projectContextBlock(store, options.activeJobId),
+    loadAllSkills(store),
+  ]);
   return `你是 OfferU 里的求职助手。今天是 ${view.today}。\n`
     + `用户现在的情况（overview 摘要）：${pyJson(summary)}\n`
+    + goalBlock
     + project
     + memory
     + (options.tools?.length ? capabilityIndex(options.tools) : "")
     + CORE_RULES
     + `- 最多调用 ${options.maxSteps || MAX_STEPS} 轮工具，先用 overview / search / get 查清楚再写。\n`
-    + skillPrompt(matchSkills(options.skillTexts ?? []));
+    + skillPrompt(matchSkills(options.skillTexts ?? [], allSkills), allSkills);
 }

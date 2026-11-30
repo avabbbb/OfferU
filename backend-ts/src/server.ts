@@ -19,6 +19,11 @@ import { nodeBossLogin } from "./routes/companion/boss-cli";
 import { exportResumePdf, filesDirFor, nodeFileStore, nodeSchoolLogos, playwrightRenderer } from "./routes/companion/resume";
 import { nodeConsentFile } from "./routes/companion/consent-file";
 import { nodeMail } from "./routes/companion/mail";
+import { NodeSuperAgentRuntime } from "./routes/companion/super-agent";
+import { SqliteBackgroundTaskStore } from "./routes/companion/background-store";
+import { CompanionAutonomyScheduler } from "./routes/companion/scheduler";
+import { resolveReasoningEngine } from "./routes/career-os";
+import { defaultAutonomyPolicy, normalizeAutonomyPolicy } from "@offeru/core";
 import { llmFromEnv } from "./llm-env";
 import { openStore } from "./store";
 import { nodeRuntimeInfo } from "./runtime-identity";
@@ -61,8 +66,26 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
     mail: nodeMail(mailAccountPath()),
     runtimeInfo: nodeRuntimeInfo(process.env, () => process.env.OFFERU_APPROVAL_TOKEN || pairingToken()),
     approvalToken: process.env.OFFERU_APPROVAL_TOKEN ? () => process.env.OFFERU_APPROVAL_TOKEN! : null,
+    superAgent: "superAgent" in overrides ? overrides.superAgent : new NodeSuperAgentRuntime(),
     ...overrides,
   };
+  if (!("autonomyScheduler" in overrides)) {
+    const taskStore = new SqliteBackgroundTaskStore(store);
+    const scheduler = new CompanionAutonomyScheduler({
+      store,
+      taskStore,
+      getPolicy: async () => {
+        const cfg = await config.get().catch(() => null);
+        return normalizeAutonomyPolicy(cfg?.autonomy_policy ?? defaultAutonomyPolicy());
+      },
+      resolveEngine: (policy) => resolveReasoningEngine(deps, policy),
+      search,
+      mail: () => deps.mail?.client() ?? null,
+      autoStart: true,
+    });
+    deps.autonomyScheduler = scheduler;
+    void scheduler.recoverOnStartup().catch((cause) => console.error("background task recovery failed", cause));
+  }
   const app = createApp(deps);
   registerCompanionRoutes(app);
   if (options.webDir) {
@@ -75,6 +98,9 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
   void agentHost(deps).state.recoverInterrupted().catch((cause) => console.error("agent recovery failed", cause));
   const server = createAdaptorServer({ fetch: app.fetch }) as Server & { offeruRuntime?: AppDeps["runtimeInfo"] };
   server.offeruRuntime = deps.runtimeInfo;
+  server.on("close", () => {
+    deps.autonomyScheduler?.stop();
+  });
   return server;
 }
 

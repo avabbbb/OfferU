@@ -5,7 +5,18 @@ export type RecordType = "profile" | "memory" | "job" | "event" | "doc";
 export type JobStatus = "saved" | "applied" | "test" | "interview" | "offer" | "rejected" | "closed";
 export type EventKind = "todo" | "deadline" | "test" | "interview";
 export type MemoryKind = "experience" | "project" | "education" | "skill" | "award" | "preference" | "note";
-export type DocKind = "resume" | "apply_chat" | "email" | "review" | "research" | "evaluation" | "note";
+export type DocKind =
+  | "resume"
+  | "apply_chat"
+  | "email"
+  | "review"
+  | "research"
+  | "evaluation"
+  | "note"
+  | "goal"
+  | "panel"
+  | "skill"
+  | "insight";
 
 export type Json = Record<string, unknown>;
 export type PlainRecord = Json & { job_id?: number | null };

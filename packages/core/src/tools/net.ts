@@ -99,10 +99,12 @@ export interface SearchClient {
 }
 
 export type SearchKeys = {
-  provider?: "auto" | "bocha" | "tavily" | "serper";
+  provider?: "auto" | "bocha" | "tavily" | "serper" | "exa" | "brave";
   bochaApiKey?: string;
   tavilyApiKey?: string;
   serperApiKey?: string;
+  exaApiKey?: string;
+  braveApiKey?: string;
 };
 
 /** Login-walled / anti-scraping sites: only the user may copy text from them. */
@@ -208,6 +210,34 @@ export function createSearchClient(keys: SearchKeys, fetcher: HttpFetch): Search
       return items.slice(0, limit).map((item) => cleanResult(item.title, item.link, item.snippet, "serper")).filter((r): r is SearchResult => r !== null);
     } });
   }
+  if ((provider === "auto" || provider === "exa") && keys.exaApiKey) {
+    chain.push({ engine: "exa", run: async (query, limit) => {
+      const payload = await post("https://api.exa.ai/search", { query, numResults: limit, type: "auto", contents: { text: { maxCharacters: 400 } } }, { "x-api-key": keys.exaApiKey! });
+      const items: any[] = payload?.results ?? [];
+      return items.slice(0, limit).map((item) => cleanResult(item.title, item.url, item.text || item.snippet, "exa")).filter((r): r is SearchResult => r !== null);
+    } });
+  }
+  if ((provider === "auto" || provider === "brave") && keys.braveApiKey) {
+    chain.push({ engine: "brave", run: async (query, limit) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20_000);
+      try {
+        const qs = new URLSearchParams({ q: query, count: String(limit) });
+        const response = await fetcher(`https://api.search.brave.com/res/v1/web/search?${qs.toString()}`, {
+          method: "GET",
+          headers: { Accept: "application/json", "X-Subscription-Token": keys.braveApiKey! },
+          redirect: "manual",
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new ProviderHttpError(response.status);
+        const payload = (await response.json()) as any;
+        const items: any[] = payload?.web?.results ?? [];
+        return items.slice(0, limit).map((item) => cleanResult(item.title, item.url, item.description, "brave")).filter((r): r is SearchResult => r !== null);
+      } finally {
+        clearTimeout(timer);
+      }
+    } });
+  }
   return {
     available: chain.length > 0,
     async search(query, limit) {
@@ -232,8 +262,8 @@ export function createSearchClient(keys: SearchKeys, fetcher: HttpFetch): Search
   };
 }
 
-/** No search key: the companion and CLI read BOCHA_API_KEY / TAVILY_API_KEY / SERPER_API_KEY; the web version has no search. */
-export const NO_SEARCH = "没配搜索服务，搜不了网页。本机 OfferU 和 CLI：设置环境变量 BOCHA_API_KEY、TAVILY_API_KEY 或 SERPER_API_KEY（本机服务要重启）；网页版暂时不能联网搜索。";
+/** No search key: the companion and CLI read BOCHA_API_KEY / TAVILY_API_KEY / SERPER_API_KEY / EXA_API_KEY / BRAVE_API_KEY; the web version has no search. */
+export const NO_SEARCH = "没配搜索服务，搜不了网页。本机 OfferU 和 CLI：设置环境变量 BOCHA_API_KEY、TAVILY_API_KEY、SERPER_API_KEY、EXA_API_KEY 或 BRAVE_API_KEY（本机服务要重启）；网页版暂时不能联网搜索。";
 
 export async function webSearch(search: SearchClient | null | undefined, query: string, limit = 8): Promise<{ query: string; items: SearchResult[] }> {
   if (!search?.available) throw new CoreError(NO_SEARCH, "not_configured");

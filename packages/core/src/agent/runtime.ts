@@ -122,7 +122,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps): AgentHost {
       const names = new Set(record.map((tool) => tool.name));
       const manual = toolManualTool(() => [...manualSpecs, ...extraSpecs().filter((spec) => !names.has(spec.name))]);
       const kernel = new Set([TOOL_MANUAL_NAME, "skill_read"]);
-      return [...record, ...extra.filter((tool) => !names.has(tool.name) && !kernel.has(tool.name)), manual, skillReadTool()];
+      return [...record, ...extra.filter((tool) => !names.has(tool.name) && !kernel.has(tool.name)), manual, skillReadTool(deps.store)];
     },
     async committedChanges(runId, callId) {
       const op = toolOpKey(runId, callId);
