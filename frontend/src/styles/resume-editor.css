@@ -53,7 +53,7 @@ input.re-module-title:focus { background: var(--ou-bg-field); }
 .re-chips .ou-chip { gap: var(--ou-space-1); padding: 0 var(--ou-space-3); background: var(--ou-bg-control); }
 
 /* 富文本：一张实白框，顶上常驻格式条（B I U · 列表 · 链接），正文 14px。 */
-.resume-shell .rt.rt-boxed { border-radius: var(--ou-radius-control); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-capsule-shadow); }
+.resume-shell .rt.rt-boxed { border-radius: var(--ou-radius-control); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-shadow-field-raised); }
 .resume-shell .rt.rt-boxed:focus-within { box-shadow: var(--ou-ring-focus); }
 /* 格式条：浅底一条和正文分开，不画分隔线；组之间只留空。 */
 .rt-fixedbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.125rem; padding: var(--ou-space-1); border-radius: var(--ou-radius-control) var(--ou-radius-control) 0 0; background: var(--ou-bg-control); color: var(--ou-text-secondary); }

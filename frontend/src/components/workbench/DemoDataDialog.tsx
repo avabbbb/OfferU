@@ -174,7 +174,7 @@ export function DemoDataDialog({ open, onClose }: Props) {
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/30 p-4" role="dialog" aria-modal="true" aria-labelledby="data-dialog-title">
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--surface-opaque)] p-5 text-[13px] shadow-[0_12px_36px_var(--shadow-medium)]">
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[var(--ou-radius-panel)] border border-[var(--border)] bg-[var(--surface-opaque)] p-5 text-[length:var(--ou-type-sm)] [box-shadow:var(--ou-elev-4)]">
         <div className="flex items-start justify-between gap-3">
           <h2 id="data-dialog-title" className="text-[15px] font-semibold text-[var(--foreground)]">数据包与同步</h2>
           <button type="button" onClick={onClose} className="text-[var(--foreground-muted)] hover:text-[var(--foreground)]" aria-label="关闭">关闭</button>

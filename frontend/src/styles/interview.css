@@ -17,14 +17,14 @@
 .iv-meta { font-size: var(--ou-type-xs); color: var(--ou-text-tertiary); }
 
 /* 卡片：白纸面，靠阴影浮起 */
-.iv-card { border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); box-shadow: var(--ou-elev-2); padding: clamp(var(--ou-space-4), 3vw, var(--ou-space-8)); min-width: 0; }
+.iv-card { border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); box-shadow: var(--ou-shadow-card-raised); padding: clamp(var(--ou-space-4), 3vw, var(--ou-space-8)); min-width: 0; }
 .iv-card-flat { border-radius: var(--ou-radius-card); background: var(--ou-bg-control); padding: var(--ou-space-4); min-width: 0; }
 .iv-stack > * + * { margin-top: var(--ou-space-6); }
 
 /* 按钮：44px 触控高度 */
 .iv-primary, .iv-secondary, .iv-quiet {
   display: inline-flex; min-height: 2.75rem; align-items: center; justify-content: center; gap: var(--ou-space-2);
-  padding: 0 var(--ou-space-6); border-radius: var(--ou-radius-button); font-size: var(--ou-type-body); font-weight: 600; white-space: nowrap;
+  padding: 0 var(--ou-space-6); border-radius: var(--ou-radius-card); /* 44px: not a pill */; font-size: var(--ou-type-body); font-weight: 600; white-space: nowrap;
   transition: background-color var(--ou-motion-fast) var(--ou-ease-standard), box-shadow var(--ou-motion-fast) var(--ou-ease-standard), color var(--ou-motion-fast) var(--ou-ease-standard), transform var(--ou-motion-fast) var(--ou-ease-standard);
 }
 .iv-primary { background: var(--ou-action-primary); color: var(--ou-on-action-primary); }
@@ -68,8 +68,8 @@
 .iv-option-detail { display: block; margin-top: var(--ou-space-1); font-size: var(--ou-type-sm); color: var(--ou-text-secondary); }
 .iv-highlight { position: absolute; inset: 0; border-radius: inherit; background: var(--ou-capsule-bg); box-shadow: var(--ou-capsule-shadow); }
 
-.iv-seg { display: flex; gap: 0.125rem; padding: 0.1875rem; border-radius: var(--ou-radius-pill); background: var(--ou-bg-control); }
-.iv-seg-item { position: relative; flex: 1; min-height: 2.5rem; padding: 0 var(--ou-space-3); border-radius: var(--ou-radius-pill); font-size: var(--ou-type-body); font-weight: 550; color: var(--ou-text-secondary); white-space: nowrap; }
+.iv-seg { display: flex; gap: 0.125rem; padding: 0.1875rem; border-radius: var(--ou-radius-card); background: var(--ou-bg-control); }
+.iv-seg-item { position: relative; flex: 1; min-height: 2.5rem; padding: 0 var(--ou-space-3); border-radius: var(--ou-radius-control); font-size: var(--ou-type-body); font-weight: 550; color: var(--ou-text-secondary); white-space: nowrap; }
 .iv-seg-item[aria-checked="true"], .iv-seg-item[aria-pressed="true"], .iv-seg-item[aria-selected="true"] { color: var(--ou-text-primary); }
 .iv-seg-item > span:not(.iv-highlight) { position: relative; }
 .iv-seg-inline { display: inline-flex; }
@@ -87,11 +87,11 @@
 .iv-disclosure-inner { padding: 0 var(--ou-space-4) var(--ou-space-4); font-size: var(--ou-type-sm); line-height: var(--ou-line-body); color: var(--ou-text-secondary); }
 
 /* 输入：大号岗位输入框 */
-.iv-input-lg { width: 100%; min-height: 3.25rem; padding: 0 var(--ou-space-4); border-radius: var(--ou-radius-control); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-elev-1); font-size: var(--ou-type-doc); color: var(--ou-text-primary); outline: none; transition: box-shadow var(--ou-motion-fast) var(--ou-ease-standard); }
+.iv-input-lg { width: 100%; min-height: 3.25rem; padding: 0 var(--ou-space-4); border-radius: var(--ou-radius-control); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-shadow-field-raised); font-size: var(--ou-type-doc); color: var(--ou-text-primary); outline: none; transition: box-shadow var(--ou-motion-fast) var(--ou-ease-standard); }
 .iv-input-lg::placeholder { color: var(--ou-text-placeholder); }
 .iv-input-lg:focus-visible { box-shadow: var(--ou-ring-focus); }
 .iv-input-lg[readonly] { background: var(--ou-bg-control); box-shadow: none; }
-.iv-textarea { display: block; width: 100%; min-height: 9rem; resize: vertical; padding: var(--ou-space-4); border-radius: var(--ou-radius-card); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-elev-1); font-size: var(--ou-type-doc); line-height: var(--ou-line-doc); color: var(--ou-text-primary); outline: none; }
+.iv-textarea { display: block; width: 100%; min-height: 9rem; resize: vertical; padding: var(--ou-space-4); border-radius: var(--ou-radius-card); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-shadow-field-raised); font-size: var(--ou-type-doc); line-height: var(--ou-line-doc); color: var(--ou-text-primary); outline: none; }
 .iv-textarea::placeholder { color: var(--ou-text-placeholder); }
 .iv-textarea:focus-visible { box-shadow: var(--ou-ring-focus); }
 
@@ -113,7 +113,7 @@
 .iv-question { font-size: clamp(1.25rem, 1.05rem + 0.8vw, 1.75rem); font-weight: 650; line-height: 1.35; letter-spacing: -0.015em; color: var(--ou-text-primary); overflow-wrap: anywhere; }
 
 /* 舞台：镜头永远在暗底上；不随浅色主题变白 */
-.iv-stage { --iv-stage: var(--ou-color-ink); --iv-on-stage: var(--ou-color-surface); position: relative; overflow: hidden; border-radius: var(--ou-radius-panel); background: var(--iv-stage); color: var(--iv-on-stage); box-shadow: var(--ou-elev-2); }
+.iv-stage { --iv-stage: var(--ou-color-ink); --iv-on-stage: var(--ou-color-surface); position: relative; overflow: hidden; border-radius: var(--ou-radius-panel); background: var(--iv-stage); color: var(--iv-on-stage); box-shadow: var(--ou-shadow-card-raised); }
 :root.dark .iv-stage, :root[data-theme="dark"] .iv-stage { --iv-stage: var(--ou-color-paper); --iv-on-stage: var(--ou-color-ink); }
 .iv-stage-veil { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: var(--ou-space-6); text-align: center; background: color-mix(in oklab, var(--iv-stage) 62%, transparent); }
 .iv-stage-top { position: absolute; inset: 0 0 auto 0; display: flex; align-items: flex-start; justify-content: space-between; gap: var(--ou-space-2); padding: var(--ou-space-3); }
@@ -174,14 +174,14 @@
 /* ── 准备 ── */
 .iv-hero-actions { display: grid; gap: var(--ou-space-3); grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 48rem) { .iv-hero-actions { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr); } }
-.iv-launch { display: flex; min-height: 8.5rem; flex-direction: column; justify-content: space-between; gap: var(--ou-space-4); padding: var(--ou-space-6); border-radius: var(--ou-radius-panel); background: var(--ou-action-primary); color: var(--ou-on-action-primary); box-shadow: var(--ou-elev-2); transition: transform var(--ou-motion-base) var(--ou-ease-spring), box-shadow var(--ou-motion-base) var(--ou-ease-standard); }
+.iv-launch { display: flex; min-height: 8.5rem; flex-direction: column; justify-content: space-between; gap: var(--ou-space-4); padding: var(--ou-space-6); border-radius: var(--ou-radius-panel); background: var(--ou-action-primary); color: var(--ou-on-action-primary); box-shadow: var(--ou-shadow-card-raised); transition: transform var(--ou-motion-base) var(--ou-ease-spring), box-shadow var(--ou-motion-base) var(--ou-ease-standard); }
 .iv-launch:hover { transform: translateY(-2px); box-shadow: var(--ou-elev-2-hover); }
 .iv-launch-soft { color: color-mix(in oklab, var(--ou-on-action-primary) 72%, transparent); }
-.iv-tile-link { display: flex; min-height: 8.5rem; flex-direction: column; justify-content: space-between; gap: var(--ou-space-4); padding: var(--ou-space-6); border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); color: var(--ou-text-primary); box-shadow: var(--ou-elev-1); transition: transform var(--ou-motion-base) var(--ou-ease-spring), box-shadow var(--ou-motion-base) var(--ou-ease-standard); }
+.iv-tile-link { display: flex; min-height: 8.5rem; flex-direction: column; justify-content: space-between; gap: var(--ou-space-4); padding: var(--ou-space-6); border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); color: var(--ou-text-primary); box-shadow: var(--ou-shadow-card-raised); transition: transform var(--ou-motion-base) var(--ou-ease-spring), box-shadow var(--ou-motion-base) var(--ou-ease-standard); }
 .iv-tile-link:hover { transform: translateY(-2px); box-shadow: var(--ou-elev-2); }
 .iv-launch:focus-visible, .iv-tile-link:focus-visible { outline: none; box-shadow: var(--ou-ring-focus); }
 .iv-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ou-space-3); }
-.iv-search { display: flex; flex: 1 1 14rem; min-width: 0; max-width: 22rem; min-height: 2.5rem; align-items: center; gap: var(--ou-space-2); padding: 0 var(--ou-space-3); border-radius: var(--ou-radius-pill); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-elev-1); color: var(--ou-text-tertiary); }
+.iv-search { display: flex; flex: 1 1 14rem; min-width: 0; max-width: 22rem; min-height: 2.5rem; align-items: center; gap: var(--ou-space-2); padding: 0 var(--ou-space-3); border-radius: var(--ou-radius-control); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-shadow-field-raised); color: var(--ou-text-tertiary); }
 .iv-search > input { min-width: 0; flex: 1; background: transparent; font-size: var(--ou-type-body); color: var(--ou-text-primary); outline: none; }
 .iv-search > input::placeholder { color: var(--ou-text-placeholder); }
 .iv-filter { display: flex; gap: var(--ou-space-2); overflow-x: auto; scrollbar-width: none; padding-block: 0.125rem; }
@@ -209,7 +209,7 @@
 @media (max-width: 55.99rem) { .iv-review-nav-item { background: var(--ou-glass-subtle); } }
 .iv-review-sep { flex: none; align-self: stretch; width: 1px; background: var(--ou-line-separator); }
 @media (min-width: 56rem) { .iv-review-sep { width: auto; height: 1px; margin: var(--ou-space-2) 0; } }
-.iv-q { border-radius: var(--ou-radius-card); background: var(--ou-bg-surface); box-shadow: var(--ou-elev-1); padding: var(--ou-space-4); min-width: 0; }
+.iv-q { border-radius: var(--ou-radius-card); background: var(--ou-bg-surface); box-shadow: var(--ou-shadow-card-raised); padding: var(--ou-space-4); min-width: 0; }
 .iv-q + .iv-q { margin-top: var(--ou-space-3); }
 .iv-q-num { flex: none; display: inline-grid; width: 1.75rem; height: 1.75rem; place-items: center; border-radius: var(--ou-radius-pill); background: var(--ou-bg-control); font-size: var(--ou-type-xs); font-weight: 600; color: var(--ou-text-secondary); font-variant-numeric: tabular-nums; }
 .iv-q-fields { display: grid; gap: var(--ou-space-2); margin-top: var(--ou-space-3); }

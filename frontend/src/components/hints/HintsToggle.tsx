@@ -4,7 +4,7 @@ import { useHintsEnabled } from "./hintPrefs";
 export function HintsToggle() {
   const [enabled, setEnabled] = useHintsEnabled();
   return (
-    <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5" data-testid="hints-toggle">
+    <section className="rounded-[var(--ou-radius-card)] border border-[var(--border)] bg-[var(--surface)] p-5" data-testid="hints-toggle">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-semibold">界面提示</h2>

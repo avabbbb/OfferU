@@ -73,7 +73,7 @@ export function DemoBridgeDialog({ open, onClose }: { open: boolean; onClose: ()
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/30 p-4" role="dialog" aria-modal="true" aria-labelledby="bridge-title">
-      <div className="w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--surface-opaque)] p-5 text-[13px] shadow-[0_12px_36px_var(--shadow-medium)]">
+      <div className="w-full max-w-md rounded-[var(--ou-radius-panel)] border border-[var(--border)] bg-[var(--surface-opaque)] p-5 text-[length:var(--ou-type-sm)] [box-shadow:var(--ou-elev-4)]">
         <div className="flex items-start justify-between gap-3">
           <h2 id="bridge-title" className="text-[15px] font-semibold text-[var(--foreground)]">连接本机 OfferU</h2>
           <button type="button" onClick={onClose} className="text-[var(--foreground-muted)] hover:text-[var(--foreground)]" aria-label="关闭">关闭</button>

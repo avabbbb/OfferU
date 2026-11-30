@@ -60,7 +60,7 @@ export function AgentConnectPrompt({ prompt = OFFERU_AGENT_CONNECT_PROMPT, descr
       setCopyState("failed");
     }
   };
-  return <div className="space-y-2 rounded-xl border border-[var(--border)] p-4" data-testid="agent-connect-prompt">
+  return <div className="space-y-2 rounded-[var(--ou-radius-card)] border border-[var(--border)] p-4" data-testid="agent-connect-prompt">
     <p className="text-sm font-semibold">一键复制接入提示词</p>
     <p className="text-xs leading-relaxed text-[var(--foreground-muted)]">{description}</p>
     <Button size="sm" onPress={() => void copy()} startContent={copyState === "copied" ? <Check size={14} /> : <Copy size={14} />}>
@@ -70,7 +70,7 @@ export function AgentConnectPrompt({ prompt = OFFERU_AGENT_CONNECT_PROMPT, descr
     <details>
       <summary className="cursor-pointer text-[11px] text-[var(--foreground-muted)]">查看提示词原文</summary>
       <textarea readOnly aria-label="OfferU 接入提示词" value={prompt} rows={10} onFocus={(event) => event.currentTarget.select()}
-        className="mt-2 w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] p-3 text-xs leading-6 text-[var(--foreground)]" />
+        className="mt-2 w-full resize-y rounded-[var(--ou-radius-card)] border border-[var(--border)] bg-[var(--surface-muted)] p-3 text-xs leading-6 text-[var(--foreground)]" />
     </details>
   </div>;
 }
@@ -85,7 +85,7 @@ function AgentForm({ initial, editing, busy, onCancel, onSave }: {
     <input className={INPUT_CLASS} value={value[key] || ""} placeholder={placeholder} disabled={disabled}
       onChange={(event) => setValue((previous) => ({ ...previous, [key]: event.target.value }))} />
   </label>;
-  return <form className="space-y-2 rounded-xl border border-[var(--border)] p-4" data-testid="agent-board-form"
+  return <form className="space-y-2 rounded-[var(--ou-radius-card)] border border-[var(--border)] p-4" data-testid="agent-board-form"
     onSubmit={(event) => { event.preventDefault(); onSave(value); }}>
     <p className="text-xs font-semibold">{editing ? "编辑 Agent" : "添加一个 Agent"}</p>
     <div className="grid gap-2 sm:grid-cols-2">
@@ -163,7 +163,7 @@ export function AgentBoard({ onChange }: { onChange?: (snapshot: AgentBoardSnaps
       {board && <span role="status" className="text-[11px] text-[var(--foreground-muted)]">{summaryText(rows)}</span>}
     </div>
     {!board && !error && <p role="status" className="flex items-center gap-2 text-xs text-[var(--foreground-muted)]"><Loader2 size={14} className="motion-safe:animate-spin" />读取中…</p>}
-    {rows.length > 0 && <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)]" aria-label="Agent 看板">
+    {rows.length > 0 && <ul className="divide-y divide-[var(--border)] rounded-[var(--ou-radius-card)] border border-[var(--border)]" aria-label="Agent 看板">
       {rows.map((row) => {
         const busy = busyId === row.id;
         const action = connectAction(row);

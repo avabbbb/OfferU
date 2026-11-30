@@ -12,6 +12,10 @@
   height: calc(var(--re-fill, 100dvh) - var(--ou-space-8)); min-height: 34rem;
 }
 
+/* ── 圆角与阴影：全站 Token 已是更方的一档（面板 12 / 卡片 10 / 输入 8，见 design-tokens.css）。
+   高于 40px 的按钮不做成胶囊：页头导出 / 从档案生成等 44px 按钮用卡片圆角。 */
+.rz .re-actions .ou-button, .rz-empty-primary, .rz-empty-quiet { border-radius: var(--ou-radius-card); }
+
 /* ── 页头：返回 · 大标题 + 一行状态 ……… 分享 · 导出 ── */
 .rz-head { display: flex; flex: none; align-items: center; gap: var(--ou-space-3); min-width: 0; margin-right: 2.75rem; }
 .rz-back { width: 2.75rem; height: 2.75rem; margin-left: calc(-1 * var(--ou-space-2)); }
@@ -46,11 +50,11 @@
 .rz-versions { grid-area: versions; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .rz-doc {
   grid-area: doc; position: relative; display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden;
-  border-radius: var(--ou-radius-panel); background: var(--ou-glass-subtle); box-shadow: var(--ou-glass-highlight), var(--ou-elev-1);
+  border-radius: var(--ou-radius-panel); background: var(--ou-glass-subtle); box-shadow: var(--ou-glass-highlight), var(--ou-shadow-card-raised);
 }
 .rz-inspector {
   grid-area: inspector; min-width: 0; min-height: 0;
-  border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); box-shadow: var(--ou-elev-2);
+  border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); box-shadow: var(--ou-shadow-card-raised);
 }
 
 /* ── 版本：宽屏一列，选中的是一颗滑动的白胶囊 ── */
@@ -95,7 +99,7 @@
 
 /* ── 文档卡：顶上一条收着的「按岗位定制」，下面是 A4 纸 ── */
 .rz-tailor { flex: none; padding: var(--ou-space-3) var(--ou-space-3) 0; }
-.rz-tailor .iv-disclosure { background: var(--ou-bg-surface); box-shadow: var(--ou-capsule-shadow); }
+.rz-tailor .iv-disclosure { background: var(--ou-bg-surface); box-shadow: var(--ou-shadow-field-raised); }
 .rz-tailor .iv-disclosure-toggle { color: var(--ou-text-primary); }
 .rz-tailor .iv-disclosure-inner { max-height: 42dvh; overflow-y: auto; overscroll-behavior: contain; }
 .rz-agent-icon { flex: none; color: var(--ou-tone-purple-dot); }
@@ -176,7 +180,7 @@
 .rz-empty-page { display: grid; min-height: min(70dvh, 40rem); place-items: center; }
 .rz-empty {
   display: flex; width: 100%; max-width: 28rem; flex-direction: column; align-items: center; gap: var(--ou-space-3); padding: var(--ou-space-8) var(--ou-space-6);
-  border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); box-shadow: var(--ou-elev-2); text-align: center;
+  border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); box-shadow: var(--ou-shadow-card-raised); text-align: center;
 }
 .rz-empty-tile { width: 3rem; height: 3rem; border-radius: var(--ou-radius-card); color: var(--ou-text-primary); }
 .rz-empty-title { margin-top: var(--ou-space-1); color: var(--ou-text-primary); font-size: var(--ou-type-page); font-weight: 650; letter-spacing: -0.02em; }
@@ -205,7 +209,7 @@
     scroll-snap-type: x proximity; scrollbar-width: none; padding: var(--ou-space-1);
   }
   .rv-list::-webkit-scrollbar { display: none; }
-  .rv-row { flex: none; max-width: 15rem; min-height: 2.75rem; border-radius: var(--ou-radius-pill); scroll-snap-align: start; }
+  .rv-row { flex: none; max-width: 15rem; min-height: 2.75rem; border-radius: var(--ou-radius-card); scroll-snap-align: start; }
   .rv-link { flex-direction: row; align-items: center; gap: var(--ou-space-2); min-height: 2.75rem; padding: 0 var(--ou-space-4); }
   .rv-row[data-current] .rv-link { padding-right: var(--ou-space-1); }
   .rv-row:not([data-current]) .rv-more { display: none; }
@@ -233,7 +237,8 @@
   .rz-tailor .iv-disclosure-toggle > .iv-disclosure-summary { display: none; }
   .tb-select { max-width: none; flex-basis: 100%; }
   .tb-go { flex: 1; }
-  .re-tabs .ou-segment-item { min-height: 2.5rem; }
+  .re-tabs .ou-segment-item { min-height: 2.5rem; border-radius: var(--ou-radius-control); }
+  .re-tabs.ou-segment { border-radius: var(--ou-radius-card); } /* 46px track: not a pill */
   /* 触控目标 44px */
   .re-item-head .ou-icon-button, .re-contact .ou-icon-button, .re-stepper .ou-icon-button { width: 2.75rem; height: 2.75rem; }
   .rm-more { width: 2.25rem; height: 2.25rem; }

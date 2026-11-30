@@ -238,14 +238,14 @@ button.ou-tag:hover { background: var(--ou-bg-selected); color: var(--ou-text-pr
   padding: 0 var(--ou-space-3);
   border-radius: var(--ou-radius-control);
   background: var(--ou-bg-surface-solid);
-  box-shadow: var(--ou-capsule-shadow);
+  box-shadow: var(--ou-shadow-field-raised);
   color: var(--ou-text-primary);
   font: inherit;
   font-size: var(--ou-type-body);
   transition: box-shadow var(--ou-motion-fast) var(--ou-ease-standard);
 }
 .ou-input::placeholder, .ou-select-trigger [data-placeholder] { color: var(--ou-text-placeholder); }
-.ou-input:hover { box-shadow: var(--ou-elev-1); }
+.ou-input:hover { box-shadow: var(--ou-shadow-field-hover); }
 .ou-input:focus-visible, .ou-input[data-state="open"] { outline: none; box-shadow: var(--ou-ring-focus); }
 .ou-select-content { min-width: var(--radix-select-trigger-width); z-index: calc(var(--ou-layer-popover) + 1); }
 .ou-select-wrap { display: flex; min-width: 0; }
@@ -338,7 +338,7 @@ button.ou-tag:hover { background: var(--ou-bg-selected); color: var(--ou-text-pr
   backdrop-filter: saturate(var(--ou-glass-saturate)) blur(var(--ou-glass-blur));
   box-shadow: var(--ou-glass-highlight), var(--ou-elev-pane);
 }
-.ou-sheet { border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); box-shadow: var(--ou-elev-2); }
+.ou-sheet { border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); box-shadow: var(--ou-shadow-card-raised); }
 
 /* 磨砂小方块里放图标（侧栏、筛选、面板标题）：一个半径，到处一样。 */
 .ou-tile {
@@ -436,13 +436,13 @@ button.ou-tag:hover { background: var(--ou-bg-selected); color: var(--ou-text-pr
 
 /* 岗位表格：放在一张白色纸面上（大圆角 + 柔和阴影），不再是贴边的白块。 */
 .ou-jobs-sheet > p { margin: 0; padding: var(--ou-space-1) var(--ou-space-4) var(--ou-space-3); }
-.ou-jobs-sheet { overflow: hidden; padding-top: var(--ou-space-1); border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-elev-2); }
+.ou-jobs-sheet { overflow: hidden; padding-top: var(--ou-space-1); border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-shadow-card-raised); }
 
 /* ── 卡片 L2（看板卡、列表卡）── */
 .ou-card {
   border-radius: var(--ou-radius-card);
   background: var(--ou-bg-surface);
-  box-shadow: var(--ou-elev-2);
+  box-shadow: var(--ou-shadow-card-raised);
   transition: box-shadow var(--ou-motion-base) var(--ou-ease-standard), transform var(--ou-motion-base) var(--ou-ease-standard);
 }
 .ou-card:hover { box-shadow: var(--ou-elev-2-hover); transform: translateY(-2px); }
@@ -519,12 +519,12 @@ button.ou-tag:hover { background: var(--ou-bg-selected); color: var(--ou-text-pr
   border: 1px solid var(--ou-line-separator);
   border-radius: var(--ou-radius-card);
   background: var(--ou-bg-surface-solid);
-  box-shadow: var(--ou-elev-1);
+  box-shadow: var(--ou-shadow-card-raised);
   color: var(--ou-text-primary);
   cursor: pointer;
   transition: border-color var(--ou-motion-fast) var(--ou-ease-standard), box-shadow var(--ou-motion-base) var(--ou-ease-standard), opacity var(--ou-motion-fast) var(--ou-ease-standard);
 }
-.ou-board-card:hover { border-color: var(--ou-line-strong); box-shadow: var(--ou-elev-2); }
+.ou-board-card:hover { border-color: var(--ou-line-strong); box-shadow: var(--ou-elev-2-hover); }
 .ou-board-card:focus-visible { outline: none; box-shadow: var(--ou-ring-focus); }
 .ou-board-card[data-selected] { border-color: var(--ou-action-primary); box-shadow: var(--ou-ring-focus); }
 .ou-board-card[data-dragging] { opacity: var(--ou-alpha-faint); }

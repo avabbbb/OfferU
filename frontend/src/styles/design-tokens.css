@@ -44,13 +44,15 @@
   --ou-space-6: 1.5rem;
   --ou-space-8: 2rem;
 
-  /* v3 radii: everything rounder; the more it floats, the rounder it is. */
-  --ou-radius-1: 0.625rem;  /* 10px menu items, small controls */
-  --ou-radius-2: 1.125rem;  /* 18px cards */
-  --ou-radius-3: 1rem;      /* 16px menus / popovers */
-  --ou-radius-4: 1.25rem;   /* 20px window panes, panels, dialogs */
-  --ou-radius-tile: 0.625rem; /* 10px frosted icon tiles (28px tile ≈ Bleep's 12/32) */
-  --ou-radius-input: 0.75rem; /* 12px inputs, search fields */
+  /* Radii (2026-11-30, user: 「圆角太圆了，我还是喜欢更方一点，然后多加一点阴影」→「可以，我觉得好很多」, applied
+     site-wide): squarer. Panels 12 · cards / rows 10 · fields 8. Nothing taller than ~40px is a pill; small chips,
+     segmented tabs, switches and ≤36px icon buttons stay pills. */
+  --ou-radius-1: 0.625rem;  /* 10px menu items, rows, small controls */
+  --ou-radius-2: 0.625rem;  /* 10px cards, rows, disclosures, tall (≥40px) buttons — was 18px */
+  --ou-radius-3: 0.75rem;   /* 12px menus / popovers — was 16px */
+  --ou-radius-4: 0.75rem;   /* 12px window panes, panels, dialogs — was 20px */
+  --ou-radius-tile: 0.625rem; /* 10px frosted icon tiles */
+  --ou-radius-input: 0.5rem; /* 8px inputs, search fields, textareas — was 12px */
 
   /* Shadow ink: a cool violet-gray, so shadows read as depth on the wash instead of dirt. */
   --ou-shadow-ink: rgba(60, 50, 80, 1);
@@ -148,13 +150,20 @@
   --ou-elev-0: none;
   --ou-elev-1: 0 1px 2px rgba(60, 50, 80, 0.04), 0 6px 20px rgba(60, 50, 80, 0.06);
   --ou-elev-2: 0 1px 2px rgba(60, 50, 80, 0.05), 0 12px 32px rgba(60, 50, 80, 0.10);
-  --ou-elev-2-hover: 0 2px 4px rgba(60, 50, 80, 0.06), 0 18px 44px rgba(60, 50, 80, 0.16);
+  --ou-elev-2-hover: 0 0 0 0.5px rgba(60, 50, 80, 0.08), 0 2px 4px rgba(60, 50, 80, 0.10), 0 12px 28px rgba(60, 50, 80, 0.12), 0 32px 72px rgba(60, 50, 80, 0.22); /* above --ou-shadow-card-raised */
   --ou-elev-3: 0 0 0 0.5px rgba(60, 50, 80, 0.08), 0 12px 32px rgba(60, 50, 80, 0.16);
   --ou-elev-4: 0 0 0 0.5px rgba(60, 50, 80, 0.08), 0 28px 72px rgba(60, 50, 80, 0.24);
   --ou-elev-pane: 0 1px 2px rgba(60, 50, 80, 0.04), 0 12px 40px rgba(60, 50, 80, 0.08); /* sidebar / rail panes */
+  /* Raised card (2026-11-30, site-wide resting shadow for cards, sheets and panels): stronger and more layered
+     than --ou-elev-2 — tight contact shadow + mid + broad soft falloff, plus a 0.5px rim so the squarer edge stays
+     crisp on the wash. Hover goes to --ou-elev-2-hover, which sits above it. */
+  --ou-shadow-card-raised: 0 0 0 0.5px rgba(60, 50, 80, 0.07), 0 1px 3px rgba(60, 50, 80, 0.10), 0 8px 20px rgba(60, 50, 80, 0.10), 0 24px 56px rgba(60, 50, 80, 0.18);
+  /* Raised field (site-wide resting shadow for inputs, textareas, rich-text box): capsule shadow with more body. */
+  --ou-shadow-field-raised: 0 0 0 0.5px rgba(60, 50, 80, 0.07), 0 1px 2px rgba(60, 50, 80, 0.10), 0 4px 12px rgba(60, 50, 80, 0.10);
+  --ou-shadow-field-hover: 0 0 0 0.5px rgba(60, 50, 80, 0.09), 0 1px 2px rgba(60, 50, 80, 0.10), 0 6px 18px rgba(60, 50, 80, 0.14);
 
   --ou-radius-pill: 999px;
-  --ou-radius-control: var(--ou-radius-input); /* inputs, segmented items; buttons are pills */
+  --ou-radius-control: var(--ou-radius-input); /* inputs, fields; buttons ≤36px are pills, taller ones use --ou-radius-card */
   --ou-radius-button: var(--ou-radius-pill);
   --ou-radius-card: var(--ou-radius-2);
   --ou-radius-floating: var(--ou-radius-3);
@@ -194,7 +203,7 @@
    * translucent panel with heavier blur; hierarchy comes from opacity steps of one ink, not weight. */
   --ou-glass-menu: rgba(255, 255, 255, 0.7);
   --ou-glass-blur-heavy: 40px;
-  --ou-radius-menu: 1.375rem; /* 22px */
+  --ou-radius-menu: 0.75rem; /* 12px — was 22px (2026-11-30 squarer pass) */
   --ou-elev-menu: 0 0 0 0.5px rgba(60, 50, 80, 0.07), 0 2px 6px rgba(60, 50, 80, 0.05), 0 24px 60px rgba(60, 50, 80, 0.18);
   --ou-alpha-strong: 0.96;
   --ou-alpha-soft: 0.78;
@@ -210,7 +219,7 @@
 
   /* Event / job swatches (ref Inspora · sam "Event Swatch"): pastel tone face, inset white rim,
    * slightly darker bottom edge for thickness; hover lifts + scales on a spring, drag tilts. */
-  --ou-radius-swatch: 1rem;
+  --ou-radius-swatch: 0.625rem; /* 10px — was 16px */
   --ou-swatch-rim: inset 0 0 0 1px rgba(255, 255, 255, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.7);
   --ou-swatch-edge: 0.1875rem; /* 3px darker bottom edge */
   --ou-swatch-shadow: 0 1px 2px rgba(60, 50, 80, 0.06), 0 8px 18px rgba(60, 50, 80, 0.10);
@@ -228,7 +237,7 @@
   --ou-scroll-fade-x: 5rem;
   --ou-scroll-fade-y: 2rem;
   /* Agent composer (ref Inspora · Seb Cornelius "composer mockup"): one rounded glass card; whole-card rings. */
-  --ou-radius-composer: 1.625rem; /* 26px */
+  --ou-radius-composer: 0.75rem; /* 12px — was 26px */
   --ou-elev-composer: 0 1px 2px rgba(60, 50, 80, 0.05), 0 10px 30px rgba(60, 50, 80, 0.12);
   --ou-ring-composer: 0 0 0 1px var(--ou-line-strong), 0 0 0 4px rgba(60, 50, 80, 0.06);
   --ou-ring-agent: 0 0 0 1.5px var(--ou-tone-purple-dot), 0 0 0 5px rgba(158, 136, 218, 0.18);
@@ -309,10 +318,13 @@
   --ou-scrim: rgba(0, 0, 0, 0.45);
   --ou-elev-1: 0 1px 2px rgba(0, 0, 0, 0.25), 0 6px 20px rgba(0, 0, 0, 0.2);
   --ou-elev-2: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 32px rgba(0, 0, 0, 0.3);
-  --ou-elev-2-hover: 0 2px 4px rgba(0, 0, 0, 0.3), 0 18px 44px rgba(0, 0, 0, 0.4);
+  --ou-elev-2-hover: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 2px 4px rgba(0, 0, 0, 0.38), 0 10px 24px rgba(0, 0, 0, 0.34), 0 30px 64px rgba(0, 0, 0, 0.5);
   --ou-elev-3: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 12px 32px rgba(0, 0, 0, 0.45);
   --ou-elev-4: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 28px 72px rgba(0, 0, 0, 0.55);
   --ou-elev-pane: 0 12px 40px rgba(0, 0, 0, 0.3);
+  --ou-shadow-card-raised: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 16px rgba(0, 0, 0, 0.3), 0 22px 48px rgba(0, 0, 0, 0.42);
+  --ou-shadow-field-raised: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.35);
+  --ou-shadow-field-hover: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 1px 2px rgba(0, 0, 0, 0.35), 0 4px 12px rgba(0, 0, 0, 0.3);
   /* Dark neutral ramp + tones (prospective). */
   --ou-neutral-1: #120f0c;
   --ou-neutral-2: #191513;

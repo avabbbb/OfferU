@@ -40,7 +40,7 @@ export function AgentConnectionStatus({ compact = false }: { compact?: boolean }
   return (
     <button type="button" onClick={() => state.setOpen(true)} aria-label={`${label}，查看 Agent 接入`}
       data-testid="agent-connection-status"
-      className={`group flex min-h-10 items-center gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-left text-[var(--foreground)] transition-colors hover:border-[var(--border-strong)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${compact ? "px-3 py-2" : "w-full px-3 py-3"}`}>
+      className={`group flex min-h-10 items-center gap-2.5 rounded-[var(--ou-radius-card)] border border-[var(--border)] bg-[var(--surface)] text-left text-[var(--foreground)] transition-colors hover:border-[var(--border-strong)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${compact ? "px-3 py-2" : "w-full px-3 py-3"}`}>
       {syncing ? <Loader2 size={16} className="shrink-0 motion-safe:animate-spin" /> : <Plug size={16} className="shrink-0" />}
       <span className="min-w-0 flex-1">
         <span className="block truncate text-xs font-semibold">{label}</span>
@@ -154,7 +154,7 @@ export function AgentConnectionPanel({ embedded = false }: { embedded?: boolean 
 
   return (
     <section id={embedded ? undefined : "agent-connection"} data-testid={embedded ? "agent-provider-health-dialog" : "agent-provider-health"}
-      className={`${embedded ? "shrink-0 " : ""}overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]`}>
+      className={`${embedded ? "shrink-0 " : ""}overflow-hidden rounded-[var(--ou-radius-panel)] border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]`}>
       <div className="border-b border-[var(--border)] px-5 py-6 sm:px-7">
         <span className="inline-flex items-center gap-2 text-[11px] font-semibold tracking-wide text-[var(--foreground-muted)]"><Plug size={14} /> 你的 Agent</span>
         <h3 className="mt-4 text-xl font-semibold tracking-tight sm:text-2xl">把 OfferU 交给你正在使用的 Agent。</h3>
@@ -171,7 +171,7 @@ export function AgentConnectionPanel({ embedded = false }: { embedded?: boolean 
           <AgentConnectPrompt prompt={offeruWebAgentConnectPrompt(window.location.origin)}
             description="粘贴到 Claude Code、Codex、WorkBuddy 等任意 Agent。它会装好命令行、把你的存储桶接成加密同步，最后发你一条链接；你只需要登录确认和输入口令。" />
           {bridge.active ? <AgentBoard /> : (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] p-4" data-testid="agent-board-desktop-only">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ou-radius-card)] border border-[var(--border)] p-4" data-testid="agent-board-desktop-only">
               <span className="min-w-0">
                 <span className="block text-sm font-semibold">Agent 看板</span>
                 <span className="mt-1 block text-xs text-[var(--foreground-muted)]">连接本机 OfferU（127.0.0.1:8766）或在桌面版里可用：检测本机 Agent、一键装 Skill、打开对话。</span>
@@ -187,7 +187,7 @@ export function AgentConnectionPanel({ embedded = false }: { embedded?: boolean 
           <Button size="sm" onPress={() => void discover()} isDisabled={busy} startContent={busy ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}>
             {connections ? "重新检查本机 Agent" : "发现本机 Agent"}
           </Button>
-          {connections && <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)]" aria-label="本机 Agent 清单" data-testid="agent-checklist">
+          {connections && <ul className="divide-y divide-[var(--border)] rounded-[var(--ou-radius-card)] border border-[var(--border)]" aria-label="本机 Agent 清单" data-testid="agent-checklist">
             {connections.items.filter((item) => item.installed || item.id === "external").map((item) => {
               const verified = item.connection_verified && item.status === "ready";
               return <li key={item.id} className="space-y-2 p-4" data-testid={"agent-row-" + item.id}>
@@ -229,7 +229,7 @@ export function AgentConnectionPanel({ embedded = false }: { embedded?: boolean 
             </ModalBody>
           </ModalContent>
         </Modal>
-        {state.sync.status === "failed" && <div className="rounded-xl border border-[var(--border)] p-4" aria-label="OfferU 当前页面同步状态">
+        {state.sync.status === "failed" && <div className="rounded-[var(--ou-radius-card)] border border-[var(--border)] p-4" aria-label="OfferU 当前页面同步状态">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-semibold">当前页面同步</p>
             <span role="status" className={`text-xs ${state.sync.status === "failed" ? "text-red-700" : "text-[var(--foreground-muted)]"}`}>

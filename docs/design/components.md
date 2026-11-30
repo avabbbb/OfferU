@@ -20,7 +20,7 @@
 | `secondary` | 白胶囊 + 极淡阴影（`--ou-capsule-shadow`），悬停阴影变大，无描边 | 并列的次要操作 |
 | `ghost` | 无底，悬停半透明墨底 | 工具栏图标、行内操作 |
 
-高 32px（`sm` 28px），v3 全部是胶囊（`--ou-radius-button`），13px / 550。图标按钮 `.ou-icon-button` 是 32px 圆形；一串图标按钮放进 `.ou-button-group`（磨砂胶囊轨道，悬停的那颗变白胶囊），对应 Bleep 的 ‹ › / 搜索 / 「…」。禁止彩色按钮；破坏性操作用 `secondary` + 二次确认，不用红底。
+高 32px（`sm` 28px），≤36px 的是胶囊（`--ou-radius-button`）；2026-11-30 起 44px 的触控按钮改用 `--ou-radius-card`（10px），见 visual-system.md §4，13px / 550。图标按钮 `.ou-icon-button` 是 32px 圆形；一串图标按钮放进 `.ou-button-group`（磨砂胶囊轨道，悬停的那颗变白胶囊），对应 Bleep 的 ‹ › / 搜索 / 「…」。禁止彩色按钮；破坏性操作用 `secondary` + 二次确认，不用红底。
 
 ## Field / Input
 
@@ -51,7 +51,7 @@
 
 ## Menu（Radix DropdownMenu）
 
-「更多」、行操作、状态切换。v3.1 是**浅色玻璃**（参考 Inspora · Mona「feature menu」改成浅色）：面板 `--ou-glass-menu`（白 70%）+ `--ou-glass-blur-heavy`（40px）模糊、`--ou-radius-menu`（22px）、`--ou-elev-menu`。每项是一行 `--ou-menu-row`（40px）胶囊 = 16px 图标 + 文字 + 可选 `description`（第二行小字）+ 可选快捷键；层级只靠同一支墨色的透明度（`--ou-alpha-*`），不靠字重。悬停 / 键盘高亮 = 白胶囊浮起 + 文字右挪 `--ou-nudge` + 右侧小箭头淡入（`--ou-ease-spring-soft`）。`{ heading }` 项是分组小标题；危险项放最后、红字（`--ou-tone-red-text`），中间用 `"separator"`。可选 `label` 作为浮层的 `aria-label`。
+「更多」、行操作、状态切换。v3.1 是**浅色玻璃**（参考 Inspora · Mona「feature menu」改成浅色）：面板 `--ou-glass-menu`（白 70%）+ `--ou-glass-blur-heavy`（40px）模糊、`--ou-radius-menu`（12px）、`--ou-elev-menu`。每项是一行 `--ou-menu-row`（40px）胶囊 = 16px 图标 + 文字 + 可选 `description`（第二行小字）+ 可选快捷键；层级只靠同一支墨色的透明度（`--ou-alpha-*`），不靠字重。悬停 / 键盘高亮 = 白胶囊浮起 + 文字右挪 `--ou-nudge` + 右侧小箭头淡入（`--ou-ease-spring-soft`）。`{ heading }` 项是分组小标题；危险项放最后、红字（`--ou-tone-red-text`），中间用 `"separator"`。可选 `label` 作为浮层的 `aria-label`。
 
 看：`#/jobs` 任一行的「…」、日历色块右上「…」、Agent 头部「…」。
 
@@ -71,7 +71,7 @@
 
 ## Popover（Radix Popover）
 
-筛选、排序、字段、行高、上下文用量、日历「新建事项」。和 Menu 同一块浅色玻璃（22px 圆角、白 70% + 40px 模糊、`--ou-elev-menu`），内边距 12px，最小宽 16rem，贴边自动翻转（`collisionPadding` 12）。可选 `side`、`style`、`label`（`aria-label`）。
+筛选、排序、字段、行高、上下文用量、日历「新建事项」。和 Menu 同一块浅色玻璃（12px 圆角、白 70% + 40px 模糊、`--ou-elev-menu`），内边距 12px，最小宽 16rem，贴边自动翻转（`collisionPadding` 12）。可选 `side`、`style`、`label`（`aria-label`）。
 
 ## LabelPicker / Tag / BrailleLoader（`components/ui/LabelPicker.tsx`）
 

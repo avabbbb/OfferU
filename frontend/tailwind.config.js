@@ -33,6 +33,9 @@ module.exports = {
   // this file (it is outside src/), so keep these in sync with the tokens by hand.
   plugins: [
     heroui({
+      // Radii mirror design-tokens.css (2026-11-30 squarer pass): small = fields 8, medium = cards 10, large = panels 12
+      // (HeroUI defaults were 8 / 12 / 14, so its Modal and Buttons came out rounder than ours).
+      layout: { radius: { small: "8px", medium: "10px", large: "12px" } },
       themes: {
         light: {
           colors: {

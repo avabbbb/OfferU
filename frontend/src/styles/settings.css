@@ -31,7 +31,7 @@
   padding: var(--ou-space-1);
   border-radius: var(--ou-radius-panel);
   background: var(--ou-bg-surface);
-  box-shadow: var(--ou-elev-1);
+  box-shadow: var(--ou-shadow-card-raised);
 }
 .ou-settings-nav .ou-settings-card { padding: 0; background: transparent; box-shadow: none; }
 
@@ -97,7 +97,7 @@
   min-height: 2.75rem;
   margin: 0 calc(-1 * var(--ou-space-2)) var(--ou-space-2);
   padding: 0 var(--ou-space-2);
-  border-radius: var(--ou-radius-pill);
+  border-radius: var(--ou-radius-card);
   background: var(--ou-glass-strong);
   -webkit-backdrop-filter: saturate(var(--ou-glass-saturate)) blur(var(--ou-glass-blur));
   backdrop-filter: saturate(var(--ou-glass-saturate)) blur(var(--ou-glass-blur));
@@ -110,7 +110,7 @@
   align-items: center;
   gap: 0.125rem;
   padding: 0 var(--ou-space-3) 0 var(--ou-space-1);
-  border-radius: var(--ou-radius-pill);
+  border-radius: var(--ou-radius-card);
   font-size: var(--ou-type-body);
   font-weight: 500;
   color: var(--ou-text-primary);
@@ -160,7 +160,7 @@
 .ou-settings .ou-button { min-height: 2.25rem; }
 .ou-settings .ou-input { min-height: 2.5rem; }
 @container settings (max-width: 40rem) {
-  .ou-settings .ou-button { min-height: 2.75rem; }
+  .ou-settings .ou-button { min-height: 2.75rem; border-radius: var(--ou-radius-card); } /* 44px: not a pill */
   .ou-settings .ou-input { min-height: 2.75rem; }
 }
 

@@ -83,7 +83,7 @@ export function BossLoginPanel() {
 
 export function BossLoginCard() {
   return (
-    <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6" data-testid="boss-login-card">
+    <section className="rounded-[var(--ou-radius-card)] border border-[var(--border)] bg-[var(--surface)] p-6" data-testid="boss-login-card">
       <h2 className="text-[17px] font-semibold">BOSS 直聘</h2>
       <p className="mt-1 max-w-[640px] text-[13.5px] leading-relaxed text-[var(--foreground-muted)]">
         扫码登录后，OfferU 可以同步你的投递、面试邀请和 HR 回复。搜索、打招呼和补职位描述需要 BOSS 网页登录，暂时不支持。

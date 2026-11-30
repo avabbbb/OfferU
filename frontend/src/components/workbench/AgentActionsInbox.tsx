@@ -85,7 +85,7 @@ function Inbox() {
   }
 
   return (
-    <div data-testid="agent-actions-inbox" className="w-[360px] max-w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface)] shadow-xl">
+    <div data-testid="agent-actions-inbox" className="w-[360px] max-w-full rounded-[var(--ou-radius-panel)] border border-[var(--border)] bg-[var(--surface)] shadow-xl">
       <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-2.5">
         <p className="text-[13px] font-semibold text-[var(--foreground)]">Agent 的操作</p>
         <button type="button" aria-label="关闭" onClick={() => setOpen(false)}>
@@ -97,7 +97,7 @@ function Inbox() {
           <p className="mb-1.5 font-semibold text-[var(--foreground)]">等你确认</p>
           {pending.length === 0 && <p className="text-[var(--foreground-muted)]">没有要确认的操作。</p>}
           {pending.map((item) => (
-            <div key={item.id} className="mb-2 rounded-[8px] border border-[var(--border)] p-2.5">
+            <div key={item.id} className="mb-2 rounded-[var(--ou-radius-control)] border border-[var(--border)] p-2.5">
               <p className="text-[var(--foreground)]">{item.summary || item.operation}</p>
               <p className="mt-0.5 text-[11px] text-[var(--foreground-muted)]">这一步不能撤销，确认后才会执行。</p>
               <div className="mt-2 flex gap-1.5">

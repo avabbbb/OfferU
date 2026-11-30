@@ -702,7 +702,7 @@ select {
 .data-workspace {
   border-color: transparent;
   border-radius: var(--ou-radius-panel);
-  box-shadow: var(--ou-elev-2);
+  box-shadow: var(--ou-shadow-card-raised);
 }
 
 .bauhaus-panel.rounded-none {
@@ -994,7 +994,7 @@ body {
   border-color: transparent !important;
   border-radius: var(--ou-radius-panel) !important;
   background: var(--ou-bg-surface) !important;
-  box-shadow: var(--ou-elev-2) !important;
+  box-shadow: var(--ou-shadow-card-raised) !important;
 }
 
 /* 旧按钮统一成 v3 胶囊：白胶囊 + 柔和阴影；红色变体就是墨黑主按钮。 */
@@ -2690,12 +2690,12 @@ body {
   overflow: hidden;
   border-radius: var(--ou-radius-panel);
   background: var(--ou-glass-bg);
-  box-shadow: var(--ou-elev-1);
+  box-shadow: var(--ou-shadow-card-raised);
   perspective: calc(var(--ou-gallery-w) * 3.6);
   perspective-origin: 50% 46%;
   outline: none;
 }
-.ou-gallery:focus-visible { box-shadow: var(--ou-elev-1), var(--ou-ring-focus); }
+.ou-gallery:focus-visible { box-shadow: var(--ou-shadow-card-raised), var(--ou-ring-focus); }
 .ou-gallery-track { position: absolute; inset: 0 0 4.5rem; transform-style: preserve-3d; }
 .ou-gallery.is-flat .ou-gallery-track { transform-style: flat; }
 
@@ -2707,7 +2707,7 @@ body {
   min-height: var(--ou-gallery-h);
   border-radius: var(--ou-radius-card);
   background: var(--ou-bg-surface-solid);
-  box-shadow: var(--ou-elev-2);
+  box-shadow: var(--ou-shadow-card-raised);
   color: var(--ou-text-primary);
   cursor: pointer;
   transform-origin: 50% 50%;

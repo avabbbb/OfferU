@@ -126,31 +126,37 @@ v1 里「橙色主按钮」改为「墨黑主按钮」：Apple HIG 要求强调�
 ## 4. 间距与圆角
 
 - 间距：`--ou-space-1/2/3/4/6/8`（4 / 8 / 12 / 16 / 24 / 32px）。组内 8，组间 16，区块 24。
-- 圆角（v3 整体加大，越浮起来越圆）：
+- 圆角（2026-11-30 全站改方。用户先说「圆角太圆了，我还是喜欢更方一点，然后多加一点阴影」，看了简历页的样子后说「可以，我觉得好很多」，于是推到全站）：面板 12 / 卡片和行 10 / 输入 8。
+- 规则：**高于约 40px 的东西不做成胶囊**——44px 触控按钮（岗位「添加岗位」「评估这个岗位」、面试 `.iv-primary/.iv-secondary`、简历页头导出、设置窄屏按钮、同步配对「连接」）、44px 顶栏（`.jb-topbar` / `.ou-settings-topbar`）和返回钮、42–50px 的分段轨道（岗位视图切换、面试题库 / 面经、窄屏简历编辑栏）都用 `--ou-radius-card`，轨道里的分段项用 `--ou-radius-control`。≤36px 的小按钮、chip、分段、开关、缩放条、图标按钮仍是胶囊 / 圆。
 
-| Token | 值 | 用于 |
+| Token | 值（之前） | 用于 |
 | --- | --- | --- |
-| `--ou-radius-1` | 10px | 菜单项、小控件、文档里的属性值悬停底 |
-| `--ou-radius-tile` | 10px | 磨砂图标小方块（28px） |
-| `--ou-radius-control` / `--ou-radius-input` | 12px | 输入框、搜索胶囊、侧栏行、分段项 |
-| `--ou-radius-floating` | 16px | 下拉（Select）、格式条 |
-| `--ou-radius-swatch` | 16px | 色块（看板卡、日历事项）、Agent 附件拼贴 |
-| `--ou-radius-card` | 18px | 卡片 |
-| `--ou-radius-panel` | 20px | 窗格（侧栏、Agent）、面板、纸面、弹窗、看板列 |
-| `--ou-radius-menu` | 22px | 浅色玻璃 Menu / Popover / LabelPicker / ⌘K |
-| `--ou-radius-composer` | 26px | Agent 输入框卡片 |
+| `--ou-radius-1` | 10px（不变） | 菜单项、小控件、行、文档里的属性值悬停底 |
+| `--ou-radius-tile` | 10px（不变） | 磨砂图标小方块（28px） |
+| `--ou-radius-control` / `--ou-radius-input` | 8px（12px） | 输入框、搜索框、文本框、富文本框、日期框、侧栏行、轨道里的分段项 |
+| `--ou-radius-card`（= `--ou-radius-2`） | 10px（18px） | 卡片、看板卡、模块行、版本行、折叠块、≥40px 的按钮和顶栏 |
+| `--ou-radius-swatch` | 10px（16px） | 色块（看板卡、日历事项）、Agent 附件拼贴 |
+| `--ou-radius-floating`（= `--ou-radius-3`） | 12px（16px） | 下拉（Select）、格式条 |
+| `--ou-radius-panel`（= `--ou-radius-4`） | 12px（20px） | 窗格（侧栏、Agent）、面板、纸面、弹窗、看板列 |
+| `--ou-radius-menu` | 12px（22px） | 浅色玻璃 Menu / Popover / LabelPicker / ⌘K |
+| `--ou-radius-composer` | 12px（26px） | Agent 输入框卡片 |
 | `--ou-radius-check` / `--ou-radius-pixel` | 5px / 1px | LabelPicker 勾选框 / 像素格加载的格子 |
-| `--ou-radius-button` / `--ou-radius-pill` | 999px | 所有按钮（胶囊）、图标按钮（圆）、chip、状态胶囊 |
+| `--ou-radius-button` / `--ou-radius-pill` | 999px | ≤36px 的按钮（胶囊）、图标按钮（圆）、chip、状态胶囊、小分段 |
+
+- HeroUI（只剩 Button / Textarea / Modal / Spinner 几处）的圆角在 `tailwind.config.js` 里对齐：small 8 / medium 10 / large 12（它默认 8 / 12 / 14）。旧组件里的 Tailwind `rounded-xl / rounded-2xl` 改成了 `rounded-[var(--ou-radius-card / panel)]`。
+- 浏览器插件（`extension/popup.css`、填表浮层、邮件浮层）有自己的一套字面值，不读这些 Token，这次没动。
 
 ## 5. 层级（Elevation）L0–L4
 
 | 层 | 是什么 | Token | 材质 | 阴影（v3） |
 | --- | --- | --- | --- | --- |
 | L0 | 渐变画布 | `--ou-elev-0` | `--ou-bg-wash` | 无 |
-| L1 | 玻璃窗格、纸面、输入 | `--ou-elev-1` / `--ou-elev-pane` | 玻璃或白 84% | 0 1 2 / 4% + 0 6 20 / 6%，**无描边** |
-| L2 | 卡片、纸面、表格白纸、次按钮 | `--ou-elev-2` → 悬停 `--ou-elev-2-hover` | 白 84% / 实白 | 0 12 32 / 10% → 0 18 44 / 16%，悬停上移 2px，**无描边** |
+| L1 | 玻璃窗格；（纸面、输入见下面的加强阴影） | `--ou-elev-1` / `--ou-elev-pane` | 玻璃或白 84% | 0 1 2 / 4% + 0 6 20 / 6%，**无描边** |
+| L2 | 卡片、纸面、表格白纸（静止 `--ou-shadow-card-raised`）、次按钮悬停 | `--ou-shadow-card-raised` / `--ou-elev-2` → 悬停 `--ou-elev-2-hover` | 白 84% / 实白 | 见下；悬停上移 2px |
 | L3 | 浮层（菜单、下拉、Popover、格式条、/ 菜单） | 菜单 / Popover / LabelPicker：`--ou-elev-menu`；其余 `--ou-elev-3` | 菜单类：白 70% + 40px 模糊；其余白 90% + 模糊 | 0.5px 极淡环 + 0 2 6 / 5% + 0 24 60 / 18%（菜单类）；0.5px 环 + 0 12 32 / 16%（其余） |
 | L4 | 弹窗、⌘K 外壳 | `--ou-elev-4` + `--ou-scrim`（遮罩带 6px 模糊） | 白 90% + 模糊 | 0.5px 极淡环 + 0 28 72 / 24% |
+
+- **加强的卡片阴影**（2026-11-30，全站，同上「多加一点阴影」）：卡片、纸面、面板、看板卡、设置卡、面试卡、岗位卡、配对卡静止时用 `--ou-shadow-card-raised` = 0.5px 环 7% + 0 1 3 / 10% + 0 8 20 / 10% + 0 24 56 / 18%（深色：白 8% 环 + 黑 35% / 30% / 42%），比原来的 `--ou-elev-1/2` 更实、层次更多；悬停仍升到 `--ou-elev-2-hover`（已加强到 0.5px 环 + 0 2 4 / 10% + 0 12 28 / 12% + 0 32 72 / 22%，保证高过静止态）。输入框、文本框、搜索框、富文本框、「按岗位定制」静止时用 `--ou-shadow-field-raised` = 0.5px 环 7% + 0 1 2 / 10% + 0 4 12 / 10%（深色：白 8% 环 + 0 1 2 黑 35%），悬停 `--ou-shadow-field-hover`，聚焦仍是 `--ou-ring-focus`。圆角变方之后边缘靠这圈 0.5px 环保持清楚。`--ou-elev-1/2` 还留给按钮悬停、浮动胶囊等小东西。
 
 - v3 去掉了 v2「描边 + 阴影必须成对」的规定：L1–L2 只用阴影和透明度分层（Bleep）；L3–L4 留 0.5px 的极淡环，是为了半透明浮层压在复杂内容上时边缘仍然清楚。
 - z-index 只用 `--ou-layer-*`：sticky 10、popover 20、overlay 30、modal 40、toast 50、command 90（⌘K 必须盖住尚未迁移的旧层）；`xl` 以下 Agent 抽屉和它的遮罩用 `--ou-layer-drawer`（= toast）/ `--ou-layer-drawer-scrim`（= modal），写在 CSS 里，不在 className 写 `z-40 / z-50`。

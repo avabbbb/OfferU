@@ -15,7 +15,7 @@
 /* 按钮：44px 触控；主按钮墨黑（一屏一个），次要是安静的文字钮 */
 .jb-primary, .jb-secondary, .jb-text {
   display: inline-flex; min-height: 2.75rem; align-items: center; justify-content: center; gap: var(--ou-space-2);
-  border-radius: var(--ou-radius-button); white-space: nowrap;
+  border-radius: var(--ou-radius-card); /* 44px: taller than 40px, so not a pill */; white-space: nowrap;
   transition: background-color var(--ou-motion-fast) var(--ou-ease-standard), color var(--ou-motion-fast) var(--ou-ease-standard), transform var(--ou-motion-fast) var(--ou-ease-standard);
 }
 .jb-primary { padding: 0 var(--ou-space-6); background: var(--ou-action-primary); color: var(--ou-on-action-primary); font-size: var(--ou-type-body); font-weight: 600; }
@@ -39,8 +39,8 @@
 /* ── 视图分段：列表 / 表格 / 看板…；窄了在自己的轨道里横滑 ── */
 .jb-modes { display: flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .jb-modes::-webkit-scrollbar { display: none; }
-.jb-mode-track { display: inline-flex; flex: none; gap: 0.125rem; padding: 0.1875rem; border-radius: var(--ou-radius-pill); background: var(--ou-glass-subtle); }
-.jb-mode-item { position: relative; min-height: 2.25rem; padding: 0 var(--ou-space-4); border-radius: var(--ou-radius-pill); font-size: var(--ou-type-sm); font-weight: 550; color: var(--ou-text-secondary); white-space: nowrap; transition: color var(--ou-motion-fast) var(--ou-ease-standard); }
+.jb-mode-track { display: inline-flex; flex: none; gap: 0.125rem; padding: 0.1875rem; border-radius: var(--ou-radius-card); background: var(--ou-glass-subtle); }
+.jb-mode-item { position: relative; min-height: 2.25rem; padding: 0 var(--ou-space-4); border-radius: var(--ou-radius-control); font-size: var(--ou-type-sm); font-weight: 550; color: var(--ou-text-secondary); white-space: nowrap; transition: color var(--ou-motion-fast) var(--ou-ease-standard); }
 .jb-mode-item:hover { color: var(--ou-text-primary); }
 .jb-mode-item[aria-checked="true"] { color: var(--ou-text-primary); }
 .jb-mode-item > span:not(.jb-pill-bg) { position: relative; }
@@ -51,11 +51,11 @@
 .jb-bar > .jb-modes { flex: 0 1 auto; min-width: 0; }
 
 /* ── 添加岗位 ── */
-.jb-add { display: flex; flex-direction: column; gap: var(--ou-space-3); padding: var(--ou-space-4); border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); box-shadow: var(--ou-elev-2); }
+.jb-add { display: flex; flex-direction: column; gap: var(--ou-space-3); padding: var(--ou-space-4); border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); box-shadow: var(--ou-shadow-card-raised); }
 .jb-add-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ou-space-2) var(--ou-space-3); }
 .jb-add-manual { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: var(--ou-space-2); padding-top: var(--ou-space-1); }
 .jb-textarea, .jb-field {
-  display: block; width: 100%; min-width: 0; border-radius: var(--ou-radius-control); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-elev-1);
+  display: block; width: 100%; min-width: 0; border-radius: var(--ou-radius-control); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-shadow-field-raised);
   font-size: var(--ou-type-body); line-height: var(--ou-line-body); color: var(--ou-text-primary); outline: none;
   transition: box-shadow var(--ou-motion-fast) var(--ou-ease-standard);
 }
@@ -70,7 +70,7 @@
 /* ── 列表工具：搜索 + 阶段 chip + 排序 ── */
 .jb-tools { display: flex; flex-direction: column; gap: var(--ou-space-3); min-width: 0; }
 .jb-tools-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ou-space-2) var(--ou-space-3); min-width: 0; }
-.jb-search { display: flex; flex: none; min-width: 0; min-height: 2.75rem; align-items: center; gap: var(--ou-space-2); padding: 0 var(--ou-space-3); border-radius: var(--ou-radius-pill); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-elev-1); color: var(--ou-text-tertiary); }
+.jb-search { display: flex; flex: none; min-width: 0; min-height: 2.75rem; align-items: center; gap: var(--ou-space-2); padding: 0 var(--ou-space-3); border-radius: var(--ou-radius-control); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-shadow-field-raised); color: var(--ou-text-tertiary); }
 .jb-search:focus-within { box-shadow: var(--ou-ring-focus); }
 .jb-search > input { min-width: 0; flex: 1; background: transparent; font-size: var(--ou-type-body); color: var(--ou-text-primary); outline: none; }
 .jb-search > input::placeholder { color: var(--ou-text-placeholder); }
@@ -87,7 +87,7 @@
 .jb-chip[aria-pressed="true"] { color: var(--ou-text-primary); }
 .jb-chip > span:not(.jb-pill-bg) { position: relative; }
 .jb-chip-count { font-size: var(--ou-type-xs); font-variant-numeric: tabular-nums; color: var(--ou-text-tertiary); }
-@container jobs (max-width: 40rem) { .jb-chip { min-height: 2.75rem; } }
+@container jobs (max-width: 40rem) { .jb-chip { min-height: 2.75rem; border-radius: var(--ou-radius-card); } } /* 44px: not a pill */
 .jb-sort { display: inline-flex; flex: none; align-items: center; gap: var(--ou-space-2); margin-left: auto; font-size: var(--ou-type-xs); color: var(--ou-text-tertiary); }
 .jb-sort .jb-mode-item { min-height: 2rem; padding: 0 var(--ou-space-3); font-size: var(--ou-type-xs); }
 @container jobs (max-width: 40rem) { .jb-sort { margin-left: 0; } .jb-sort .jb-mode-item { min-height: 2.75rem; } }
@@ -100,7 +100,7 @@
 .jb-stage { position: relative; min-width: 0; }
 
 /* 分组卡片：白纸面 + 柔和阴影，行之间不画线 */
-.jb-card { display: flex; min-width: 0; flex-direction: column; padding: var(--ou-space-1); border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); box-shadow: var(--ou-elev-1); }
+.jb-card { display: flex; min-width: 0; flex-direction: column; padding: var(--ou-space-1); border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); box-shadow: var(--ou-shadow-card-raised); }
 .jb-card-label { padding: 0 var(--ou-space-4) var(--ou-space-2); font-size: var(--ou-type-xs); font-weight: 600; letter-spacing: 0.02em; color: var(--ou-text-tertiary); }
 
 /* 岗位行：首字方块 · 岗位 / 公司 · 城市 · 阶段胶囊 · 匹配分；≥ 56px */
@@ -140,12 +140,12 @@
 .jb-detail-page { margin-inline: auto; padding-block: var(--ou-space-2) var(--ou-space-8); }
 .jb-topbar {
   position: sticky; top: 0; z-index: var(--ou-layer-sticky); display: flex; min-height: 2.75rem; align-items: center; justify-content: space-between; gap: var(--ou-space-2);
-  margin-inline: calc(-1 * var(--ou-space-2)); padding: 0 var(--ou-space-1); border-radius: var(--ou-radius-pill);
+  margin-inline: calc(-1 * var(--ou-space-2)); padding: 0 var(--ou-space-1); border-radius: var(--ou-radius-card);
   background: var(--ou-glass-strong); box-shadow: var(--ou-glass-highlight);
   -webkit-backdrop-filter: saturate(var(--ou-glass-saturate)) blur(var(--ou-glass-blur)); backdrop-filter: saturate(var(--ou-glass-saturate)) blur(var(--ou-glass-blur));
 }
 .jb-back {
-  display: inline-flex; min-height: 2.75rem; align-items: center; gap: 0.125rem; padding: 0 var(--ou-space-3) 0 var(--ou-space-1); border-radius: var(--ou-radius-pill);
+  display: inline-flex; min-height: 2.75rem; align-items: center; gap: 0.125rem; padding: 0 var(--ou-space-3) 0 var(--ou-space-1); border-radius: var(--ou-radius-card);
   font-size: var(--ou-type-body); font-weight: 550; color: var(--ou-text-primary);
   transition: background-color var(--ou-motion-fast) var(--ou-ease-standard), transform var(--ou-motion-fast) var(--ou-ease-standard);
 }
@@ -164,7 +164,7 @@
 .jb-stage-btn:focus-visible { outline: none; box-shadow: var(--ou-ring-focus); }
 
 /* 焦点卡：匹配分 + 一句本质 + 唯一的墨黑下一步 */
-.jb-hero { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--ou-space-4) var(--ou-space-6); align-items: center; padding: clamp(var(--ou-space-4), 3cqi, var(--ou-space-6)); border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); box-shadow: var(--ou-elev-2); }
+.jb-hero { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--ou-space-4) var(--ou-space-6); align-items: center; padding: clamp(var(--ou-space-4), 3cqi, var(--ou-space-6)); border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); box-shadow: var(--ou-shadow-card-raised); }
 .jb-hero-score { display: flex; flex-direction: column; gap: var(--ou-space-1); }
 .jb-hero-num { font-size: clamp(2.25rem, 1.9rem + 1.2vw, 3rem); font-weight: 650; line-height: 1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; color: var(--ou-text-primary); }
 .jb-hero-num[data-empty] { color: var(--ou-text-placeholder); }
