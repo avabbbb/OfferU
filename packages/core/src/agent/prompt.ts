@@ -3,15 +3,18 @@
 // the host suffix from services/embedded_agent_host.py _system_prompt.
 // The rule text is copied verbatim from Python.
 
+import { epochCached } from "../concurrency";
 import { DOC_KIND, JOB_STATUS, MEMORY_KIND, label } from "../labels";
+import { PROMPT_CACHE_BOUNDARY, promptCacheKeyFor, splitPromptForCache } from "../llm";
 import { overview } from "../operations";
 import { capabilityIndex } from "../tools/catalog";
 import { goalPromptBlock } from "./goals";
 import { hierarchicalMemoryIndex } from "./memory-layer";
-import { CORE_RULES, loadAllSkills, matchSkills, skillPrompt } from "./skills";
+import { CORE_RULES, loadAllSkills, matchSkills, skillPrompt, type AgentSkill } from "./skills";
 import { MAX_STEPS } from "./limits";
 
 export { MAX_STEPS } from "./limits";
+export { PROMPT_CACHE_BOUNDARY, promptCacheKeyFor, splitPromptForCache } from "../llm";
 import type { CoreContext, CoreStore, DocKind, JobStatus, MemoryKind, StoredRecord } from "../types";
 
 export const AGENT_ACTOR = "助手";
@@ -108,8 +111,62 @@ async function projectContextBlock(store: CoreStore, jobId: number | null | unde
     + `- 未完成日程：${eventSummary}\n`;
 }
 
+const STATIC_PREFIX_CACHE = new Map<string, string>();
+const MAX_STATIC_PREFIX_CACHE = 64;
+
+/**
+ * Build the byte-stable static prompt prefix (Identity + CORE_RULES + capabilityIndex + step cap).
+ * Memoized in O(1) across turns and across 100+ concurrent agents so upstream LLM KV prompt caches
+ * (Anthropic cache_control / OpenAI prompt_cache_key / DeepSeek / Qwen prefix cache) achieve maximal hit rate.
+ */
+export function buildStaticPromptPrefix(tools?: readonly string[], maxSteps?: number): string {
+  const steps = maxSteps || MAX_STEPS;
+  const toolKey = tools?.length ? tools.join(",") : "";
+  const cacheKey = `${steps}|${toolKey}`;
+  const hit = STATIC_PREFIX_CACHE.get(cacheKey);
+  if (hit !== undefined) return hit;
+
+  const prefix = "你是 OfferU 里的求职助手。\n"
+    + CORE_RULES
+    + `- 最多调用 ${steps} 轮工具，先用 overview / search / get 查清楚再写。\n`
+    + (tools?.length ? capabilityIndex(tools) : "");
+
+  if (STATIC_PREFIX_CACHE.size >= MAX_STATIC_PREFIX_CACHE) {
+    const oldest = STATIC_PREFIX_CACHE.keys().next().value;
+    if (oldest !== undefined) STATIC_PREFIX_CACHE.delete(oldest);
+  }
+  STATIC_PREFIX_CACHE.set(cacheKey, prefix);
+  return prefix;
+}
+
 export async function agentSystemPrompt(store: CoreStore, ctx: CoreContext, options: PromptOptions = {}): Promise<string> {
-  const view = await overview(store, ctx);
+  const arm = options.memoryArm ?? "index";
+  const staticPrefix = buildStaticPromptPrefix(options.tools, options.maxSteps);
+
+  // Execute all dynamic reads in parallel, with epoch-cached + singleflight-coalesced shared snapshots.
+  const [view, goalBlock, project, allSkills, memory] = await Promise.all([
+    overview(store, ctx),
+    epochCached(store, "prompt:goal", () => goalPromptBlock(store)),
+    options.activeJobId
+      ? epochCached(store, `prompt:project:${options.activeJobId}`, () => projectContextBlock(store, options.activeJobId))
+      : Promise.resolve(""),
+    epochCached(store, "prompt:skills", () => loadAllSkills(store)),
+    arm === "index"
+      ? Promise.all([
+        epochCached(store, "prompt:pref_rules", () => preferenceRules(store)),
+        options.skillTexts?.length
+          ? hierarchicalMemoryIndex(store, options.activeJobId, 60, 3200, options.skillTexts)
+          : epochCached(store, `prompt:mem_idx:${options.activeJobId ?? "global"}`, () => hierarchicalMemoryIndex(store, options.activeJobId, 60, 3200)),
+      ]).then(([ruled, idx]) =>
+        `用户的分层记忆索引（全局跨岗位继承 + 当前项目专属；只有标题，要细节请 get / search）：\n${idx}\n`
+        + (ruled ? `用户的口径和偏好（必须遵守，不当作事实）：\n${ruled}\n` : ""))
+      : arm === "full"
+        ? epochCached(store, "prompt:mem_full", () => memoryFull(store)).then(
+          (full) => `用户的记忆（全文，新的在前；标「待确认」的还不能当事实）：\n${full}\n`,
+        )
+        : Promise.resolve(""),
+  ]);
+
   const summary: Record<string, unknown> = {
     stage: view.stage,
     next_step: view.next_step,
@@ -117,27 +174,13 @@ export async function agentSystemPrompt(store: CoreStore, ctx: CoreContext, opti
     todos: Object.fromEntries(Object.entries(view.todos).filter(([, items]) => items.length).map(([key, items]) => [key, items.length])),
   };
   if (view.mail) summary.mail = view.mail;
-  const arm = options.memoryArm ?? "index";
-  let memory = "";
-  if (arm === "index") {
-    const ruled = await preferenceRules(store);
-    memory = `用户的分层记忆索引（全局跨岗位继承 + 当前项目专属；只有标题，要细节请 get / search）：\n${await hierarchicalMemoryIndex(store, options.activeJobId, 60, 3200, options.skillTexts)}\n`
-      + (ruled ? `用户的口径和偏好（必须遵守，不当作事实）：\n${ruled}\n` : "");
-  } else if (arm === "full") {
-    memory = `用户的记忆（全文，新的在前；标「待确认」的还不能当事实）：\n${await memoryFull(store)}\n`;
-  }
-  const [goalBlock, project, allSkills] = await Promise.all([
-    goalPromptBlock(store),
-    projectContextBlock(store, options.activeJobId),
-    loadAllSkills(store),
-  ]);
-  return `你是 OfferU 里的求职助手。今天是 ${view.today}。\n`
+
+  const dynamicSuffix = `今天是 ${view.today}。\n`
     + `用户现在的情况（overview 摘要）：${pyJson(summary)}\n`
     + goalBlock
     + project
     + memory
-    + (options.tools?.length ? capabilityIndex(options.tools) : "")
-    + CORE_RULES
-    + `- 最多调用 ${options.maxSteps || MAX_STEPS} 轮工具，先用 overview / search / get 查清楚再写。\n`
     + skillPrompt(matchSkills(options.skillTexts ?? [], allSkills), allSkills);
+
+  return `${staticPrefix}${PROMPT_CACHE_BOUNDARY}${dynamicSuffix}`;
 }

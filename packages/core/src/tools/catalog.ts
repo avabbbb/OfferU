@@ -47,6 +47,7 @@ export const TOOL_BRIEFS: Record<string, string> = {
   debrief_interview: "结构化面试复盘工作流：四维归因、同步学习任务，新经历仅存待确认草案。",
   career_vault: "Obsidian 风格 Career Vault 只读检索与阅读（list/search/read），带双链引用。",
   career_specialty: "管理个人求职专长（Specialties）：list 查看、draft 建改草案、export 导出 Markdown。",
+  career_schedule: "管理周期求职定时任务（Schedules）：list 查看、create 自然语言建任务、toggle 启停、run_now 立即运行。",
 };
 
 /** Capability index groups, in the order the system prompt lists them. */
@@ -58,7 +59,7 @@ export const TOOL_GROUPS: Array<{ id: string; title: string; tools: string[] }> 
   { id: "research", title: "联网调研", tools: ["web_search", "fetch_page"] },
   { id: "apply", title: "投递与邮件", tools: ["apply_answer", "draft_email", "mail"] },
   { id: "memory", title: "记忆核对与备份", tools: ["reconcile_memory", "promote_memory", "export_data"] },
-  { id: "career_os", title: "长期目标、动态面板与个人专长", tools: ["career_goal", "dynamic_panel", "career_specialty"] },
+  { id: "career_os", title: "长期目标、面板、专长与定时任务", tools: ["career_goal", "dynamic_panel", "career_specialty", "career_schedule"] },
 ];
 
 export interface Capability {

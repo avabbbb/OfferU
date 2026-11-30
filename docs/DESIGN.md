@@ -75,11 +75,11 @@ changes(id, at, actor, summary, type, record_id, before JSON, after JSON, undone
 
 ## 5. 工具清单
 
-以 `packages/core/src/tools/index.ts`（`ALL_TOOL_SPECS`，`GET /api/tools` 可实时查询）为唯一事实源，核心与 TS 扩展工具共 26 个（含 `export_data` / `import_data` / `mail` / `enrich_jobs` / `reconcile_memory` 及 V3 新增的 `career_goal` / `dynamic_panel` / `promote_memory`）。✓ 表示已实现。
+以 `packages/core/src/tools/index.ts`（`ALL_TOOL_SPECS`，`GET /api/tools` 可实时查询）为唯一事实源，统一服务于内置 Agent、HTTP 与外置 CLI（不再维护平行工作流）。✓ 表示已实现。
 
 | 工具 | 作用 | 状态 |
 | --- | --- | --- |
-| overview | 今天页的全部数据：阶段、下一步、分组待办、岗位、最近改动 | ✓ |
+| overview | 今天页的全部数据：阶段、下一步、分组待办、岗位、最近改动（走 `StoreEpochCache` + `Singleflight` 线性一致加速） | ✓ |
 | search | 跨类型全文搜索 | ✓ |
 | list / get | 按类型 / 状态 / 岗位列出，取全文 | ✓ |
 | save / delete | 写入、删除 | ✓ |
@@ -91,7 +91,7 @@ changes(id, at, actor, summary, type, record_id, before JSON, after JSON, undone
 | export_resume_pdf | 简历 doc → PDF 文件 | ✓ |
 | mail | 桌面版读写邮箱（`list / read / draft / send`；发信由用户确认，Agent 调用仅返回 `needs_confirmation`） | ✓ |
 | export_data / import_data | 全量 JSON 快照导出与用户本人恢复（另有 Markdown Career Vault 路由 `/api/data/vault/*`） | ✓ |
-| tailor_resume | 按岗位 JD 改写结构化简历并导出 PDF（与 V3 证据约束要点工作流 `/api/agent/jobs/:id/tailor-grounded` 并行提供，见 §16） | ✓ |
+| tailor_resume | 按岗位 JD 改写结构化简历并导出 PDF（与 V3 证据约束要点工作流 `tailor_resume_grounded` 并行复用，见 §16） | ✓ |
 | split_resume / reconcile_memory | 把旧简历原文拆成记忆或与既有记忆对账（可撤销） | ✓ |
 | add_job / enrich_jobs | 贴岗位链接或 JD 解析存岗、补全缺省字段与截止日期 | ✓ |
 | evaluate_jobs | 评估岗位：生成岗位下的 evaluation 文档，写回 0–100 分与三句理由 | ✓ |
@@ -100,6 +100,10 @@ changes(id, at, actor, summary, type, record_id, before JSON, after JSON, undone
 | career_goal | 读写长期职业目标（doc kind=goal）：目标方向、重点能力、里程碑、学习任务与公开机会检索词 | ✓ |
 | dynamic_panel | 创建/查看/刷新声明式数据绑定动态面板（doc kind=panel，6 种受限视图模板，无任意代码执行） | ✓ |
 | promote_memory | 将岗位级项目记忆提升为全局长期档案记忆（job_id 置空，仍遵循用户确认边界） | ✓ |
+| triage_jobs / discover_opportunities | 零 Token 确定性岗位初筛聚焦（只读、不确定永不静默淘汰）与公开招聘官网机会发现（跳过风控平台） | ✓ |
+| run_role_intelligence / tailor_resume_grounded | 同级/+1/+2 岗位情报对标与原汤化原食四象限简历定制（带事实门控与官方简历物化） | ✓ |
+| sync_inbox_emails / prepare_interview / debrief_interview | 邮箱增量归档（歧义暂停）、基于证据与 Role Intelligence 的面试准备（只读）与四维面试复盘 | ✓ |
+| career_vault / career_specialty / career_schedule | Obsidian 风格 Career Vault 只读检索与双链阅读、自然语言个人求职专长（Specialties）与周期定时任务（Schedules） | ✓ |
 
 工具的说明文字就是 Agent 看到的全部文档。每个工具的说明写清字段和枚举，Skill 只讲「什么时候用哪个工具」，不超过 4KB。
 
@@ -135,12 +139,13 @@ changes(id, at, actor, summary, type, record_id, before JSON, after JSON, undone
 
 - 设置里填 OpenAI 兼容的 base_url、key、模型名，存在本机配置文件里。
 - `/api/agent` 接收一句话 + 当前页面（比如正在看的岗位 id），用 function calling 调同一套工具，默认最多 12 步（设置 `agent_max_steps`，1–40；单次请求的 `max_steps` 优先），流式返回。
-- 并发（2026-11-23）：不同对话并行，同一对话同一时间只跑一轮（第二条 409，前端插话 / 排队 / 开新对话）。准入 `AgentHost.admit()`：先读设置里的「Agent 最大并发数」（默认 3，1–10，每次准入现读），再在一个同步步骤里检查并占位，新开、恢复、回答续跑共用；对话消息用 `AgentConversations.append` 在一个事务里追加，不整表回写。模型请求另有一份按服务商共享的额度（`ModelCallLimiter`，默认每家 4 个并发请求，`createApp` 包一次 `deps.llm`），Run 里的评估、改写、子任务都排在里面。
+- 并发与高吞吐引擎（2026-12-01 V4.3 升级）：不同对话并行，同一对话同一时间只跑一轮（第二条 409，前端插话 / 排队 / 开新对话）。准入 `AgentHost.admit()`：先读设置里的「Agent 最大并发数」（默认 3，支持 **1–128**，`MAX_CONCURRENT_AGENT_RUNS = 128`，每次准入现读），再在一个同步步骤里检查并占位，新开、恢复、回答续跑共用；对话消息用 `AgentConversations.append` 在一个事务里追加，不整表回写。模型请求层采用纯 TS 的 `AdaptivePriorityBulkhead`（`packages/core/src/concurrency.ts` + `llm-limit.ts`）：按服务商隔离舱、O(1) `RingDeque` 3 级优先级队列（`interactive > normal > background`）+ 反饿死老化 + 上游 429/503 的 TCP Reno AIMD 自适应退避与恢复 + O(1) AbortSignal 取消。核心热读路径（`overview`、`exportCareerVault`、动态系统提示块）通过 WeakMap 作用域 `StoreEpochCache` + `Singleflight` 实现写纪元线性一致缓存（写入即 O(1) 失效，0 脏读）。
+- 只读并发 / 写入屏障（`agent/loop.ts`）：模型单轮返回连续 ≥ 2 个只读工具调用（复用 `isReadOnlyCall` 白名单且不含 `request_user_input`）时通过 `Promise.all` 并行执行并严格保持原 `tool_calls` 顺序回填；遇到写工具或终止工具时作为串行屏障执行并立即落工具级保存点 `onSavePoint`。
 - 工具级保存点与恢复：Loop 在「要调工具的 assistant 消息」后、每个工具结果后都存 session；Agent 写入的 change 带 `op = "<run_id>:<tool_call_id>"`。恢复时停在一批工具中间的，没回结果的调用按 op 查改动日志：已提交补 recovered 结果（带 change_ids），没提交补 interrupted，绝不重放（`agent/reconcile.ts`）。取消信号和 tool-call id 经 `bindAgentTools` 传到工具。
 - 只读子任务 `delegate_research`（`agent/subagent.ts`）：最多 4 个独立核查并行，子任务只拿只读工具、最多 6 步、返回 {summary, findings, gaps}；一份失败其余照用；父 Run 中止向下传；写入只由父 Agent 做。
 - 事务不嵌套（CoreStore 契约）：组合写入用 `saveRecordInTx` / `deleteRecordInTx`；SQLite 遇到嵌套直接报错，网页版所有事务严格排队（独立请求不再加入别人的事务、跟着回滚）。
 - 改写简历：网页走 SSE（`POST /api/resume/{id}/tailor`），工具 tailor_resume 在 core 里消费同一个 `runTailor` 生成器，只回摘要。锁按目标岗位（同一主简历可并行给不同岗位改写）；保存时在事务里重读 JD 和目标简历，生成期间被改就不覆盖，error 事件带 conflict 和 draft。
-- 系统提示词只有三件事：今天日期和 overview 摘要、工具说明、规则（不编造经历；对外的事只写草稿；长任务调用 handoff）。
+- 前缀稳定 Prompt Cache 架构（`agent/prompt.ts` + `llm.ts`）：系统提示词按「**100% 静态前缀在前**（角色、核心规则、步数与排序工具能力索引，O(1) 内存缓存）→ `PROMPT_CACHE_BOUNDARY` → **动态上下文在后**（今天日期、overview 摘要、职业目标、岗位项目、Top-K 相关记忆、按需命中的动态技能，并行拉取）」排列。Anthropic 适配器自动发出 3 断点 `cache_control: { type: "ephemeral" }`（`tools[last]` + `system[0]` 静态段 + 多轮滚动 `messages[last][-1]`）；OpenAI 适配器透传稳定哈希 `prompt_cache_key`；统一解析 OpenAI/DeepSeek/Anthropic 缓存命中 Token 至 `LlmUsage.cached_input_tokens`，兼容网关遇 HTTP 400 自动剥离重试。
 - 工具说明渐进披露（`packages/core/src/tools/catalog.ts`，借 Flovart `workflow.node.tool.list`）：每轮只给模型一行简述（`TOOL_BRIEFS`）+ 去掉 title / 长描述的精简 schema（校验仍用工具表原 schema），系统提示里放分组工具索引；要完整字段和规则时模型调只读的 `tool_manual(names=[…])`，常用流程（`role.research` / `evidence.map` / `resume.tailor` / `interview.prepare`）用 `tool_manual(capability=…)` 取步骤，流程只是现有工具的调用顺序，不新增业务逻辑。HTTP 仍列完整说明；CLI 默认只列一行简述，`--help` 才给完整说明。
 - 工具报错结构化（`packages/core/src/tools/preflight.ts`）：内置 Agent 拿到的失败一律是 `{ok:false, error:{code, message, retryable, suggestedAction}}`（code：invalid_args / invalid / not_found / conflict / forbidden / unsupported / unknown_tool / upstream_unavailable / aborted / internal；只有 upstream_unavailable 可重试），不再是 `ERROR: …` 文本。执行前先过 schema 校验和预检（引用的岗位 / 记录 / 改动是否存在、简历 id 是不是 resume、改动是否已撤销），预检失败不执行，回修复建议（比如最近几条可用的 id）。HTTP / CLI 的报错形状不变。
 - Skill 渐进加载（`packages/core/src/agent/skills.ts`，借 Flovart `agentSkills.ts`）：系统提示只放通用规则（`CORE_RULES`）+ 技能索引；`interview-practice` / `role-research` / `resume-tailoring` / `job-evaluation` / `email-writing` 的方法按需用 `skill_read(id)` 读。用户这条消息或最近 6 条对话命中技能的触发词（如「模拟面试」「第 N 题」「调研」「简历」）时，该技能正文直接放进系统提示，经过评测的模拟面试 / 调研规则（DOGFOOD 2026-11-07，v4）原文搬过去、不改写。技能只是现有工具的用法，不新增业务逻辑。

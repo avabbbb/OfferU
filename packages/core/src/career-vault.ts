@@ -5,6 +5,7 @@
 // imports edits back via normal undoable `saveRecord` transactions with zero known data loss.
 // Pure TypeScript: ZERO node:* imports so it works identically in browser local-web & Node companion.
 
+import { epochCached } from "./concurrency";
 import { label } from "./labels";
 import { RECORD_TYPES, dumpRows, recordRow, type RecordRow } from "./data";
 import { saveRecordInTx, USER_ACTOR } from "./operations";
@@ -209,45 +210,51 @@ export function parseVaultMarkdown(content: string, path = "unknown.md"): Record
   return parseVaultMarkdownWithMeta(content, path).row;
 }
 
-/** Export the entire CoreStore as an Obsidian-compatible Career Vault bundle. */
+/** Export the entire CoreStore as an Obsidian-compatible Career Vault bundle (epoch-cached per store mutation). */
 export async function exportCareerVault(store: CoreStore, exportedAt: string): Promise<VaultExportBundle> {
-  const rows = await dumpRows(store);
-  const jobSlugById = new Map<number, string>();
-  for (const row of rows.records) {
-    if (row.type === "job") {
-      const slug = `${row.id}-${safeSlug(row.data.company, "company")}-${safeSlug(row.data.title, "role")}`;
-      jobSlugById.set(row.id, slug);
+  const cached = await epochCached(store, "vault:bundle", async () => {
+    const rows = await dumpRows(store);
+    const jobSlugById = new Map<number, string>();
+    for (const row of rows.records) {
+      if (row.type === "job") {
+        const slug = `${row.id}-${safeSlug(row.data.company, "company")}-${safeSlug(row.data.title, "role")}`;
+        jobSlugById.set(row.id, slug);
+      }
     }
-  }
 
-  const files: CareerVaultFile[] = [];
-  const indexLines: string[] = [
+    const bodyFiles: CareerVaultFile[] = [];
+    const indexBodyLines: string[] = [];
+
+    for (const type of RECORD_TYPES) {
+      const ofType = rows.records.filter((r) => r.type === type);
+      if (!ofType.length) continue;
+      indexBodyLines.push(`## ${type} (${ofType.length})`);
+      for (const row of ofType) {
+        const path = vaultPathForRow(row, jobSlugById);
+        bodyFiles.push({ path, content: serializeRecordToMarkdown(row) });
+        const display = label({ id: row.id, type: row.type, job_id: row.job_id, ...row.data } as any);
+        indexBodyLines.push(`- [[${path.replace(/\.md$/, "")}|#${row.id} ${display}]]`);
+      }
+      indexBodyLines.push("");
+    }
+
+    return { record_count: rows.records.length, bodyFiles, indexBody: indexBodyLines.join("\n") };
+  });
+
+  const indexContent = [
     "# OfferU Career Vault",
-    `> Exported at: ${exportedAt} · Records: ${rows.records.length}`,
+    `> Exported at: ${exportedAt} · Records: ${cached.record_count}`,
     "> Single source of truth: edit Markdown bodies or frontmatter (`title`/`status`/`confirmed`), then write back into OfferU.",
     "",
-  ];
+    cached.indexBody,
+  ].join("\n");
 
-  for (const type of RECORD_TYPES) {
-    const ofType = rows.records.filter((r) => r.type === type);
-    if (!ofType.length) continue;
-    indexLines.push(`## ${type} (${ofType.length})`);
-    for (const row of ofType) {
-      const path = vaultPathForRow(row, jobSlugById);
-      files.push({ path, content: serializeRecordToMarkdown(row) });
-      const display = label({ id: row.id, type: row.type, job_id: row.job_id, ...row.data } as any);
-      indexLines.push(`- [[${path.replace(/\.md$/, "")}|#${row.id} ${display}]]`);
-    }
-    indexLines.push("");
-  }
-
-  files.unshift({ path: "Vault-Index.md", content: `${indexLines.join("\n")}\n` });
   return {
     format: CAREER_VAULT_FORMAT,
     version: CAREER_VAULT_VERSION,
     exported_at: exportedAt,
-    record_count: rows.records.length,
-    files,
+    record_count: cached.record_count,
+    files: [{ path: "Vault-Index.md", content: indexContent }, ...cached.bodyFiles],
   };
 }
 

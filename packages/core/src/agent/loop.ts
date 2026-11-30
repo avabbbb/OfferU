@@ -12,7 +12,8 @@ import type { ReasoningEffort } from "../llm-reasoning";
 import { classifyToolError, toolFailure, unknownToolFailure, type ToolFailure } from "../tools/preflight";
 import { compactSession, estimateTokens, isContextOverflow, type CompactionPolicy, DEFAULT_COMPACTION } from "./compaction";
 import { DEFAULT_STREAM_GUARD, guardedStream, type StreamGuardPolicy, type StreamRetryReason } from "./stream-guard";
-import { streamCompletion, type ChatMessage, type ChatToolCall, type LlmClient, type LlmUsage, type ParsedToolCall, type LlmToolSpec } from "../llm";
+import { isReadOnlyCall } from "./sandbox";
+import { splitPromptForCache, streamCompletion, type ChatMessage, type ChatToolCall, type LlmClient, type LlmUsage, type ParsedToolCall, type LlmToolSpec } from "../llm";
 
 export interface AgentToolContext {
   callId: string;
@@ -212,11 +213,14 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
         }
       }
       const outgoing = mask ? maskMessages(session) : { messages: session, mapping: {} };
+      const systemContent = ledger ? `${options.systemPrompt}\n${ledger}` : options.systemPrompt;
+      const promptCacheKey = splitPromptForCache(options.systemPrompt).cacheKey;
       const request = {
-        messages: [{ role: "system" as const, content: ledger ? `${options.systemPrompt}\n${ledger}` : options.systemPrompt }, ...outgoing.messages],
+        messages: [{ role: "system" as const, content: systemContent }, ...outgoing.messages],
         tools: specs.length ? specs : undefined,
         model: options.model,
         reasoningEffort: options.reasoningEffort,
+        promptCacheKey,
         signal: options.signal,
       };
       const stream = options.streamGuard === false
@@ -259,30 +263,59 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
     if (toolCalls.length) {
       await options.onSavePoint?.(session);
       let terminate = false;
-      for (let index = 0; index < toolCalls.length; index += 1) {
-        const call = toolCalls[index];
-        await emit({ type: "tool_execution_start", tool_call_id: call.id, tool_name: call.name, args: call.args });
-        let result: AgentToolResult;
-        if (terminate) {
-          result = failed(toolFailure("aborted", "这一轮已暂停等用户回答，后面的工具没有执行", { suggestedAction: "等用户回答后再调。" }), true);
-        } else {
-          const tool = toolsByName.get(call.name);
-          if (!tool) result = failed(unknownToolFailure(call.name, [...toolsByName.keys()]));
-          else if (options.signal?.aborted) result = failed(toolFailure("aborted", "已中止"));
-          else if ("_raw" in call.args && Object.keys(call.args).length === 1) {
-            result = failed(toolFailure("invalid_args", `工具参数不是合法 JSON：${String(call.args._raw).slice(0, 200)}`, { tool: call.name, suggestedAction: "重新生成一个合法的 JSON 对象作为参数，再调一次。" }));
-          } else {
-            try {
-              result = await tool.execute(call.args, { callId: call.id, signal: options.signal, runId: options.runId });
-            } catch (cause) {
-              result = failed(classifyToolError(cause, call.name));
+      const executeSingleCall = async (call: ParsedToolCall): Promise<AgentToolResult> => {
+        const tool = toolsByName.get(call.name);
+        if (!tool) return failed(unknownToolFailure(call.name, [...toolsByName.keys()]));
+        if (options.signal?.aborted) return failed(toolFailure("aborted", "已中止"));
+        if ("_raw" in call.args && Object.keys(call.args).length === 1) {
+          return failed(toolFailure("invalid_args", `工具参数不是合法 JSON：${String(call.args._raw).slice(0, 200)}`, { tool: call.name, suggestedAction: "重新生成一个合法的 JSON 对象作为参数，再调一次。" }));
+        }
+        try {
+          return await tool.execute(call.args, { callId: call.id, signal: options.signal, runId: options.runId });
+        } catch (cause) {
+          return failed(classifyToolError(cause, call.name));
+        }
+      };
+      const isParallelSafeRead = (call: ParsedToolCall): boolean =>
+        call.name !== "request_user_input" && isReadOnlyCall(call.name, call.args);
+
+      // Read-Parallel / Write-Serial Barrier:
+      // Consecutive pure read-only tool calls in one turn run concurrently via Promise.all
+      // (preserving exact original order), while any write or terminate call runs strictly serially.
+      for (let index = 0; index < toolCalls.length; ) {
+        if (!terminate && !options.signal?.aborted && isParallelSafeRead(toolCalls[index])) {
+          let end = index + 1;
+          while (end < toolCalls.length && isParallelSafeRead(toolCalls[end])) end += 1;
+          if (end - index >= 2) {
+            const batch = toolCalls.slice(index, end);
+            for (const call of batch) {
+              await emit({ type: "tool_execution_start", tool_call_id: call.id, tool_name: call.name, args: call.args });
             }
+            const results = await Promise.all(batch.map((call) => executeSingleCall(call)));
+            for (let b = 0; b < batch.length; b += 1) {
+              const call = batch[b];
+              const result = results[b];
+              await emit({ type: "tool_execution_end", tool_call_id: call.id, tool_name: call.name, args: call.args, result: resultView(call.id, call.name, result), is_error: result.isError });
+              session.push(toolMessage(call.id, call.name, result));
+              if (result.terminate) terminate = true;
+            }
+            await options.onSavePoint?.(session);
+            index = end;
+            if (options.signal?.aborted && !terminate) break;
+            continue;
           }
         }
+
+        const call = toolCalls[index];
+        await emit({ type: "tool_execution_start", tool_call_id: call.id, tool_name: call.name, args: call.args });
+        const result = terminate
+          ? failed(toolFailure("aborted", "这一轮已暂停等用户回答，后面的工具没有执行", { suggestedAction: "等用户回答后再调。" }), true)
+          : await executeSingleCall(call);
         await emit({ type: "tool_execution_end", tool_call_id: call.id, tool_name: call.name, args: call.args, result: resultView(call.id, call.name, result), is_error: result.isError });
         session.push(toolMessage(call.id, call.name, result));
         await options.onSavePoint?.(session);
         if (result.terminate) terminate = true;
+        index += 1;
         if (options.signal?.aborted && !terminate) break;
       }
       moreToolCalls = !terminate;

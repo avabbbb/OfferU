@@ -55,6 +55,7 @@ import { syncApi } from "@/lib/syncClient";
 import { isMailUnsupported, mailApi } from "@/lib/mailClient";
 import { AgentConnectionPanel } from "@/components/workbench/AgentConnectionPanel";
 import { SkillHubPanel } from "@/components/settings/SkillHubPanel";
+import { SchedulesPanel } from "@/components/settings/SchedulesPanel";
 import { DemoBridgeDialog } from "@/components/workbench/DemoBridgeDialog";
 import { DemoDataDialog } from "@/components/workbench/DemoDataDialog";
 import { JobSourceConnectionsCard } from "@/components/settings/JobSourceConnectionsCard";
@@ -188,7 +189,7 @@ function AgentConcurrencySetting({ value, onSave }: { value: number; onSave: (ne
   const [status, setStatus] = useState("");
   useEffect(() => setDraft(String(value)), [value]);
   const parsed = Number(draft);
-  const valid = Number.isInteger(parsed) && parsed >= 1 && parsed <= 10;
+  const valid = Number.isInteger(parsed) && parsed >= 1 && parsed <= 128;
   const save = async () => {
     setSaving(true);
     setStatus("");
@@ -203,13 +204,13 @@ function AgentConcurrencySetting({ value, onSave }: { value: number; onSave: (ne
   };
   return (
     <div data-testid="agent-concurrency-setting">
-      <SettingsItem label="Agent 最大并发数" htmlFor="agent-max-concurrency" description="同时运行的助手任务上限，过高可能触发模型限流">
+      <SettingsItem label="Agent 最大并发数" htmlFor="agent-max-concurrency" description="同时运行的助手任务上限（最高 128），内置优先级隔离舱与自适应退避防限流">
         <Input
           id="agent-max-concurrency"
           type="number"
           inputMode="numeric"
           min={1}
-          max={10}
+          max={128}
           step={1}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
@@ -222,7 +223,7 @@ function AgentConcurrencySetting({ value, onSave }: { value: number; onSave: (ne
           </button>
         )}
       </SettingsItem>
-      {!valid && <p role="alert" className="ou-settings-error px-4 pb-3">请输入 1 到 10 的整数</p>}
+      {!valid && <p role="alert" className="ou-settings-error px-4 pb-3">请输入 1 到 128 的整数</p>}
       {status && <p role="status" className="ou-settings-status px-4 pb-3">{status}</p>}
     </div>
   );
@@ -1410,6 +1411,7 @@ export default function SettingsPage() {
           <>
             <AgentConnectionPanel embedded />
             {!SHOWCASE && <SkillHubPanel />}
+            {!SHOWCASE && <SchedulesPanel />}
           </>
         );
       case "models":

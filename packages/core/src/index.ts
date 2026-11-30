@@ -2,6 +2,7 @@
 // Browser and Node adapters supply a CoreStore; the rules stay in one place.
 
 export * from "./types";
+export * from "./concurrency";
 export * from "./labels";
 export * from "./operations";
 export * from "./llm";

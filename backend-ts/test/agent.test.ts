@@ -101,7 +101,7 @@ describe("POST /api/agent/runtime/runs", () => {
       "overview", "search", "list", "get", "save", "delete", "undo", "changes",
       "web_search", "fetch_page", "tailor_resume", "split_resume", "add_job", "evaluate_jobs", "apply_answer", "draft_email", "reconcile_memory",
       "export_data", "career_goal", "dynamic_panel", "promote_memory", "triage_jobs", "run_role_intelligence", "tailor_resume_grounded", "sync_inbox_emails",
-      "discover_opportunities", "prepare_interview", "debrief_interview", "career_vault", "career_specialty",
+      "discover_opportunities", "prepare_interview", "debrief_interview", "career_vault", "career_specialty", "career_schedule",
       "tool_manual", "skill_read", "delegate_research", "request_user_input",
     ]);
 

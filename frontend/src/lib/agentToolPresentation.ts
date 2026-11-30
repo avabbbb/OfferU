@@ -76,6 +76,7 @@ const TOOL_VERBS: Record<string, { running: string; done: string }> = {
   debrief_interview: { running: "正在执行结构化面试复盘", done: "已完成面试复盘与学习任务同步" },
   career_vault: { running: "正在检索 Career Vault 知识库", done: "已读取 Career Vault 知识库" },
   career_specialty: { running: "正在整理个人求职专长", done: "已更新个人求职专长" },
+  career_schedule: { running: "正在管理周期定时任务", done: "已更新周期定时任务" },
   career_goal: { running: "正在读取或更新职业目标", done: "已同步职业目标" },
   dynamic_panel: { running: "正在刷新动态数据面板", done: "已更新动态数据面板" },
   promote_memory: { running: "正在提升为全局个人记忆", done: "已提升为全局个人记忆" },

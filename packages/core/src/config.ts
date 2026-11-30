@@ -216,7 +216,7 @@ export function normalizeConfig(raw: Partial<StoredConfig> | null | undefined): 
   cfg.disabled_llm_providers = Array.isArray(cfg.disabled_llm_providers) ? cfg.disabled_llm_providers.map(str) : [];
   cfg.ssl_verify = cfg.ssl_verify !== false;
   cfg.llm_timeout = Number(cfg.llm_timeout) || 60;
-  cfg.max_concurrent_agent_runs = Math.min(10, Math.max(1, Math.trunc(Number(cfg.max_concurrent_agent_runs) || 3)));
+  cfg.max_concurrent_agent_runs = Math.min(128, Math.max(1, Math.trunc(Number(cfg.max_concurrent_agent_runs) || 3)));
   cfg.agent_context_window = normalizeContextWindow(cfg.agent_context_window);
   cfg.agent_max_steps = normalizeMaxSteps(cfg.agent_max_steps);
   cfg.llm_fallback_to_agent = Boolean(cfg.llm_fallback_to_agent);

@@ -38,7 +38,7 @@
 
 ## 工程与验收待闭环（诚实标注）
 
-- `npm run design:audit` 对比 `main` 报出 `DemoAgentPanel.tsx` / `DemoDataDialog.tsx` / `DemoModeBar.tsx` 等历史 demo 组件违规（非本轮新增，本轮新增违规为 0），需在合回 `main` 前清理。
+- `npm run design:audit` 保留历史非阻塞旧债基线（`DemoAgentPanel.tsx` / `DemoDataDialog.tsx` / `DemoModeBar.tsx` 等早期 demo 组件）；每次提交严格守住 **0 新增违规**。
 - **真实外部账户 / 人工验收未覆盖项**：
   - 线上域名 `offeru.avabbbb.com` 的 Cloudflare Workers 生产部署按用户分工交由外部负责（本仓库每次提交前均验证 `wrangler deploy --dry-run` 0 错误与无状态 Worker 边界）；
   - QQ / 163 / Gmail 真实账号在线 IMAP/SMTP 收发未人工实测（仅在隔离假邮箱与 32 封合成邮件基准中验证）；

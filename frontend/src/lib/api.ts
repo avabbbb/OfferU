@@ -1965,7 +1965,55 @@ export const careerOsApi = {
       method: "POST",
       body: JSON.stringify({ markdown }),
     }),
+  schedules: () => request<{ schedules: CareerScheduleView[] }>("/api/agent/schedules"),
+  createSchedule: (payload: {
+    id?: number;
+    title?: string;
+    instruction: string;
+    cadence?: CareerScheduleView["spec"]["cadence"];
+    time_of_day?: string;
+    action_kind?: CareerScheduleView["spec"]["action_kind"];
+    daily_focus_limit?: 1 | 2 | 3;
+    enabled?: boolean;
+  }) =>
+    request<{ schedule: CareerScheduleView; change_id: number | null }>("/api/agent/schedules", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  toggleSchedule: (id: number, enabled: boolean) =>
+    request<{ schedule: CareerScheduleView; change_id: number | null }>(`/api/agent/schedules/${id}/toggle`, {
+      method: "POST",
+      body: JSON.stringify({ enabled }),
+    }),
+  runSchedule: (id: number) =>
+    request<{ schedule: CareerScheduleView; summary: string; details: Record<string, unknown>; change_id: number | null }>(
+      `/api/agent/schedules/${id}/run`,
+      { method: "POST" },
+    ),
+  deleteSchedule: (id: number) =>
+    request<{ deleted: number; change_id: number }>(`/api/agent/schedules/${id}`, { method: "DELETE" }),
 };
+
+export interface CareerScheduleView {
+  id: number;
+  title: string;
+  spec: {
+    cadence: "daily" | "weekdays" | "weekly" | "interval_hours";
+    time_of_day: string;
+    day_of_week?: number | null;
+    interval_hours?: number | null;
+    action_kind: "daily_briefing" | "triage_focus" | "interview_countdown" | "weekly_review" | "custom_prompt";
+    instruction: string;
+    enabled: boolean;
+    daily_focus_limit?: 1 | 2 | 3;
+    run_count: number;
+    last_run_at: string | null;
+    next_run_at: string;
+    last_summary: string | null;
+  };
+  created_at: string;
+  updated_at: string;
+}
 
 export interface InboxAutomationItemView {
   email_id: string;

@@ -4,6 +4,7 @@
 
 | 日期 | 标题 | 核心议题 |
 | --- | --- | --- |
+| 2026-12-01 | [为什么「100 倍加速」不能靠吹牛：OfferU 的 3 断点前缀 Prompt Cache、纯 TS 百级并发引擎与 Hark Pro++ 完整闭环](./2026-12-01-prompt-cache-100-agent-concurrency-hark-pro-plus.md) | 区分本地延迟与上游 KV-Cache 物理边界、静态前置 + 3 断点滚动 Prompt Cache（`0%→100%` 前缀稳定、`92.94%` 多轮可缓存）、纯 TS 百级并发引擎（`RingDeque`/`Singleflight`/`StoreEpochCache`/`AdaptivePriorityBulkhead`）、只读并发写屏障、Hark Pro++ 10/10 齐平与 `Schedules` |
 | 2026-11-30 | [插件跟上网页版：为什么复制 Token 而不是共享 Token](./2026-11-30-extension-squarer-corners.md) | 插件弹窗 / 填表浮层 / 邮件浮层跟全站改方加深；Shadow DOM 里同名同值的局部 Token、按高度定形状的规则 |
 | 2026-11-30 | [OfferU = Hark for Career：为什么我们喊停「再造 Agent Runtime」，用 Less is More 消融验证 7 大求职工作流、Specialties 与零向量库 Vault](./2026-11-30-hark-for-career-less-is-more.md) | Hark for Career 产品边界校准、7 大求职复合工具零平行复用、Hark Specialties 极简实现、80 条记忆与 Obsidian Vault 消融实证（为何拒绝提前上向量库） |
 | 2026-11-30 | [为什么我们不再让 Agent 靠提示词碰运气：可执行工作流技能、混合上下文治理与 Hark+ 体验取舍](./2026-11-30-building-an-honest-career-agent.md) | 三层 Tool/Skill/Workflow 分层、本地优先 vs 云端常驻取舍、混合上下文压缩与 Top-K 记忆召回、跨模型与独立视觉 Outer RSI |

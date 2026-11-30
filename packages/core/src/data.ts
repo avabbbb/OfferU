@@ -7,6 +7,7 @@
 // change after a restore. Connection secrets never live in these tables, so
 // nothing needs redacting.
 
+import { bumpStoreEpoch } from "./concurrency";
 import { USER_ACTOR } from "./operations";
 import { CoreError, type ChangeRow, type CoreContext, type CoreStore, type Json, type RecordType, type StoredRecord } from "./types";
 
@@ -107,5 +108,6 @@ export async function importData(store: CoreStore, raw: unknown, ctx: CoreContex
   const rows = parseSnapshot(raw);
   const before = await dumpRows(store);
   await store.transaction(() => store.replaceAll!(rows));
+  bumpStoreEpoch(store);
   return { imported: counts(rows), replaced: counts(before) };
 }

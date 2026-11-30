@@ -19,6 +19,7 @@ import {
   confirmCandidateFactMemory,
   debriefInterviewAndEvolve,
   defaultAutonomyPolicy,
+  deleteCareerSchedule,
   discoverPublicOpportunities,
   distillPersonalSkill,
   exportSkillMarkdown,
@@ -27,6 +28,7 @@ import {
   getPerceptibleInboxFeed,
   ingestJobEmails,
   listCareerGoals,
+  listCareerSchedules,
   listDistilledSkills,
   listEvaluatedPanels,
   listProactiveInsights,
@@ -41,6 +43,7 @@ import {
   recordRsiFeedback,
   replyToPanel,
   restorePanelVersion,
+  runCareerScheduleNow,
   runGroundedResumeWorkflow,
   runProactiveReasoningLoop,
   runRoleIntelligence,
@@ -54,8 +57,10 @@ import {
   summarizeLayeredMemory,
   syncConnectedMailbox,
   todayIso,
+  toggleCareerSchedule,
   updateGoalItemStatus,
   upsertCareerGoal,
+  upsertCareerSchedule,
   upsertPersonalSpecialty,
   verifyDistilledSkillAB,
   type AutonomyPolicy,
@@ -651,5 +656,55 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
       },
     }, ctx);
     return c.json({ id: saved.record.id, skill_id: parsed.skill_id, title: parsed.title, permissions: parsed.permissions, status: "draft", change_id: saved.change_id });
+  });
+
+  // ---- 12. Hark Pro++ Scheduled Career Tasks ----
+
+  app.get("/api/agent/schedules", async (c) => {
+    return c.json({ schedules: await listCareerSchedules(c.get("deps").store) });
+  });
+
+  app.post("/api/agent/schedules", async (c) => {
+    const body = await jsonBody(c) as Json;
+    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const result = await upsertCareerSchedule(c.get("deps").store, {
+      id: typeof body.id === "number" ? body.id : undefined,
+      title: typeof body.title === "string" ? body.title : undefined,
+      instruction: String(body.instruction ?? ""),
+      cadence: typeof body.cadence === "string" ? body.cadence as "daily" | "weekdays" | "weekly" | "interval_hours" : undefined,
+      time_of_day: typeof body.time_of_day === "string" ? body.time_of_day : undefined,
+      day_of_week: typeof body.day_of_week === "number" ? body.day_of_week : undefined,
+      interval_hours: typeof body.interval_hours === "number" ? body.interval_hours : undefined,
+      action_kind: typeof body.action_kind === "string"
+        ? body.action_kind as "daily_briefing" | "triage_focus" | "interview_countdown" | "weekly_review" | "custom_prompt"
+        : undefined,
+      daily_focus_limit: body.daily_focus_limit === 1 || body.daily_focus_limit === 2 || body.daily_focus_limit === 3
+        ? body.daily_focus_limit
+        : undefined,
+      enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
+    }, ctx);
+    return c.json(result);
+  });
+
+  app.post("/api/agent/schedules/:id/toggle", async (c) => {
+    const id = positiveIdParam(c.req.param("id"), "schedule_id");
+    const body = await jsonBody(c).catch(() => ({})) as Json;
+    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    return c.json(await toggleCareerSchedule(c.get("deps").store, id, body.enabled !== false, ctx));
+  });
+
+  app.post("/api/agent/schedules/:id/run", async (c) => {
+    const deps = c.get("deps");
+    const id = positiveIdParam(c.req.param("id"), "schedule_id");
+    const policy = await currentAutonomyPolicy(deps);
+    const engine = resolveReasoningEngine(deps, policy);
+    const ctx = { actor: c.get("actor") || AGENT_ACTOR, now: nowIso(), today: todayIso() };
+    return c.json(await runCareerScheduleNow(deps.store, id, ctx, { engine }));
+  });
+
+  app.delete("/api/agent/schedules/:id", async (c) => {
+    const id = positiveIdParam(c.req.param("id"), "schedule_id");
+    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    return c.json(await deleteCareerSchedule(c.get("deps").store, id, ctx));
   });
 }

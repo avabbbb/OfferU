@@ -420,6 +420,8 @@ export interface ChatRequest {
   /** response_format json_object (ignored when the endpoint says it lacks json mode). */
   json?: boolean;
   reasoningEffort?: ReasoningEffort;
+  /** Deterministic key identifying the static prompt prefix (OpenAI prompt_cache_key). */
+  promptCacheKey?: string;
   signal?: AbortSignal;
 }
 
@@ -428,6 +430,57 @@ export interface LlmUsage {
   output_tokens: number;
   total_tokens: number;
   estimated: boolean;
+  /** Input tokens served from provider KV prompt cache (OpenAI / Anthropic / DeepSeek). */
+  cached_input_tokens?: number;
+  /** Input tokens written into provider KV prompt cache (Anthropic cache_creation_input_tokens). */
+  cache_creation_input_tokens?: number;
+}
+
+/** Explicit boundary separating the byte-stable cacheable static prefix from dynamic per-turn context. */
+export const PROMPT_CACHE_BOUNDARY = "\n<!-- OFFERU_PROMPT_CACHE_BOUNDARY -->\n";
+
+function fnv1a64Hex(text: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + (i & 255);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+/** Deterministic prompt cache key derived from the static prefix + tool surface. */
+export function promptCacheKeyFor(staticPrefix: string): string {
+  return `offeru_pc_${fnv1a64Hex(staticPrefix)}`;
+}
+
+/** Split a system prompt into its byte-stable static prefix and dynamic per-turn suffix. */
+export function splitPromptForCache(systemPrompt: string): {
+  hasBoundary: boolean;
+  staticPrefix: string;
+  dynamicSuffix: string;
+  cacheKey: string;
+} {
+  const idx = systemPrompt.indexOf(PROMPT_CACHE_BOUNDARY);
+  if (idx < 0) {
+    return {
+      hasBoundary: false,
+      staticPrefix: systemPrompt,
+      dynamicSuffix: "",
+      cacheKey: promptCacheKeyFor(systemPrompt),
+    };
+  }
+  const staticPrefix = systemPrompt.slice(0, idx);
+  const dynamicSuffix = systemPrompt.slice(idx + PROMPT_CACHE_BOUNDARY.length);
+  return {
+    hasBoundary: true,
+    staticPrefix,
+    dynamicSuffix,
+    cacheKey: promptCacheKeyFor(staticPrefix),
+  };
 }
 
 export interface ParsedToolCall {
@@ -544,7 +597,24 @@ function usageOf(raw: Record<string, unknown> | undefined, text: string): LlmUsa
   if (!raw || !Object.keys(raw).length) return estimatedUsage(text);
   const input = Number(raw.prompt_tokens ?? raw.input_tokens ?? 0) || 0;
   const output = Number(raw.completion_tokens ?? raw.output_tokens ?? 0) || 0;
-  return { input_tokens: input, output_tokens: output, total_tokens: Number(raw.total_tokens ?? input + output) || input + output, estimated: false };
+  const details = (raw.prompt_tokens_details && typeof raw.prompt_tokens_details === "object")
+    ? (raw.prompt_tokens_details as Record<string, unknown>)
+    : null;
+  const cached = Number(
+    details?.cached_tokens
+    ?? raw.cache_read_input_tokens
+    ?? raw.prompt_cache_hit_tokens
+    ?? 0,
+  ) || 0;
+  const cacheCreation = Number(raw.cache_creation_input_tokens ?? 0) || 0;
+  return {
+    input_tokens: input,
+    output_tokens: output,
+    total_tokens: Number(raw.total_tokens ?? input + output) || input + output,
+    estimated: false,
+    ...(cached > 0 ? { cached_input_tokens: cached } : {}),
+    ...(cacheCreation > 0 ? { cache_creation_input_tokens: cacheCreation } : {}),
+  };
 }
 
 type Slot = { id: string; name: string; arguments: string };
@@ -620,6 +690,7 @@ function openAiBody(endpoint: LlmEndpoint, request: ChatRequest, stream: boolean
   if (stream) body.stream = true;
   if (full) {
     if (stream) body.stream_options = { include_usage: true };
+    if (request.promptCacheKey) body.prompt_cache_key = request.promptCacheKey;
     const reasoning = buildReasoningParams(request.reasoningEffort || "", endpoint);
     Object.assign(body, reasoning.params);
     if (reasoning.dropTemperature) delete body.temperature;
@@ -660,7 +731,7 @@ async function postWithRetry(
 
 // ---- Anthropic Messages ----
 
-function anthropicBody(endpoint: LlmEndpoint, request: ChatRequest, stream: boolean): Record<string, unknown> {
+function anthropicBody(endpoint: LlmEndpoint, request: ChatRequest, stream: boolean, withCacheControl = true): Record<string, unknown> {
   let system = "";
   const native: Array<{ role: "user" | "assistant"; content: Array<Record<string, unknown>> }> = [];
   for (const message of request.messages) {
@@ -696,14 +767,39 @@ function anthropicBody(endpoint: LlmEndpoint, request: ChatRequest, stream: bool
     if (last && last.role === role) last.content.push(...blocks);
     else native.push({ role, content: blocks });
   }
+  const split = splitPromptForCache(system);
+  const useCacheBlocks = withCacheControl && split.hasBoundary && split.staticPrefix.length > 0;
+  // 3-breakpoint Anthropic Prompt Caching (within the 4-breakpoint ceiling):
+  //   1) tools[last]           — caches all tool schemas across users & conversations
+  //   2) system[0] (static)    — caches rules & capability index across days & queries
+  //   3) messages[last][-1]    — rolling checkpoint on multi-turn/tool loops (native.length >= 2)
+  //      so step k+1 reads prior dynamic context + tool results straight from KV cache.
+  if (useCacheBlocks && native.length >= 2) {
+    const tailMsg = native[native.length - 1];
+    const tailBlock = tailMsg?.content[tailMsg.content.length - 1];
+    if (tailBlock) tailBlock.cache_control = { type: "ephemeral" };
+  }
+  const systemField: unknown = useCacheBlocks
+    ? [
+      { type: "text", text: split.staticPrefix, cache_control: { type: "ephemeral" } },
+      ...(split.dynamicSuffix.trim() ? [{ type: "text", text: split.dynamicSuffix }] : []),
+    ]
+    : system;
   const body: Record<string, unknown> = {
     model: request.model || endpoint.model,
     max_tokens: request.maxTokens || 8192,
-    system,
+    system: systemField,
     messages: native,
   };
   if (request.temperature !== undefined) body.temperature = request.temperature;
-  if (request.tools?.length) body.tools = request.tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.parameters }));
+  if (request.tools?.length) {
+    body.tools = request.tools.map((tool, index) => ({
+      name: tool.name,
+      description: tool.description,
+      input_schema: tool.parameters,
+      ...(useCacheBlocks && index === request.tools!.length - 1 ? { cache_control: { type: "ephemeral" } } : {}),
+    }));
+  }
   if (stream) body.stream = true;
   return body;
 }
@@ -761,9 +857,7 @@ function toolCallingMethods(endpoint: LlmEndpoint, fetchFn: FetchLike): Required
     let errorStatus: number | undefined;
     try {
       const response = format === "anthropic"
-        ? await fetchFn(joinUrl(endpoint.baseUrl, "/v1/messages").replace(/\/v1\/v1\//, "/v1/"), {
-          method: "POST", headers: headersFor(endpoint), body: JSON.stringify(anthropicBody(endpoint, request, true)), signal: request.signal,
-        })
+        ? await postWithRetry(fetchFn, joinUrl(endpoint.baseUrl, "/v1/messages").replace(/\/v1\/v1\//, "/v1/"), endpoint, (full) => anthropicBody(endpoint, request, true, full), request.signal)
         : await postWithRetry(fetchFn, joinUrl(endpoint.baseUrl, "/chat/completions"), endpoint, (full) => openAiBody(endpoint, request, true, full), request.signal);
       if (!response.ok) throw new LlmHttpError(authHint(response.status, provider, model, await errorText(response)), response.status);
       if (!response.body) throw new Error("LLM 流式响应为空");
@@ -821,7 +915,12 @@ function toolCallingMethods(endpoint: LlmEndpoint, fetchFn: FetchLike): Required
       }
     }
     if (usageRaw && format === "anthropic") {
-      usageRaw = { input_tokens: usageRaw.input_tokens, output_tokens: usageRaw.output_tokens };
+      usageRaw = {
+        input_tokens: usageRaw.input_tokens,
+        output_tokens: usageRaw.output_tokens,
+        ...(usageRaw.cache_read_input_tokens ? { cache_read_input_tokens: usageRaw.cache_read_input_tokens } : {}),
+        ...(usageRaw.cache_creation_input_tokens ? { cache_creation_input_tokens: usageRaw.cache_creation_input_tokens } : {}),
+      };
     }
     yield {
       type: "done",
@@ -839,9 +938,8 @@ function toolCallingMethods(endpoint: LlmEndpoint, fetchFn: FetchLike): Required
   async function complete(request: ChatRequest): Promise<ChatResult> {
     const model = request.model || endpoint.model;
     if (format === "anthropic") {
-      const response = await fetchFn(joinUrl(endpoint.baseUrl, "/v1/messages").replace(/\/v1\/v1\//, "/v1/"), {
-        method: "POST", headers: headersFor(endpoint), body: JSON.stringify(anthropicBody(endpoint, request, false)), signal: request.signal,
-      });
+      const url = joinUrl(endpoint.baseUrl, "/v1/messages").replace(/\/v1\/v1\//, "/v1/");
+      const response = await postWithRetry(fetchFn, url, endpoint, (full) => anthropicBody(endpoint, request, false, full), request.signal);
       if (!response.ok) {
         const detail = await errorText(response);
         throw new LlmHttpError(authHint(response.status, provider, model, detail), response.status);

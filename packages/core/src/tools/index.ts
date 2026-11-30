@@ -32,6 +32,7 @@ import { ingestJobEmails, syncConnectedMailbox, type RawInboxEmail } from "../ag
 import { buildInterviewPrepPlan, debriefInterviewAndEvolve } from "../agent/interview-evolution";
 import { materializeGroundedResumeDoc, runGroundedResumeWorkflow, runRoleIntelligence } from "../agent/role-intelligence";
 import { listDistilledSkills, upsertPersonalSpecialty } from "../agent/rsi";
+import { deleteCareerSchedule, listCareerSchedules, runCareerScheduleNow, toggleCareerSchedule, upsertCareerSchedule } from "../agent/schedules";
 import { exportSkillMarkdown, loadAllSkills, skillCatalog } from "../agent/skills";
 import { runZeroTokenJobTriage } from "../agent/triage";
 import { queryCareerVault } from "../career-vault";
@@ -343,6 +344,24 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
     },
     agent: true,
   },
+  {
+    name: "career_schedule",
+    description: "管理用户的周期性求职定时任务（Hark Scheduled Tasks，存为可撤销记录且同步进 Career Vault）：action=list 列出全部定时任务（只读）；action=create 用自然语言新建周期任务（如「每天早上 9 点帮我初筛今日最值得投的 2 个岗位」「每周五 18:00 做周复盘」）；action=toggle 启停；action=run_now 立即执行一次并返回最新简报摘要；action=delete 删除（可撤销）。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        action: { description: "list / create / toggle / run_now / delete", enum: ["list", "create", "toggle", "run_now", "delete"], title: "Action", type: "string" },
+        id: { anyOf: [{ type: "integer" }, { type: "null" }], default: null, description: "toggle / run_now / delete：定时任务文档 id", title: "Id" },
+        instruction: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "create：自然语言定时任务说明（含频率、时间与要做的事）", title: "Instruction" },
+        title: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "create：可选自定义标题", title: "Title" },
+        enabled: { anyOf: [{ type: "boolean" }, { type: "null" }], default: null, description: "toggle：启用 true 或暂停 false", title: "Enabled" },
+      },
+      required: ["action"],
+      title: "CareerScheduleIn",
+      type: "object",
+    },
+    agent: true,
+  },
 ];
 
 /** The ported tools (TOOL_SPECS), then the TS-only ones: what HTTP /api/tools and the CLI list. */
@@ -560,6 +579,22 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
       d.ctx,
       llmClientToReasoningEngine(d.llm),
     );
+  },
+  career_schedule: async (a, d) => {
+    const action = String(a.action);
+    if (action === "list") return { schedules: await listCareerSchedules(d.store) };
+    if (action === "create") {
+      return upsertCareerSchedule(d.store, {
+        title: typeof a.title === "string" ? a.title : null,
+        instruction: String(a.instruction ?? ""),
+      }, d.ctx);
+    }
+    const id = Number(a.id);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new CoreError("需要提供有效的定时任务 id", "invalid");
+    if (action === "toggle") return toggleCareerSchedule(d.store, id, a.enabled !== false, d.ctx);
+    if (action === "delete") return deleteCareerSchedule(d.store, id, d.ctx);
+    if (action === "run_now") return runCareerScheduleNow(d.store, id, d.ctx, { engine: llmClientToReasoningEngine(d.llm) });
+    throw new CoreError(`不支持的定时任务操作：${action}`, "invalid");
   },
 };
 

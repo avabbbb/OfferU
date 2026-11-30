@@ -1,3 +1,4 @@
+import { bumpStoreEpoch, epochCached } from "./concurrency";
 import {
   DOC_KIND,
   EVENT_KIND,
@@ -394,6 +395,7 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
     now: ctx.now,
     op: ctx.op,
   });
+  bumpStoreEpoch(store);
   return { record, change_id: changeId, existed, ...(openEvents ? { open_events: openEvents } : {}) };
 }
 
@@ -458,6 +460,7 @@ async function deleteRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext
     now: ctx.now,
     op: ctx.op,
   });
+  bumpStoreEpoch(store);
   return { change_id: changeId };
 }
 
@@ -489,6 +492,7 @@ async function undoChangeUnsafe(store: CoreStore, args: Args, ctx: CoreContext):
     });
   }
   await store.updateChange(changeId, { undone_at: ctx.now });
+  bumpStoreEpoch(store);
   return { undone: changeId, summary: row.summary, actor: ctx.actor };
 }
 
@@ -561,87 +565,95 @@ async function mailToday(store: CoreStore, today: string): Promise<Overview["mai
 }
 
 export async function overview(store: CoreStore, ctx: CoreContext): Promise<Overview> {
-  const jobs = await store.all("job");
-  const jobsById = new Map(jobs.map((job) => [job.id, job]));
-  const events = (await store.all("event"))
-    .filter((event) => !event.done && !["rejected", "closed"].includes(String(jobsById.get(event.job_id ?? -1)?.status)))
-    .map((event) => {
-      const job = event.job_id !== null ? jobsById.get(event.job_id) : undefined;
-      return job ? { ...event, job_label: label(job) } : event;
-    })
-    .sort((a, b) => String(a.at ?? "9999").localeCompare(String(b.at ?? "9999")));
+  return epochCached(store, `overview:${ctx.today}`, async () => {
+    const [jobs, rawEvents, profile, docs, recent, mail] = await Promise.all([
+      store.all("job"),
+      store.all("event"),
+      store.first("profile"),
+      store.all("doc"),
+      changesView(store, 5),
+      mailToday(store, ctx.today),
+    ]);
+    const jobsById = new Map(jobs.map((job) => [job.id, job]));
+    const events = rawEvents
+      .filter((event) => !event.done && !["rejected", "closed"].includes(String(jobsById.get(event.job_id ?? -1)?.status)))
+      .map((event) => {
+        const job = event.job_id !== null ? jobsById.get(event.job_id) : undefined;
+        return job ? { ...event, job_label: label(job) } : event;
+      })
+      .sort((a, b) => String(a.at ?? "9999").localeCompare(String(b.at ?? "9999")));
 
-  const todos: Overview["todos"] = { overdue: [], today: [], week: [], later: [], undated: [] };
-  for (const event of events) {
-    const day = dayOf(event.at);
-    const bucket = !day
-      ? "undated"
-      : day < ctx.today
-        ? "overdue"
-        : day === ctx.today
-          ? "today"
-          : day <= addDays(ctx.today, 7)
-            ? "week"
-            : "later";
-    todos[bucket].push(brief(event));
-  }
+    const todos: Overview["todos"] = { overdue: [], today: [], week: [], later: [], undated: [] };
+    for (const event of events) {
+      const day = dayOf(event.at);
+      const bucket = !day
+        ? "undated"
+        : day < ctx.today
+          ? "overdue"
+          : day === ctx.today
+            ? "today"
+            : day <= addDays(ctx.today, 7)
+              ? "week"
+              : "later";
+      todos[bucket].push(brief(event));
+    }
 
-  const statuses = Object.fromEntries(Object.keys(JOB_STATUS).map((status) => [status, [] as StoredRecord[]])) as Record<JobStatus, StoredRecord[]>;
-  for (const job of jobs) {
-    const status = job.status as JobStatus;
-    if (statuses[status]) statuses[status].push(job);
-  }
-  const profile = await store.first("profile");
-  const inferred = statuses.offer.length
-    ? "offer"
-    : statuses.interview.length
-      ? "interviewing"
-      : statuses.test.length
-        ? "testing"
-        : statuses.applied.length
-          ? "applying"
-          : jobs.length
-            ? "preparing"
-            : "not_started";
-  const soon = [...todos.today, ...todos.week].filter((event) =>
-    ["test", "interview", "deadline"].includes(String(event.kind))
-    && (dayOf(event.at) ?? "9999") <= addDays(ctx.today, 2));
-  const stale = statuses.applied.filter((job) => String(job.updated_at).slice(0, 10) <= addDays(ctx.today, -7));
+    const statuses = Object.fromEntries(Object.keys(JOB_STATUS).map((status) => [status, [] as StoredRecord[]])) as Record<JobStatus, StoredRecord[]>;
+    for (const job of jobs) {
+      const status = job.status as JobStatus;
+      if (statuses[status]) statuses[status].push(job);
+    }
+    const inferred = statuses.offer.length
+      ? "offer"
+      : statuses.interview.length
+        ? "interviewing"
+        : statuses.test.length
+          ? "testing"
+          : statuses.applied.length
+            ? "applying"
+            : jobs.length
+              ? "preparing"
+              : "not_started";
+    const soon = [...todos.today, ...todos.week].filter((event) =>
+      ["test", "interview", "deadline"].includes(String(event.kind))
+      && (dayOf(event.at) ?? "9999") <= addDays(ctx.today, 2));
+    const stale = statuses.applied.filter((job) => String(job.updated_at).slice(0, 10) <= addDays(ctx.today, -7));
 
-  let nextStep: Overview["next_step"];
-  if (todos.overdue.length) {
-    const event = todos.overdue[0];
-    nextStep = { title: `处理逾期的「${event.label}」`, why: `原定 ${String(event.at)}`, link: "/" };
-  } else if (soon.length) {
-    const event = soon[0];
-    nextStep = {
-      title: `准备「${event.label}」`,
-      why: `${EVENT_KIND[event.kind as EventKind] ?? "事项"}在 ${String(event.at).replace("T", " ")}`,
-      link: event.job_id ? `/jobs/${event.job_id}` : "/",
+    let nextStep: Overview["next_step"];
+    if (todos.overdue.length) {
+      const event = todos.overdue[0];
+      nextStep = { title: `处理逾期的「${event.label}」`, why: `原定 ${String(event.at)}`, link: "/" };
+    } else if (soon.length) {
+      const event = soon[0];
+      nextStep = {
+        title: `准备「${event.label}」`,
+        why: `${EVENT_KIND[event.kind as EventKind] ?? "事项"}在 ${String(event.at).replace("T", " ")}`,
+        link: event.job_id ? `/jobs/${event.job_id}` : "/",
+      };
+    } else if (!profile?.name) {
+      nextStep = { title: "先建档案", why: "填好基本信息和经历，简历和网申都从这里取", link: "/profile" };
+    } else if (!docs.some((doc) => doc.kind === "resume")) {
+      nextStep = { title: "写一份简历", why: "从档案生成一份，再按岗位改", link: "/resume" };
+    } else if (!jobs.length) {
+      nextStep = { title: "存几个想投的岗位", why: "还没有岗位，OfferU 没法帮你安排", link: "/jobs" };
+    } else if (statuses.saved.length) {
+      const job = statuses.saved[statuses.saved.length - 1];
+      nextStep = { title: `投递「${label(job)}」`, why: `还有 ${statuses.saved.length} 个岗位没投`, link: `/jobs/${job.id}` };
+    } else if (stale.length) {
+      const job = stale[0];
+      nextStep = { title: `跟进「${label(job)}」`, why: "投递超过 7 天没有进展", link: `/jobs/${job.id}` };
+    } else {
+      nextStep = { title: "今天没有急事", why: "可以再找几个岗位，或者准备面试", link: "/jobs" };
+    }
+
+    return {
+      today: ctx.today,
+      stage: stringValue(profile?.stage) || inferred,
+      next_step: nextStep,
+      todos,
+      jobs: Object.fromEntries(Object.keys(JOB_STATUS).map((status) => [status, statuses[status as JobStatus].length])) as Record<JobStatus, number>,
+      recent_changes: recent.items,
+      mail,
     };
-  } else if (!profile?.name) {
-    nextStep = { title: "先建档案", why: "填好基本信息和经历，简历和网申都从这里取", link: "/profile" };
-  } else if (!(await store.all("doc")).some((doc) => doc.kind === "resume")) {
-    nextStep = { title: "写一份简历", why: "从档案生成一份，再按岗位改", link: "/resume" };
-  } else if (!jobs.length) {
-    nextStep = { title: "存几个想投的岗位", why: "还没有岗位，OfferU 没法帮你安排", link: "/jobs" };
-  } else if (statuses.saved.length) {
-    const job = statuses.saved[statuses.saved.length - 1];
-    nextStep = { title: `投递「${label(job)}」`, why: `还有 ${statuses.saved.length} 个岗位没投`, link: `/jobs/${job.id}` };
-  } else if (stale.length) {
-    const job = stale[0];
-    nextStep = { title: `跟进「${label(job)}」`, why: "投递超过 7 天没有进展", link: `/jobs/${job.id}` };
-  } else {
-    nextStep = { title: "今天没有急事", why: "可以再找几个岗位，或者准备面试", link: "/jobs" };
-  }
-
-  return {
-    today: ctx.today,
-    stage: stringValue(profile?.stage) || inferred,
-    next_step: nextStep,
-    todos,
-    jobs: Object.fromEntries(Object.keys(JOB_STATUS).map((status) => [status, statuses[status as JobStatus].length])) as Record<JobStatus, number>,
-    recent_changes: (await changesView(store, 5)).items,
-    mail: await mailToday(store, ctx.today),
-  };
+  });
 }

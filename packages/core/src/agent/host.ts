@@ -129,7 +129,10 @@ export interface AdmissionTicket {
   release(): void;
 }
 
-const clampRuns = (value: unknown): number => Math.min(10, Math.max(1, Math.trunc(Number(value)) || 3));
+/** Maximum configurable simultaneous Agent runs (supports 100+ concurrent agents cleanly). */
+export const MAX_CONCURRENT_AGENT_RUNS = 128;
+
+const clampRuns = (value: unknown): number => Math.min(MAX_CONCURRENT_AGENT_RUNS, Math.max(1, Math.trunc(Number(value)) || 3));
 
 /** Same heuristics as embedded_agent_host._announces_next_step / _dangling_reference. */
 export function announcesNextStep(text: string): boolean {

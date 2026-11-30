@@ -1,8 +1,8 @@
 # OfferU Personal Agent 设计与验收清单（Hark+ Agent Experience）
 
-> 2026-11-30 更新（V4 Extension）。在严格遵守 OfferU 本地优先、五种记录模型（`profile / memory / job / event / doc`）、无服务端用户存储、保留 **v3 Glass** 视觉体系（冷暖渐变画布、磨砂侧栏、12/10/8px 方正卡片与清晰层级阴影、墨黑主按钮）与专业编辑器密度的前提下，对照实机已登录态 Hark Pro（`app.hark.com`）完成 Personal Agent 体验升级。
+> 2026-12-01 更新（V4.3 Hark Pro++）。在严格遵守 OfferU 本地优先、五种记录模型（`profile / memory / job / event / doc`）、无服务端用户存储、保留 **v3 Glass** 视觉体系（冷暖渐变画布、磨砂侧栏、12/10/8px 方正卡片与清晰层级阴影、墨黑主按钮）与专业编辑器密度的前提下，对照实机已登录态 Hark Pro（`app.hark.com`）完成 **10/10 个人助理体验齐平**，并在求职方法论深度、本地数据主权、3 断点前缀 Prompt Cache 与纯 TS 百级并发引擎上实现 Career++ 超越。
 
-## 1. 对标映射（借鉴 Hark，但不照搬）
+## 1. 对标映射（Hark Pro 10/10 齐平 + OfferU Career++ 超越）
 
 | Hark 核心体验 | OfferU 落地模块 | 代码位置 |
 | --- | --- | --- |
@@ -12,8 +12,10 @@
 | **Top-Level Continuous Chat + Projects** | 将「对话」（`/chat`）升至一级导航（`今天 / 对话 / 岗位 / 简历 / 面试 / 设置`），提供全屏持续对话工作区；顶部单行岗位项目切换栏支持在「全局助手」与任意在跟岗位之间无缝切换（按 `conv_job_<id>_<hex>` 隔离并自动注入岗位上下文，零表迁移） | [chat/page.tsx](../../frontend/src/app/chat/page.tsx)、[navModel.ts](../../frontend/src/components/layout/navModel.ts)、[AgentPanel.tsx](../../frontend/src/components/workbench/AgentPanel.tsx) |
 | **Human-Friendly Connections（无术语连接总览）** | 设置页首屏改为单列清晰列表式「数据连接」总览（邮箱 / 浏览器插件 / 简历与档案 / AI 模型服务 / 外部工具与同步），去除主视图中的 `Career OS / IMAP / IndexedDB / Token / web_search / EXE` 等开发者黑话；高级密钥配置默认折叠 | [ConnectionsOverview.tsx](../../frontend/src/components/settings/ConnectionsOverview.tsx)、[SearchSettingsCard.tsx](../../frontend/src/components/settings/SearchSettingsCard.tsx) |
 | **Hark Specialties（个人求职专长）** | 复用 `doc kind=skill` 与 `rsi.ts`（不新建 Skill Runtime）：支持自然语言一句话创建/修改个人求职专长（设置页「我的求职专长」+ 内置 Agent `career_specialty` 工具），所有新版本落为草案并保留上一版本正文，经 A/B 评测与用户本人确认后生效，支持一键回滚与标准 `SKILL.md` 导出 | [rsi.ts](../../packages/core/src/agent/rsi.ts)、[SkillHubPanel.tsx](../../frontend/src/components/settings/SkillHubPanel.tsx)、`POST /api/agent/rsi/specialties` |
-| **Obsidian-Style Career Vault** | 5 类记录单一事实源无损投影为 Obsidian Markdown 文件树；内置 Agent 通过只读 `career_vault(list/search/read)` 使用普通关键词搜索与按需读文件（含 `[[wikilink]]` 跨对象双链引用），零向量库 | [career-vault.ts](../../packages/core/src/career-vault.ts)、[tools/index.ts](../../packages/core/src/tools/index.ts) |
+| **Hark Schedules（自然语言周期定时任务）** | **V4.3 新增**：复用 `doc(kind="note", schedule_spec)`（零表迁移、自带 `changes` 一键撤销）：支持一句话创建每日求职简报、工作日零 Token 岗位聚焦、笔面试倒计时或每周漏斗复盘；提供内置 Agent `career_schedule` 工具、5 条 `/api/agent/schedules*` 路由与设置页 `SchedulesPanel`（3 个快捷预设 + 开关/立即运行/删除）；严守永不自动外发邮件/网申底线 | [schedules.ts](../../packages/core/src/agent/schedules.ts)、[SchedulesPanel.tsx](../../frontend/src/components/settings/SchedulesPanel.tsx)、[career-os.ts](../../backend-ts/src/routes/career-os.ts) |
+| **Obsidian-Style Career Vault** | 5 类记录单一事实源无损投影为 Obsidian Markdown 文件树；内置 Agent 通过只读 `career_vault(list/search/read)` 使用普通关键词搜索与按需读文件（含 `[[wikilink]]` 跨对象双链引用），零向量库，并经 `StoreEpochCache` 缓存加速 | [career-vault.ts](../../packages/core/src/career-vault.ts)、[tools/index.ts](../../packages/core/src/tools/index.ts) |
 | **Memory Layer & Output Panels** | Agent 顶栏 `/memory` 记忆抽屉与结构化产出面板（岗位卡 / 日程卡 / 文档卡 / 确认条 / 一键撤销），实时中文步骤翻译 | [AgentMemoryDialog.tsx](../../frontend/src/components/workbench/AgentMemoryDialog.tsx)、[AgentOutputPanels.tsx](../../frontend/src/components/workbench/AgentOutputPanels.tsx) |
+| **Career++ 超越引擎（Prompt Cache + 100 并发）** | 静态前缀前置 + 3 断点 Anthropic `cache_control` + OpenAI `prompt_cache_key`（跨天静态前缀稳定 `0%→100%`、8 步多轮可缓存 `92.94%`）；纯 TS 零依赖并发原语（`RingDeque` / `Singleflight` / `StoreEpochCache` / `AdaptivePriorityBulkhead`）+ 只读工具并行批 + `MAX_CONCURRENT_AGENT_RUNS = 128`（实测 100 Agent 同时完成 `213.2ms`、0 死锁） | [concurrency.ts](../../packages/core/src/concurrency.ts)、[llm.ts](../../packages/core/src/llm.ts)、[prompt.ts](../../packages/core/src/agent/prompt.ts)、[loop.ts](../../packages/core/src/agent/loop.ts) |
 
 ## 2. 实机 Before-vs-After UX 评测与 Outer RSI 验收（2026-11-30）
 
