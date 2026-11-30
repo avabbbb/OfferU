@@ -116,8 +116,138 @@
       "uniques": 23
     }
   },
-  "snapshots": [],
-  "releaseAssets": [],
+  "snapshots": [
+    {
+      "date": "2026-11-30",
+      "stars": 23,
+      "forks": 5,
+      "watchers": 0,
+      "releases": 5,
+      "downloads": 39
+    }
+  ],
+  "releaseAssets": [
+    {
+      "release": "dogfood-0.4.0-338",
+      "name": "version-windows-x64.json",
+      "downloads": 4,
+      "updatedAt": "2026-10-11T16:26:46Z"
+    },
+    {
+      "release": "v0.2.0-lite",
+      "name": "offeru-0.2.0-py3-none-any.whl",
+      "downloads": 3,
+      "updatedAt": "2026-10-26T12:25:12Z"
+    },
+    {
+      "release": "dogfood-0.4.0-338",
+      "name": "OfferU-0.4.0-arm64.dmg",
+      "downloads": 3,
+      "updatedAt": "2026-10-11T16:26:58Z"
+    },
+    {
+      "release": "dogfood-0.4.0-338",
+      "name": "OfferU-0.4.0-x64.dmg",
+      "downloads": 3,
+      "updatedAt": "2026-10-11T16:26:57Z"
+    },
+    {
+      "release": "dogfood-0.4.0-338",
+      "name": "OfferU-Setup-0.4.0.exe",
+      "downloads": 3,
+      "updatedAt": "2026-10-11T16:26:58Z"
+    },
+    {
+      "release": "dogfood-0.4.0-338",
+      "name": "RELEASE_NOTES.md",
+      "downloads": 3,
+      "updatedAt": "2026-10-11T16:26:46Z"
+    },
+    {
+      "release": "dogfood-0.4.0-338",
+      "name": "THIRD_PARTY_NOTICES.md",
+      "downloads": 3,
+      "updatedAt": "2026-10-11T16:26:46Z"
+    },
+    {
+      "release": "dogfood-0.4.0-338",
+      "name": "artifacts-windows-x64.json",
+      "downloads": 2,
+      "updatedAt": "2026-10-11T16:26:46Z"
+    },
+    {
+      "release": "dogfood-0.4.0-338",
+      "name": "LICENSE",
+      "downloads": 2,
+      "updatedAt": "2026-10-11T16:26:46Z"
+    },
+    {
+      "release": "dogfood-0.4.0-338",
+      "name": "OfferU-0.4.0-x64.msi",
+      "downloads": 2,
+      "updatedAt": "2026-10-11T16:27:03Z"
+    },
+    {
+      "release": "dogfood-0.4.0-338",
+      "name": "SHA256SUMS.txt",
+      "downloads": 2,
+      "updatedAt": "2026-10-11T16:26:46Z"
+    },
+    {
+      "release": "nightly",
+      "name": "OfferU-0.2.0-arm64.dmg",
+      "downloads": 1,
+      "updatedAt": "2026-11-26T03:30:00Z"
+    },
+    {
+      "release": "nightly",
+      "name": "OfferU-0.2.0-windows-x64-portable.zip",
+      "downloads": 1,
+      "updatedAt": "2026-11-26T03:30:05Z"
+    },
+    {
+      "release": "nightly",
+      "name": "OfferU-0.2.0-x64.dmg",
+      "downloads": 1,
+      "updatedAt": "2026-11-26T03:30:10Z"
+    },
+    {
+      "release": "nightly",
+      "name": "OfferU-0.2.0-x64.msi",
+      "downloads": 1,
+      "updatedAt": "2026-11-26T03:30:05Z"
+    },
+    {
+      "release": "nightly",
+      "name": "OfferU-Setup-0.2.0.exe",
+      "downloads": 1,
+      "updatedAt": "2026-11-26T03:30:03Z"
+    },
+    {
+      "release": "dogfood-0.4.0-338",
+      "name": "artifacts-offeru-macos-arm64.json",
+      "downloads": 1,
+      "updatedAt": "2026-10-11T16:26:46Z"
+    },
+    {
+      "release": "dogfood-0.4.0-338",
+      "name": "artifacts-offeru-macos-x64.json",
+      "downloads": 1,
+      "updatedAt": "2026-10-11T16:26:46Z"
+    },
+    {
+      "release": "dogfood-0.4.0-338",
+      "name": "version-offeru-macos-arm64.json",
+      "downloads": 1,
+      "updatedAt": "2026-10-11T16:26:46Z"
+    },
+    {
+      "release": "dogfood-0.4.0-338",
+      "name": "version-offeru-macos-x64.json",
+      "downloads": 1,
+      "updatedAt": "2026-10-11T16:26:46Z"
+    }
+  ],
   "window14": {
     "views": {
       "count": 21,
@@ -127,5 +257,6 @@
       "count": 2015,
       "uniques": 418
     }
-  }
+  },
+  "updatedAt": "2026-11-30T06:38:41.640Z"
 }
