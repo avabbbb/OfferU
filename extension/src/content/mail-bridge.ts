@@ -17,6 +17,8 @@ const ROUTES: Record<string, { runtime: string; ack: string; payload: (data: Rec
   "mail-set-provider": { runtime: "OFFERU_MAIL_SET_PROVIDER", ack: "mail-set-provider-ack", payload: (data) => ({ provider: data.provider }) },
   "mail-compose": { runtime: "OFFERU_MAIL_COMPOSE", ack: "mail-compose-ack", payload: (data) => ({ compose: data.compose }) },
   "mail-inbox-take": { runtime: "OFFERU_MAIL_INBOX_TAKE", ack: "mail-inbox-ack", payload: () => ({}) },
+  "mail-scan-inbox": { runtime: "OFFERU_MAIL_SCAN_INBOX", ack: "mail-scan-inbox-ack", payload: (data) => ({ limit: data.limit, open_if_none: data.open_if_none, open_provider: data.open_provider }) },
+  "job-inbox-take": { runtime: "OFFERU_JOB_INBOX_TAKE", ack: "job-inbox-ack", payload: () => ({}) },
 };
 
 /** 装桥；不在 OfferU 顶层页面时什么都不做并返回 false。 */
@@ -44,9 +46,16 @@ export function installMailBridge(win: BridgeWindow, runtime: MailBridgeRuntime)
   });
 
   runtime.onMessage((message) => {
-    if ((message as { type?: string } | null)?.type !== "OFFERU_MAIL_INCOMING") return false;
-    reply({ type: "mail-incoming" });
-    return true;
+    const type = (message as { type?: string } | null)?.type;
+    if (type === "OFFERU_MAIL_INCOMING") {
+      reply({ type: "mail-incoming" });
+      return true;
+    }
+    if (type === "OFFERU_JOB_INCOMING") {
+      reply({ type: "job-incoming" });
+      return true;
+    }
+    return false;
   });
 
   reply({ type: "mail-ready" });

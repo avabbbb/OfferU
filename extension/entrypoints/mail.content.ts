@@ -14,6 +14,14 @@ export default defineContentScript({
               resolve(response as Record<string, unknown> | undefined);
             });
           }),
+        onMessage: (listener) => {
+          chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+            const out = listener(message);
+            if (out === undefined) return false;
+            sendResponse(out);
+            return false;
+          });
+        },
       });
     } catch {
       // extension context gone (reloaded)

@@ -33,7 +33,7 @@ import {
   normalizeOfferUServerUrl,
 } from "./background/server-url.js";
 import { handleRelayPort, isOfferUOrigin, relayCapabilities, type RelayPort } from "./background/llm-relay.js";
-import { handleMailMessage, isMailMessage, type KeyValueStore, type MailBackgroundDeps } from "./background/mail.js";
+import { enqueueWebJob, handleMailMessage, isMailMessage, type KeyValueStore, type MailBackgroundDeps } from "./background/mail.js";
 import { safeExtensionDebugPayload, safeExtensionError } from "./lib/safe-error.js";
 import {
   buildSmartFillProfileFieldValues,
@@ -1455,10 +1455,12 @@ chrome.runtime.onMessage.addListener(
   }
 );
 
-// ---- 存为岗位：popup 按钮和右键菜单共用，直接写进本机 OfferU ----
+// ---- 存为岗位：popup 按钮和右键菜单共用；优先写本机 OfferU，没开伴侣时自动直送线上网页版 OfferU ----
 async function saveTabAsJob(tabId: number | undefined, page?: PageSnapshot): Promise<SavePageResult> {
   const settings = await getSettings();
-  return savePageAsJob(tabId, settings.serverUrl, page);
+  return savePageAsJob(tabId, settings.serverUrl, page, {
+    enqueue: (job) => enqueueWebJob(job, mailDeps),
+  });
 }
 
 async function saveActiveTabAsJob(): Promise<SavePageResult> {
@@ -1514,6 +1516,19 @@ const mailDeps: MailBackgroundDeps = {
     const tabs = await chrome.tabs.query({ url: ["https://offeru.avabbbb.com/*", "http://localhost/*", "http://127.0.0.1/*"] });
     return tabs.filter((tab) => tab.id !== undefined && tab.url).map((tab) => ({ id: tab.id!, url: tab.url! }));
   },
+  webmailTabs: async () => {
+    const tabs = await chrome.tabs.query({
+      url: ["https://mail.google.com/*", "https://mail.qq.com/*", "https://wx.mail.qq.com/*", "https://mail.163.com/*"],
+    });
+    return tabs.filter((tab) => tab.id !== undefined && tab.url).map((tab) => ({ id: tab.id!, url: tab.url! }));
+  },
+  requestTab: (tabId, message) =>
+    new Promise((resolve) => {
+      chrome.tabs.sendMessage(tabId, message, (response) => {
+        void chrome.runtime.lastError;
+        resolve(response && typeof response === "object" ? (response as Record<string, unknown>) : null);
+      });
+    }),
   notifyTab: (tabId, message) =>
     new Promise((resolve) => {
       chrome.tabs.sendMessage(tabId, message, (response) => {

@@ -22,6 +22,7 @@ export interface ExtensionCapabilities {
   stream: boolean;
   abort: boolean;
   hosts: string[];
+  searchHosts?: string[];
   pathHosts: Record<string, string[]>;
 }
 
@@ -58,7 +59,15 @@ const nextId = () => `llm-${Date.now().toString(36)}-${(seq += 1)}-${Math.random
 function capable(value: unknown): ExtensionCapabilities | null {
   const caps = value as Partial<ExtensionCapabilities> | null;
   if (!caps || caps.protocol !== EXT_PROTOCOL || !caps.stream || !caps.abort || !Array.isArray(caps.hosts)) return null;
-  return { protocol: caps.protocol, version: String(caps.version || ""), stream: true, abort: true, hosts: caps.hosts.map(String), pathHosts: caps.pathHosts || {} };
+  return {
+    protocol: caps.protocol,
+    version: String(caps.version || ""),
+    stream: true,
+    abort: true,
+    hosts: caps.hosts.map(String),
+    searchHosts: Array.isArray(caps.searchHosts) ? caps.searchHosts.map(String) : [],
+    pathHosts: caps.pathHosts || {},
+  };
 }
 
 function headerPairs(headers: HeadersInit | undefined): Array<[string, string]> {
@@ -127,7 +136,7 @@ export function createExtensionLlmTransport(win: ExtensionWindow, options: { hel
   function supports(url: URL, current: ExtensionCapabilities): boolean {
     if (url.protocol !== "https:") return false;
     const host = url.hostname.toLowerCase();
-    if (current.hosts.includes(host)) return true;
+    if (current.hosts.includes(host) || (current.searchHosts ?? []).includes(host)) return true;
     return (current.pathHosts[host] || []).some((prefix) => url.pathname.startsWith(prefix));
   }
 

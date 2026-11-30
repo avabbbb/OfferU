@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { COMPOSE_TTL_MS, composeKey, handleMailMessage, INBOX_KEY, PROVIDER_KEY, type MailBackgroundDeps, type MailSender } from "./mail.js";
+import { COMPOSE_TTL_MS, composeKey, enqueueWebJob, handleMailMessage, INBOX_KEY, JOB_INBOX_KEY, PROVIDER_KEY, type MailBackgroundDeps, type MailSender } from "./mail.js";
 
 function memory() {
   const data = new Map<string, unknown>();
@@ -86,5 +86,41 @@ describe("mail background", () => {
     const noTab = setup();
     expect(await handleMailMessage({ type: "OFFERU_MAIL_HANDOFF", message }, gmailTab(9), noTab.deps)).toEqual({ ok: true, delivered: "opened" });
     expect(noTab.opened).toEqual(["https://offeru.avabbbb.com/"]);
+  });
+
+  it("scans open webmail tabs read-only and drains queued web jobs for online OfferU", async () => {
+    const { deps, session, notified, opened } = setup({ offeruTabs: [{ id: 5, url: "http://localhost:7410/" }] });
+    await handleMailMessage({ type: "OFFERU_MAIL_HELLO" }, page, deps);
+
+    deps.webmailTabs = async () => [{ id: 12, url: "https://mail.google.com/mail/u/0/#inbox" }];
+    deps.requestTab = async () => ({
+      ok: true,
+      url: "https://mail.google.com/mail/u/0/#inbox",
+      messages: [
+        { from: "米哈游招聘 <hr@mihoyo.com>", subject: "【米哈游】一面视频面试邀请", date: "10:20", text: "时间 2026-12-10 14:00", links: ["https://meeting.tencent.com/dm/123"] },
+      ],
+    });
+    const scanned = await handleMailMessage({ type: "OFFERU_MAIL_SCAN_INBOX", limit: 15 }, page, deps) as { ok: boolean; scanned_tabs: number; messages: Array<{ provider: string; subject: string }> };
+    expect(scanned.ok).toBe(true);
+    expect(scanned.scanned_tabs).toBe(1);
+    expect(scanned.messages[0]).toMatchObject({ provider: "gmail", subject: "【米哈游】一面视频面试邀请" });
+
+    // No open webmail tabs + open_if_none opens user's chosen provider tab cleanly
+    deps.webmailTabs = async () => [];
+    const openedRes = await handleMailMessage({ type: "OFFERU_MAIL_SCAN_INBOX", open_if_none: true, open_provider: "qq" }, page, deps) as { ok: boolean; opened: boolean };
+    expect(openedRes.ok).toBe(true);
+    expect(openedRes.opened).toBe(true);
+    expect(opened).toContain("https://mail.qq.com/");
+
+    // Web job queue: delivers to open OfferU tab and drains on OFFERU_JOB_INBOX_TAKE
+    const enq = await enqueueWebJob({ data: { title: "AI Agent 产品", company: "飞书", url: "https://jobs.bytedance.com/1" }, deadline: "2026-12-30" }, deps);
+    expect(enq).toEqual({ ok: true, delivered: "tab" });
+    expect(notified).toContain(5);
+    const taken = await handleMailMessage({ type: "OFFERU_JOB_INBOX_TAKE" }, page, deps) as { ok: boolean; jobs: Array<{ data: { title: string }; deadline: string }> };
+    expect(taken.ok).toBe(true);
+    expect(taken.jobs).toHaveLength(1);
+    expect(taken.jobs[0].data.title).toBe("AI Agent 产品");
+    expect(taken.jobs[0].deadline).toBe("2026-12-30");
+    expect(session.data.has(JOB_INBOX_KEY)).toBe(false);
   });
 });

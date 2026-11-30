@@ -103,12 +103,17 @@ export function toJobData(page: PageSnapshot): Record<string, unknown> {
   return Object.fromEntries(Object.entries(data).filter(([, value]) => value !== null && value !== ""));
 }
 
+export interface SavePageWebFallback {
+  enqueue(job: { data: Record<string, unknown>; deadline?: string | null }): Promise<{ ok: true; delivered: "tab" | "opened" }>;
+}
+
 // snapshot 由 content script 直接读好传进来时（悬浮 dock 抽屉里点「存为岗位」是页内点击，拿不到 activeTab）就不再注入；
 // 只有没带快照时才用 executeScript 读 tabId 对应的页面。
 export async function savePageAsJob(
   tabId: number | undefined,
   serverUrl: string,
   snapshot?: PageSnapshot,
+  webFallback?: SavePageWebFallback,
 ): Promise<SavePageResult> {
   let page: PageSnapshot | undefined = snapshot;
   if (!page) {
@@ -121,26 +126,40 @@ export async function savePageAsJob(
     }
   }
   if (!page) return { ok: false, message: "这个页面读不了" };
+  const jobData = toJobData(page);
+  const deadlineRaw = findPosting(page.ldjson)?.validThrough;
+  const deadline = deadlineRaw ? String(deadlineRaw).slice(0, 10) : null;
   const headers = { "content-type": "application/json", "x-offeru-actor": encodeURIComponent(ACTOR) };
   let resp: Response;
   try {
     resp = await fetch(serverUrl + "/api/tools/save", {
       method: "POST",
       headers,
-      body: JSON.stringify({ type: "job", data: toJobData(page) }),
+      body: JSON.stringify({ type: "job", data: jobData }),
     });
   } catch {
+    if (webFallback) {
+      const queued = await webFallback.enqueue({ data: jobData, deadline }).catch(() => null);
+      if (queued?.ok) {
+        const title = String(jobData.title ?? "岗位");
+        return {
+          ok: true,
+          message: queued.delivered === "tab"
+            ? `已发送到线上 OfferU 网页并保存：${title}`
+            : `已打开线上 OfferU 网页保存：${title}`,
+        };
+      }
+    }
     return { ok: false, message: "连不上 OfferU（" + serverUrl + "），后端启动了吗？" };
   }
   const body = await resp.json();
   if (!resp.ok) return { ok: false, message: "没存上：" + (body.detail ?? resp.status) };
   // 截止日期按设计存成 event（kind=deadline），挂在刚建的岗位下；没存上不影响岗位本身。
-  const deadline = findPosting(page.ldjson)?.validThrough;
   if (deadline && !body.existed) {
     await fetch(serverUrl + "/api/tools/save", {
       method: "POST",
       headers,
-      body: JSON.stringify({ type: "event", data: { title: "截止：" + body.record.title, kind: "deadline", at: String(deadline).slice(0, 10), job_id: body.record.id } }),
+      body: JSON.stringify({ type: "event", data: { title: "截止：" + body.record.title, kind: "deadline", at: deadline, job_id: body.record.id } }),
     }).catch(() => undefined);
   }
   return { ok: true, message: (body.existed ? "这个岗位之前存过，已更新：" : "已存为岗位：") + body.record.title, id: body.record.id };

@@ -57,4 +57,26 @@ export const gmailAdapter: WebmailAdapter = {
       links: linksIn(body),
     };
   },
+  scanInbox(doc, limit = 25) {
+    const rows = Array.from(doc.querySelectorAll<HTMLElement>("tr.zA")).slice(0, limit);
+    const out = [];
+    for (const row of rows) {
+      const senderEl = row.querySelector<HTMLElement>("span.yP[email], span.zF[email], .yX .yW span[email], .yX .yW span");
+      const email = senderEl?.getAttribute("email") || "";
+      const name = senderEl?.getAttribute("name") || senderEl?.textContent?.trim() || "";
+      const subject = row.querySelector<HTMLElement>("span.bog, .y6 span")?.textContent?.trim() || "";
+      const snippet = row.querySelector<HTMLElement>("span.y2")?.textContent?.replace(/^\s*[-–—]\s*/, "").trim() || "";
+      const dateEl = row.querySelector<HTMLElement>("td.xW span[title], td.xW span");
+      const date = dateEl?.getAttribute("title") || dateEl?.textContent?.trim() || "";
+      if (!subject && !snippet) continue;
+      out.push({
+        from: email ? (name && name !== email ? `${name} <${email}>` : email) : name,
+        subject,
+        date,
+        text: snippet || subject,
+        links: [],
+      });
+    }
+    return out;
+  },
 };

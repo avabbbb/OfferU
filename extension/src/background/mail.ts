@@ -5,7 +5,7 @@
 // 待填草稿按标签页存在 storage.session（浏览器关了就没），15 分钟过期；交出的邮件同样只在 session 里排队。
 import {
   isWebmailId, MAIL_PROTOCOL, normalizeHandoff, parseComposeRequest, WEBMAIL_PROVIDERS,
-  type ComposeRequest, type HandoffMessage, type MailCapabilities, type WebmailId,
+  type ComposeRequest, type HandoffMessage, type MailCapabilities, type QueuedWebJob, type WebmailId,
 } from "../mail/contract.js";
 import { adapterFor, adapterForHost } from "../mail/providers/index.js";
 import { isOfferUOrigin, OFFERU_WEB_ORIGINS } from "./llm-relay.js";
@@ -15,6 +15,8 @@ export const MAIL_MESSAGE_TYPES = [
   "OFFERU_MAIL_SET_PROVIDER",
   "OFFERU_MAIL_COMPOSE",
   "OFFERU_MAIL_INBOX_TAKE",
+  "OFFERU_MAIL_SCAN_INBOX",
+  "OFFERU_JOB_INBOX_TAKE",
   "OFFERU_MAIL_COMPOSE_TAKE",
   "OFFERU_MAIL_COMPOSE_DONE",
   "OFFERU_MAIL_HANDOFF",
@@ -29,9 +31,11 @@ export function isMailMessage(message: unknown): message is { type: MailMessageT
 export const PROVIDER_KEY = "offeruMailProvider";
 export const WEB_ORIGIN_KEY = "offeruWebOrigin";
 export const INBOX_KEY = "offeruMailInbox";
+export const JOB_INBOX_KEY = "offeruWebJobInbox";
 export const composeKey = (tabId: number) => `offeruMailCompose:${tabId}`;
 export const COMPOSE_TTL_MS = 15 * 60 * 1000;
 const INBOX_LIMIT = 10;
+const JOB_INBOX_LIMIT = 20;
 
 export interface KeyValueStore {
   get(key: string): Promise<unknown>;
@@ -55,6 +59,10 @@ export interface MailBackgroundDeps {
   openTab(url: string): Promise<{ id?: number }>;
   /** 打开着的 OfferU 网页标签（url 带 origin）。 */
   offeruTabs(): Promise<Array<{ id: number; url: string }>>;
+  /** 打开着的邮箱网页标签（Gmail / QQ / 163），用于只读扫描当前收件箱可见列表。 */
+  webmailTabs?(): Promise<Array<{ id: number; url: string }>>;
+  /** 向邮箱标签页内容脚本发一次只读扫描请求并拿回结果。 */
+  requestTab?(tabId: number, message: unknown): Promise<Record<string, unknown> | null>;
   /** 给 OfferU 标签的内容脚本发消息；送达返回 true。 */
   notifyTab(tabId: number, message: unknown): Promise<boolean>;
   focusTab(tabId: number): Promise<void>;
@@ -84,10 +92,35 @@ export async function mailCapabilities(deps: MailBackgroundDeps): Promise<MailCa
     provider: await provider(deps),
     compose: true,
     handoff: true,
+    scanInbox: true,
+    webJobQueue: true,
   };
 }
 
-/** 处理一条邮箱相关消息；不是邮箱消息返回 undefined（交给别的监听器）。 */
+/** 网页版无本地 EXE 时：把插件抓取的岗位快照入队并通知打开的 OfferU 网页标签自动保存进 IndexedDB。 */
+export async function enqueueWebJob(
+  job: { data: Record<string, unknown>; deadline?: string | null },
+  deps: Pick<MailBackgroundDeps, "local" | "session" | "offeruTabs" | "notifyTab" | "openTab" | "now">,
+): Promise<{ ok: true; delivered: "tab" | "opened" }> {
+  const existing = ((await deps.session.get(JOB_INBOX_KEY)) as QueuedWebJob[] | undefined) ?? [];
+  const item: QueuedWebJob = { data: job.data, deadline: job.deadline ?? null, queued_at: deps.now() };
+  await deps.session.set(JOB_INBOX_KEY, [...existing, item].slice(-JOB_INBOX_LIMIT));
+
+  const known = await deps.local.get(WEB_ORIGIN_KEY);
+  const webOrigin = typeof known === "string" && isOfferUOrigin(known) ? known : OFFERU_WEB_ORIGINS[0];
+  const tabs = (await deps.offeruTabs()).filter((tab) => {
+    try { return new URL(tab.url).origin === webOrigin; } catch { return false; }
+  });
+  for (const tab of tabs) {
+    if (await deps.notifyTab(tab.id, { type: "OFFERU_JOB_INCOMING" })) {
+      return { ok: true, delivered: "tab" };
+    }
+  }
+  await deps.openTab(`${webOrigin}/#/jobs`);
+  return { ok: true, delivered: "opened" };
+}
+
+/** 处理一条邮箱/网页桥相关消息；不是桥消息返回 undefined（交给别的监听器）。 */
 export async function handleMailMessage(message: unknown, sender: MailSender, deps: MailBackgroundDeps): Promise<unknown> {
   if (!isMailMessage(message)) return undefined;
   if (sender.id !== deps.extensionId) return { ok: false, error: "forbidden" };
@@ -98,6 +131,8 @@ export async function handleMailMessage(message: unknown, sender: MailSender, de
     case "OFFERU_MAIL_SET_PROVIDER":
     case "OFFERU_MAIL_COMPOSE":
     case "OFFERU_MAIL_INBOX_TAKE":
+    case "OFFERU_MAIL_SCAN_INBOX":
+    case "OFFERU_JOB_INBOX_TAKE":
       if (!isOfferUOrigin(origin) || sender.frameId) return { ok: false, error: "只接受 OfferU 网页的请求" };
       break;
     default: {
@@ -132,6 +167,59 @@ export async function handleMailMessage(message: unknown, sender: MailSender, de
       const inbox = ((await deps.session.get(INBOX_KEY)) as HandoffMessage[] | undefined) ?? [];
       await deps.session.remove(INBOX_KEY);
       return { ok: true, messages: inbox };
+    }
+
+    case "OFFERU_JOB_INBOX_TAKE": {
+      const jobs = ((await deps.session.get(JOB_INBOX_KEY)) as QueuedWebJob[] | undefined) ?? [];
+      await deps.session.remove(JOB_INBOX_KEY);
+      return { ok: true, jobs };
+    }
+
+    case "OFFERU_MAIL_SCAN_INBOX": {
+      const tabs = deps.webmailTabs ? await deps.webmailTabs() : [];
+      if (!tabs.length) {
+        const openProvider = isWebmailId(message.open_provider) ? message.open_provider : await provider(deps);
+        if (openProvider && message.open_if_none) {
+          const baseUrls: Record<WebmailId, string> = {
+            gmail: "https://mail.google.com/",
+            qq: "https://mail.qq.com/",
+            "163": "https://mail.163.com/",
+          };
+          await deps.openTab(baseUrls[openProvider]);
+          return { ok: true, scanned_tabs: 0, messages: [], opened: true, error: "已为你打开邮箱标签页，加载出收件箱后再点一次「扫描已打开邮箱」即可同步。" };
+        }
+        return { ok: false, scanned_tabs: 0, messages: [], error: "未找到已打开的 Gmail / QQ / 163 邮箱标签页。先打开你已登录的邮箱网页再扫描。" };
+      }
+      const limit = Math.max(1, Math.min(40, Number(message.limit) || 25));
+      const collected: HandoffMessage[] = [];
+      const seen = new Set<string>();
+      let scannedTabs = 0;
+      for (const tab of tabs) {
+        if (!deps.requestTab) continue;
+        const reply = await deps.requestTab(tab.id, { type: "OFFERU_MAIL_SCAN_PAGE", limit }).catch(() => null);
+        if (!reply || !reply.ok || !Array.isArray(reply.messages)) continue;
+        scannedTabs += 1;
+        const host = (() => { try { return new URL(tab.url).hostname; } catch { return ""; } })();
+        const adapter = adapterForHost(host);
+        if (!adapter) continue;
+        for (const raw of reply.messages as Array<Partial<HandoffMessage>>) {
+          const item = normalizeHandoff({
+            provider: adapter.id,
+            from: String(raw.from ?? ""),
+            subject: String(raw.subject ?? ""),
+            date: String(raw.date ?? ""),
+            text: String(raw.text ?? ""),
+            links: Array.isArray(raw.links) ? raw.links.map(String) : [],
+            url: typeof reply.url === "string" ? reply.url : tab.url,
+          });
+          if (!item.subject && !item.text) continue;
+          const key = `${item.provider}::${item.from}::${item.subject}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          collected.push(item);
+        }
+      }
+      return { ok: true, scanned_tabs: scannedTabs, messages: collected.slice(0, 40) };
     }
 
     case "OFFERU_MAIL_COMPOSE_TAKE": {

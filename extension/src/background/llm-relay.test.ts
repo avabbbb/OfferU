@@ -11,6 +11,8 @@ import {
   LLM_RELAY_PATH_HOSTS,
   LLM_RELAY_PORT_NAME,
   llmRelayHostPermissions,
+  SEARCH_RELAY_HOSTS,
+  searchRelayHostPermissions,
   validateRelayRequest,
   type RelayIn,
   type RelayOut,
@@ -41,6 +43,26 @@ describe("relay allowlist", () => {
     expect(perms).toContain("https://opencode.ai/*");
     expect(perms.every((perm) => /^https:\/\/[a-z0-9.-]+\/\*$/.test(perm))).toBe(true);
     expect(perms.some((perm) => perm.includes("*.") || perm.includes("<all_urls>"))).toBe(false);
+    const searchPerms = searchRelayHostPermissions();
+    expect(searchPerms).toContain("https://api.bochaai.com/*");
+    expect(searchPerms).toContain("https://api.search.brave.com/*");
+    expect(searchPerms.every((perm) => /^https:\/\/[a-z0-9.-]+\/\*$/.test(perm))).toBe(true);
+    expect(SEARCH_RELAY_HOSTS).toHaveLength(5);
+    expect(validateRelayRequest({
+      type: "start",
+      url: "https://api.search.brave.com/res/v1/web/search?q=offeru",
+      method: "GET",
+      headers: [["X-Subscription-Token", "bsa_test"], ["Cookie", "drop=me"]],
+    })).toEqual({
+      ok: true,
+      request: {
+        url: "https://api.search.brave.com/res/v1/web/search?q=offeru",
+        method: "GET",
+        headers: { "x-subscription-token": "bsa_test" },
+        body: undefined,
+      },
+    });
+    expect(validateRelayRequest({ type: "start", url: "https://api.search.brave.com/other", method: "GET" })).toMatchObject({ ok: false });
   });
 
   it("allows only https built-in hosts, OpenCode only under its paths", () => {

@@ -69,4 +69,28 @@ export const qqAdapter: WebmailAdapter = {
       links: linksIn(body),
     };
   },
+  scanInbox(doc, limit = 25) {
+    const out = [];
+    for (const scope of reachableDocuments(doc)) {
+      const rows = Array.from(scope.querySelectorAll<HTMLElement>(".mail-list-item, .list_item, table.i tr, [class*='mail-item']")).slice(0, limit);
+      for (const row of rows) {
+        const subject = row.querySelector<HTMLElement>(".mail-list-subject, .tt, .gt u, [class*='subject']")?.textContent?.trim() || "";
+        const senderEl = row.querySelector<HTMLElement>(".mail-list-sender, .tl, [e*='@'], [title*='@'], [class*='sender'], [class*='from']");
+        const addr = senderEl?.getAttribute("e") || senderEl?.getAttribute("title") || "";
+        const name = senderEl?.textContent?.trim() || "";
+        const snippet = row.querySelector<HTMLElement>(".mail-list-abstract, .mail-list-summary, .b_size, [class*='abstract'], [class*='summary']")?.textContent?.trim() || "";
+        const date = row.querySelector<HTMLElement>(".mail-list-time, .dt, [class*='time'], [class*='date']")?.textContent?.trim() || "";
+        if (!subject && !snippet) continue;
+        out.push({
+          from: addr && name && !name.includes(addr) ? `${name} <${addr}>` : addr || name,
+          subject,
+          date,
+          text: snippet || subject,
+          links: [],
+        });
+        if (out.length >= limit) return out;
+      }
+    }
+    return out;
+  },
 };

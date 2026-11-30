@@ -28,6 +28,8 @@ export interface WebmailAdapter {
   openCompose(doc: Document): boolean;
   /** 当前打开的这一封邮件；不在读信页返回 null。 */
   readOpen(doc: Document): OpenMessage | null;
+  /** 可选：只读扫描当前收件箱列表可见行（发件人/主题/摘要/时间），不碰密码或发信。 */
+  scanInbox?(doc: Document, limit?: number): OpenMessage[];
 }
 
 export function matchesHost(adapter: WebmailAdapter, hostname: string): boolean {

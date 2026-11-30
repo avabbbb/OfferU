@@ -8,6 +8,7 @@ import { adapterForHost, type WebmailAdapter } from "./providers/index.js";
 
 export interface WebmailRuntime {
   send(message: unknown): Promise<Record<string, unknown> | undefined>;
+  onMessage?(listener: (message: unknown) => unknown): void;
 }
 
 function download(request: ComposeRequest, doc: Document): void {
@@ -93,6 +94,26 @@ export function startWebmail(win: Window, runtime: WebmailRuntime): boolean {
   const adapter = adapterForHost(win.location.hostname);
   if (!adapter) return false;
   const overlay = new MailOverlay(win.document);
+  runtime.onMessage?.((message) => {
+    const req = message as { type?: string; limit?: number } | null;
+    if (req?.type !== "OFFERU_MAIL_SCAN_PAGE") return undefined;
+    const limit = Math.max(1, Math.min(40, Number(req.limit) || 25));
+    const items = [];
+    const seen = new Set<string>();
+    const open = adapter.readOpen(win.document);
+    if (open && (open.subject || open.text)) {
+      seen.add(`${open.from}::${open.subject}`);
+      items.push(open);
+    }
+    for (const row of adapter.scanInbox?.(win.document, limit) ?? []) {
+      const key = `${row.from}::${row.subject}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push(row);
+      if (items.length >= limit) break;
+    }
+    return { ok: true, provider: adapter.id, url: win.location.href, messages: items };
+  });
   void runPendingCompose(win.document, adapter, runtime, overlay)
     .catch(() => undefined)
     .finally(() => watchOpenMessages(win.document, adapter, runtime, overlay));

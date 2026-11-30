@@ -4,8 +4,8 @@
 
 ## 网页版（local-web）
 
-- **抓网页、按链接存岗位**受浏览器 CORS 限制，多数招聘站会失败；Worker 刻意不做通用代理。粘贴 JD 文本可用。
-- **联网搜索**：Bocha / Tavily / Serper / Exa / Brave 的 Key 还没进 `/api/config`，网页版没有搜索；桌面伴侣通过环境变量自动回退。
+- **按链接抓网页**受浏览器 CORS 限制，多数招聘站直接贴链接会失败（Worker 刻意不做通用代理）；装了 OfferU 浏览器插件后在招聘页点「存为岗位」会自动直达线上网页写入 IndexedDB，也可直接粘贴 JD 文本。
+- **联网搜索**：已在「设置 › 账号与来源」支持 Bocha / Tavily / Serper / Exa / Brave Key 加密存 IndexedDB，配合 OfferU 浏览器插件的 5 域名搜索转发白名单可直接在网页版使用；未装插件时部分搜索服务商可能受浏览器 CORS 限制。
 - **一键导入模型服务商**（`/api/config/llm-providers/import`）未迁，回 501；在模型设置里手动添加。
 - **Agent 运行跟着页面走**：关掉标签页会中断正在跑的运行，重开后标记为可恢复。
 - `vite dev --mode local-web` 下没有 Worker，不允许浏览器跨域的模型服务商测试连接会失败；用 `npm run worker:dev` 验证转发。

@@ -65,7 +65,7 @@ const CONFIG_FILE = {
 
 /** What .offeru/secrets.enc holds once opened. Every part is optional. */
 export type BundleSecrets = {
-  model?: { configs?: Record<string, { api_key?: string; default_headers?: Record<string, string> }>; legacy?: Record<string, string> };
+  model?: { configs?: Record<string, { api_key?: string; default_headers?: Record<string, string> }>; legacy?: Record<string, string>; search?: Record<string, string> };
   mail?: { password: string };
   sync?: { accessKeyId: string; secretAccessKey: string; sessionToken?: string; passphrase: string };
 };
@@ -119,8 +119,18 @@ function splitModel(config: StoredConfig): { plain: StoredConfig; secret: Bundle
     if (typeof value === "string" && value) legacy[field] = value;
     (plain as unknown as Record<string, unknown>)[field] = "";
   }
-  const has = Object.keys(configs).length || Object.keys(legacy).length;
-  return { plain, secret: has ? { configs, legacy } : null };
+  const search: Record<string, string> = {};
+  if (config.search_config && typeof config.search_config === "object") {
+    const plainSearch = { ...config.search_config } as unknown as Record<string, unknown>;
+    for (const field of ["bocha_api_key", "tavily_api_key", "serper_api_key", "exa_api_key", "brave_api_key"] as const) {
+      const val = config.search_config[field];
+      if (val) search[field] = val;
+      plainSearch[field] = "";
+    }
+    plain.search_config = plainSearch as unknown as StoredConfig["search_config"];
+  }
+  const has = Object.keys(configs).length || Object.keys(legacy).length || Object.keys(search).length;
+  return { plain, secret: has ? { configs, legacy, ...(Object.keys(search).length ? { search } : {}) } : null };
 }
 
 /** Everything, as plain files. passphrase: also seal the keys into .offeru/secrets.enc. */
@@ -354,6 +364,13 @@ export async function importBundle(
       }),
     } as Record<string, unknown>;
     for (const field of LEGACY_KEY_FIELDS) merged[field] = secrets?.model?.legacy?.[field] ?? (current as unknown as Record<string, unknown>)[field] ?? "";
+    if (model.search_config && typeof model.search_config === "object") {
+      const nextSearch: Record<string, unknown> = { ...(model.search_config as unknown as Record<string, unknown>) };
+      for (const field of ["bocha_api_key", "tavily_api_key", "serper_api_key", "exa_api_key", "brave_api_key"] as const) {
+        nextSearch[field] = secrets?.model?.search?.[field] ?? current.search_config[field] ?? "";
+      }
+      merged.search_config = nextSearch;
+    }
     if (write) await deps.config.replace(normalizeConfig(merged as Partial<StoredConfig>));
     report.restored.config.push(secrets?.model ? "模型设置（含 Key）" : "模型设置");
   }

@@ -24,6 +24,22 @@ export interface ExtensionMailCapabilities {
   version: string;
   providers: Array<{ id: WebmailId; label: string }>;
   provider: WebmailId | null;
+  scanInbox?: boolean;
+  webJobQueue?: boolean;
+}
+
+export interface QueuedWebJob {
+  data: Record<string, unknown>;
+  deadline?: string | null;
+  queued_at: number;
+}
+
+export interface ScanInboxResult {
+  ok: boolean;
+  scanned_tabs: number;
+  messages: HandoffMessage[];
+  opened?: boolean;
+  error?: string;
 }
 
 export interface ComposeAttachment { name: string; type: string; base64: string }
@@ -45,8 +61,14 @@ export interface ExtensionMail {
   compose(request: ComposeRequest): Promise<void>;
   /** 取走用户「交给 OfferU」的邮件。 */
   takeInbox(): Promise<HandoffMessage[]>;
+  /** 只读扫描当前已打开的 Gmail / QQ / 163 邮箱收件箱可见列表（不拿密码/不发信）。 */
+  scanInbox(options?: { limit?: number; openIfNone?: boolean; openProvider?: WebmailId }): Promise<ScanInboxResult>;
+  /** 取走插件在无本地伴侣时直送线上网页版的岗位快照队列。 */
+  takeJobInbox(): Promise<QueuedWebJob[]>;
   /** 插件装好 / 有新邮件交过来时通知。 */
   onIncoming(listener: () => void): () => void;
+  /** 插件装好 / 有新岗位从浏览器插件直送过来时通知。 */
+  onJobIncoming(listener: () => void): () => void;
 }
 
 let seq = 0;
@@ -56,12 +78,20 @@ function capable(value: unknown): ExtensionMailCapabilities | null {
   const caps = value as Partial<ExtensionMailCapabilities> | null;
   if (!caps || caps.protocol !== MAIL_PROTOCOL || !Array.isArray(caps.providers)) return null;
   const provider = caps.provider && caps.provider in WEBMAIL_LABEL ? caps.provider : null;
-  return { protocol: caps.protocol, version: String(caps.version ?? ""), providers: caps.providers, provider };
+  return {
+    protocol: caps.protocol,
+    version: String(caps.version ?? ""),
+    providers: caps.providers,
+    provider,
+    scanInbox: Boolean(caps.scanInbox),
+    webJobQueue: Boolean(caps.webJobQueue),
+  };
 }
 
 export function createExtensionMail(win: ExtensionMailWindow, options: { helloTimeoutMs?: number; requestTimeoutMs?: number } = {}): ExtensionMail {
   const origin = win.location.origin;
   const listeners = new Set<() => void>();
+  const jobListeners = new Set<() => void>();
   const fromExtension = (event: MessageEvent): Record<string, unknown> | null => {
     if (event.source !== (win as unknown) || event.origin !== origin) return null;
     const data = event.data as Record<string, unknown> | null;
@@ -70,6 +100,7 @@ export function createExtensionMail(win: ExtensionMailWindow, options: { helloTi
   win.addEventListener("message", (event) => {
     const type = fromExtension(event)?.type;
     if (type === "mail-incoming" || type === "mail-ready") listeners.forEach((listener) => listener());
+    if (type === "job-incoming" || type === "mail-ready") jobListeners.forEach((listener) => listener());
   });
 
   /** 发一条请求等它的 ack；超时回 null。 */
@@ -114,9 +145,37 @@ export function createExtensionMail(win: ExtensionMailWindow, options: { helloTi
       const data = await ask("mail-inbox-take", "mail-inbox-ack", {}, requestTimeout);
       return data?.ok && Array.isArray(data.messages) ? (data.messages as HandoffMessage[]) : [];
     },
+    async scanInbox(opts = {}) {
+      const data = await ask(
+        "mail-scan-inbox",
+        "mail-scan-inbox-ack",
+        {
+          limit: opts.limit ?? 25,
+          open_if_none: Boolean(opts.openIfNone),
+          ...(opts.openProvider ? { open_provider: opts.openProvider } : {}),
+        },
+        requestTimeout,
+      );
+      if (!data) return { ok: false, scanned_tabs: 0, messages: [], error: "插件没有回应，确认插件已更新并启用后刷新页面" };
+      return {
+        ok: Boolean(data.ok),
+        scanned_tabs: Number(data.scanned_tabs ?? 0),
+        messages: Array.isArray(data.messages) ? (data.messages as HandoffMessage[]) : [],
+        opened: Boolean(data.opened),
+        error: typeof data.error === "string" ? data.error : undefined,
+      };
+    },
+    async takeJobInbox() {
+      const data = await ask("job-inbox-take", "job-inbox-ack", {}, requestTimeout);
+      return data?.ok && Array.isArray(data.jobs) ? (data.jobs as QueuedWebJob[]) : [];
+    },
     onIncoming(listener) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
+    },
+    onJobIncoming(listener) {
+      jobListeners.add(listener);
+      return () => { jobListeners.delete(listener); };
     },
   };
 }

@@ -62,4 +62,16 @@ describe("savePageAsJob", () => {
     expect(executeScript).not.toHaveBeenCalled();
     expect(result.ok).toBe(false);
   });
+
+  it("falls back to queueing the job into online OfferU web tab when local companion is offline", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("ECONNREFUSED")));
+    const enqueue = vi.fn().mockResolvedValue({ ok: true, delivered: "tab" });
+
+    const result = await savePageAsJob(undefined, SERVER, snapshot, { enqueue });
+
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueue.mock.calls[0][0].data.title).toBe("测试岗位");
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain("线上 OfferU");
+  });
 });

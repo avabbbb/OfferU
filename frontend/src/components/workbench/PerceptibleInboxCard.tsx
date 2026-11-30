@@ -7,7 +7,8 @@ import { ArrowRight, Calendar, ExternalLink, Inbox, Mail, RefreshCw, RotateCcw }
 
 import { Button, Dialog, Field, Input, Pill } from "@/components/ui";
 import { careerOsApi, type InboxAutomationItemView, type InboxFeedResponse } from "@/lib/api";
-import { JOB_STATUS, write, type JobStatus } from "@/lib/core";
+import { JOB_STATUS, refreshAll, write, type JobStatus } from "@/lib/core";
+import { getExtensionMail, useExtensionMail } from "@/lib/local/extensionMail";
 
 const INTENT_META: Record<InboxAutomationItemView["intent"], { label: string; tone: "orange" | "blue" | "green" | "red" | "gray" }> = {
   interview_invite: { label: "面试邀约", tone: "orange" },
@@ -43,8 +44,56 @@ export function PerceptibleInboxCard() {
   const [statusMsg, setStatusMsg] = useState("");
   const [error, setError] = useState("");
   const [undoneIds, setUndoneIds] = useState<Record<string, boolean>>({});
+  const [extMailState] = useExtensionMail(!data?.connected);
+  const extReady = extMailState.status === "ready";
 
   const items = data?.items ?? [];
+
+  const scanOpenWebmail = async () => {
+    const ext = getExtensionMail();
+    if (!ext) return;
+    setBusy(true);
+    setError("");
+    setStatusMsg("正在通过插件只读扫描已打开的 Gmail / QQ / 163 收件箱…");
+    try {
+      const scan = await ext.scanInbox({
+        limit: 25,
+        openIfNone: true,
+        openProvider: extMailState.status === "ready" ? (extMailState.caps.provider ?? undefined) : undefined,
+      });
+      if (!scan.ok) {
+        setStatusMsg("");
+        setError(scan.error || "未能扫描邮箱标签页");
+        return;
+      }
+      if (scan.opened) {
+        setStatusMsg(scan.error || "已为你打开邮箱标签页，加载出收件箱后再点一次即可同步。");
+        return;
+      }
+      if (!scan.messages.length) {
+        setStatusMsg(`已扫描 ${scan.scanned_tabs} 个邮箱标签页，当前可见收件箱列表暂无可识别邮件。`);
+        return;
+      }
+      const res = await careerOsApi.syncInbox({
+        emails: scan.messages.map((m, idx) => ({
+          id: `ext_scan_${m.provider}_${`${m.from}_${m.subject}_${m.date}`.replace(/\s+/g, "_").slice(0, 72)}_${idx}`,
+          from: m.from || `${m.provider} <hr@company.com>`,
+          subject: m.subject || "求职进度通知",
+          date: m.date || undefined,
+          text: `${m.text}${m.links.length ? `\n${m.links.join("\n")}` : ""}`.trim(),
+        })),
+      });
+      setStatusMsg(`插件扫描 ${scan.scanned_tabs} 个邮箱页（${scan.messages.length} 封可见邮件）→ ${res.summary}`);
+      await mutate();
+      await globalMutate("agent-proactive");
+      void refreshAll();
+    } catch (cause) {
+      setStatusMsg("");
+      setError(cause instanceof Error ? cause.message : "插件扫描邮箱失败");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const syncMailbox = async () => {
     setBusy(true);
@@ -119,8 +168,10 @@ export function PerceptibleInboxCard() {
           </h2>
           {data?.connected ? (
             <Pill tone="green">已连邮箱 · {data.account}</Pill>
+          ) : extReady ? (
+            <Pill tone="purple">插件已就绪 · 支持网页邮箱同步</Pill>
           ) : (
-            <Pill tone="gray">支持 IMAP / 粘贴邀约邮件</Pill>
+            <Pill tone="gray">支持插件网页邮箱 / IMAP / 粘贴邀约</Pill>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -132,6 +183,11 @@ export function PerceptibleInboxCard() {
             <Button variant="primary" size="sm" disabled={busy} onClick={() => void syncMailbox()}>
               <RefreshCw size={13} aria-hidden />
               {busy ? "扫描中…" : "增量扫描邮箱"}
+            </Button>
+          ) : extReady ? (
+            <Button variant="primary" size="sm" disabled={busy} onClick={() => void scanOpenWebmail()}>
+              <RefreshCw size={13} aria-hidden />
+              {busy ? "扫描中…" : "扫描已打开邮箱"}
             </Button>
           ) : (
             <Link href="/settings" className="ou-button ou-button-ghost ou-button-sm">

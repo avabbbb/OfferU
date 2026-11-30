@@ -66,10 +66,21 @@ describe("mail bridge contract", () => {
     expect(h.sent).toHaveLength(1);
   });
 
-  it("turns a background push into mail-incoming and confirms delivery", () => {
-    const h = harness();
+  it("turns a background push into mail-incoming / job-incoming and routes scan/job-take", () => {
+    const h = harness("http://localhost:7410", {
+      OFFERU_MAIL_SCAN_INBOX: { ok: true, scanned_tabs: 1, messages: [] },
+      OFFERU_JOB_INBOX_TAKE: { ok: true, jobs: [] },
+    });
+    h.fromPage({ type: "mail-scan-inbox", id: "5", limit: 20, open_if_none: true, open_provider: "gmail" });
+    h.fromPage({ type: "job-inbox-take", id: "6" });
+    expect(h.sent).toEqual([
+      { type: "OFFERU_MAIL_SCAN_INBOX", limit: 20, open_if_none: true, open_provider: "gmail" },
+      { type: "OFFERU_JOB_INBOX_TAKE" },
+    ]);
     expect(h.push({ type: "OFFERU_MAIL_INCOMING" })).toBe(true);
     expect(h.posted[h.posted.length - 1]).toEqual({ source: "offeru-ext", type: "mail-incoming" });
+    expect(h.push({ type: "OFFERU_JOB_INCOMING" })).toBe(true);
+    expect(h.posted[h.posted.length - 1]).toEqual({ source: "offeru-ext", type: "job-incoming" });
     expect(h.push({ type: "OTHER" })).toBe(false);
   });
 });

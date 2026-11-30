@@ -13,6 +13,53 @@ import { normalizeContextWindow } from "./llm-context";
 import { MAX_STEPS, normalizeMaxSteps } from "./agent/limits";
 import { defaultAutonomyPolicy, normalizeAutonomyPolicy, type AutonomyPolicy } from "./agent/autonomy";
 
+export type SearchProviderChoice = "auto" | "bocha" | "tavily" | "serper" | "exa" | "brave";
+
+export interface StoredSearchConfig {
+  provider: SearchProviderChoice;
+  bocha_api_key: string;
+  tavily_api_key: string;
+  serper_api_key: string;
+  exa_api_key: string;
+  brave_api_key: string;
+}
+
+export const SEARCH_KEY_FIELDS = [
+  "bocha_api_key",
+  "tavily_api_key",
+  "serper_api_key",
+  "exa_api_key",
+  "brave_api_key",
+] as const;
+
+const VALID_SEARCH_PROVIDERS = new Set<SearchProviderChoice>(["auto", "bocha", "tavily", "serper", "exa", "brave"]);
+
+export function defaultSearchConfig(): StoredSearchConfig {
+  return {
+    provider: "auto",
+    bocha_api_key: "",
+    tavily_api_key: "",
+    serper_api_key: "",
+    exa_api_key: "",
+    brave_api_key: "",
+  };
+}
+
+export function normalizeSearchConfig(raw: unknown): StoredSearchConfig {
+  const base = defaultSearchConfig();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return base;
+  const obj = raw as Record<string, unknown>;
+  const providerRaw = str(obj.provider).trim().toLowerCase() as SearchProviderChoice;
+  return {
+    provider: VALID_SEARCH_PROVIDERS.has(providerRaw) ? providerRaw : "auto",
+    bocha_api_key: sanitizeApiKey(obj.bocha_api_key),
+    tavily_api_key: sanitizeApiKey(obj.tavily_api_key),
+    serper_api_key: sanitizeApiKey(obj.serper_api_key),
+    exa_api_key: sanitizeApiKey(obj.exa_api_key),
+    brave_api_key: sanitizeApiKey(obj.brave_api_key),
+  };
+}
+
 /** What an adapter persists. Same field names as Python config.json. */
 export interface StoredConfig extends LlmSettings {
   llm_provider: string;
@@ -34,6 +81,8 @@ export interface StoredConfig extends LlmSettings {
   llm_fallback_to_agent: boolean;
   /** Hark+ Autonomy Governance policy (L0–L3, daily token/run budgets, executor preference). */
   autonomy_policy: AutonomyPolicy;
+  /** Public web search keys (Bocha / Tavily / Serper / Exa / Brave), encrypted at rest in IndexedDB on web. */
+  search_config: StoredSearchConfig;
 }
 
 export interface StoredLlmApiConfig extends LlmApiConfig {
@@ -111,6 +160,7 @@ export function defaultConfig(): StoredConfig {
     tier_model_map: {}, disabled_llm_providers: [],
     ssl_verify: true, llm_timeout: 60, max_concurrent_agent_runs: 3, agent_context_window: 0, agent_max_steps: MAX_STEPS, llm_fallback_to_agent: false,
     autonomy_policy: defaultAutonomyPolicy(),
+    search_config: defaultSearchConfig(),
   };
 }
 
@@ -171,6 +221,7 @@ export function normalizeConfig(raw: Partial<StoredConfig> | null | undefined): 
   cfg.agent_max_steps = normalizeMaxSteps(cfg.agent_max_steps);
   cfg.llm_fallback_to_agent = Boolean(cfg.llm_fallback_to_agent);
   cfg.autonomy_policy = normalizeAutonomyPolicy(cfg.autonomy_policy);
+  cfg.search_config = normalizeSearchConfig(cfg.search_config);
   cfg.llm_api_configs = (Array.isArray(cfg.llm_api_configs) ? cfg.llm_api_configs : []).map((item) => entry(item ?? {}));
 
   const active = (cfg.active_llm_config_id && cfg.llm_api_configs.find((item) => item.id === cfg.active_llm_config_id))
@@ -249,6 +300,16 @@ export function applyConfigUpdate(current: StoredConfig, patch: Record<string, u
   if (fields.has("active_llm_config_id") && next.active_llm_config_id) {
     for (const item of next.llm_api_configs) item.is_active = item.id === next.active_llm_config_id;
   }
+  if (fields.has("search_config") && next.search_config && typeof next.search_config === "object") {
+    const incoming = next.search_config as unknown as Record<string, unknown>;
+    const mergedSearch: Record<string, unknown> = { ...current.search_config, ...incoming };
+    for (const field of SEARCH_KEY_FIELDS) {
+      if (field in incoming && str(incoming[field]).includes("*")) {
+        mergedSearch[field] = current.search_config[field];
+      }
+    }
+    next.search_config = normalizeSearchConfig(mergedSearch);
+  }
   return normalizeConfig(next);
 }
 
@@ -273,6 +334,15 @@ export function configResponse(cfg: StoredConfig, extra: Record<string, unknown>
   };
   data.provider_presets = ENDPOINT_PROTOCOL_TEMPLATES;
   data.available_providers = ENDPOINT_PROTOCOL_TEMPLATES;
+  const maskedSearch: Record<string, unknown> = { provider: cfg.search_config.provider };
+  let hasSearchKey = false;
+  for (const field of SEARCH_KEY_FIELDS) {
+    const val = cfg.search_config[field];
+    if (val) hasSearchKey = true;
+    maskedSearch[field] = maskKey(val);
+  }
+  data.search_config = maskedSearch;
+  data.has_search_configured = hasSearchKey;
   return { ...data, ...extra };
 }
 

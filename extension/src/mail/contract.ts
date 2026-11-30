@@ -37,9 +37,18 @@ export interface MailCapabilities {
   providers: Array<{ id: WebmailId; label: string }>;
   /** 用户选过的默认邮箱；没选过是 null。 */
   provider: WebmailId | null;
-  /** v1 只填写写信页 + 手动交出一封邮件；不读收件箱、不发送。 */
+  /** v1 只填写写信页 + 手动交出一封邮件；v1.1 扩展只读扫描当前打开收件箱可见列表 + 网页收岗队列（不发信）。 */
   compose: true;
   handoff: true;
+  scanInbox?: true;
+  webJobQueue?: true;
+}
+
+/** 网页版「插件存为岗位」队列条目（无本地 EXE 时经插件直达线上 OfferU IndexedDB）。 */
+export interface QueuedWebJob {
+  data: Record<string, unknown>;
+  deadline?: string | null;
+  queued_at: number;
 }
 
 export interface ComposeAttachment {

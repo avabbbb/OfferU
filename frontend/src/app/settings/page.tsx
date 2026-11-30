@@ -57,6 +57,7 @@ import { AgentConnectionPanel } from "@/components/workbench/AgentConnectionPane
 import { DemoBridgeDialog } from "@/components/workbench/DemoBridgeDialog";
 import { DemoDataDialog } from "@/components/workbench/DemoDataDialog";
 import { JobSourceConnectionsCard } from "@/components/settings/JobSourceConnectionsCard";
+import { SearchSettingsCard } from "@/components/settings/SearchSettingsCard";
 import { PlatformConsentCard } from "@/components/settings/PlatformConsentCard";
 import { BossLoginCard } from "@/components/boss-login";
 import { useHintsEnabled } from "@/components/hints";
@@ -1411,6 +1412,7 @@ export default function SettingsPage() {
       case "accounts":
         return (
           <>
+            {!SHOWCASE && <SearchSettingsCard />}
             {!SHOWCASE && <BossLoginCard />}
             <JobSourceConnectionsCard />
           </>

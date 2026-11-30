@@ -5,6 +5,7 @@ import {
   configureLlm,
   configResponse,
   createLlmClient,
+  createSearchClient,
   endpointFromSettings,
   fetchModelList,
   normalizeConfig,
@@ -14,6 +15,7 @@ import {
   type HttpFetch,
   type LlmChoice,
   type LlmClient,
+  type SearchClient,
   type StoredConfig,
 } from "@offeru/core";
 
@@ -76,6 +78,25 @@ export class ConfigRuntime {
     } catch {
       return null;
     }
+  }
+
+  /** AppDeps.search: builds a multi-provider SearchClient from saved search_config (+ optional env fallback). */
+  search(fetchOverride?: HttpFetch): SearchClient | null {
+    if (!this.cached) {
+      void this.get().catch(() => undefined);
+      return null;
+    }
+    const sc = this.cached.search_config;
+    const keys = {
+      provider: sc.provider,
+      bochaApiKey: sc.bocha_api_key || this.env?.("BOCHA_API_KEY")?.trim() || "",
+      tavilyApiKey: sc.tavily_api_key || this.env?.("TAVILY_API_KEY")?.trim() || "",
+      serperApiKey: sc.serper_api_key || this.env?.("SERPER_API_KEY")?.trim() || "",
+      exaApiKey: sc.exa_api_key || this.env?.("EXA_API_KEY")?.trim() || "",
+      braveApiKey: sc.brave_api_key || this.env?.("BRAVE_API_KEY")?.trim() || "",
+    };
+    if (!keys.bochaApiKey && !keys.tavilyApiKey && !keys.serperApiKey && !keys.exaApiKey && !keys.braveApiKey) return null;
+    return createSearchClient(keys, fetchOverride ?? this.fetchFn);
   }
 }
 

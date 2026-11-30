@@ -35,9 +35,22 @@ export const LLM_RELAY_PATH_HOSTS: Readonly<Record<string, readonly string[]>> =
   "opencode.ai": ["/zen/", "/inference/"],
 };
 
+/** Built-in public web search API hosts (strict non-wildcard allowlist, mirrors packages/core/src/tools/net.ts). */
+export const SEARCH_RELAY_HOSTS: readonly string[] = [
+  "api.bochaai.com",
+  "api.tavily.com",
+  "google.serper.dev",
+  "api.exa.ai",
+  "api.search.brave.com",
+];
+
 /** host_permissions for the manifest: exactly the relay hosts, nothing broader. */
 export function llmRelayHostPermissions(): string[] {
   return [...LLM_RELAY_HOSTS, ...Object.keys(LLM_RELAY_PATH_HOSTS)].map((host) => `https://${host}/*`);
+}
+
+export function searchRelayHostPermissions(): string[] {
+  return SEARCH_RELAY_HOSTS.map((host) => `https://${host}/*`);
 }
 
 export const OFFERU_WEB_ORIGINS: readonly string[] = ["https://offeru.avabbbb.com"];
@@ -53,12 +66,12 @@ export function isRelayTargetAllowed(target: URL): boolean {
   if (target.protocol !== "https:" || target.username || target.password) return false;
   if (target.port && target.port !== "443") return false;
   const host = target.hostname.toLowerCase();
-  if (LLM_RELAY_HOSTS.includes(host)) return true;
+  if (LLM_RELAY_HOSTS.includes(host) || SEARCH_RELAY_HOSTS.includes(host)) return true;
   const prefixes = LLM_RELAY_PATH_HOSTS[host];
   return !!prefixes && prefixes.some((prefix) => target.pathname.startsWith(prefix));
 }
 
-export const FORWARD_REQUEST_HEADERS = ["authorization", "x-api-key", "anthropic-version", "anthropic-beta", "content-type", "accept"];
+export const FORWARD_REQUEST_HEADERS = ["authorization", "x-api-key", "x-subscription-token", "anthropic-version", "anthropic-beta", "content-type", "accept"];
 export const FORWARD_RESPONSE_HEADERS = ["content-type", "cache-control", "retry-after", "x-request-id", "request-id"];
 export const MAX_RELAY_BODY_CHARS = 8 * 1024 * 1024;
 
@@ -89,10 +102,11 @@ export function validateRelayRequest(start: RelayStart): RelayValidation {
   const method = String(start.method || "POST").toUpperCase();
   if (method !== "POST" && method !== "GET") return { ok: false, code: "invalid", error: "只支持 POST / GET" };
   if (!isRelayTargetAllowed(target)) {
-    return { ok: false, code: "forbidden", error: `不转发到 ${target.hostname}：只支持内置的模型服务商` };
+    return { ok: false, code: "forbidden", error: `不转发到 ${target.hostname}：只支持内置的模型与搜索服务商` };
   }
-  if (method === "GET" && !/\/models\/?$/.test(target.pathname)) {
-    return { ok: false, code: "invalid", error: "GET 只用于获取模型列表" };
+  const isBraveSearchGet = target.hostname.toLowerCase() === "api.search.brave.com" && target.pathname.startsWith("/res/v1/web/search");
+  if (method === "GET" && !/\/models\/?$/.test(target.pathname) && !isBraveSearchGet) {
+    return { ok: false, code: "invalid", error: "GET 只用于获取模型列表或 Brave 搜索" };
   }
   const body = method === "POST" && typeof start.body === "string" ? start.body : undefined;
   if (body && body.length > MAX_RELAY_BODY_CHARS) return { ok: false, code: "invalid", error: "请求体太大" };
@@ -250,6 +264,7 @@ export function relayCapabilities(version: string): {
   stream: boolean;
   abort: boolean;
   hosts: string[];
+  searchHosts: string[];
   pathHosts: Record<string, string[]>;
 } {
   return {
@@ -258,6 +273,7 @@ export function relayCapabilities(version: string): {
     stream: true,
     abort: true,
     hosts: [...LLM_RELAY_HOSTS],
+    searchHosts: [...SEARCH_RELAY_HOSTS],
     pathHosts: Object.fromEntries(Object.entries(LLM_RELAY_PATH_HOSTS).map(([host, paths]) => [host, [...paths]])),
   };
 }

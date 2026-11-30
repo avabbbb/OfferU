@@ -24,6 +24,8 @@ import {
 } from "@offeru/core";
 
 import { createApp } from "../src/app";
+import { exportBundle, importBundle } from "../src/data-bundle";
+import { ConfigRuntime } from "../src/routes/config";
 import { SqliteCoreStore } from "../src/store";
 import { SqliteBackgroundTaskStore } from "../src/routes/companion/background-store";
 import { CompanionAutonomyScheduler } from "../src/routes/companion/scheduler";
@@ -742,5 +744,66 @@ describe("Hark+ Career OS core & HTTP routes", () => {
     expect(badIdRes.status).toBe(400);
     const noSchedRun = await app.request("/api/agent/background/tasks/fake-id/run", { method: "POST" });
     expect(noSchedRun.status).toBe(501);
+  });
+
+  it("persists masked search_config in /api/config, exposes ConfigRuntime.search(), and seals search keys inside secrets.enc", async () => {
+    const store = makeStore();
+    let savedCfg: Record<string, unknown> | null = null;
+    const fakeFetch = async () => new Response(JSON.stringify({
+      web: { results: [{ title: "公开岗位", url: "https://careers.example.com/pm", description: "AI Agent PM" }] },
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+    const config = new ConfigRuntime(
+      {
+        load: async () => savedCfg,
+        save: async (next) => { savedCfg = JSON.parse(JSON.stringify(next)); },
+      },
+      fakeFetch,
+    );
+    const app = createApp({ store, runtime: "browser", storage: "indexeddb", config, search: () => config.search(fakeFetch) });
+
+    // 1. Save Brave Search key via PUT /api/config/ -> response masks the key and flags has_search_configured
+    const put1 = await app.request("/api/config/", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ search_config: { provider: "brave", brave_api_key: "BSA_super_secret_search_key_999" } }),
+    });
+    expect(put1.status).toBe(200);
+    const body1 = await put1.json() as { config: { has_search_configured: boolean; search_config: { provider: string; brave_api_key: string } } };
+    expect(body1.config.has_search_configured).toBe(true);
+    expect(body1.config.search_config.provider).toBe("brave");
+    expect(body1.config.search_config.brave_api_key).toContain("****");
+    expect(body1.config.search_config.brave_api_key).not.toContain("super_secret");
+
+    // 2. Subsequent save sending back the masked key preserves the real stored key!
+    const put2 = await app.request("/api/config/", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ search_config: { provider: "auto", brave_api_key: body1.config.search_config.brave_api_key } }),
+    });
+    expect(put2.status).toBe(200);
+    const client = config.search(fakeFetch);
+    expect(client?.available).toBe(true);
+    const results = await client!.search("AI Agent PM", 3);
+    expect(results).toHaveLength(1);
+    expect(results[0].engine).toBe("brave");
+
+    // 3. Export bundle MUST strip search API keys from plain model.json and seal them in .offeru/secrets.enc!
+    const exported = await exportBundle({ store, config }, { now: nowIso(), passphrase: "vault export passphrase", kdfIterations: 1000 });
+    const modelFile = exported.files.find((f) => f.path === ".offeru/config/model.json")!;
+    expect(String(modelFile.content)).not.toContain("BSA_super_secret_search_key_999");
+    expect(exported.files.some((f) => f.path === ".offeru/secrets.enc")).toBe(true);
+
+    // 4. Import bundle into a fresh ConfigRuntime with passphrase restores the real search key!
+    let restoredCfg: Record<string, unknown> | null = null;
+    const config2 = new ConfigRuntime(
+      {
+        load: async () => restoredCfg,
+        save: async (next) => { restoredCfg = JSON.parse(JSON.stringify(next)); },
+      },
+      fakeFetch,
+    );
+    await importBundle({ store: makeStore(), config: config2 }, exported.files, { actor: "你", now: nowIso(), today: todayIso() }, { passphrase: "vault export passphrase" });
+    const restoredFull = await config2.get();
+    expect(restoredFull.search_config.brave_api_key).toBe("BSA_super_secret_search_key_999");
   });
 });

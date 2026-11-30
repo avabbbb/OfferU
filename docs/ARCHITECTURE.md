@@ -60,9 +60,9 @@ frontend/src/lib/demo/    展示站 demo 的 BrowserDemoStore（网页版复用�
 | 模型设置（`/api/config`） | ✅ 加密存 IndexedDB | ❌ | ✅ `<data>/offeru-ts-config.json`（0600） | 一键导入未迁，501；不接系统钥匙串。从 Python 桌面版升级后模型列表会从 `<data>/config.json` 导入，但 Key 在系统钥匙串里读不到，需要重填 |
 | 内置 Agent（运行、流式、恢复） | ✅ 运行记录存 IndexedDB | ❌ | ✅ SQLite | 关页面会中断运行，重开后标记可恢复 |
 | 模型调用 | 直连，失败走 `/llm-proxy` | 转发 | 直连 | 本地模型（localhost）始终直连 |
-| 联网搜索（Bocha / Tavily / Serper / Exa / Brave） | 未配置时不可用 | ❌ | 环境变量（自动回退链） | 搜索 Key 还没进 `/api/config` |
-| Career OS 主动工作流（`/api/agent/*`：邮箱归档、初筛、Role Intelligence、原汤化原食、面试自进化、动态面板、Skill RSI） | ✅ 规则与 BYOK 推理可用 | ❌ 501 | ✅ 规则 + BYOK 或继承本机外部 Super Agent（`agy` 等） | 伴侣侧另有 SQLite 后台任务账本与 L0–L3 常驻调度器（关闭页面仍可运行，电脑关机不常驻） |
-| 抓网页 / 按链接存岗位 | 受 CORS 限制，多数站点失败 | ❌ | ✅ | Worker 不做通用代理（刻意） |
+| 联网搜索（Bocha / Tavily / Serper / Exa / Brave） | ✅ 设置加密存 IndexedDB + 插件 5 域名白名单转发 | ❌ | ✅ 设置文件或环境变量（自动回退链） | Key 在「设置 › 账号与来源」配置；网页版配合插件零 CORS 障碍直连搜索服务商，不经 Worker |
+| Career OS 主动工作流（`/api/agent/*`：邮箱归档、初筛、Role Intelligence、原汤化原食、面试自进化、动态面板、Skill RSI） | ✅ 规则、BYOK 推理与插件网页邮箱/搜索均可用 | ❌ 501 | ✅ 规则 + BYOK 或继承本机外部 Super Agent（`agy` 等） | 伴侣侧另有 SQLite 后台任务账本与 L0–L3 常驻调度器（关闭页面仍可运行，电脑关机不常驻） |
+| 抓网页 / 按链接存岗位 | ✅ 贴 JD 文本 + **插件「存为岗位」离线直达线上网页**（链接抓取受 CORS 限制） | ❌ | ✅ | 插件在无本地伴侣时自动将抓取的岗位推送到已打开的线上 OfferU 标签页写入 IndexedDB；Worker 仍不做通用代理 |
 | 简历渲染 HTML、模板、校徽 | ✅ 校徽按需取静态文件 | 静态文件 | ✅ | |
 | 简历 PDF / PNG | 浏览器打印 | ❌ | ✅ Playwright | |
 | 上传文件、Agent 附件 | ✅ IndexedDB | ❌ | ✅ 磁盘 | PDF 转文字只在伴侣（poppler） |
@@ -72,7 +72,7 @@ frontend/src/lib/demo/    展示站 demo 的 BrowserDemoStore（网页版复用�
 | 外置 Agent 命令行（`offeru tool`） | ❌ | ❌ | ✅ | MCP 已于 2026-11-24 移除 |
 | S3 / R2 加密同步（`/api/sync/*`） | ✅ 页面内引擎，设置存 IndexedDB；打开 / 切回页面时自动同步一次 | ❌ | ✅ `<data>/sync.json`（0600） | 网页版连外置 Agent 的唯一办法：Agent 在本机 `offeru sync configure` + `offeru sync pair` 发链接，用户在 `#/sync/pair` 输入口令。存储桶要允许网页版来源的 CORS。见 [sync.md](./sync.md) |
 | 邮箱 IMAP / SMTP（`mail` 工具、`/api/mail/*`） | ❌ 501 | ❌ 501 | ✅ 授权码存 `<data>/offeru-mail.json`（0600） | 读收件箱、存草稿箱、发信；发信只由用户在界面点「确认发送」，Agent 调用只回 needs_confirmation。没连邮箱时邀约邮件照样贴给 Agent |
-| 邮箱 via 浏览器插件（只填写写信页） | ✅ 装了插件：Gmail / QQ / 163 网页 | ❌ | — | 不用邮件 API / OAuth / 授权码：插件在用户已登录的邮箱网页里填收件人、标题、正文并附上用户选的简历 PDF，发送由用户在邮箱里点；读信只读用户点「交给 OfferU」的那一封，交给内置 Agent。选择器可能随邮箱改版失效，退回复制。见 DESIGN §10.2 |
+| 邮箱 via 浏览器插件（写信 + 读信 + 扫描已打开收件箱） | ✅ 装了插件：Gmail / QQ / 163 网页 | ❌ | — | 不用邮件 API / OAuth / 授权码：插件在用户已登录的邮箱网页里填收件人、标题、正文并附简历 PDF（发送由用户自己点）；读信点「交给 OfferU」或今天页点「扫描已打开邮箱」直接走 0-Token `/api/agent/inbox/sync` 自动更新状态与日程并支持一键撤销。选择器随邮箱改版可能失效，退回粘贴/复制。见 DESIGN §10.2 |
 
 ## 5. 加工具 / 加路由
 

@@ -75,4 +75,40 @@ describe("extension mail contract", () => {
     expect(att).toEqual({ name: "简历.pdf", type: "application/pdf", base64: "JVBERg==" });
     await expect(fileToAttachment(new File([new Uint8Array(5 * 1024 * 1024 + 1)], "big.pdf"))).rejects.toThrow("5 MB");
   });
+
+  it("scans open webmail inbox and drains queued web jobs on job-incoming ping", async () => {
+    const { win, emit } = fakeWindow((msg, reply) => {
+      if (msg.type === "mail-scan-inbox") {
+        reply({
+          type: "mail-scan-inbox-ack",
+          id: msg.id,
+          ok: true,
+          scanned_tabs: 1,
+          messages: [{ provider: "gmail", from: "HR <hr@x.com>", subject: "一面邀请", date: "今天", text: "会议链接", links: [], url: "https://mail.google.com/" }],
+        });
+      }
+      if (msg.type === "job-inbox-take") {
+        reply({
+          type: "job-inbox-ack",
+          id: msg.id,
+          ok: true,
+          jobs: [{ data: { title: "AI 产品", company: "飞书" }, deadline: "2026-12-30", queued_at: 123 }],
+        });
+      }
+    });
+    const mail = createExtensionMail(win, { requestTimeoutMs: 50 });
+    let jobPing = 0;
+    mail.onJobIncoming(() => { jobPing += 1; });
+    emit({ type: "job-incoming" });
+    expect(jobPing).toBe(1);
+
+    const scan = await mail.scanInbox({ limit: 15, openIfNone: true });
+    expect(scan.ok).toBe(true);
+    expect(scan.scanned_tabs).toBe(1);
+    expect(scan.messages[0].subject).toBe("一面邀请");
+
+    const jobs = await mail.takeJobInbox();
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0].data.title).toBe("AI 产品");
+  });
 });

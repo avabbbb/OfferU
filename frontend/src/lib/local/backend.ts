@@ -106,12 +106,33 @@ export interface LocalBackend {
   fetch: (request: Request) => Promise<Response>;
 }
 
+export function createSearchFetch(
+  baseFetch: Fetch,
+  extension: ExtensionLlmTransport | null = null,
+): (input: string, init?: RequestInit) => Promise<Response> {
+  return async (input, init) => {
+    const url = new URL(input);
+    if (url.protocol === "https:" && extension) {
+      const caps = extension.current() ?? await extension.detect();
+      if (caps && extension.supports(url, caps)) {
+        try {
+          return await extension.fetch(url.toString(), init);
+        } catch (cause) {
+          if (init?.signal?.aborted || !(cause instanceof ExtensionUnavailableError)) throw cause;
+        }
+      }
+    }
+    return baseFetch(input, init);
+  };
+}
+
 export function createLocalBackend(
   baseFetch: Fetch = globalThis.fetch.bind(globalThis),
   extension: ExtensionLlmTransport | null = null,
   observer: LlmRelayObserver = {},
 ): LocalBackend {
   const llmFetch = createLlmFetch(baseFetch, "/llm-proxy", extension, observer);
+  const searchFetch = createSearchFetch(baseFetch, extension);
   const config = new ConfigRuntime(indexedDbConfigStore(), llmFetch);
   void config.get().catch(() => undefined);
   const logoBase = new URL("school-logos/", globalThis.location?.href ?? "http://localhost/").toString();
@@ -126,6 +147,7 @@ export function createLocalBackend(
     storage: "indexeddb",
     config,
     llm: (choice) => config.llm(choice),
+    search: () => config.search(searchFetch),
     llmFetch,
     fetch: (input, init) => baseFetch(input, init),
     files: indexedDbFileStore("offeru-local-files"),

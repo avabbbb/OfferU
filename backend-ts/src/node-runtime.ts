@@ -64,7 +64,7 @@ export function nodeToolRuntime(store: CoreStore, config?: ConfigRuntime): Requi
     exportResumePdf: (docId, name) => exportResumePdf({ store, files: uploads, renderer }, exportsDirFor(dbPath()), docId, name),
     store,
     llm: () => config?.llm() ?? llmFromEnv(),
-    search: () => searchFromEnv(),
+    search: () => config?.search() ?? searchFromEnv(),
     fetch: (input, init) => globalThis.fetch(input, init),
     companion: { handlers: files.handlers, readFile: files.readFile },
     mail: () => nodeMail(mailAccountPath()).client(),

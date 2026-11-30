@@ -62,4 +62,28 @@ export const neteaseAdapter: WebmailAdapter = {
       links: linksIn(body),
     };
   },
+  scanInbox(doc, limit = 25) {
+    const out = [];
+    for (const scope of reachableDocuments(doc)) {
+      const rows = Array.from(scope.querySelectorAll<HTMLElement>('[id*="_divList"] [role="listitem"], .tv0, .nui-list-item, [class*="mailItem"]')).slice(0, limit);
+      for (const row of rows) {
+        const subject = row.querySelector<HTMLElement>('.da0, [class*="subject"], [aria-label*="主题"]')?.textContent?.trim() || "";
+        const senderEl = row.querySelector<HTMLElement>('.cW0, .nui-user, [class*="from"], [title*="@"]');
+        const addr = senderEl?.getAttribute("title") || "";
+        const name = senderEl?.textContent?.trim() || "";
+        const snippet = row.querySelector<HTMLElement>('.da1, [class*="summary"], [class*="abstract"]')?.textContent?.trim() || "";
+        const date = row.querySelector<HTMLElement>('.cZ0, [class*="time"], [class*="date"]')?.textContent?.trim() || "";
+        if (!subject && !snippet) continue;
+        out.push({
+          from: addr && name && !name.includes(addr) ? `${name} <${addr}>` : addr || name,
+          subject,
+          date,
+          text: snippet || subject,
+          links: [],
+        });
+        if (out.length >= limit) return out;
+      }
+    }
+    return out;
+  },
 };
