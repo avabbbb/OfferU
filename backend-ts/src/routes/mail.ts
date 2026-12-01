@@ -1,9 +1,17 @@
 import type { Context, Hono } from "hono";
 
-import { CoreError, MAIL_UNSUPPORTED, type MailAccount, type MailAccountView, type MailClient, type MailProvider } from "@offeru/core";
+import { CoreError, MAIL_UNSUPPORTED } from "@offeru/core";
 
-import type { AppEnv } from "../app";
-import { jsonBody } from "../app";
+import {
+  jsonBody,
+  type AppEnv,
+  type MailCheck,
+  type MailRuntime,
+  type MailStatusView,
+  type MailTestResult,
+} from "../app-context";
+
+export type { MailCheck, MailRuntime, MailStatusView, MailTestResult };
 
 /**
  * 设置 › 邮箱. The account (address + 授权码 + servers) lives with the runtime that can reach
@@ -14,27 +22,6 @@ import { jsonBody } from "../app";
  *   POST /api/mail/test       {provider, address, password, imap?, smtp?} | {} (the saved account) -> MailTestResult
  *   POST /api/mail/configure  {provider, address, password, imap?, smtp?} (tested, saved only when both work) | {clear: true}
  */
-export type MailStatusView = {
-  connected: boolean;
-  account: MailAccountView | null;
-  providers: MailProvider[];
-};
-
-export type MailCheck = { ok: boolean; error: string | null };
-export type MailTestResult = { ok: boolean; imap: MailCheck; smtp: MailCheck };
-
-export interface MailRuntime {
-  status(): Promise<MailStatusView>;
-  test(input: Record<string, unknown> | null): Promise<MailTestResult>;
-  configure(input: Record<string, unknown>): Promise<MailStatusView>;
-  disconnect(): Promise<MailStatusView>;
-  /** The connected mailbox for the mail tool; null = nothing connected. */
-  client(): MailClient | null;
-  /** 「导出全部数据」: the saved account, 授权码 included (it goes into the sealed secrets file only). */
-  exportAccount?(): MailAccount | null;
-  /** Restore an exported account as-is (no server check: the import may run offline). */
-  importAccount?(account: MailAccount): void;
-}
 
 function runtime(c: Context<AppEnv>): MailRuntime {
   const mail = c.get("deps").mail;

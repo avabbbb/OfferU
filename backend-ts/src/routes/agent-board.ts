@@ -1,23 +1,9 @@
 import type { Hono } from "hono";
 import { CoreError } from "@offeru/core";
 
-import { jsonBody, type AppDeps, type AppEnv } from "../app";
+import { jsonBody, type AgentBoardService, type AppDeps, type AppEnv } from "../app-context";
 
-/** What the companion implements (routes/companion/agent-board.ts). */
-export interface AgentBoardService {
-  list(): Promise<Record<string, unknown>>;
-  add(raw: Record<string, unknown>): Promise<Record<string, unknown>>;
-  update(id: string, raw: Record<string, unknown>): Promise<Record<string, unknown>>;
-  remove(id: string): Promise<Record<string, unknown>>;
-  setHidden(id: string, hidden: boolean): Promise<Record<string, unknown>>;
-  connect(id: string, action: string): Promise<Record<string, unknown>>;
-  check(id: string): Promise<Record<string, unknown>>;
-  launch(id: string): Promise<Record<string, unknown>>;
-  /** CLI actor (--actor / OFFERU_ACTOR) → board Agent; records the call. "" when none matches. */
-  recordClientCall(client: string): Promise<string>;
-  /** BYOA: export active personal Hark Specialties as portable SKILL.md files into connected external Agents. */
-  syncSpecialties?(skills: Array<{ slug: string; markdown: string }>): Promise<{ synced_agents: string[]; files_written: string[] }>;
-}
+export type { AgentBoardService };
 
 function board(deps: AppDeps): AgentBoardService {
   if (!deps.agentBoard) throw new CoreError("Agent 看板管理的是本机装的 Agent，只在本机 OfferU 里可用", "unsupported");

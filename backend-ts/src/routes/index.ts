@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 
-import type { AppEnv } from "../app";
+import type { AppEnv } from "../app-context";
 import { registerResearch } from "./research";
 import { registerTools } from "./tools";
 import { registerResume } from "./resume";

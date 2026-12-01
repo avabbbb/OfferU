@@ -2,9 +2,9 @@ import type { Hono } from "hono";
 import { stream } from "hono/streaming";
 import { enrichChanges, isCoreError, nowIso, prepareEvaluation, runEvaluation, todayIso } from "@offeru/core";
 
-import { jsonBody, type AppEnv } from "../app";
+import { jsonBody, type AppEnv } from "../app-context";
 import { toolDeps } from "../tools";
-import { registerBossLogin } from "./companion/boss-login";
+import { registerBossLogin } from "./boss-login";
 import { toolRuntime } from "./tools";
 
 /**

@@ -6,10 +6,10 @@
 // Pure TypeScript: ZERO node:* imports so it works identically in browser local-web & Node companion.
 
 import { epochCached } from "./concurrency";
-import { label } from "./labels";
-import { RECORD_TYPES, dumpRows, recordRow, type RecordRow } from "./data";
-import { saveRecordInTx, USER_ACTOR } from "./operations";
-import { CoreError, type CoreContext, type CoreStore, type Json, type RecordType } from "./types";
+import { RECORD_TYPES, USER_ACTOR, label } from "./labels";
+import { dumpRows, recordRow } from "./data";
+import { saveRecordInTx } from "./operations";
+import { CoreError, type CoreContext, type CoreStore, type Json, type RecordRow, type RecordType } from "./types";
 
 export const CAREER_VAULT_FORMAT = "offeru-vault-md";
 export const CAREER_VAULT_VERSION = 1;

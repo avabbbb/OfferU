@@ -5,6 +5,45 @@
 
 import { CoreError } from "../types";
 
+export type MailSummary = { id: string; from: string; subject: string; date: string | null; preview: string; seen: boolean };
+
+export type MailMessage = {
+  id: string;
+  from: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  date: string | null;
+  text: string;
+  html: string | null;
+  attachments: string[];
+};
+
+export type OutgoingMail = {
+  to: string[];
+  cc: string[];
+  subject: string;
+  text: string;
+  attachments: Array<{ path: string }>;
+};
+
+/** Where a draft sits in the mailbox: the Drafts folder and the draft's Message-ID. */
+export type MailDraftRef = { folder: string; message_id: string };
+
+/**
+ * One connected mailbox. `cursor` is opaque to core (the companion encodes UIDVALIDITY:UID):
+ * list returns the cursor of its newest message, a later list with it returns only newer mail.
+ */
+export interface MailClient {
+  address: string;
+  list(query: { sinceDays: number; cursor: string | null; max: number }): Promise<{ messages: MailSummary[]; cursor: string | null }>;
+  read(id: string): Promise<MailMessage>;
+  /** IMAP APPEND to the \Drafts folder with \Draft; `replace` is the previous draft of the same doc, removed after. */
+  saveDraft(mail: OutgoingMail, replace: MailDraftRef | null): Promise<MailDraftRef>;
+  /** SMTP send; `draft` is removed from Drafts after a successful send (draft_removed=false when it could not be). */
+  send(mail: OutgoingMail, draft: MailDraftRef | null): Promise<{ message_id: string; accepted: string[]; rejected: string[]; draft_removed: boolean }>;
+}
+
 /** secure = implicit TLS (993 / 465); false = plain connect + STARTTLS (587). */
 export type MailServer = { host: string; port: number; secure: boolean };
 

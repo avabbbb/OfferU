@@ -1,97 +1,12 @@
-import { Hono, type Context } from "hono";
-import { isCoreError, withHotCache, type ConsentStore, type CoreErrorCode, type CoreStore, type HttpFetch, type LlmClient, type LlmChoice, type SearchClient, type FileStore, type AgentRunStore, type BackupFiles, type PageRenderer, type ToolDeps, ModelCallLimiter, limitLlm } from "@offeru/core";
+import { Hono } from "hono";
+import { isCoreError, USER_ACTOR, withHotCache, ModelCallLimiter, limitLlm } from "@offeru/core";
 
+import { BodyTooLarge, STATUS_OF, jsonBody, type AppDeps, type AppEnv } from "./app-context";
 import { registerRoutes } from "./routes";
-import type { AgentBoardService } from "./routes/agent-board";
-import type { SyncController } from "./routes/sync";
-import type { BossLoginService } from "./routes/companion/boss-login";
-import type { ConfigRuntime } from "./routes/config";
-import type { RuntimeInfo } from "./routes/agent-extras";
-import type { MailRuntime } from "./routes/mail";
-import type { AutonomySchedulerController, SuperAgentService } from "./routes/career-os";
-import { TOOL_NAMES, type ToolRuntime } from "./tools";
+import { TOOL_NAMES } from "./tools";
 
-/**
- * Runtime-agnostic HTTP app. No node:* imports here: the same app runs under
- * @hono/node-server (local companion) and as a Cloudflare Worker. Anything
- * runtime-specific (SQLite file, pairing token file, IMAP, Playwright) is
- * injected through AppDeps.
- */
-export interface AppDeps {
-  store: CoreStore;
-  /** Local pairing secret; undefined on runtimes with no pairing (stateless Worker proxy). */
-  pairingToken?: () => string;
-  /** node = desktop companion, worker = Cloudflare Worker (stateless), browser = the in-page backend of the web build. */
-  runtime: "node" | "worker" | "browser";
-  storage: "sqlite" | "none" | "indexeddb";
-  /**
-   * The user's configured model (BYOK); called per request so a changed key applies at once. Absent/null = no model.
-   * `choice` is the Agent composer's per-run pick (service + model); absent = the active service's model.
-   */
-  llm?: (choice?: LlmChoice) => LlmClient | null;
-  /** Web search (Bocha / Tavily / Serper) built from the user's keys; absent/null = not configured. */
-  search?: () => SearchClient | null;
-  /** Outbound fetch for fetch_page / add_job (global fetch on Node and Workers). */
-  fetch?: HttpFetch;
-  /** Node companion only: local-file tools (read_file, find_files). */
-  companion?: ToolRuntime["companion"];
-  /** Uploads (<data>/files on the companion); absent on the stateless Worker. */
-  files?: FileStore | null;
-  /** HTML → PDF/PNG/page count (Playwright on the companion); absent elsewhere (the web page prints with window.print). */
-  renderer?: PageRenderer | null;
-  /** Shared per-provider model request budget (created by createApp when absent). */
-  modelCalls?: ModelCallLimiter;
-  /** Companion only: the PDFs exportResumePdf wrote (<data>/exports), so 「导出全部数据」 carries them. Absent elsewhere. */
-  exportFiles?: FileStore | null;
-  /** Companion only: print a resume doc to <data>/exports/<name>.pdf (export_resume_pdf, draft_email's attachment). */
-  exportResumePdf?: ToolDeps["exportResumePdf"];
-  /** Bundled school-emblem PNGs by file name: disk on the companion, a static-asset fetch on the web; null = missing. */
-  schoolLogos?: ((file: string) => Promise<Uint8Array | null>) | null;
-  /** Companion only: BOSS 直聘 QR login via the boss CLI; absent = 501. */
-  bossLogin?: (() => Promise<BossLoginService>) | null;
-  /** Agent composer uploads (companion: <data>/agent_attachments; web: the browser file store). Absent = 501. */
-  attachmentFiles?: FileStore | null;
-  /** PDF → text for attachments (companion: poppler pdftotext). Absent = PDF uploads answer 501. */
-  pdfText?: ((bytes: Uint8Array) => Promise<string>) | null;
-  /** Companion only: the Agent board (/api/agent-board). Absent = 501. */
-  agentBoard?: AgentBoardService | null;
-  /** Named data backups (companion: <data>/backups). Absent = backup list/create/restore answer 501; export/import still work. */
-  backups?: BackupFiles | null;
-  /** The user's model settings (/api/config); absent = 501. */
-  config?: ConfigRuntime | null;
-  /** fetch for model endpoints (the web build routes CORS-less providers through the Worker relay); default = fetch. */
-  llmFetch?: HttpFetch;
-  /** Agent run rows (SQLite on the companion, IndexedDB in the browser); absent = in-memory. */
-  agentRuns?: AgentRunStore;
-  /** Logged-in platform collection consent (/api/consent; companion: <data>/platform-consent.json, web: IndexedDB). Absent = 501. */
-  consent?: ConsentStore | null;
-  /** Build / instance identity and lite pairing (companion). Absent = web identity, /api/ui/pair 403. */
-  runtimeInfo?: RuntimeInfo | null;
-  /** Desktop shell's UI approval token (OFFERU_APPROVAL_TOKEN): accepted like the pairing token for Agent-board launch. */
-  approvalToken?: (() => string) | null;
-  /** S3/R2 sync (companion: config + state next to the SQLite file). Absent = /api/sync answers 501. */
-  sync?: SyncController;
-  /** Companion only: the user's mailbox over IMAP / SMTP (account in <data>/offeru-mail.json). Absent = /api/mail answers 501, the mail tool unsupported. */
-  mail?: MailRuntime | null;
-  /** Companion only: authenticated local Super Agents (agy / claude / codex / omp / opencode) inherited for headless reasoning. */
-  superAgent?: SuperAgentService | null;
-  /** Companion only: Always-on background autonomous scheduler (timers + event triggers + crash recovery). */
-  autonomyScheduler?: AutonomySchedulerController | null;
-}
+export { STATUS_OF, jsonBody, type AppDeps, type AppEnv };
 
-export type AppEnv = { Variables: { deps: AppDeps; actor: string } };
-
-export const STATUS_OF: Record<CoreErrorCode, number> = {
-  invalid: 400,
-  not_found: 404,
-  conflict: 409,
-  forbidden: 403,
-  unsupported: 501,
-  not_configured: 501,
-  upstream: 502,
-};
-
-const MAX_BODY = 2 * 1024 * 1024;
 const BRIDGE_ORIGIN = /^https:\/\/(?:offeru\.avabbbb\.com|offeru-showcase\.pages\.dev|[a-z0-9-]+\.offeru-showcase\.pages\.dev)$/;
 
 export function isBridgeOrigin(origin: string | undefined | null): boolean {
@@ -111,28 +26,15 @@ export function allowOrigin(origin: string | undefined | null): boolean {
   }
 }
 
-/** Parse a JSON body with a size cap; throws CoreError-shaped errors via onError. */
-export async function jsonBody(c: Context): Promise<unknown> {
-  const length = Number(c.req.header("content-length") || 0);
-  if (length > MAX_BODY) throw new BodyTooLarge();
-  const text = await c.req.text();
-  if (text.length > MAX_BODY) throw new BodyTooLarge();
-  return text ? JSON.parse(text) : {};
-}
-
 /** x-offeru-actor is percent-encoded by the workbench (Python: unquote); missing = the user. */
-function actorOf(header: string | undefined): string {
-  if (!header) return "你";
+function parseActor(header: string | undefined): { actor: string; explicit: boolean } {
+  if (!header || !header.trim()) return { actor: USER_ACTOR, explicit: false };
   try {
-    return decodeURIComponent(header) || "你";
+    const decoded = decodeURIComponent(header).trim();
+    return decoded ? { actor: decoded, explicit: true } : { actor: USER_ACTOR, explicit: false };
   } catch {
-    return header;
-  }
-}
-
-class BodyTooLarge extends Error {
-  constructor() {
-    super("请求体超过 2 MB");
+    const trimmed = header.trim();
+    return trimmed ? { actor: trimmed, explicit: true } : { actor: USER_ACTOR, explicit: false };
   }
 }
 
@@ -166,7 +68,9 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 
   app.use("*", async (c, next) => {
     c.set("deps", deps);
-    c.set("actor", actorOf(c.req.header("x-offeru-actor")));
+    const parsedActor = parseActor(c.req.header("x-offeru-actor"));
+    c.set("actor", parsedActor.actor);
+    c.set("actorExplicit", parsedActor.explicit);
     const origin = c.req.header("origin");
     if (c.req.method === "OPTIONS") {
       const headers: Record<string, string> = { Vary: "Origin" };

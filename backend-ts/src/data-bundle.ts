@@ -38,7 +38,7 @@ import {
 } from "@offeru/core";
 import { checkExportPassphrase, isSyncError, openSecrets, sealSecrets } from "@offeru/sync";
 
-import type { AppDeps } from "./app";
+import type { AppDeps } from "./app-context";
 
 export type BundleFile = { path: string; content: string | Uint8Array };
 

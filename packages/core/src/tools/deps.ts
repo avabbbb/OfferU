@@ -1,5 +1,5 @@
 import type { LlmClient } from "../llm";
-import type { MailClient } from "../mail/tool";
+import type { MailClient } from "../mail/account";
 import type { FileSource } from "../resume/render";
 import type { CoreContext, CoreStore } from "../types";
 import type { HttpFetch, SearchClient } from "./net";

@@ -1,7 +1,7 @@
 import type { Hono } from "hono";
 import { CoreError, nowIso, todayIso } from "@offeru/core";
 
-import { jsonBody, type AppEnv } from "../../app";
+import { jsonBody, type AppEnv } from "../../app-context";
 import { defaultDataFolder, exportDataToDir, importDataFromDir } from "../../data-folder";
 import { uiPrefs } from "../data";
 

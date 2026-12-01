@@ -1,21 +1,14 @@
 import type { Hono } from "hono";
 import { CoreError } from "@offeru/core";
 
-import type { AppEnv } from "../../app";
+import type { AppEnv, BossLoginService } from "../app-context";
 
-/** What the settings page drives; the Node companion implements it with the boss CLI (./boss-cli). */
-export interface BossLoginService {
-  view(): Promise<unknown> | unknown;
-  start(): Promise<unknown>;
-  cancel(): Promise<unknown>;
-  logout(): Promise<unknown>;
-}
+export type { BossLoginService };
 
 /**
  * BOSS 直聘 QR login for the settings page (Python routes/boss.py, mounted at
- * /api/applications). Companion-only: the service is injected as
- * AppDeps.bossLogin by the Node entry; this module imports nothing from node:*
- * so the Worker bundle stays clean and answers 501.
+ * /api/applications). Runtime-agnostic HTTP wrapper: the Node companion injects
+ * AppDeps.bossLogin (routes/companion/boss-cli.ts); elsewhere answers 501.
  */
 async function service(deps: AppEnv["Variables"]["deps"]): Promise<BossLoginService> {
   if (!deps.bossLogin) throw new CoreError("BOSS 扫码登录只在本机 OfferU 里可用", "unsupported");

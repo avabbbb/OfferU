@@ -4,7 +4,7 @@
 
 import { TOOL_MANUAL_SPEC, toolManual, type ToolSpec } from "../tools";
 import type { CoreStore } from "../types";
-import type { AgentTool } from "./loop";
+import type { AgentTool } from "./tools";
 import { loadAllSkills, readSkill, SKILL_READ_SPEC } from "./skills";
 
 export function toolManualTool(specs: () => ToolSpec[]): AgentTool {

@@ -22,7 +22,7 @@ import {
   type TailorEvent,
 } from "@offeru/core";
 
-import { jsonBody, type AppEnv } from "../../app";
+import { jsonBody, type AppEnv } from "../../app-context";
 import { transparentLogo } from "./image";
 
 /**

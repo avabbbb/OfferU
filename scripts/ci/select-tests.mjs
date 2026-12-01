@@ -322,6 +322,18 @@ const SUITE_CONFIG = {
     ],
     explicitOwners: [
       {
+        match: (f) =>
+          f === "backend-ts/src/app.ts"
+          || f === "backend-ts/src/app-context.ts"
+          || f === "backend-ts/src/worker.ts"
+          || f.startsWith("backend-ts/src/routes/")
+          || f.startsWith("packages/sync/src/")
+          || /^packages\/core\/src\/(?:index|types|labels|data|operations|hot-store|llm|llm-reasoning|llm-presets|llm-config)\.ts$/.test(f)
+          || /^packages\/core\/src\/(?:mail|tools\/deps|agent\/(?:loop|sandbox|tools))/.test(f),
+        tests: ["backend-ts/test/architecture-boundaries.test.ts"],
+        reason: "explicit-owner",
+      },
+      {
         match: (f) => f.startsWith("backend-ts/test/fixtures/"),
         tests: [
           "backend-ts/test/core-parity.test.ts",

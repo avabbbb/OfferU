@@ -5,14 +5,33 @@
 
 import type { LlmToolSpec } from "../llm";
 import { classifyToolError, type ToolFailure } from "../tools/preflight";
-import type { AgentTool, AgentToolContext } from "./loop";
+
+export interface AgentToolContext {
+  callId: string;
+  signal?: AbortSignal;
+  /** The run this call belongs to: with callId it keys the call's writes (ChangeRow.op). */
+  runId?: string;
+}
+
+export interface AgentToolResult {
+  /** What the model reads (JSON text, or "ERROR: ..."). */
+  text: string;
+  isError: boolean;
+  /** End this turn after the tool (e.g. request_user_input). */
+  terminate?: boolean;
+  details?: unknown;
+}
+
+export interface AgentTool extends LlmToolSpec {
+  execute(args: Record<string, unknown>, context: AgentToolContext): Promise<AgentToolResult>;
+}
 
 /** `call` carries the run's abort signal and the tool-call id down to the tool (long tools stop, writes are keyed). */
 export type ToolExecutor = (name: string, args: Record<string, unknown>, call: AgentToolContext) => Promise<unknown>;
 export type ToolPreflight = (name: string, args: Record<string, unknown>) => Promise<ToolFailure | null>;
 
-export function failureResult(failure: ToolFailure) {
-  return { text: JSON.stringify(failure), isError: true, details: failure };
+export function failureResult(failure: ToolFailure, terminate?: boolean): AgentToolResult {
+  return { text: JSON.stringify(failure), isError: true, details: failure, ...(terminate ? { terminate } : {}) };
 }
 
 export function bindAgentTools(specs: LlmToolSpec[], execute: ToolExecutor, preflight?: ToolPreflight): AgentTool[] {

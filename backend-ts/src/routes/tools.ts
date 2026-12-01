@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 
-import { jsonBody, type AppDeps, type AppEnv } from "../app";
+import { jsonBody, type AppDeps, type AppEnv } from "../app-context";
 import { callTool, TOOL_LIST, type ToolRuntime } from "../tools";
 
 /** The runtime pieces of AppDeps the shared tools use. */

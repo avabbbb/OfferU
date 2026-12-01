@@ -19,7 +19,7 @@ import {
   type PageRenderer,
 } from "@offeru/core";
 
-import type { AppEnv } from "../../app";
+import type { AppEnv } from "../../app-context";
 import { baseName, needRenderer } from "../resume";
 
 // ---------- files ----------

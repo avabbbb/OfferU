@@ -13,8 +13,8 @@
 //   4) Once the user explicitly confirms a new evidence item, subsequent jobs automatically
 //      retrieve and cite that evidence with traceable provenance.
 
-import { label } from "../labels";
-import { saveRecord, USER_ACTOR } from "../operations";
+import { USER_ACTOR, label } from "../labels";
+import { saveRecord } from "../operations";
 import { CoreError, type CoreContext, type CoreStore, type StoredRecord } from "../types";
 import { extractJsonPayload, wrapUntrustedExternalContent, type ReasoningEngine } from "./autonomy";
 import { getActiveCareerGoal, upsertCareerGoal } from "./goals";

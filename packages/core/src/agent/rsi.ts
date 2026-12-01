@@ -3,7 +3,8 @@
 // Distilled Personal Skill Draft (doc kind="skill") -> A/B Eval Verification ->
 // User Activation -> Automatic Injection into Prompt/SkillHub -> 1-Click Rollback.
 
-import { saveRecord, USER_ACTOR } from "../operations";
+import { USER_ACTOR } from "../labels";
+import { saveRecord } from "../operations";
 import { CoreError, type CoreContext, type CoreStore, type StoredRecord } from "../types";
 import { extractJsonPayload, type ReasoningEngine } from "./autonomy";
 import { getActiveCareerGoal } from "./goals";

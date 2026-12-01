@@ -16,8 +16,7 @@ import {
   type BackupFiles,
 } from "@offeru/core";
 
-import type { AppDeps, AppEnv } from "../app";
-import { jsonBody } from "../app";
+import { jsonBody, type AppDeps, type AppEnv } from "../app-context";
 import { exportBundle, importBundle, unzipBundle } from "../data-bundle";
 
 /** Restore bodies are whole stores: allow more than the 2 MB JSON default. */

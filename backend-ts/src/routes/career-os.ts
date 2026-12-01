@@ -75,48 +75,19 @@ import {
   type ReasoningEngine,
 } from "@offeru/core";
 
-import { jsonBody, type AppDeps, type AppEnv } from "../app";
+import {
+  jsonBody,
+  type AppDeps,
+  type AppEnv,
+  type AutonomySchedulerController,
+  type SuperAgentDescriptor,
+  type SuperAgentHealth,
+  type SuperAgentService,
+} from "../app-context";
 import { callTool } from "../tools";
 import { toolRuntime } from "./tools";
 
-export interface SuperAgentHealth {
-  calls: number;
-  successes: number;
-  failures: number;
-  avg_latency_ms: number;
-  last_error: string | null;
-  last_ok_at: string | null;
-  circuit_open: boolean;
-}
-
-export interface SuperAgentDescriptor {
-  id: "agy" | "claude" | "codex" | "gemini" | "opencode" | "omp" | "pi";
-  name: string;
-  executable: string | null;
-  available: boolean;
-  headless_supported: boolean;
-  health?: SuperAgentHealth;
-}
-
-export interface SuperAgentService {
-  listExecutors(): SuperAgentDescriptor[];
-  engine(preferredId?: string): ReasoningEngine | null;
-}
-
-export interface AutonomySchedulerController {
-  readonly ledger: BackgroundTaskLedger;
-  isRunning(): boolean;
-  start(): void;
-  stop(): void;
-  recoverOnStartup(): Promise<import("@offeru/core").BackgroundTask[]>;
-  notifyRecordChange(reason: string): void;
-  tick(options?: { manualTrigger?: boolean; forceReasoning?: boolean }): Promise<{
-    processed: import("@offeru/core").BackgroundTask[];
-    enqueued: import("@offeru/core").BackgroundTask[];
-    skipped_reason?: string;
-  }>;
-  runTaskById(id: string, options?: { manualTrigger?: boolean }): Promise<import("@offeru/core").BackgroundTask>;
-}
+export type { AutonomySchedulerController, SuperAgentDescriptor, SuperAgentHealth, SuperAgentService };
 
 const fallbackLedgers = new WeakMap<AppDeps, BackgroundTaskLedger>();
 

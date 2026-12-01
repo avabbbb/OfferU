@@ -14,7 +14,8 @@ export interface LlmProviderPreset {
   models: LlmPresetModel[];
   key_prefix: string;
 }
-export interface EndpointProtocolTemplate { id: string; name: string; description: string; api_format: "openai" | "anthropic" }
+export type LlmApiFormat = "openai" | "anthropic";
+export interface EndpointProtocolTemplate { id: string; name: string; description: string; api_format: LlmApiFormat }
 
 export const ENDPOINT_PROTOCOL_TEMPLATES: EndpointProtocolTemplate[] = [
   {

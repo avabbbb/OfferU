@@ -4,8 +4,8 @@
 // and, optionally, an env lookup for `env:VAR` key references.
 
 import { CoreError } from "./types";
-import type { LlmApiFormat, LlmEndpoint, LlmTier } from "./llm";
-import { providerDefaultModel, providerDefaultUrl, providerTierModels } from "./llm-presets";
+import type { LlmEndpoint, LlmTier } from "./llm";
+import { providerDefaultModel, providerDefaultUrl, providerTierModels, type LlmApiFormat } from "./llm-presets";
 
 
 /** One entry of config.json llm_api_configs. */

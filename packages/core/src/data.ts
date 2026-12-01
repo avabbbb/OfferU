@@ -8,15 +8,11 @@
 // nothing needs redacting.
 
 import { bumpStoreEpoch } from "./concurrency";
-import { USER_ACTOR } from "./operations";
-import { CoreError, type ChangeRow, type CoreContext, type CoreStore, type Json, type RecordType, type StoredRecord } from "./types";
+import { RECORD_TYPES, USER_ACTOR } from "./labels";
+import { CoreError, type ChangeRow, type CoreContext, type CoreStore, type DataRows, type Json, type RecordRow, type RecordType, type StoredRecord } from "./types";
 
 export const DATA_FORMAT = "offeru-data";
 export const DATA_VERSION = 1;
-
-/** One records row: the record's own fields under `data`, like the SQLite column. */
-export type RecordRow = { id: number; type: RecordType; job_id: number | null; data: Json; created_at: string; updated_at: string };
-export type DataRows = { records: RecordRow[]; changes: ChangeRow[] };
 
 export type DataSnapshot = {
   format: typeof DATA_FORMAT;
@@ -24,9 +20,6 @@ export type DataSnapshot = {
   exported_at: string;
   counts: Record<RecordType | "changes", number>;
 } & DataRows;
-
-/** Python store.TYPES order. */
-export const RECORD_TYPES: RecordType[] = ["profile", "memory", "job", "event", "doc"];
 
 const META = new Set(["id", "type", "job_id", "created_at", "updated_at"]);
 

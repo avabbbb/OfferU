@@ -19,6 +19,7 @@
 // backend/app/agent/provider.py LlmStreamProvider). `createLlmClient` builds a
 // client with every method from one resolved endpoint (llm-config.ts).
 
+import type { LlmApiFormat } from "./llm-presets";
 import { buildReasoningParams, type ReasoningEffort } from "./llm-reasoning";
 import { CoreError } from "./types";
 
@@ -369,8 +370,6 @@ export function createOpenAiLlm(config: OpenAiLlmConfig): ToolLlmClient {
 }
 
 // ======== Agent: tool calling, streamed deltas, Anthropic ========
-
-export type LlmApiFormat = "openai" | "anthropic";
 
 /** A fully resolved endpoint (see llm-config.ts resolveLlmClientConfig). */
 export interface LlmEndpoint {

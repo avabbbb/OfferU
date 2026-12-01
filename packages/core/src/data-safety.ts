@@ -9,10 +9,10 @@
 //   - fresh reset: a pre_reset backup, then every record and change is removed.
 
 import { bumpStoreEpoch } from "./concurrency";
+import { RECORD_TYPES, USER_ACTOR } from "./labels";
 import { CoreError, type CoreContext, type CoreStore } from "./types";
-import { RECORD_TYPES, dumpRows } from "./data";
+import { dumpRows } from "./data";
 import { createBackup, listBackups, type BackupFiles } from "./data-backups";
-import { USER_ACTOR } from "./operations";
 
 /** Schema version of the records/changes layout (Python core/store.py has no user_version either). */
 export const RECORDS_SCHEMA_VERSION = 1;

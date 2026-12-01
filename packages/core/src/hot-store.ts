@@ -12,11 +12,9 @@
 //        while eliminating per-query `Object.entries` / `JSON.stringify` allocations (~1000x faster hot search!)
 
 import { LruCache, Singleflight, bumpStoreEpoch, epochCached, getStoreEpoch } from "./concurrency";
-import { label } from "./labels";
-import type { ChangeRow, CoreStore, Json, PutOptions, RecordType, StoredRecord } from "./types";
-import { recordRow, type DataRows } from "./data";
-
-const ALL_TYPES: readonly RecordType[] = ["profile", "memory", "job", "event", "doc"];
+import { RECORD_TYPES, label } from "./labels";
+import type { ChangeRow, CoreStore, DataRows, Json, PutOptions, RecordType, StoredRecord } from "./types";
+import { recordRow } from "./data";
 
 export interface HotCacheMetrics {
   enabled: boolean;
@@ -330,7 +328,7 @@ export class HotCachedCoreStore implements CoreStore {
 
   dumpAll(): Promise<DataRows> {
     if (this.inner.dumpAll) return this.inner.dumpAll();
-    return Promise.all([...ALL_TYPES.map((t) => this.all(t)), this.changes(10_000)]).then(([profile, memory, job, event, doc, changes]) => ({
+    return Promise.all([...RECORD_TYPES.map((t) => this.all(t)), this.changes(10_000)]).then(([profile, memory, job, event, doc, changes]) => ({
       records: [...(profile as StoredRecord[]), ...(memory as StoredRecord[]), ...(job as StoredRecord[]), ...(event as StoredRecord[]), ...(doc as StoredRecord[])]
         .sort((a, b) => a.id - b.id)
         .map(recordRow),
@@ -496,13 +494,13 @@ async function getSearchIndex(store: CoreStore): Promise<BuiltSearchIndex> {
   if (direct && direct.epoch === currentEpoch) return direct.index;
 
   const built = await epochCached<BuiltSearchIndex>(store, "search:inverted_index", async () => {
-    const lists = await Promise.all(ALL_TYPES.map((type) => store.all(type)));
+    const lists = await Promise.all(RECORD_TYPES.map((type) => store.all(type)));
     const docs: IndexedDoc[] = [];
     const byTypeIndices: Record<RecordType, number[]> = { profile: [], memory: [], job: [], event: [], doc: [] };
     const postings = new Map<string, number[]>();
 
-    for (let t = 0; t < ALL_TYPES.length; t += 1) {
-      const type = ALL_TYPES[t];
+    for (let t = 0; t < RECORD_TYPES.length; t += 1) {
+      const type = RECORD_TYPES[t];
       for (const record of lists[t]) {
         const docIdx = docs.length;
         const raw = extractSearchableRaw(record);

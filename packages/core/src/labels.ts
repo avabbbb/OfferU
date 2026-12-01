@@ -1,5 +1,10 @@
 import type { DocKind, EventKind, JobStatus, MemoryKind, PlainRecord, RecordType, StoredRecord } from "./types";
 
+/** Canonical 5-type order (matches Python store.TYPES). */
+export const RECORD_TYPES: readonly RecordType[] = ["profile", "memory", "job", "event", "doc"];
+/** Canonical actor name for direct user edits/actions. */
+export const USER_ACTOR = "你";
+
 export const JOB_STATUS: Record<JobStatus, string> = {
   saved: "想投",
   applied: "已投递",

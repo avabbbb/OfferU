@@ -7,7 +7,9 @@ import {
   JOB_ORDER,
   JOB_STATUS,
   MEMORY_KIND,
+  RECORD_TYPES,
   TYPE_LABEL,
+  USER_ACTOR,
   addDays,
   brief,
   dayOf,
@@ -59,7 +61,6 @@ const stringValue = (value: unknown): string => (typeof value === "string" ? val
 /** 经历性质：简历上全职和实习分节写、全日制和非全日制要写明。 */
 export const MEMORY_MODE: Record<string, string[]> = { experience: ["全职", "实习", "兼职"], education: ["全日制", "非全日制"] };
 export const MEMORY_SOURCE: Record<string, string> = { user: "用户说的", resume: "用户简历原文", agent: "Agent 推断" };
-export const USER_ACTOR = "你";
 export const MAIL_ACTOR = "邮箱";
 export const REVIEW_QUESTION_KEYS = ["question", "answer", "reflection", "reaction"];
 

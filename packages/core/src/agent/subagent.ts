@@ -12,7 +12,8 @@
 
 import type { LlmClient } from "../llm";
 import type { Json } from "../types";
-import { runAgentLoop, type AgentTool } from "./loop";
+import { runAgentLoop } from "./loop";
+import type { AgentTool } from "./tools";
 import { READ_ONLY_TOOLS } from "./sandbox";
 
 export const DELEGATE_TOOL_NAME = "delegate_research";

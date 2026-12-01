@@ -8,8 +8,7 @@
 // "known non-reasoning model" table replaces Flovart's per-browser
 // unsupported list (the provider-rejection retry in llm.ts still covers the rest).
 
-import type { LlmApiFormat } from "./llm";
-import { providerPreset } from "./llm-presets";
+import { providerPreset, type LlmApiFormat } from "./llm-presets";
 import { resolveContextWindow } from "./llm-context";
 
 export type ReasoningEffort = "" | "minimal" | "low" | "medium" | "high";

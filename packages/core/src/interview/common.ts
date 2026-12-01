@@ -1,8 +1,6 @@
-import { nowIso, todayIso } from "../labels";
+import { USER_ACTOR, nowIso, todayIso } from "../labels";
 import type { CoreContext, CoreStore, StoredRecord } from "../types";
 import { CoreError } from "../types";
-
-export const USER_ACTOR = "你";
 
 export type Args = Record<string, unknown>;
 

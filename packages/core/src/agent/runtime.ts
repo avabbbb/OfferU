@@ -24,13 +24,12 @@ import {
 } from "../operations";
 import { CoreError, type CoreContext, type CoreStore, type Json } from "../types";
 import { AgentHost, type AgentHostDeps, type PreparedAttachments, type ResolvedLlm, type RunOptions } from "./host";
-import type { AgentTool } from "./loop";
 import { AGENT_ACTOR, agentSystemPrompt, agentSystemPromptCompiled, type MemoryArm } from "./prompt";
 import { AgentConversations, AgentRunState, jobIdFromConversationId, type AgentRunStore } from "./run-state";
 import { CORE_TOOL_SPECS, coreToolSpecs, registrySpecs } from "./tool-specs";
 import { skillReadTool, toolManualTool } from "./discovery";
 import { TOOL_MANUAL_NAME, preflightTool, toolSpec, type ToolSpec } from "../tools";
-import { bindAgentTools } from "./tools";
+import { bindAgentTools, type AgentTool } from "./tools";
 
 /** Record tools every runtime has (core/tools.py TOOLS that need no network / files / model). */
 export const AGENT_RECORD_TOOLS = ["overview", "search", "list", "get", "save", "delete", "undo", "changes"] as const;

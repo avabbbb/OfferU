@@ -17,27 +17,8 @@ import { compactSession, estimateTokens, isContextOverflow, type CompactionPolic
 import { globalPromptCache } from "./prompt-cache";
 import { isReadOnlyCall } from "./sandbox";
 import { DEFAULT_STREAM_GUARD, guardedStream, type StreamGuardPolicy, type StreamRetryReason } from "./stream-guard";
+import { failureResult, type AgentTool, type AgentToolContext, type AgentToolResult } from "./tools";
 import { splitPromptForCache, streamCompletion, type ChatMessage, type ChatToolCall, type LlmClient, type LlmUsage, type ParsedToolCall, type LlmToolSpec, type PromptCacheHints } from "../llm";
-
-export interface AgentToolContext {
-  callId: string;
-  signal?: AbortSignal;
-  /** The run this call belongs to: with callId it keys the call's writes (ChangeRow.op). */
-  runId?: string;
-}
-
-export interface AgentToolResult {
-  /** What the model reads (JSON text, or "ERROR: ..."). */
-  text: string;
-  isError: boolean;
-  /** End this turn after the tool (e.g. request_user_input). */
-  terminate?: boolean;
-  details?: unknown;
-}
-
-export interface AgentTool extends LlmToolSpec {
-  execute(args: Record<string, unknown>, context: AgentToolContext): Promise<AgentToolResult>;
-}
 
 /** Tool result in the shape Python's ToolResultMessage.model_dump() emits on tool events. */
 export interface ToolResultView {
@@ -131,11 +112,6 @@ function resultView(callId: string, name: string, result: AgentToolResult): Tool
   };
 }
 
-/** A failure the model reads as structured JSON (tools/preflight.ts). */
-function failed(failure: ToolFailure, terminate?: boolean): AgentToolResult {
-  return { text: JSON.stringify(failure), isError: true, details: failure, ...(terminate ? { terminate } : {}) };
-}
-
 function toolMessage(callId: string, name: string, result: AgentToolResult): ChatMessage {
   const structured = result.text.startsWith("{\"ok\":false");
   const text = result.isError && !structured && !result.text.startsWith("ERROR:") ? `ERROR: ${result.text}` : result.text;
@@ -199,15 +175,15 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
 
   const executeOneCall = async (call: ParsedToolCall): Promise<AgentToolResult> => {
     const tool = toolsByName.get(call.name);
-    if (!tool) return failed(unknownToolFailure(call.name, [...toolsByName.keys()]));
-    if (options.signal?.aborted) return failed(toolFailure("aborted", "已中止"));
+    if (!tool) return failureResult(unknownToolFailure(call.name, [...toolsByName.keys()]));
+    if (options.signal?.aborted) return failureResult(toolFailure("aborted", "已中止"));
     if ("_raw" in call.args && Object.keys(call.args).length === 1) {
-      return failed(toolFailure("invalid_args", `工具参数不是合法 JSON：${String(call.args._raw).slice(0, 200)}`, { tool: call.name, suggestedAction: "重新生成一个合法的 JSON 对象作为参数，再调一次。" }));
+      return failureResult(toolFailure("invalid_args", `工具参数不是合法 JSON：${String(call.args._raw).slice(0, 200)}`, { tool: call.name, suggestedAction: "重新生成一个合法的 JSON 对象作为参数，再调一次。" }));
     }
     try {
       return await tool.execute(call.args, { callId: call.id, signal: options.signal, runId: options.runId });
     } catch (cause) {
-      return failed(classifyToolError(cause, call.name));
+      return failureResult(classifyToolError(cause, call.name));
     }
   };
 
@@ -332,9 +308,9 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
 
         await emit({ type: "tool_execution_start", tool_call_id: call.id, tool_name: call.name, args: call.args });
         const result = terminate
-          ? failed(toolFailure("aborted", "这一轮已暂停等用户回答，后面的工具没有执行", { suggestedAction: "等用户回答后再调。" }), true)
+          ? failureResult(toolFailure("aborted", "这一轮已暂停等用户回答，后面的工具没有执行", { suggestedAction: "等用户回答后再调。" }), true)
           : steeredSkip
-            ? failed(toolFailure("aborted", "用户发来新转向引导，已跳过剩余未执行工具并立即按新方向继续", { suggestedAction: "立即阅读用户最新转向消息，按调整后的范围继续。" }))
+            ? failureResult(toolFailure("aborted", "用户发来新转向引导，已跳过剩余未执行工具并立即按新方向继续", { suggestedAction: "立即阅读用户最新转向消息，按调整后的范围继续。" }))
             : await executeOneCall(call);
         await emit({ type: "tool_execution_end", tool_call_id: call.id, tool_name: call.name, args: call.args, result: resultView(call.id, call.name, result), is_error: result.isError });
         session.push(toolMessage(call.id, call.name, result));

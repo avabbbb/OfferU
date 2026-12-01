@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { handleInterviewApi, INTERVIEW_API_PREFIXES, type ApiRequest } from "@offeru/core";
 
-import { jsonBody, type AppEnv } from "../app";
+import { jsonBody, type AppEnv } from "../app-context";
 
 /**
  * /api/interviews (mock interviews, reviews, scoring), /api/interview (question bank),

@@ -54,7 +54,7 @@ import {
   todayIso,
 } from "@offeru/core";
 
-import { jsonBody, type AppDeps, type AppEnv } from "../app";
+import { jsonBody, type AppDeps, type AppEnv } from "../app-context";
 import { toolDeps } from "../tools";
 import { toolRuntime } from "./tools";
 

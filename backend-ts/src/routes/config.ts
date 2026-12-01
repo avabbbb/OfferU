@@ -19,14 +19,14 @@ import {
   type StoredConfig,
 } from "@offeru/core";
 
-import { jsonBody, type AppDeps, type AppEnv } from "../app";
+import { jsonBody, type AppDeps, type AppEnv, type ConfigService } from "../app-context";
 
 /**
  * The user's model settings over a ConfigStore (browser IndexedDB on the web,
  * a JSON file on the companion). Keeps the last loaded copy so AppDeps.llm can
  * answer synchronously; a save updates it at once.
  */
-export class ConfigRuntime {
+export class ConfigRuntime implements ConfigService {
   private cached: StoredConfig | null = null;
   private loading: Promise<StoredConfig> | null = null;
   private queue: Promise<unknown> = Promise.resolve();
@@ -100,7 +100,7 @@ export class ConfigRuntime {
   }
 }
 
-function runtimeOf(deps: AppDeps): ConfigRuntime {
+function runtimeOf(deps: AppDeps): ConfigService {
   if (!deps.config) throw new CoreError("这个运行环境没有模型设置", "unsupported");
   return deps.config;
 }

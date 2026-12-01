@@ -9,7 +9,8 @@
 
 import { JOB_ORDER, JOB_STATUS, label } from "../labels";
 import { MAIL_ACTOR, saveRecord } from "../operations";
-import { mailHtmlText, mailLinks, type MailClient } from "../mail/tool";
+import type { MailClient } from "../mail/account";
+import { mailHtmlText, mailLinks } from "../mail/tool";
 import { CoreError, type CoreContext, type CoreStore, type JobStatus, type StoredRecord } from "../types";
 import { extractJsonPayload, wrapUntrustedExternalContent, type ReasoningEngine } from "./autonomy";
 

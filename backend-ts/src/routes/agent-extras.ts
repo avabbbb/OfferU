@@ -26,32 +26,9 @@ import {
   CoreError,
 } from "@offeru/core";
 
-import { jsonBody, type AppDeps, type AppEnv } from "../app";
+import { jsonBody, type AppDeps, type AppEnv, type RuntimeIdentity, type RuntimeInfo } from "../app-context";
 
-/** What a runtime can say about its build (companion: env from the desktop shell + build metadata). */
-export interface RuntimeIdentity {
-  runtime_instance_id: string | null;
-  version: string | null;
-  commit: string | null;
-  build_timestamp: string | null;
-  dirty: boolean | null;
-  source_fingerprint: string | null;
-  data_root: string | null;
-  runtime_type: string;
-  build_source: "package" | "source" | "unknown";
-}
-
-export interface RuntimeInfo {
-  /** App version (desktop: OFFERU_VERSION = the Tauri version). */
-  appVersion: string;
-  buildMode: string;
-  runtimeMode: string;
-  identity: () => RuntimeIdentity;
-  /** One-time `#/pair/<code>` codes minted by `offeru-ts start`; null = unknown/expired. */
-  exchangePairCode?: (code: string) => string | null;
-  /** Mint a one-time pair code (lite `start`). */
-  mintPairCode?: (ttlMs?: number) => string;
-}
+export type { RuntimeIdentity, RuntimeInfo };
 
 const views = new WeakMap<AppDeps, CurrentViewState>();
 function viewState(deps: AppDeps): CurrentViewState {

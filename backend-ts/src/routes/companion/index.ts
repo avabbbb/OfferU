@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 
-import type { AppEnv } from "../../app";
+import type { AppEnv } from "../../app-context";
 import { registerResumeCompanion } from "./resume";
 import { registerDataFolderCompanion } from "./data-folder";
 

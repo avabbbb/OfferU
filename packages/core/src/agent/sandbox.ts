@@ -6,8 +6,7 @@
 //
 // 用白名单（只列读类工具）而不是黑名单：新加的工具默认算写，只读模式下不会漏放。
 
-import type { AgentTool } from "./loop";
-import { failureResult } from "./tools";
+import { failureResult, type AgentTool } from "./tools";
 import type { ToolFailure } from "../tools/preflight";
 import { MAIL_READ_ACTIONS } from "../mail/tool";
 
