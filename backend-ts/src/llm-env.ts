@@ -20,6 +20,3 @@ export function llmFromEnv(env: NodeJS.ProcessEnv = process.env): LlmClient | nu
     supportsJsonMode: env.OFFERU_LLM_JSON_MODE !== "0",
   }, { fetch: globalThis.fetch as never });
 }
-
-/** Alias kept for the resume routes' tests. */
-export const devLlmFromEnv = llmFromEnv;

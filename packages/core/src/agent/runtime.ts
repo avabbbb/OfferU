@@ -12,16 +12,7 @@
 import { nowIso, todayIso } from "../labels";
 import type { LlmClient } from "../llm";
 import { CORE_HANDLERS, callCoreTool, type ToolDeps, type ToolHandler } from "../tools";
-import {
-  changesView,
-  deleteRecord,
-  getRecord,
-  listRecords,
-  overview,
-  saveRecord,
-  searchRecords,
-  undoChange,
-} from "../operations";
+import { undoChange } from "../operations";
 import { CoreError, type CoreContext, type CoreStore, type Json } from "../types";
 import { AgentHost, type AgentHostDeps, type PreparedAttachments, type ResolvedLlm, type RunOptions } from "./host";
 import { AGENT_ACTOR, agentSystemPrompt, agentSystemPromptCompiled, type MemoryArm } from "./prompt";
@@ -39,12 +30,6 @@ export const toolOpKey = (runId: string, callId: string): string => `${runId}:${
 
 export function agentContext(actor = AGENT_ACTOR): CoreContext {
   return { actor, now: nowIso(), today: todayIso() };
-}
-
-/** tools.call for the record tools (kept for callers that only have a store); goes through the shared registry. */
-export async function callRecordTool(store: CoreStore, name: string, args: Json, ctx: CoreContext): Promise<unknown> {
-  if (!(AGENT_RECORD_TOOLS as readonly string[]).includes(name)) throw new CoreError(`没有工具 ${name}`, "unsupported");
-  return callCoreTool(name, args, { store, ctx });
 }
 
 export interface AgentRuntimeDeps {

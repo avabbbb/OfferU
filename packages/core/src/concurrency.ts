@@ -13,10 +13,13 @@ export class RingDeque<T> {
   private head = 0;
   private tail = 0;
   private count = 0;
+  private readonly maxCapacity: number;
 
-  constructor(initialCapacity = 16) {
+  constructor(initialCapacity = 16, maxCapacity = Number.POSITIVE_INFINITY) {
+    this.maxCapacity = maxCapacity;
+    const target = Number.isFinite(maxCapacity) ? Math.min(initialCapacity, Math.max(1, maxCapacity)) : initialCapacity;
     let cap = 8;
-    while (cap < initialCapacity) cap <<= 1;
+    while (cap < target) cap <<= 1;
     this.buf = new Array<T | undefined>(cap);
   }
 
@@ -24,11 +27,13 @@ export class RingDeque<T> {
     return this.count;
   }
 
-  push(item: T): void {
+  push(item: T): boolean {
+    if (this.count >= this.maxCapacity) return false;
     if (this.count === this.buf.length) this.grow();
     this.buf[this.tail] = item;
     this.tail = (this.tail + 1) & (this.buf.length - 1);
     this.count += 1;
+    return true;
   }
 
   peek(): T | undefined {
@@ -42,6 +47,13 @@ export class RingDeque<T> {
     this.head = (this.head + 1) & (this.buf.length - 1);
     this.count -= 1;
     return item;
+  }
+
+  clear(): void {
+    this.buf.fill(undefined);
+    this.head = 0;
+    this.tail = 0;
+    this.count = 0;
   }
 
   private grow(): void {

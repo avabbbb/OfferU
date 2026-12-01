@@ -407,13 +407,13 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
       const noBrowser = args.includes("--no-browser");
       const webDir = process.env.OFFERU_WEB_DIR || [resolve(here, "web"), resolve(here, "../../frontend/dist")].find((dir) => existsSync(join(dir, "index.html")));
       if (!webDir && !webMode) throw new Error("没找到工作台页面（frontend/dist）。先 npm --prefix frontend run build，加 --web 直连网页版，或设置 OFFERU_WEB_DIR");
-      const port = Number(process.env.OFFERU_PORT || 8766);
+      const port = Number(process.env.OFFERU_TS_PORT || process.env.OFFERU_PORT || 8766);
       const server = startHttpServer(rawStore, port, { webDir: webDir ?? null });
       const info = (server as unknown as { offeruRuntime?: { mintPairCode?: () => string } }).offeruRuntime;
       const localCode = webDir ? info?.mintPairCode?.() : undefined;
       const webCode = info?.mintPairCode?.();
       const localUrl = `http://127.0.0.1:${port}/${localCode ? `#/pair/${localCode}` : ""}`;
-      const webOrigin = (process.env.OFFERU_WEB_URL || "https://offeru.avabbbb.com").replace(/\/+$/, "");
+      const webOrigin = (process.env.OFFERU_WEB_ORIGIN || process.env.OFFERU_WEB_URL || "https://offeru.avabbbb.com").replace(/\/+$/, "");
       const webUrl = `${webOrigin}/${webCode ? `#/pair/${webCode}` : ""}`;
       if (webDir) process.stdout.write(`OfferU: ${localUrl}\n`);
       process.stdout.write(`Web: ${webUrl}\n`);

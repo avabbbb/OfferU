@@ -12,7 +12,7 @@ import {
   MAX_CONCURRENT_AGENT_RUNS,
   MAX_UPLOAD_BYTES,
   MemoryAgentRunStore,
-  RingQueue,
+  RingDeque,
   globalPromptCache,
   loadAttachment,
   type ChatRequest,
@@ -238,9 +238,9 @@ function followResponse(c: Context<AppEnv>, host: AgentHost, runId: string, afte
   return streamSSE(c, (stream) => followRun(host, stream, runId, after));
 }
 
-/** O(1) bounded RingQueue so the run never waits on a slow SSE client and avoids O(N) array shift churn. */
+/** O(1) bounded RingDeque so the run never waits on a slow SSE client and avoids O(N) array shift churn. */
 function eventQueue() {
-  const items = new RingQueue<RawRunEvent>(1024);
+  const items = new RingDeque<RawRunEvent>(64, 1024);
   let wake: (() => void) | null = null;
   return {
     push(event: RawRunEvent) {

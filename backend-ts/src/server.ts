@@ -40,7 +40,10 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
   // every subsystem shares the exact same cache & invalidation epoch (zero stale reads after sync!).
   const hotStore = withHotCache(store);
   const config = nodeConfigRuntime();
-  const { search, fetch, companion } = nodeToolRuntime(hotStore, config);
+  const files = "files" in overrides ? overrides.files : nodeFileStore(filesDirFor(dbPath()));
+  const renderer = "renderer" in overrides ? overrides.renderer : playwrightRenderer();
+  const mail = "mail" in overrides ? overrides.mail : nodeMail(mailAccountPath());
+  const { search, fetch, companion } = nodeToolRuntime(hotStore, config, { files, renderer, mailRuntime: mail });
   void config.get().catch(() => undefined);
   const deps: AppDeps = {
     store: hotStore,
@@ -53,8 +56,8 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
     search,
     fetch,
     companion,
-    files: "files" in overrides ? overrides.files : nodeFileStore(filesDirFor(dbPath())),
-    renderer: "renderer" in overrides ? overrides.renderer : playwrightRenderer(),
+    files,
+    renderer,
     // Reads deps.files / deps.renderer at call time, so test overrides of either apply here too.
     exportFiles: nodeFileStore(exportsDirFor(dbPath())),
     exportResumePdf: (docId, name) => exportResumePdf({ store: hotStore, files: deps.files, renderer: deps.renderer }, exportsDirFor(dbPath()), docId, name),
@@ -67,7 +70,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
     agentRuns: new SqliteAgentRunStore(store),
     sync: new CompanionSync(hotStore, dirname(dbPath())),
     consent: nodeConsentFile(join(dirname(dbPath()), "platform-consent.json")),
-    mail: nodeMail(mailAccountPath()),
+    mail,
     runtimeInfo: nodeRuntimeInfo(process.env, () => process.env.OFFERU_APPROVAL_TOKEN || pairingToken()),
     approvalToken: process.env.OFFERU_APPROVAL_TOKEN ? () => process.env.OFFERU_APPROVAL_TOKEN! : null,
     superAgent: "superAgent" in overrides ? overrides.superAgent : new NodeSuperAgentRuntime(),

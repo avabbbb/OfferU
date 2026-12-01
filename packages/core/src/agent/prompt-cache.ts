@@ -11,7 +11,7 @@
 
 import type { CoreStore, StoredRecord } from "../types";
 import type { PromptCacheHints } from "../llm";
-import { SingleFlight } from "./concurrency";
+import { Singleflight } from "../concurrency";
 import type { AgentSkill } from "./skills";
 
 export interface CompiledPrompt {
@@ -75,8 +75,8 @@ interface StoreCacheBucket {
   version: number;
   shared: Map<string, SharedWorkspacePrompt>;
   compiled: Map<string, CompiledPrompt>;
-  singleFlight: SingleFlight<SharedWorkspacePrompt>;
-  compiledFlight: SingleFlight<CompiledPrompt>;
+  singleFlight: Singleflight;
+  compiledFlight: Singleflight;
 }
 
 const MAX_STATIC_ENTRIES = 64;
@@ -106,8 +106,8 @@ export class PromptCacheEngine {
         version,
         shared: new Map(),
         compiled: new Map(),
-        singleFlight: new SingleFlight<SharedWorkspacePrompt>(),
-        compiledFlight: new SingleFlight<CompiledPrompt>(),
+        singleFlight: new Singleflight(),
+        compiledFlight: new Singleflight(),
       };
       this.byStore.set(store, b);
     }
@@ -148,13 +148,13 @@ export class PromptCacheEngine {
       this.l2Hits += 1;
       return cached;
     }
-    const beforeCoalesced = b.singleFlight.stats.coalesced;
-    const built = await b.singleFlight.run(sharedKey, async () => {
+    const beforeCoalesced = b.singleFlight.stats().coalesced;
+    const built = await b.singleFlight.do(sharedKey, async () => {
       const res = await build();
       b.shared.set(sharedKey, res);
       return res;
     });
-    if (b.singleFlight.stats.coalesced > beforeCoalesced) {
+    if (b.singleFlight.stats().coalesced > beforeCoalesced) {
       this.l2Coalesced += 1;
     }
     return built;
@@ -180,7 +180,7 @@ export class PromptCacheEngine {
         this.hitSamples += 1;
         return hit;
       }
-      const result = await b.compiledFlight.run(compiledKey, async () => {
+      const result = await b.compiledFlight.do(compiledKey, async () => {
         const built = await compile();
         const cachedEntry: CompiledPrompt = { ...built, fromCache: true };
         if (b.compiled.size >= MAX_COMPILED_ENTRIES) {

@@ -77,11 +77,6 @@ function changeFromRow(row: ChangeSqlRow): ChangeRow {
   };
 }
 
-function compareRecordsDesc(a: StoredRecord, b: StoredRecord): number {
-  if (a.updated_at !== b.updated_at) return b.updated_at.localeCompare(a.updated_at);
-  return b.id - a.id;
-}
-
 /** Process-local monotonic write counter per normalized SQLite file path (O(1), ~5ns) so multiple
  *  SqliteCoreStore handles on the same DB file see each other's writes with 0ms lag and 0 syscalls. */
 const PROCESS_DB_EPOCH = new Map<string, number>();
@@ -96,11 +91,11 @@ function canonicalDbKey(path: string): string {
 }
 
 /**
- * High-performance SQLite adapter for OfferU core.
+ * SQLite persistence adapter for OfferU core.
  * - Prepared statement caching (zero repeated SQL compilation).
- * - Coherent epoch-versioned structural-sharing read cache (O(1) get/all/first/nextRecordId).
  * - Dual-layer external coherence: 0ms in-process multi-connection path epoch + <=5ms cross-process PRAGMA data_version.
  * - Transaction rollback invalidation hook shared with SqliteAgentRunStore.
+ * (L1 in-memory table caching is owned uniformly by `HotCachedCoreStore` in `@offeru/core`.)
  */
 export class SqliteCoreStore implements CoreStore {
   /** Shared with other table adapters on the same file (agent-store.ts). */
@@ -114,18 +109,13 @@ export class SqliteCoreStore implements CoreStore {
   private readonly stmts = new Map<string, StatementSync>();
   private readonly rollbackListeners = new Set<() => void>();
 
-  // Coherent write-through read caches (structural sharing, invalidated on write/rollback/external edit)
+  // Coherence epochs & lightweight query caches (table caching is owned by HotCachedCoreStore)
   private _epoch = 1;
   private _lastDataVersion = -1;
   private lastPragmaCheckAt = 0;
   private lastSeenPathEpoch = 0;
   private combinedExtVersion = 1;
   private closed = false;
-  private readonly typeCache = new Map<RecordType, StoredRecord[]>();
-  private readonly idCache = new Map<RecordType, Map<number, StoredRecord>>();
-  private readonly jobCache = new Map<RecordType, Map<number, StoredRecord[]>>();
-  private readonly firstCache = new Map<RecordType, StoredRecord | null>();
-  private lastChangeCache: { valid: boolean; row: ChangeRow | null } = { valid: false, row: null };
   private changeStatsCache = new Map<string, { count: number; last: string | null }>();
   private nextIdHighWater: number | null = null;
   private readonly dataVersionStmt: StatementSync;
@@ -209,22 +199,9 @@ export class SqliteCoreStore implements CoreStore {
 
   private invalidateAll(): void {
     this._epoch += 1;
-    this.typeCache.clear();
-    this.idCache.clear();
-    this.jobCache.clear();
-    this.firstCache.clear();
-    this.lastChangeCache = { valid: false, row: null };
     this.changeStatsCache.clear();
     this.nextIdHighWater = null;
     for (const listener of this.rollbackListeners) listener();
-  }
-
-  private invalidateType(type: RecordType): void {
-    this._epoch += 1;
-    this.typeCache.delete(type);
-    this.idCache.delete(type);
-    this.jobCache.delete(type);
-    this.firstCache.delete(type);
   }
 
   /** Monotonic cache-coherence epoch (0ms in-process, <=5ms cross-process PRAGMA check on file DB). */
@@ -240,64 +217,26 @@ export class SqliteCoreStore implements CoreStore {
     return this.combinedExtVersion;
   }
 
-  private ensureTypeLoaded(type: RecordType): {
-    all: StoredRecord[];
-    byId: Map<number, StoredRecord>;
-    byJob: Map<number, StoredRecord[]>;
-  } {
-    this.syncExternal();
-    let all = this.typeCache.get(type);
-    if (all) {
-      return { all, byId: this.idCache.get(type)!, byJob: this.jobCache.get(type)! };
-    }
-    const rows = this.stmt("SELECT * FROM records WHERE type=? ORDER BY updated_at DESC, id DESC").all(type) as Row[];
-    all = new Array<StoredRecord>(rows.length);
-    const byId = new Map<number, StoredRecord>();
-    const byJob = new Map<number, StoredRecord[]>();
-    let minRecord: StoredRecord | null = null;
-    for (let i = 0; i < rows.length; i += 1) {
-      const rec = recordFromRow(rows[i]);
-      all[i] = rec;
-      byId.set(rec.id, rec);
-      if (minRecord === null || rec.id < minRecord.id) minRecord = rec;
-      if (rec.job_id !== null) {
-        let list = byJob.get(rec.job_id);
-        if (!list) {
-          list = [];
-          byJob.set(rec.job_id, list);
-        }
-        list.push(rec);
-      }
-    }
-    this.typeCache.set(type, all);
-    this.idCache.set(type, byId);
-    this.jobCache.set(type, byJob);
-    this.firstCache.set(type, minRecord);
-    return { all, byId, byJob };
-  }
-
   async all(type: RecordType, jobId?: number | null): Promise<StoredRecord[]> {
-    const bucket = this.ensureTypeLoaded(type);
-    if (jobId === undefined) return bucket.all.slice();
-    if (jobId === null) return bucket.all.filter((rec) => rec.job_id === null);
-    return (bucket.byJob.get(jobId) ?? []).slice();
+    this.syncExternal();
+    const rows = jobId === undefined
+      ? (this.stmt("SELECT * FROM records WHERE type=? ORDER BY updated_at DESC, id DESC").all(type) as Row[])
+      : jobId === null
+        ? (this.stmt("SELECT * FROM records WHERE type=? AND job_id IS NULL ORDER BY updated_at DESC, id DESC").all(type) as Row[])
+        : (this.stmt("SELECT * FROM records WHERE type=? AND job_id=? ORDER BY updated_at DESC, id DESC").all(type, jobId) as Row[]);
+    return rows.map(recordFromRow);
   }
 
   async get(type: RecordType, id: number): Promise<StoredRecord | null> {
     this.syncExternal();
-    const idMap = this.idCache.get(type);
-    if (idMap) return idMap.get(id) ?? null;
     const row = this.stmt("SELECT * FROM records WHERE type=? AND id=?").get(type, id) as Row | undefined;
     return row ? recordFromRow(row) : null;
   }
 
   async first(type: RecordType): Promise<StoredRecord | null> {
     this.syncExternal();
-    if (this.firstCache.has(type)) return this.firstCache.get(type) ?? null;
     const row = this.stmt("SELECT * FROM records WHERE type=? ORDER BY id LIMIT 1").get(type) as Row | undefined;
-    const rec = row ? recordFromRow(row) : null;
-    this.firstCache.set(type, rec);
-    return rec;
+    return row ? recordFromRow(row) : null;
   }
 
   async put(type: RecordType, data: Json, options: PutOptions): Promise<StoredRecord> {
@@ -333,10 +272,10 @@ export class SqliteCoreStore implements CoreStore {
     if (this.nextIdHighWater !== null && id >= this.nextIdHighWater) {
       this.nextIdHighWater = id;
     }
+    this._epoch += 1;
     this.bumpPathEpoch();
 
-    // Build canonical StoredRecord directly without redundant SQLite SELECT + JSON.parse.
-    const written: StoredRecord = {
+    return {
       ...merged,
       id,
       type,
@@ -344,51 +283,11 @@ export class SqliteCoreStore implements CoreStore {
       created_at: createdAt,
       updated_at: now,
     } as StoredRecord;
-
-    // Incrementally maintain read cache if loaded; otherwise just bump epoch.
-    const cachedAll = this.typeCache.get(type);
-    if (cachedAll) {
-      const idMap = this.idCache.get(type)!;
-      const jobMap = this.jobCache.get(type)!;
-      if (existing) {
-        const idx = cachedAll.findIndex((r) => r.id === id);
-        if (idx >= 0) cachedAll[idx] = written;
-        else cachedAll.push(written);
-        if (existing.job_id !== null && existing.job_id !== jobId) {
-          const oldList = jobMap.get(existing.job_id);
-          if (oldList) {
-            const oi = oldList.findIndex((r) => r.id === id);
-            if (oi >= 0) oldList.splice(oi, 1);
-          }
-        }
-      } else {
-        cachedAll.push(written);
-      }
-      cachedAll.sort(compareRecordsDesc);
-      idMap.set(id, written);
-      if (jobId !== null) {
-        let jList = jobMap.get(jobId);
-        if (!jList) { jList = []; jobMap.set(jobId, jList); }
-        const ji = jList.findIndex((r) => r.id === id);
-        if (ji >= 0) jList[ji] = written;
-        else jList.push(written);
-        jList.sort(compareRecordsDesc);
-      }
-      const prevFirst = this.firstCache.get(type);
-      if (!prevFirst || written.id <= prevFirst.id) {
-        this.firstCache.set(type, written);
-      }
-      this._epoch += 1;
-    } else {
-      this.invalidateType(type);
-    }
-
-    return written;
   }
 
   async remove(type: RecordType, id: number): Promise<void> {
     this.stmt("DELETE FROM records WHERE type=? AND id=?").run(type, id);
-    this.invalidateType(type);
+    this._epoch += 1;
     this.bumpPathEpoch();
   }
 
@@ -404,11 +303,8 @@ export class SqliteCoreStore implements CoreStore {
 
   async lastChange(): Promise<ChangeRow | null> {
     this.syncExternal();
-    if (this.lastChangeCache.valid) return this.lastChangeCache.row;
     const row = this.stmt("SELECT * FROM changes ORDER BY id DESC LIMIT 1").get() as ChangeSqlRow | undefined;
-    const parsed = row ? changeFromRow(row) : null;
-    this.lastChangeCache = { valid: true, row: parsed };
-    return parsed;
+    return row ? changeFromRow(row) : null;
   }
 
   async addChange(row: Omit<ChangeRow, "id" | "undone_at">): Promise<number> {
@@ -426,7 +322,6 @@ export class SqliteCoreStore implements CoreStore {
     );
     const id = Number(result.lastInsertRowid);
     this._epoch += 1;
-    this.lastChangeCache = { valid: true, row: { ...row, id, undone_at: null } };
     this.changeStatsCache.clear();
     if (this.nextIdHighWater !== null && row.record_id > this.nextIdHighWater) {
       this.nextIdHighWater = row.record_id;
@@ -444,7 +339,6 @@ export class SqliteCoreStore implements CoreStore {
     if (!sets.length) return;
     this.stmt(`UPDATE changes SET ${sets.join(", ")} WHERE id=?`).run(...values, id);
     this._epoch += 1;
-    this.lastChangeCache = { valid: false, row: null };
     this.changeStatsCache.clear();
     this.bumpPathEpoch();
   }

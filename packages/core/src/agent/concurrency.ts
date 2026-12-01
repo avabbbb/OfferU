@@ -3,12 +3,13 @@
 //
 // Core algorithms:
 //   1. IndexedMinHeap<T>          — O(log N) push/pop AND O(log N) cancel/delete via intrusive handle.
-//   2. RingQueue<T>               — O(1) push/shift circular buffer with zero array-shift churn.
-//   3. LatencyReservoir           — Fixed 2 KB Float64Array window computing exact P50/P95/P99 in O(1) space.
-//   4. SingleFlight<T>            — Coalesces N simultaneous identical async computations into 1 execution.
-//   5. AdaptiveConcurrencyLimiter — Little's-Law + TCP-Vegas/AIMD concurrency controller with DRR priority fairness.
-//   6. CanvasAgentScheduler       — Cooperative multi-agent orchestrator supporting 100+ simultaneous agents on a canvas.
-//   7. RunEventBus                — Sub-millisecond event notification replacing 250ms SSE polling loops.
+//   2. LatencyReservoir           — Fixed 2 KB Float64Array window computing exact P50/P95/P99 in O(1) space.
+//   3. AdaptiveConcurrencyLimiter — Little's-Law + TCP-Vegas/AIMD concurrency controller with DRR priority fairness.
+//   4. CanvasAgentScheduler       — Cooperative multi-agent orchestrator supporting 100+ simultaneous agents on a canvas.
+//   5. RunEventBus                — Sub-millisecond event notification replacing 250ms SSE polling loops.
+// (O(1) RingDeque and Singleflight live in canonical `../concurrency.ts`.)
+
+import { Singleflight } from "../concurrency";
 
 export const MAX_CONCURRENT_AGENT_RUNS = 128;
 
@@ -104,61 +105,7 @@ export class IndexedMinHeap<T extends HeapHandle> {
   }
 }
 
-// ---- 2. O(1) Bounded Ring Queue ----
-
-export class RingQueue<T> {
-  private buf: Array<T | undefined>;
-  private head = 0;
-  private tail = 0;
-  private count = 0;
-
-  constructor(private readonly maxCapacity = 1024) {
-    const cap = Math.max(4, Math.min(maxCapacity, 64));
-    this.buf = new Array<T | undefined>(cap);
-  }
-
-  get size(): number {
-    return this.count;
-  }
-
-  push(item: T): boolean {
-    if (this.count >= this.maxCapacity) return false;
-    if (this.count === this.buf.length) this.grow();
-    this.buf[this.tail] = item;
-    this.tail = (this.tail + 1) % this.buf.length;
-    this.count += 1;
-    return true;
-  }
-
-  shift(): T | undefined {
-    if (this.count === 0) return undefined;
-    const item = this.buf[this.head];
-    this.buf[this.head] = undefined; // release reference immediately for GC
-    this.head = (this.head + 1) % this.buf.length;
-    this.count -= 1;
-    return item;
-  }
-
-  clear(): void {
-    this.buf.fill(undefined);
-    this.head = 0;
-    this.tail = 0;
-    this.count = 0;
-  }
-
-  private grow(): void {
-    const nextCap = Math.min(this.maxCapacity, this.buf.length * 2);
-    const next = new Array<T | undefined>(nextCap);
-    for (let i = 0; i < this.count; i += 1) {
-      next[i] = this.buf[(this.head + i) % this.buf.length];
-    }
-    this.buf = next;
-    this.head = 0;
-    this.tail = this.count;
-  }
-}
-
-// ---- 3. O(1)-Memory Latency Reservoir ----
+// ---- 2. O(1)-Memory Latency Reservoir ----
 
 export interface LatencyStats {
   count: number;
@@ -212,37 +159,7 @@ export class LatencyReservoir {
   }
 }
 
-// ---- 4. Single-Flight Request Coalescing ----
-
-export class SingleFlight<T = unknown> {
-  private readonly inFlight = new Map<string, Promise<T>>();
-  private _executions = 0;
-  private _coalesced = 0;
-
-  get stats(): { executions: number; coalesced: number; inFlight: number } {
-    return { executions: this._executions, coalesced: this._coalesced, inFlight: this.inFlight.size };
-  }
-
-  /**
-   * Executes `fn` once per unique key while in flight; all concurrent callers
-   * for the same key share the exact same Promise without duplicating work.
-   */
-  run(key: string, fn: () => Promise<T>): Promise<T> {
-    const existing = this.inFlight.get(key);
-    if (existing) {
-      this._coalesced += 1;
-      return existing;
-    }
-    this._executions += 1;
-    const promise = Promise.resolve().then(fn).finally(() => {
-      if (this.inFlight.get(key) === promise) this.inFlight.delete(key);
-    });
-    this.inFlight.set(key, promise);
-    return promise;
-  }
-}
-
-// ---- 5. Vegas / AIMD Adaptive Priority Concurrency Controller ----
+// ---- 3. Vegas / AIMD Adaptive Priority Concurrency Controller ----
 
 export type SchedulerPriority = "interactive" | "canvas" | "background";
 
@@ -339,7 +256,7 @@ export class AdaptiveConcurrencyLimiter {
         completed: 0,
         peakActive: 0,
         waiters: new IndexedMinHeap<AdaptiveWaiter>((a, b) => {
-          const scoreA = a.priority + a.virtualTime * 0.001 - (a.enqueuedAt ? 0 : 0);
+          const scoreA = a.priority + a.virtualTime * 0.001;
           const scoreB = b.priority + b.virtualTime * 0.001;
           if (scoreA !== scoreB) return scoreA - scoreB;
           return a.seq - b.seq;
@@ -522,7 +439,7 @@ export interface CanvasSchedulerMetrics {
 
 export class CanvasAgentScheduler {
   private readonly limiter: AdaptiveConcurrencyLimiter;
-  private readonly singleFlight = new SingleFlight<unknown>();
+  private readonly singleFlight = new Singleflight();
   private readonly resourceLocks = new Map<string, Promise<unknown>>();
   private readonly activeControllers = new Map<string, AbortController>();
   private readonly execLatency = new LatencyReservoir(512);
@@ -610,7 +527,7 @@ export class CanvasAgentScheduler {
       try {
         const executeCore = () => runWithLock(() => task.execute(ctrl.signal));
         const value = (task.dedupeKey
-          ? await this.singleFlight.run(task.dedupeKey, executeCore)
+          ? await this.singleFlight.do(task.dedupeKey, executeCore)
           : await executeCore()) as T;
         const durationMs = performanceNow() - execStart;
         this.execLatency.record(durationMs);
@@ -699,7 +616,7 @@ export class CanvasAgentScheduler {
       totalCompleted: this._completed,
       totalFailed: this._failed,
       totalCancelled: this._cancelled,
-      coalescedExecutions: this.singleFlight.stats.coalesced,
+      coalescedExecutions: this.singleFlight.stats().coalesced,
       latency: this.execLatency.snapshot(),
       queueWait: this.waitLatency.snapshot(),
     };

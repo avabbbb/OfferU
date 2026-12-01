@@ -1,11 +1,12 @@
 import { dirname, join } from "node:path";
 
-import { createSearchClient, type CoreStore, type SearchClient } from "@offeru/core";
+import { createSearchClient, type CoreStore, type FileStore, type PageRenderer, type SearchClient } from "@offeru/core";
 
+import type { MailRuntime } from "./app-context";
 import { llmFromEnv } from "./llm-env";
 import { ConfigRuntime } from "./routes/config";
 import { nodeConfigFile } from "./routes/companion/config-file";
-import { dataDir, dbPath } from "./paths";
+import { dbPath } from "./paths";
 import { createLocalFiles } from "./routes/companion/files";
 import { nodeMail } from "./routes/companion/mail";
 import { exportResumePdf, exportsDirFor, filesDirFor, nodeFileStore, playwrightRenderer } from "./routes/companion/resume";
@@ -19,9 +20,8 @@ import type { SqliteCoreStore } from "./store";
 import { CompanionSync } from "./sync";
 
 /**
- * Dev fallback for web search keys until the config domain (ts/interview-config)
- * injects the user's saved keys: BOCHA_API_KEY / TAVILY_API_KEY / SERPER_API_KEY,
- * the same env names Python Settings read. Read per call.
+ * Dev fallback for web search keys when config is not yet loaded:
+ * BOCHA_API_KEY / TAVILY_API_KEY / SERPER_API_KEY / EXA_API_KEY / BRAVE_API_KEY.
  */
 export function searchFromEnv(env: NodeJS.ProcessEnv = process.env): SearchClient | null {
   const keys = {
@@ -53,21 +53,33 @@ export function mailAccountPath(): string {
   return join(dirname(dbPath()), "offeru-mail.json");
 }
 
+export interface NodeToolRuntimeOptions {
+  files?: FileStore | null;
+  renderer?: PageRenderer | null;
+  mailRuntime?: MailRuntime | null;
+}
+
 /** Everything the shared tools get on the Node companion: model, search, network, local files, mailbox. */
-export function nodeToolRuntime(store: CoreStore, config?: ConfigRuntime): Required<Pick<ToolRuntime, "store" | "llm" | "search" | "fetch" | "companion">> & Pick<ToolRuntime, "files" | "measure" | "exportResumePdf" | "mail"> {
-  const files = createLocalFiles(join(dataDir(), "files"));
-  const uploads = nodeFileStore(filesDirFor(dbPath()));
-  const renderer = playwrightRenderer();
+export function nodeToolRuntime(
+  store: CoreStore,
+  config?: ConfigRuntime,
+  options: NodeToolRuntimeOptions = {},
+): Required<Pick<ToolRuntime, "store" | "llm" | "search" | "fetch" | "companion">> & Pick<ToolRuntime, "files" | "measure" | "exportResumePdf" | "mail"> {
+  const uploadsDir = filesDirFor(dbPath());
+  const files = createLocalFiles(uploadsDir);
+  const uploads = "files" in options ? options.files : nodeFileStore(uploadsDir);
+  const renderer = "renderer" in options ? options.renderer : playwrightRenderer();
+  const mailRuntime = "mailRuntime" in options ? options.mailRuntime : nodeMail(mailAccountPath());
   return {
     files: uploads,
-    measure: (html) => renderer.pageCount(html),
+    measure: renderer ? (html) => renderer.pageCount(html) : null,
     exportResumePdf: (docId, name) => exportResumePdf({ store, files: uploads, renderer }, exportsDirFor(dbPath()), docId, name),
     store,
     llm: () => config?.llm() ?? llmFromEnv(),
     search: () => config?.search() ?? searchFromEnv(),
     fetch: (input, init) => globalThis.fetch(input, init),
     companion: { handlers: files.handlers, readFile: files.readFile },
-    mail: () => nodeMail(mailAccountPath()).client(),
+    mail: () => mailRuntime?.client() ?? null,
   };
 }
 

@@ -14,7 +14,6 @@ import {
   BackgroundTaskLedger,
   CoreError,
   MemoryBackgroundTaskStore,
-  USER_ACTOR,
   buildByoaContextPack,
   buildInterviewPrepPlan,
   confirmCandidateFactMemory,
@@ -70,13 +69,14 @@ import {
   type GoalItemStatus,
   type InsightStatus,
   type Json,
-  type LlmClient,
   type RawInboxEmail,
   type ReasoningEngine,
 } from "@offeru/core";
 
 import {
+  agentContext,
   jsonBody,
+  requestContext,
   type AppDeps,
   type AppEnv,
   type AutonomySchedulerController,
@@ -101,17 +101,9 @@ function getLedger(deps: AppDeps): BackgroundTaskLedger {
   return ledger;
 }
 
-/** Wrap a Built-in BYOK LlmClient as a unified ReasoningEngine. */
-export function llmToReasoningEngine(client: LlmClient): ReasoningEngine {
-  return llmClientToReasoningEngine(client)!;
-}
-
 /** Resolve active ReasoningEngine: respects preferred_executor (auto | builtin | external). */
 export function resolveReasoningEngine(deps: AppDeps, policy: AutonomyPolicy, preferredExternalId?: string): ReasoningEngine | null {
-  const builtin = () => {
-    const client = deps.llm?.();
-    return client ? llmToReasoningEngine(client) : null;
-  };
+  const builtin = () => llmClientToReasoningEngine(deps.llm?.() ?? null);
   const external = () => deps.superAgent?.engine(preferredExternalId) ?? null;
 
   if (policy.preferred_executor === "builtin") return builtin();
@@ -145,7 +137,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
 
   app.post("/api/agent/goals", async (c) => {
     const body = await jsonBody(c) as Json;
-    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = requestContext(c);
     const result = await upsertCareerGoal(c.get("deps").store, body as unknown as Parameters<typeof upsertCareerGoal>[1], ctx);
     c.get("deps").autonomyScheduler?.notifyRecordChange("goal_updated");
     return c.json(result);
@@ -158,7 +150,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     if (bucket !== "milestones" && bucket !== "learning_tasks") {
       throw new CoreError("bucket 只能是 milestones 或 learning_tasks", "invalid");
     }
-    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = requestContext(c);
     const result = await updateGoalItemStatus(
       c.get("deps").store,
       id,
@@ -178,7 +170,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
 
   app.post("/api/agent/memory/:id/promote", async (c) => {
     const id = positiveIdParam(c.req.param("id"), "memory_id");
-    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = requestContext(c);
     const result = await promoteMemoryToGlobal(c.get("deps").store, id, ctx);
     c.get("deps").autonomyScheduler?.notifyRecordChange("memory_promoted");
     return c.json(result);
@@ -187,7 +179,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
   // ---- 3. Dynamic / Generative Business Panels ----
 
   app.get("/api/agent/panels", async (c) => {
-    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = requestContext(c);
     const tagParam = c.req.query("tag") || "";
     const panelIdParam = Number(c.req.query("panel_id") || 0);
     const map: Record<number, string> = {};
@@ -204,7 +196,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
 
   app.post("/api/agent/panels", async (c) => {
     const body = await jsonBody(c) as Json;
-    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = requestContext(c);
     return c.json(await saveDynamicPanel(c.get("deps").store, {
       id: typeof body.id === "number" ? body.id : undefined,
       title: String(body.title ?? ""),
@@ -217,7 +209,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const body = await jsonBody(c) as Json;
     const policy = await currentAutonomyPolicy(deps);
     const engine = resolveReasoningEngine(deps, policy, typeof body.executor === "string" ? body.executor : undefined);
-    const ctx = { actor: c.get("actor") || AGENT_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = agentContext(c);
     const result = await generateDynamicPanel(deps.store, String(body.prompt ?? ""), engine, ctx);
     await getLedger(deps).store.addDailyUsage(todayIso(), 1, result.reasoning.tokens_used);
     return c.json(result);
@@ -229,21 +221,21 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const body = await jsonBody(c) as Json;
     const policy = await currentAutonomyPolicy(deps);
     const engine = resolveReasoningEngine(deps, policy, typeof body.executor === "string" ? body.executor : undefined);
-    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = requestContext(c);
     return c.json(await replyToPanel(deps.store, id, String(body.message ?? ""), engine, ctx));
   });
 
   app.post("/api/agent/panels/:id/restore", async (c) => {
     const id = positiveIdParam(c.req.param("id"), "panel_id");
     const body = await jsonBody(c) as Json;
-    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = requestContext(c);
     return c.json(await restorePanelVersion(c.get("deps").store, id, String(body.version_id ?? "latest"), ctx));
   });
 
   app.patch("/api/agent/panels/:id", async (c) => {
     const id = positiveIdParam(c.req.param("id"), "panel_id");
     const body = await jsonBody(c) as Json;
-    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = requestContext(c);
     return c.json(await updatePanelLayout(c.get("deps").store, id, {
       ...(typeof body.pinned === "boolean" ? { pinned: body.pinned } : {}),
       ...(body.size === "wide" || body.size === "compact" ? { size: body.size } : {}),
@@ -289,7 +281,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     if (!["active", "adopted", "dismissed"].includes(status)) {
       throw new CoreError("status 只能是 active / adopted / dismissed", "invalid");
     }
-    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = requestContext(c);
     return c.json(await setInsightStatus(c.get("deps").store, id, status, ctx));
   });
 
@@ -313,7 +305,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
 
   app.post("/api/agent/rsi/feedback", async (c) => {
     const body = await jsonBody(c) as Json;
-    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = requestContext(c);
     return c.json(await recordRsiFeedback(c.get("deps").store, {
       run_id: typeof body.run_id === "string" ? body.run_id : undefined,
       task_type: String(body.task_type ?? "interview-prep"),
@@ -355,13 +347,13 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
 
   app.post("/api/agent/rsi/skills/:id/activate", async (c) => {
     const id = positiveIdParam(c.req.param("id"), "skill_id");
-    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = requestContext(c);
     return c.json(await setDistilledSkillActivation(c.get("deps").store, id, "activate", ctx));
   });
 
   app.post("/api/agent/rsi/skills/:id/rollback", async (c) => {
     const id = positiveIdParam(c.req.param("id"), "skill_id");
-    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = requestContext(c);
     return c.json(await setDistilledSkillActivation(c.get("deps").store, id, "rollback", ctx));
   });
 
@@ -370,7 +362,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const body = await jsonBody(c) as Json;
     const policy = await currentAutonomyPolicy(deps);
     const engine = resolveReasoningEngine(deps, policy, typeof body.executor === "string" ? body.executor : undefined);
-    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = requestContext(c);
     const result = await upsertPersonalSpecialty(deps.store, {
       doc_id: typeof body.doc_id === "number" ? body.doc_id : null,
       skill_id: typeof body.skill_id === "string" ? body.skill_id : null,
@@ -509,7 +501,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const body = await jsonBody(c).catch(() => ({})) as Json;
     const policy = await currentAutonomyPolicy(deps);
     const engine = resolveReasoningEngine(deps, policy);
-    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = requestContext(c);
 
     // Support both pasted/batch emails (web + desktop) AND incremental connected IMAP sync (desktop)
     if (Array.isArray(body.emails) && body.emails.length > 0) {
@@ -596,7 +588,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
 
   app.post("/api/agent/memories/:id/confirm-fact", async (c) => {
     const id = positiveIdParam(c.req.param("id"), "memory_id");
-    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = requestContext(c);
     return c.json(await confirmCandidateFactMemory(c.get("deps").store, id, ctx));
   });
 
@@ -620,7 +612,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     } catch (cause) {
       throw new CoreError(cause instanceof Error ? cause.message : "Skill 解析失败", "forbidden");
     }
-    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = requestContext(c);
     const saved = await saveRecord(c.get("deps").store, {
       type: "doc",
       data: {
@@ -652,7 +644,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
 
   app.post("/api/agent/schedules", async (c) => {
     const body = await jsonBody(c) as Json;
-    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = requestContext(c);
     const result = await upsertCareerSchedule(c.get("deps").store, {
       id: typeof body.id === "number" ? body.id : undefined,
       title: typeof body.title === "string" ? body.title : undefined,
@@ -675,7 +667,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
   app.post("/api/agent/schedules/:id/toggle", async (c) => {
     const id = positiveIdParam(c.req.param("id"), "schedule_id");
     const body = await jsonBody(c).catch(() => ({})) as Json;
-    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = requestContext(c);
     return c.json(await toggleCareerSchedule(c.get("deps").store, id, body.enabled !== false, ctx));
   });
 
@@ -684,13 +676,13 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const id = positiveIdParam(c.req.param("id"), "schedule_id");
     const policy = await currentAutonomyPolicy(deps);
     const engine = resolveReasoningEngine(deps, policy);
-    const ctx = { actor: c.get("actor") || AGENT_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = agentContext(c);
     return c.json(await runCareerScheduleNow(deps.store, id, ctx, { engine }));
   });
 
   app.delete("/api/agent/schedules/:id", async (c) => {
     const id = positiveIdParam(c.req.param("id"), "schedule_id");
-    const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
+    const ctx = requestContext(c);
     return c.json(await deleteCareerSchedule(c.get("deps").store, id, ctx));
   });
 
@@ -701,8 +693,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const jobId = jobRaw ? positiveIdParam(jobRaw, "job_id") : null;
     const query = c.req.query("query") ?? null;
     // External BYOA callers default to AGENT_ACTOR when X-OfferU-Actor is omitted (never silently inherit USER_ACTOR).
-    const actor = c.req.header("x-offeru-actor")?.trim() || AGENT_ACTOR;
-    const ctx = { actor, now: nowIso(), today: todayIso() };
+    const ctx = agentContext(c);
     return c.json(await buildByoaContextPack(c.get("deps").store, ctx, { jobId, query }));
   });
 
@@ -710,7 +701,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const deps = c.get("deps");
     const body = await jsonBody(c) as Json;
     // SECURITY: never inherit app.ts default USER_ACTOR ("你") when an external BYOA Agent omits X-OfferU-Actor!
-    const actor = c.req.header("x-offeru-actor")?.trim() || AGENT_ACTOR;
+    const { actor } = agentContext(c);
     const runtime = toolRuntime(deps);
     return c.json(await executeByoaBatch(body.calls, (tool, args) => callTool(tool, args, runtime, actor)));
   });

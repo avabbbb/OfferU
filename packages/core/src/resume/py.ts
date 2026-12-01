@@ -39,9 +39,6 @@ export function pyStr(value: unknown): string {
   return String(value);
 }
 
-/** Python `x or ""` then str(): falsy → "". */
-export const textOr = (value: unknown): string => (truthy(value) ? pyStr(value) : "");
-
 /** A Unicode decimal digit's value (Python int() accepts any Nd digit). */
 export function digitsToAscii(text: string): string {
   let out = "";

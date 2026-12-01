@@ -16,7 +16,7 @@ import {
   type BackupFiles,
 } from "@offeru/core";
 
-import { jsonBody, type AppDeps, type AppEnv } from "../app-context";
+import { jsonBody, requestContext, requireUserActor, type AppDeps, type AppEnv } from "../app-context";
 import { exportBundle, importBundle, unzipBundle } from "../data-bundle";
 
 /** Restore bodies are whole stores: allow more than the 2 MB JSON default. */
@@ -27,11 +27,6 @@ function backups(deps: AppDeps): BackupFiles {
   return deps.backups;
 }
 
-/** Exporting secrets and overwriting settings is the user's call, never an Agent's over HTTP. */
-function userOnly(actor: string, what: string): void {
-  if (actor !== "你") throw new CoreError(`${what}只能由用户本人在设置里操作`, "forbidden");
-}
-
 /** Interface preferences the page sends along (its localStorage): string values only, small. */
 export function uiPrefs(value: unknown): Record<string, string> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -39,8 +34,6 @@ export function uiPrefs(value: unknown): Record<string, string> | null {
   for (const [key, item] of Object.entries(value)) if (typeof item === "string" && item.length <= 10_000) out[key] = item;
   return Object.keys(out).length ? out : null;
 }
-
-const ctxOf = (actor: string) => ({ actor, now: nowIso(), today: todayIso() });
 
 /**
  * Data backup / restore. Runtime-agnostic: export / import need only the store
@@ -71,7 +64,7 @@ export function registerData(app: Hono<AppEnv>): void {
   });
 
   app.post("/api/data/export-all", async (c) => {
-    userOnly(c.get("actor"), "导出全部数据（含密钥）");
+    requireUserActor(c, "导出全部数据（含密钥）只能由用户本人在设置里操作");
     const body = await jsonBody(c) as { passphrase?: unknown; ui?: unknown };
     const { files, summary } = await exportBundle(c.get("deps"), {
       now: nowIso(),
@@ -88,7 +81,7 @@ export function registerData(app: Hono<AppEnv>): void {
   });
 
   app.post("/api/data/import-all", async (c) => {
-    userOnly(c.get("actor"), "从导出恢复");
+    requireUserActor(c, "从导出恢复只能由用户本人在设置里操作");
     const form = await c.req.parseBody();
     const file = form.file;
     // Duck-typed: the page's FormData and the runtime's File can come from different realms (tests, workers).
@@ -96,7 +89,7 @@ export function registerData(app: Hono<AppEnv>): void {
     if (file.size > MAX_SNAPSHOT_BYTES * 4) throw new CoreError("导出的 zip 太大（超过 256 MB）");
     const files = await unzipBundle(new Uint8Array(await file.arrayBuffer()));
     const passphrase = typeof form.passphrase === "string" && form.passphrase ? form.passphrase : undefined;
-    const { writes: _writes, ...report } = await importBundle(c.get("deps"), files, ctxOf(c.get("actor")), { passphrase, dryRun: form.dry_run === "true" });
+    const { writes: _writes, ...report } = await importBundle(c.get("deps"), files, requestContext(c), { passphrase, dryRun: form.dry_run === "true" });
     return c.json(report);
   });
 
@@ -105,9 +98,9 @@ export function registerData(app: Hono<AppEnv>): void {
     const text = await c.req.text();
     if (text.length > MAX_SNAPSHOT_BYTES) throw new CoreError("备份文件太大（超过 64 MB）");
     const body = text ? JSON.parse(text) as Record<string, unknown> : {};
-    const ctx = ctxOf(c.get("actor"));
     // Check permission and shape before touching anything (importData checks again).
-    if (ctx.actor !== "你") throw new CoreError("恢复数据会替换全部记录，只能由用户本人在设置里操作", "forbidden");
+    requireUserActor(c, "恢复数据会替换全部记录，只能由用户本人在设置里操作");
+    const ctx = requestContext(c);
     const snapshot = body.snapshot ?? body;
     parseSnapshot(snapshot);
     const pre = deps.backups ? await createBackup(deps.store, deps.backups, "pre_restore", ctx.now) : null;
@@ -140,7 +133,7 @@ export function registerData(app: Hono<AppEnv>): void {
   app.post("/api/agent/data/restore", async (c) => {
     const deps = c.get("deps");
     const body = (await c.req.json().catch(() => ({}))) as { backup_id?: unknown };
-    return c.json(await restoreBackup(deps.store, backups(deps), String(body.backup_id ?? ""), ctxOf(c.get("actor"))));
+    return c.json(await restoreBackup(deps.store, backups(deps), String(body.backup_id ?? ""), requestContext(c)));
   });
 
   app.post("/api/agent/data/restore/cancel", (c) => c.json({ cancelled: false }));
@@ -163,8 +156,7 @@ export function registerData(app: Hono<AppEnv>): void {
     if (text.length > MAX_SNAPSHOT_BYTES) throw new CoreError("Vault 导入文件太大（超过 64 MB）");
     const body = text ? JSON.parse(text) as { files?: Array<{ path: string; content: string }>; force?: boolean } : {};
     if (!Array.isArray(body.files)) throw new CoreError("请提供 files 数组（path + content）");
-    const ctx = ctxOf(c.get("actor"));
-    const result = await importCareerVault(deps.store, body.files, ctx, { force: Boolean(body.force) });
+    const result = await importCareerVault(deps.store, body.files, requestContext(c), { force: Boolean(body.force) });
     return c.json(result);
   });
 }

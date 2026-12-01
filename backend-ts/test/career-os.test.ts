@@ -1087,4 +1087,38 @@ describe("Hark+ Career OS core & HTTP routes", () => {
     expect(restored.panel.spec.size).toBeUndefined();
     expect(restored.panel.spec.filter?.limit).toBeUndefined();
   });
+
+  it("attributes agent-default endpoints to AGENT_ACTOR when x-offeru-actor is omitted and decodes UTF-8 headers", async () => {
+    const store = makeStore();
+    const superAgent = fakeSuperAgent(() => JSON.stringify({
+      title: "面试能力短板统计",
+      spec: { version: 1, kind: "interview_weakness", auto_refresh: true, pinned: true },
+    }));
+    const app = createApp({ store, runtime: "node", storage: "sqlite", superAgent });
+
+    // Omitted header on agent-default endpoint must NOT silently inherit USER_ACTOR ("你")
+    const genRes = await app.request("/api/agent/panels/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "按投递漏斗生成一个看板" }),
+    });
+    expect(genRes.status).toBe(200);
+    const changesAfterGen = await store.changes(5);
+    expect(changesAfterGen[0]?.actor).toBe("助手");
+
+    // Percent-encoded UTF-8 actor header on BYOA batch must decode cleanly
+    const batchRes = await app.request("/api/agent/byoa/batch", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-OfferU-Actor": encodeURIComponent("小风代理"),
+      },
+      body: JSON.stringify({
+        calls: [{ tool: "save", args: { type: "job", data: { company: "测试公司", title: "测试岗位", status: "saved" } } }],
+      }),
+    });
+    expect(batchRes.status).toBe(200);
+    const changesAfterBatch = await store.changes(5);
+    expect(changesAfterBatch[0]?.actor).toBe("小风代理");
+  });
 });

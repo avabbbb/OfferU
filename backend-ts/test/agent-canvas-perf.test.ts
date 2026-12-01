@@ -12,8 +12,8 @@ import {
   IndexedMinHeap,
   PiiSessionVault,
   PromptCacheEngine,
-  RingQueue,
-  SingleFlight,
+  RingDeque,
+  Singleflight,
   agentSystemPromptCompiled,
   createLlmClient,
   saveRecord,
@@ -58,8 +58,8 @@ describe("High-Concurrency TS Data Structures & Algorithms", () => {
     }
   });
 
-  it("RingQueue operates in O(1) with bounded capacity", () => {
-    const q = new RingQueue<number>(8);
+  it("RingDeque operates in O(1) with bounded capacity", () => {
+    const q = new RingDeque<number>(8, 8);
     for (let i = 0; i < 8; i += 1) expect(q.push(i)).toBe(true);
     expect(q.push(99)).toBe(false);
     expect(q.size).toBe(8);
@@ -70,18 +70,18 @@ describe("High-Concurrency TS Data Structures & Algorithms", () => {
     expect(rest).toEqual([3, 4, 5, 6, 7, 10]);
   });
 
-  it("SingleFlight coalesces 100 simultaneous reads into 1 execution", async () => {
-    const sf = new SingleFlight<string>();
+  it("Singleflight coalesces 100 simultaneous reads into 1 execution", async () => {
+    const sf = new Singleflight();
     let calls = 0;
     const results = await Promise.all(
-      Array.from({ length: 100 }, () => sf.run("shared-overview", async () => {
+      Array.from({ length: 100 }, () => sf.do("shared-overview", async () => {
         calls += 1;
         await new Promise((r) => setTimeout(r, 10));
         return "snapshot-v1";
       })),
     );
     expect(calls).toBe(1);
-    expect(sf.stats.coalesced).toBe(99);
+    expect(sf.stats().coalesced).toBe(99);
     expect(results.every((r) => r === "snapshot-v1")).toBe(true);
   });
 
