@@ -30,108 +30,23 @@ const EXPAND: Record<string, string[]> = {
  *   versions; the frontend cleanup task removes it, decision 5 of 2026-11-15).
  * research_dropped: Python /api/research/* (old djm.db services), not migrated by decision.
  */
-const KNOWN_UNSERVED: Record<string, "python_never" | "research_dropped"> = {
+const KNOWN_UNSERVED: Record<string, "python_never"> = {
   "/api/": "python_never", // apiAsset / local backend prefix checks, not a call
-  "/api/applications/records": "python_never",
-  "/api/applications/records/1": "python_never",
-  "/api/applications/records/delete": "python_never",
-  "/api/applications/records/move": "python_never",
-  "/api/applications/settings": "python_never",
-  "/api/applications/tables": "python_never",
-  "/api/applications/tables/1": "python_never",
-  "/api/applications/tables/1/import-boss": "python_never",
-  "/api/applications/tables/1/import-jobs": "python_never",
-  "/api/applications/tables/1/import-latest-extension-batch": "python_never",
-  "/api/applications/tables/1/schema": "python_never",
-  "/api/applications/template": "python_never",
-  "/api/applications/progress-board": "python_never",
-  "/api/applications/workspace": "python_never",
-  "/api/calendar/auto-fill": "python_never",
-  "/api/calendar/events": "python_never",
-  "/api/email/accounts/1/revoke": "python_never",
-  "/api/email/auth": "python_never",
-  "/api/email/auth-url": "python_never",
-  "/api/email/imap-connect": "python_never",
-  "/api/email/notifications": "python_never",
-  "/api/email/progress-candidates": "python_never",
-  "/api/email/status": "python_never",
-  "/api/email/sync": "python_never",
-  "/api/email/sync-runs": "python_never",
-  "/api/jobs/": "python_never",
-  "/api/jobs/1": "python_never",
-  "/api/jobs/batches": "python_never",
-  "/api/jobs/capture": "python_never",
-  "/api/jobs/capture/draft": "python_never",
-  "/api/jobs/source-search": "python_never",
-  "/api/jobs/stats": "python_never",
-  "/api/jobs/trend": "python_never",
-  "/api/optimize/proposals": "python_never",
-  "/api/pools/": "python_never",
-  "/api/pools/1": "python_never",
-  "/api/profile/": "python_never",
-  "/api/profile/agent/apply-patch": "python_never",
-  "/api/profile/agent/message": "python_never",
-  "/api/profile/agent/sessions/1": "python_never",
-  "/api/profile/career-questions/1": "python_never",
-  "/api/profile/career-questions/1/answers": "python_never",
-  "/api/profile/career-snapshot": "python_never",
-  "/api/profile/chat/confirm": "python_never",
-  "/api/profile/chat/sessions": "python_never",
-  "/api/profile/chat/sessions/1": "python_never",
-  "/api/profile/generate-narrative": "python_never",
-  "/api/profile/import-resume": "python_never",
-  "/api/profile/import-resume/1/undo": "python_never",
-  "/api/profile/instant-draft": "python_never",
-  "/api/profile/sections": "python_never",
-  "/api/profile/sections/1": "python_never",
+  "/api/profile/1_ts=1": "python_never", // extension: /api/profile/?_ts=…
   "/api/profile/smart-fill/cache/get": "python_never",
   "/api/profile/smart-fill/cache/set": "python_never",
   "/api/profile/smart-fill/catalog": "python_never",
-  "/api/profile/smart-fill/map": "python_never",
-  "/api/profile/smart-fill/runs/log": "python_never",
-  "/api/profile/target-roles": "python_never",
-  "/api/profile/target-roles/1": "python_never",
-  "/api/resume/": "python_never",
-  "/api/resume/1": "python_never",
-  "/api/resume/1/ai/generate-draft": "python_never",
-  "/api/resume/1/design": "python_never",
-  "/api/resume/1/export/pdf": "python_never",
-  "/api/resume/1/logo": "python_never",
-  "/api/resume/1/logo/resolve": "python_never",
-  "/api/resume/1/photo": "python_never",
-  "/api/resume/1/sections": "python_never",
-  "/api/resume/1/sections/1": "python_never",
-  "/api/resume/1/sections/reorder": "python_never",
-  "/api/resume/1/versions": "python_never",
-  "/api/resume/1/versions/1": "python_never",
-  "/api/resume/1/versions/1/restore": "python_never",
-  "/api/resume/workspace/1": "python_never",
-  "/api/resume/workspace/ensure": "python_never",
-  "/api/resume/workspace/proposals/1/review-item": "python_never",
-  "/api/resume/workspace/proposals/1/review-items": "python_never",
-  "/api/scraper/tasks": "python_never",
-  "/api/applications/tables/1/records": "python_never",
-  "/api/profile/chat": "python_never",
-  "/api/profile/agent/start": "python_never",
-  "/api/profile/1_ts=1": "python_never", // extension: /api/profile/?_ts=…
-  "/api/profile/smart-fill/ping": "python_never",
-  "/api/profile/smart-fill/option-match": "python_never",
   "/api/profile/smart-fill/field-map": "python_never",
+  "/api/profile/smart-fill/map": "python_never",
   "/api/profile/smart-fill/module-count": "python_never",
-  "/api/resume/1/export/image": "python_never",
-  "/api/feedback": "python_never",
-  "/api/extension/version": "python_never",
-  "/api/research/authorized-sessions": "research_dropped",
-  "/api/research/job-runs": "research_dropped",
-  "/api/research/job-runs/1": "research_dropped",
-  "/api/research/job-runs/1/review": "research_dropped",
-  "/api/research/pre-application/1": "research_dropped",
-  "/api/research/pre-application/1/manual": "research_dropped",
-  "/api/research/pre-application/1/prepare": "research_dropped",
-  "/api/research/pre-application/decisions/1/review": "research_dropped",
-  "/api/research/role-benchmarks/1/build": "research_dropped",
-  "/api/research/role-benchmarks/1/refresh": "research_dropped",
-  "/api/research/role-benchmarks/job/1": "research_dropped",
+  "/api/profile/smart-fill/option-match": "python_never",
+  "/api/profile/smart-fill/ping": "python_never",
+  "/api/profile/smart-fill/runs/log": "python_never",
+  "/api/resume/": "python_never", // extension popup.ts + frontend/src/lib/tailor.ts prefix
+  "/api/resume/1": "python_never", // extension popup.ts
+  "/api/resume/1/export/image": "python_never", // extension popup.ts
+  "/api/feedback": "python_never", // extension popup.ts
+  "/api/extension/version": "python_never", // extension popup.ts
 };
 
 function files(path: string): string[] {
@@ -146,7 +61,8 @@ function files(path: string): string[] {
 export function frontendCalls(): Map<string, Set<string>> {
   const calls = new Map<string, Set<string>>();
   for (const file of SOURCES.flatMap(files)) {
-    if (!/\.(ts|tsx|js|mjs)$/.test(file) || SKIP.test(file)) continue;
+    const posix = file.replace(/\\/g, "/");
+    if (!/\.(ts|tsx|js|mjs)$/.test(posix) || SKIP.test(posix)) continue;
     const source = readFileSync(file, "utf8");
     for (const match of source.matchAll(/(?:["'`]|\})(\/api\/(?:[^"'`\s$?]|\$\{[^}]*\})*)/g)) {
       const path = match[1].replace(/\$\{[^}]*\}/g, "1");
@@ -171,7 +87,7 @@ describe("route coverage (frontend → TS backend)", () => {
   const calls = frontendCalls();
 
   it("finds the frontend's calls", () => {
-    expect(calls.size).toBeGreaterThan(100);
+    expect(calls.size).toBeGreaterThan(80);
     expect(calls.has("/api/interviews/reviews")).toBe(true);
   });
 
@@ -190,5 +106,10 @@ describe("route coverage (frontend → TS backend)", () => {
   it("keeps KNOWN_UNSERVED honest: nothing listed is actually served", () => {
     const stale = Object.keys(KNOWN_UNSERVED).filter((path) => path !== "/api/" && served(app, path));
     expect(stale).toEqual([]);
+  });
+
+  it("ratchets KNOWN_UNSERVED: every listed entry is still referenced by live code", () => {
+    const orphaned = Object.keys(KNOWN_UNSERVED).filter((path) => !calls.has(path));
+    expect(orphaned).toEqual([]);
   });
 });

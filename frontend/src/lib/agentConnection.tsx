@@ -4,10 +4,8 @@ import { agentRuntimeApi } from "./api";
 import { SHOWCASE } from "./showcase";
 import { bridgeActive } from "./bridge";
 import { safeClientErrorMessage } from "./safe-error";
-import type { AgentConnection } from "./api";
+import type { AgentConnection, AgentContextRequest } from "./api";
 import { useWorkbench } from "./workbench";
-import type { components } from "./api-types.generated";
-type AgentContextRequest = components["schemas"]["AgentContextRequest"];
 
 export interface ContextSyncState {
   status: "idle" | "syncing" | "synced" | "failed";

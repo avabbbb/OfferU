@@ -146,7 +146,6 @@ export default defineConfig(({ mode }) => {
         "@offeru/backend": path.resolve(__dirname, "../backend-ts/src"),
         "next/link": path.resolve(__dirname, "src/compat/next-link.tsx"),
         "next/navigation": path.resolve(__dirname, "src/compat/next-navigation.ts"),
-        "next/dynamic": path.resolve(__dirname, "src/compat/next-dynamic.tsx"),
       },
       // One copy of hono / core for the page and the backend-ts sources it imports.
       dedupe: ["hono", "@offeru/core"],
