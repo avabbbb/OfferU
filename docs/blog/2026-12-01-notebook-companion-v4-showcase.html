@@ -3,702 +3,1547 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>OfferU v4 手账陪伴风 — 高度可视化交互验收页</title>
+<title>{ OfferU v4 } 技术方案与实机可视化报告</title>
 <style>
   :root {
-    --paper: #fcfbf7;
-    --paper-card: #ffffff;
-    --paper-warm: #f7f4ec;
-    --ink: #202226;
-    --ink-2: #555861;
-    --ink-3: #838792;
-    --line: #23252a;
-    --line-soft: #e6e2d8;
-    --line-grid: rgba(32, 34, 38, 0.048);
-    --butter-bg: #fff2b2;
-    --butter-text: #6e5000;
-    --coral-bg: #ffe5e5;
-    --coral-text: #a32c2c;
-    --coral-dot: #ef6b6b;
-    --sky-bg: #e3f1ff;
-    --sky-text: #185896;
-    --sky-dot: #4ea1f0;
-    --mint-bg: #e0f5e8;
-    --mint-text: #1c6538;
-    --mint-dot: #42b872;
-    --lavender-bg: #f0ebff;
-    --lavender-text: #4d3799;
-    --lavender-dot: #866de3;
+    --bg: #07090d;
+    --bg-panel: #0c1018;
+    --bg-card: #101622;
+    --ink: #f3f7fc;
+    --ink-2: #b4c2d4;
+    --ink-3: #6e7e94;
+    --cyan: #54c6ff;
+    --cyan-deep: #1060c8;
+    --cyan-soft: rgba(84, 198, 255, 0.14);
+    --cyan-line: rgba(84, 198, 255, 0.42);
+    --lime: #d5f36d;
+    --lime-soft: rgba(213, 243, 109, 0.14);
+    --lime-line: rgba(213, 243, 109, 0.45);
+    --amber: #f3c677;
+    --amber-soft: rgba(243, 198, 119, 0.16);
+    --mono: "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, monospace;
+    --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
   }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; }
-  body {
-    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
-    color: var(--ink);
-    background-color: var(--paper);
-    background-image:
-      linear-gradient(to right, var(--line-grid) 1px, transparent 1px),
-      linear-gradient(to bottom, var(--line-grid) 1px, transparent 1px);
-    background-size: 24px 24px;
-    background-attachment: fixed;
-    -webkit-font-smoothing: antialiased;
-    line-height: 1.55;
-  }
-  .wrap { max-width: 1320px; margin: 0 auto; padding: 28px 24px 72px; display: flex; flex-direction: column; gap: 36px; }
 
-  /* Sticky Notebook Top Nav */
-  .topbar {
-    position: sticky; top: 12px; z-index: 40;
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 12px 18px;
-    background: rgba(255,255,255,0.96);
-    border: 1.5px solid var(--line);
-    border-radius: 14px;
-    box-shadow: 0 4px 0 rgba(32,34,38,0.10);
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; background: #040508; }
+  [id] { scroll-margin-top: 64px; }
+  body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--sans);
+    color: var(--ink);
+    background: #040508;
+    -webkit-font-smoothing: antialiased;
+    line-height: 1.65;
   }
-  .brand { display: flex; align-items: center; gap: 12px; }
-  .mascot-box {
-    width: 42px; height: 42px; border-radius: 11px;
-    background: var(--butter-bg); border: 1.5px solid var(--line); box-shadow: 0 2px 0 var(--line);
-    display: inline-flex; align-items: center; justify-content: center; flex: none;
+
+  /* Centered miHoYo-style Cyber Editorial Dossier Column */
+  .dossier {
+    position: relative;
+    max-width: 960px;
+    margin: 0 auto;
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 0);
+    background-size: 4px 4px;
+    border-left: 1px solid rgba(84, 198, 255, 0.14);
+    border-right: 1px solid rgba(84, 198, 255, 0.14);
+    overflow-x: clip;
   }
-  .mascot-box img { width: 32px; height: 32px; object-fit: contain; }
-  .brand h1 { margin: 0; font-size: 18px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; }
-  .brand p { margin: 2px 0 0; font-size: 12px; color: var(--ink-2); }
-  .nav-pills { display: flex; flex-wrap: wrap; gap: 6px; }
-  .nav-pills a {
-    text-decoration: none; color: var(--ink); font-size: 12.5px; font-weight: 700;
-    padding: 6px 12px; border-radius: 999px; border: 1.5px solid var(--line-soft); background: var(--paper-warm);
+
+  /* Subtle floating quick-jump HUD bar */
+  .hud-nav {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 28px;
+    background: rgba(7, 9, 13, 0.86);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid rgba(84, 198, 255, 0.22);
+    font-family: var(--mono);
+    font-size: 11.5px;
+  }
+  .hud-brand { display: flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 700; letter-spacing: 0.02em; }
+  .hud-brand img { width: 22px; height: 22px; object-fit: contain; }
+  .hud-brand span.brace { color: var(--cyan); }
+  .hud-links { display: flex; flex-wrap: wrap; gap: 6px; }
+  .hud-links a {
+    color: var(--ink-2);
+    text-decoration: none;
+    padding: 4px 10px;
+    border: 1px solid rgba(84, 198, 255, 0.24);
+    border-radius: 3px;
     transition: all 140ms ease;
   }
-  .nav-pills a:hover { border-color: var(--line); background: var(--butter-bg); box-shadow: 0 2px 0 var(--line); }
+  .hud-links a:hover { color: #07090d; background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
 
-  /* Tape & Badges */
-  .tape { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 6px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
-  .tape-butter { background: var(--butter-bg); color: var(--butter-text); }
-  .tape-coral { background: var(--coral-bg); color: var(--coral-text); }
-  .tape-sky { background: var(--sky-bg); color: var(--sky-text); }
-  .tape-mint { background: var(--mint-bg); color: var(--mint-text); }
-  .tape-lavender { background: var(--lavender-bg); color: var(--lavender-text); }
-  .tape-gray { background: var(--paper-warm); color: var(--ink-2); }
-
-  /* Section Header */
-  .sec-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
-  .sec-head h2 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
-  .sec-head p { margin: 4px 0 0; font-size: 13px; color: var(--ink-2); }
-
-  /* Notebook Cards */
-  .nb-card {
-    background: var(--paper-card); border: 1.5px solid var(--line); border-radius: 14px;
-    box-shadow: 0 4px 0 rgba(32,34,38,0.09); position: relative;
+  /* ── 1. HERO POSTER (miHoYo Cobalt Halftone + Boot Code + { } Title + Prism Flare) ── */
+  .hero {
+    position: relative;
+    padding: 44px 42px 54px;
+    min-height: 540px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow: hidden;
+    background:
+      radial-gradient(85% 60% at 50% 0%, rgba(16, 118, 232, 0.88) 0%, rgba(11, 66, 152, 0.45) 42%, rgba(7, 9, 13, 0) 78%),
+      radial-gradient(28% 28% at 92% 62%, rgba(84, 198, 255, 0.22) 0%, rgba(213, 243, 109, 0.14) 36%, rgba(255, 110, 140, 0.12) 60%, transparent 100%),
+      linear-gradient(180deg, #0b3c8a 0%, #091833 38%, #07090d 84%);
   }
-  .spiral-rings { position: absolute; top: -9px; left: 18px; display: flex; gap: 10px; pointer-events: none; }
-  .spiral-ring {
-    width: 11px; height: 17px; border-radius: 999px; border: 1.8px solid var(--line); background: var(--paper); position: relative;
+  /* Signature halftone dot matrix across top sky */
+  .hero::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 42% 0;
+    background-image: radial-gradient(rgba(145, 214, 255, 0.34) 1.3px, transparent 1.3px);
+    background-size: 9px 9px;
+    mask-image: linear-gradient(180deg, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0) 100%);
+    -webkit-mask-image: linear-gradient(180deg, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0) 100%);
+    pointer-events: none;
   }
-  .spiral-ring::after {
-    content: ""; position: absolute; bottom: -3px; left: 50%; transform: translateX(-50%);
-    width: 5px; height: 5px; border-radius: 999px; background: var(--line);
+  .hero-top {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 24px;
+  }
+  .boot-code {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    line-height: 1.65;
+    color: rgba(186, 227, 255, 0.82);
+    white-space: pre;
+    margin: 0;
+  }
+  .boot-code .cm { color: rgba(154, 206, 255, 0.56); }
+  .boot-code .kw { color: var(--lime); }
+  .hero-logo {
+    text-align: right;
+    flex: none;
+  }
+  .hero-logo-mark {
+    font-size: 32px;
+    font-weight: 900;
+    letter-spacing: -0.04em;
+    color: #ffffff;
+    line-height: 1;
+  }
+  .hero-logo-sub {
+    margin-top: 5px;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.22em;
+    color: rgba(214, 237, 255, 0.85);
   }
 
-  /* Summary Status Ribbon */
-  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
-  .kpi-card {
-    padding: 14px 16px; background: var(--paper-card); border: 1.5px solid var(--line); border-radius: 12px;
-    box-shadow: 0 3px 0 rgba(32,34,38,0.08); display: flex; flex-direction: column; gap: 4px;
+  .hero-center {
+    position: relative;
+    z-index: 2;
+    margin: 34px 0 28px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
   }
-  .kpi-lbl { font-size: 11.5px; color: var(--ink-3); font-weight: 700; }
-  .kpi-val { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-  .kpi-sub { font-size: 11.5px; color: var(--ink-2); }
-
-  /* Buttons */
-  .btn {
-    display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border-radius: 999px;
-    border: 1.5px solid var(--line); background: #fff; color: var(--ink); font-size: 12px; font-weight: 700;
-    cursor: pointer; box-shadow: 0 2px 0 rgba(32,34,38,0.10); transition: all 120ms ease;
+  .hero-title-group { min-width: 0; flex: 1; }
+  .hero-braced {
+    margin: 0;
+    font-size: clamp(34px, 5vw, 54px);
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.12;
+    color: #ffffff;
   }
-  .btn:hover { background: var(--paper-warm); transform: translateY(-1px); }
-  .btn.active, .btn-butter { background: var(--butter-bg); box-shadow: 0 2px 0 var(--line); }
-  .btn-ink { background: var(--ink); color: #fff; }
-  .btn-ink:hover { background: #000; }
-
-  /* Video + GIF Showcase */
-  .video-grid { display: grid; grid-template-columns: 1.65fr 1fr; gap: 20px; align-items: stretch; }
-  @media (max-width: 960px) { .video-grid { grid-template-columns: 1fr; } }
-  .video-card { padding: 22px 18px 18px; display: flex; flex-direction: column; gap: 12px; }
-  .media-frame {
-    position: relative; width: 100%; border-radius: 10px; overflow: hidden;
-    border: 1.5px solid var(--line); background: var(--paper-warm);
-    display: flex; align-items: center; justify-content: center;
+  .hero-braced .b { color: var(--cyan); font-weight: 400; }
+  .hero-subline {
+    margin-top: 6px;
+    font-family: var(--mono);
+    font-size: 14px;
+    color: rgba(226, 240, 255, 0.78);
+    letter-spacing: 0.04em;
   }
-  .media-frame video, .media-frame img { width: 100%; height: auto; display: block; max-height: 520px; object-fit: contain; }
-  .video-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-  .seg { display: inline-flex; gap: 3px; padding: 3px; background: var(--paper-warm); border: 1.5px solid var(--line-soft); border-radius: 999px; }
-  .seg button {
-    border: 1.5px solid transparent; background: transparent; border-radius: 999px;
-    padding: 4px 11px; font-size: 11.5px; font-weight: 700; color: var(--ink-2); cursor: pointer;
+  .hero-second {
+    margin: 14px 0 0 68px;
+    font-size: clamp(30px, 4.4vw, 48px);
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    color: #ffffff;
+    line-height: 1.15;
   }
-  .seg button.active { background: var(--butter-bg); border-color: var(--line); color: var(--ink); box-shadow: 0 1.5px 0 var(--line); }
+  .hero-dots {
+    display: flex;
+    gap: 28px;
+    margin: 12px 0 0 88px;
+  }
+  .hero-dots i { width: 8px; height: 8px; border-radius: 999px; display: block; }
+  .hero-dots i.l { background: var(--lime); box-shadow: 0 0 12px var(--lime); }
+  .hero-dots i.c { background: var(--cyan); box-shadow: 0 0 12px var(--cyan); }
 
-  /* Before / After Interactive Slider */
-  .cmp-list { display: flex; flex-direction: column; gap: 24px; }
-  .cmp-card { padding: 22px 20px 20px; display: flex; flex-direction: column; gap: 14px; }
-  .cmp-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-  .cmp-title { font-size: 16.5px; font-weight: 800; display: flex; align-items: center; gap: 8px; }
-  .cmp-desc { margin: 4px 0 0; font-size: 12.5px; color: var(--ink-2); }
-  .cmp-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .hero-mascot-stage {
+    position: relative;
+    width: 184px;
+    height: 184px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .hero-mascot-ring {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    border: 1px dashed rgba(84, 198, 255, 0.5);
+    background: radial-gradient(circle, rgba(213, 243, 109, 0.22) 0%, rgba(84, 198, 255, 0.14) 50%, transparent 72%);
+    animation: slow-spin 28s linear infinite;
+  }
+  .hero-mascot-stage img {
+    position: relative;
+    z-index: 2;
+    width: 126px;
+    height: 126px;
+    object-fit: contain;
+    filter: drop-shadow(0 0 26px rgba(213, 243, 109, 0.35));
+  }
+  @keyframes slow-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
+  .hero-bottom {
+    position: relative;
+    z-index: 2;
+    text-align: center;
+    padding-top: 22px;
+    border-top: 1px solid rgba(84, 198, 255, 0.22);
+  }
+  .hero-bottom-cn { font-size: 22px; font-weight: 700; letter-spacing: 0.08em; color: #ffffff; }
+  .hero-bottom-en {
+    margin-top: 4px;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.26em;
+    color: rgba(180, 205, 232, 0.68);
+  }
+
+  /* ── 2. INTRO NARRATIVE + 5-NODE WIREFRAME BAR (matching wx-1.png) ── */
+  .section-pad { padding: 34px 42px; }
+  .micro-telemetry {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-3);
+    letter-spacing: 0.06em;
+    padding-bottom: 26px;
+  }
+  .editorial-lead {
+    font-size: 16.5px;
+    line-height: 1.95;
+    color: #e6eef8;
+    max-width: 780px;
+  }
+  .editorial-lead .hl-c { color: var(--cyan); font-weight: 700; }
+  .editorial-lead .hl-l { color: var(--lime); font-weight: 700; }
+  .editorial-lead .inline-mascot {
+    display: inline-block;
+    width: 24px;
+    height: 24px;
+    vertical-align: -5px;
+    margin: 0 3px;
+  }
+
+  .five-scenes {
+    margin: 34px 0 28px;
+    text-align: center;
+  }
+  .five-scenes-top {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--cyan);
+    letter-spacing: 0.04em;
+    margin-bottom: 14px;
+  }
+  .five-pills {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    padding: 18px 12px;
+  }
+  .five-pills::before, .five-pills::after {
+    content: "";
+    position: absolute;
+    left: 10%;
+    right: 10%;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--cyan-line), transparent);
+  }
+  .five-pills::before { top: 0; }
+  .five-pills::after { bottom: 0; }
+  .wire-pill {
+    padding: 7px 16px;
+    border-radius: 999px;
+    border: 1.2px solid var(--cyan);
+    background: rgba(84, 198, 255, 0.06);
+    color: var(--cyan);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  .five-scenes-foot {
+    margin-top: 12px;
+    font-size: 14.5px;
+    font-weight: 700;
+    color: var(--cyan);
+    letter-spacing: 0.06em;
+  }
+
+  /* ── 3. TECHNICAL PANORAMA BLUEPRINT WINDOW (matching wx-2.png + wx-3.png) ── */
+  .blueprint-window {
+    position: relative;
+    margin: 10px 0 28px;
+    border: 1.2px solid var(--cyan-line);
+    border-radius: 12px;
+    background: linear-gradient(180deg, rgba(16, 26, 42, 0.65) 0%, rgba(7, 9, 13, 0.92) 100%);
+    padding: 18px 22px 22px;
+  }
+  .bp-win-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-bottom: 14px;
+    border-bottom: 1px dashed rgba(84, 198, 255, 0.25);
+    margin-bottom: 16px;
+  }
+  .bp-win-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 17px;
+    font-weight: 800;
+    color: var(--cyan);
+    letter-spacing: 0.02em;
+  }
+  .bp-win-sub { font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); }
+  .bp-svg { width: 100%; height: auto; display: block; }
+  .bp-terminal {
+    margin-top: 10px;
+    font-family: var(--mono);
+    font-size: 11px;
+    line-height: 1.65;
+    color: rgba(110, 140, 172, 0.72);
+  }
+
+  /* Section Bridge Centerpiece */
+  .bridge-center {
+    text-align: center;
+    padding: 26px 0 18px;
+  }
+  .bridge-pill {
+    display: inline-block;
+    padding: 3px 16px;
+    background: linear-gradient(90deg, rgba(16, 96, 200, 0.45), rgba(84, 198, 255, 0.3));
+    border: 1px solid var(--cyan-line);
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--cyan);
+    letter-spacing: 0.08em;
+  }
+  .bridge-title {
+    margin: 12px 0 6px;
+    font-size: 32px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+  }
+  .bridge-title .b { color: var(--cyan); font-weight: 400; }
+  .bridge-code { font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); }
+  .bridge-sub { margin-top: 12px; font-size: 15px; color: var(--cyan); font-weight: 600; }
+
+  /* ── 4. SLANTED MARQUEE CHAPTER RIBBON (matching wx-3.png & wx-5.png) ── */
+  .chapter-ribbon {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 16px;
+    margin: 18px 0 26px;
+  }
+  .ribbon-strip {
+    height: 26px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    transform: skewX(-16deg);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    font-style: italic;
+    color: #07090d;
+    white-space: nowrap;
+  }
+  .ribbon-cyan .ribbon-strip { background: var(--cyan); }
+  .ribbon-lime .ribbon-strip { background: var(--lime); }
+  .ribbon-track {
+    display: inline-block;
+    padding-left: 14px;
+    letter-spacing: 0.04em;
+  }
+  .ribbon-center {
+    text-align: center;
+    padding: 0 8px;
+  }
+  .ribbon-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 28px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    color: #ffffff;
+    white-space: nowrap;
+  }
+  .ribbon-slash { font-weight: 300; font-size: 32px; }
+  .ribbon-cyan .ribbon-slash { color: var(--cyan); }
+  .ribbon-lime .ribbon-slash { color: var(--lime); }
+  .ribbon-en {
+    margin-top: 2px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--ink-3);
+    letter-spacing: 0.06em;
+  }
+
+  /* ── 5. DASHED POSITION CALLOUT BOX WITH CORNER NOTCH (matching wx-3.png) ── */
+  .position-box {
+    position: relative;
+    margin: 0 42px 30px;
+    padding: 20px 28px;
+    border: 1px dashed var(--cyan-line);
+    background: rgba(16, 22, 34, 0.55);
+    display: grid;
+    grid-template-columns: 110px minmax(0, 1fr);
+    gap: 20px;
+    align-items: center;
+  }
+  .position-box.pos-lime { border-color: var(--lime-line); }
+  .pos-left { text-align: center; border-right: 1px dashed rgba(255,255,255,0.14); padding-right: 16px; }
+  .pos-star { display: block; font-size: 16px; color: var(--cyan); }
+  .pos-lime .pos-star { color: var(--lime); }
+  .pos-cn { font-size: 19px; font-weight: 800; color: var(--ink); }
+  .pos-lime .pos-cn { color: var(--lime); }
+  .pos-en { font-family: var(--mono); font-size: 10px; color: var(--ink-3); letter-spacing: 0.14em; }
+  .pos-body { font-size: 16px; font-weight: 600; line-height: 1.75; color: #eef5fc; }
+  .pos-lime .pos-body { color: var(--lime); }
+
+  .corner-notch {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 18px;
+    height: 18px;
+    background: repeating-linear-gradient(
+      -45deg,
+      rgba(84, 198, 255, 0.55) 0 2px,
+      transparent 2px 5px
+    );
+    clip-path: polygon(0 0, 100% 0, 100% 100%);
+    pointer-events: none;
+  }
+  .frame-lime .corner-notch, .pos-lime .corner-notch {
+    background: repeating-linear-gradient(
+      -45deg,
+      rgba(213, 243, 109, 0.6) 0 2px,
+      transparent 2px 5px
+    );
+  }
+
+  /* ── 6. #1 / #2 FEATURE BLOCKS & INTERACTIVE SLIDERS (matching wx-4.png & wx-5.png) ── */
+  .block-list { display: flex; flex-direction: column; gap: 38px; padding: 0 42px; }
+  .block-item { display: flex; flex-direction: column; gap: 16px; }
+  .num-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 18px;
+  }
+  .num-badge-wrap {
+    position: relative;
+    padding-top: 16px;
+    flex: none;
+  }
+  .num-giant {
+    position: absolute;
+    top: -4px;
+    left: -2px;
+    font-family: var(--mono);
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1;
+    color: var(--cyan);
+    font-style: italic;
+  }
+  .num-lime .num-giant { color: var(--lime); }
+  .num-box {
+    display: inline-block;
+    padding: 10px 18px 7px;
+    border: 1.2px solid var(--cyan);
+    color: var(--cyan);
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+    background: rgba(84, 198, 255, 0.06);
+  }
+  .num-lime .num-box { border-color: var(--lime); color: var(--lime); background: rgba(213, 243, 109, 0.06); }
+  .num-head-right { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 8px; }
+  .num-headline { margin: 0; font-size: 19px; font-weight: 800; color: var(--cyan); letter-spacing: 0.01em; }
+  .num-lime .num-headline { color: var(--lime); }
+
+  .chip-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .solid-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 11px;
+    font-size: 12.5px;
+    font-weight: 800;
+    color: #07090d;
+    border-radius: 2px;
+  }
+  .chip-cyan { background: var(--cyan); }
+  .chip-lime { background: var(--lime); }
+  .chip-amber { background: var(--amber); }
+
+  .dashed-frame {
+    position: relative;
+    border: 1px dashed var(--cyan-line);
+    background: rgba(12, 16, 24, 0.72);
+    padding: 20px 22px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .dashed-frame.frame-lime { border-color: var(--lime-line); }
+
+  .frame-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-bottom: 12px;
+    border-bottom: 1px dashed rgba(255, 255, 255, 0.14);
+  }
+  .frame-kicker { display: flex; align-items: baseline; gap: 8px; font-size: 15px; color: var(--cyan); }
+  .frame-lime .frame-kicker { color: var(--lime); }
+  .kicker-en { font-family: var(--mono); font-size: 10.5px; color: var(--ink-3); letter-spacing: 0.1em; }
+
+  .cmp-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+  .cyber-btn {
+    padding: 4px 11px;
+    border: 1px solid rgba(84, 198, 255, 0.36);
+    border-radius: 3px;
+    background: rgba(84, 198, 255, 0.06);
+    color: var(--ink-2);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 120ms ease;
+  }
+  .cyber-btn:hover { border-color: var(--cyan); color: #ffffff; }
+  .cyber-btn.is-active { background: var(--cyan); border-color: var(--cyan); color: #07090d; }
+  .frame-lime .cyber-btn { border-color: rgba(213, 243, 109, 0.36); background: rgba(213, 243, 109, 0.06); }
+  .frame-lime .cyber-btn.is-active { background: var(--lime); border-color: var(--lime); color: #07090d; }
+
+  .quote-lead {
+    margin: 0;
+    padding-left: 14px;
+    border-left: 2.5px solid var(--cyan);
+    font-size: 14.5px;
+    line-height: 1.85;
+    color: #cfe8ff;
+  }
+  .frame-lime .quote-lead { border-left-color: var(--lime); color: #e8f5b8; }
+  .dot-u {
+    text-decoration: none;
+    border-bottom: 2px dotted var(--amber);
+    padding-bottom: 1px;
+    color: #ffffff;
+    font-weight: 700;
+  }
+
+  /* Interactive Wipe Slider */
   .slider-stage {
-    position: relative; width: 100%; overflow: hidden; border-radius: 12px;
-    border: 1.5px solid var(--line); background: var(--paper-warm);
-    user-select: none; touch-action: none; cursor: ew-resize;
+    position: relative;
+    width: 100%;
+    overflow: hidden;
+    border: 1px solid rgba(84, 198, 255, 0.35);
+    border-radius: 6px;
+    background: #04060a;
+    user-select: none;
+    touch-action: none;
+    cursor: ew-resize;
   }
-  .slider-stage.narrow { max-width: 480px; margin: 0 auto; }
+  .slider-stage.is-narrow { max-width: 440px; margin: 0 auto; }
   .slider-stage img { display: block; width: 100%; height: auto; pointer-events: none; }
   .slider-after {
-    position: absolute; inset: 0; overflow: hidden;
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
     clip-path: inset(0 0 0 var(--pos, 50%));
   }
   .slider-after img { width: 100%; height: 100%; object-fit: cover; object-position: top left; }
   .slider-divider {
-    position: absolute; top: 0; bottom: 0; left: var(--pos, 50%); width: 2.5px;
-    background: var(--line); transform: translateX(-50%); pointer-events: none;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: var(--pos, 50%);
+    width: 2px;
+    background: var(--lime);
+    box-shadow: 0 0 12px rgba(213, 243, 109, 0.8);
+    transform: translateX(-50%);
+    pointer-events: none;
   }
   .slider-handle {
-    position: absolute; top: 50%; left: var(--pos, 50%); transform: translate(-50%, -50%);
-    width: 40px; height: 40px; border-radius: 999px;
-    background: var(--butter-bg); border: 2px solid var(--line); box-shadow: 0 3px 0 var(--line);
-    display: flex; align-items: center; justify-content: center;
-    font-size: 14px; font-weight: 900; color: var(--ink); pointer-events: none;
+    position: absolute;
+    top: 50%;
+    left: var(--pos, 50%);
+    transform: translate(-50%, -50%);
+    width: 38px;
+    height: 38px;
+    border-radius: 999px;
+    background: var(--lime);
+    border: 2px solid #07090d;
+    box-shadow: 0 0 0 2px var(--lime), 0 6px 20px rgba(0, 0, 0, 0.65);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    font-weight: 900;
+    color: #07090d;
+    pointer-events: none;
   }
-  .slider-badge {
-    position: absolute; top: 12px; padding: 4px 10px; border-radius: 8px;
-    border: 1.5px solid var(--line); font-size: 11.5px; font-weight: 800;
-    pointer-events: none; box-shadow: 0 2px 0 rgba(32,34,38,0.16);
+  .stage-tag {
+    position: absolute;
+    top: 10px;
+    padding: 3px 9px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    pointer-events: none;
   }
-  .slider-badge.left { left: 12px; background: rgba(255,255,255,0.95); color: var(--ink-2); }
-  .slider-badge.right { right: 12px; background: var(--butter-bg); color: var(--ink); }
+  .tag-left { left: 10px; background: rgba(7, 9, 13, 0.86); color: var(--ink-2); border: 1px solid rgba(255,255,255,0.22); }
+  .tag-right { right: 10px; background: var(--cyan); color: #07090d; }
+  .frame-lime .tag-right { background: var(--lime); }
 
-  /* Side-by-side mode */
-  .sbs-grid { display: none; grid-template-columns: 1fr 1fr; gap: 14px; }
-  @media (max-width: 820px) { .sbs-grid { grid-template-columns: 1fr; } }
-  .cmp-card[data-mode="sbs"] .slider-stage { display: none; }
-  .cmp-card[data-mode="sbs"] .sbs-grid { display: grid; }
-  .sbs-pane { border: 1.5px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--paper-warm); }
-  .sbs-cap {
-    padding: 8px 12px; font-size: 12px; font-weight: 800; border-bottom: 1.5px solid var(--line-soft);
-    background: #fff; display: flex; justify-content: space-between; align-items: center;
+  .sbs-grid { display: none; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 720px) { .sbs-grid { grid-template-columns: 1fr; } }
+  .block-item[data-mode="sbs"] .slider-stage { display: none; }
+  .block-item[data-mode="sbs"] .sbs-grid { display: grid; }
+  .sbs-pane { border: 1px solid rgba(84, 198, 255, 0.3); border-radius: 6px; overflow: hidden; background: #04060a; }
+  .sbs-bar {
+    padding: 7px 10px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--ink-2);
+    background: rgba(16, 22, 34, 0.95);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
   }
+  .sbs-pill { padding: 1px 7px; border-radius: 2px; background: rgba(255,255,255,0.12); color: #fff; font-size: 10px; }
+  .sbs-pill.pill-cyan { background: var(--cyan); color: #07090d; }
+  .sbs-pill.pill-lime { background: var(--lime); color: #07090d; }
   .sbs-pane img { display: block; width: 100%; height: auto; cursor: zoom-in; }
 
-  /* Fullscreen Gallery */
-  .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 16px; }
-  .gal-item {
-    border: 1.5px solid var(--line); border-radius: 12px; background: #fff;
-    box-shadow: 0 3px 0 rgba(32,34,38,0.08); overflow: hidden; cursor: zoom-in;
-    transition: transform 140ms ease, box-shadow 140ms ease; display: flex; flex-direction: column;
+  .media-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
   }
-  .gal-item:hover { transform: translateY(-2px); box-shadow: 0 5px 0 rgba(32,34,38,0.14); }
-  .gal-thumb { background: var(--paper-warm); border-bottom: 1.5px solid var(--line-soft); height: 240px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .foot-note { font-family: var(--mono); font-size: 11px; color: var(--ink-3); }
+  .chamfer-cap {
+    display: inline-block;
+    padding: 4px 16px 4px 14px;
+    font-size: 12.5px;
+    font-weight: 800;
+    color: #07090d;
+    clip-path: polygon(10px 0, 100% 0, 100% 100%, 0 100%, 0 10px);
+  }
+  .cap-cyan { background: var(--cyan); }
+  .cap-lime { background: var(--lime); }
+
+  /* ── 7. LIVE DEMO VIDEO / GIF SHOWCASE BLOCKS ── */
+  .video-stack { display: flex; flex-direction: column; gap: 22px; padding: 0 42px; }
+  .video-media {
+    width: 100%;
+    border: 1px solid rgba(84, 198, 255, 0.35);
+    border-radius: 6px;
+    background: #04060a;
+    overflow: hidden;
+    display: flex;
+    justify-content: center;
+  }
+  .video-media video, .video-media img { width: 100%; max-height: 520px; object-fit: contain; display: block; }
+
+  /* ── 8. 12-SHOT GALLERY & TRACE VERIFICATION LOG (matching wx-6.png bottom) ── */
+  .gal-filter-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .gallery-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  @media (max-width: 820px) { .gallery-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 540px) { .gallery-grid { grid-template-columns: 1fr; } }
+  .gal-card {
+    margin: 0;
+    border: 1px solid rgba(84, 198, 255, 0.28);
+    border-radius: 6px;
+    background: var(--bg-panel);
+    overflow: hidden;
+    cursor: zoom-in;
+    transition: transform 140ms ease, border-color 140ms ease;
+  }
+  .gal-card:hover { transform: translateY(-2px); border-color: var(--lime); }
+  .gal-thumb { height: 175px; background: #04060a; display: flex; align-items: center; justify-content: center; overflow: hidden; border-bottom: 1px solid rgba(255,255,255,0.08); }
   .gal-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
-  .gal-item[data-group="ext"] .gal-thumb img,
-  .gal-item[data-group="mobile"] .gal-thumb img { object-fit: contain; padding: 8px; }
-  .gal-meta { padding: 11px 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .gal-title { font-size: 13px; font-weight: 700; }
+  .gal-card[data-group="ext"] .gal-thumb img,
+  .gal-card[data-group="mobile"] .gal-thumb img { object-fit: contain; padding: 6px; }
+  .gal-cap { padding: 9px 11px; display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--ink-2); }
+  .gal-tag { font-family: var(--mono); font-size: 10px; font-weight: 800; padding: 2px 6px; color: #07090d; border-radius: 2px; flex: none; }
+  .gal-tag.t-cyan { background: var(--cyan); }
+  .gal-tag.t-lime { background: var(--lime); }
+  .gal-tag.t-amber { background: var(--amber); }
+
+  /* Trace Log Table (directly inspired by wx-6.png Starbook trace slice!) */
+  .trace-console {
+    margin: 10px 42px 44px;
+    border: 1px solid rgba(84, 198, 255, 0.35);
+    border-radius: 6px;
+    background: #0a1020;
+    overflow: hidden;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .trace-console-head {
+    padding: 8px 14px;
+    background: rgba(84, 198, 255, 0.14);
+    border-bottom: 1px solid rgba(84, 198, 255, 0.28);
+    display: flex;
+    justify-content: space-between;
+    color: var(--cyan);
+    font-weight: 700;
+  }
+  .trace-rows { padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; }
+  .trace-row { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+  .trace-k {
+    display: inline-block;
+    text-align: center;
+    padding: 1px 6px;
+    border-radius: 2px;
+    font-size: 10.5px;
+    font-weight: 800;
+  }
+  .tk-pass { background: rgba(213, 243, 109, 0.18); color: var(--lime); border: 1px solid rgba(213, 243, 109, 0.4); }
+  .tk-call { background: rgba(84, 198, 255, 0.18); color: var(--cyan); border: 1px solid rgba(84, 198, 255, 0.4); }
+  .tk-info { background: rgba(243, 198, 119, 0.18); color: var(--amber); border: 1px solid rgba(243, 198, 119, 0.4); }
+  .trace-v { color: #d6e6f8; word-break: break-word; }
+
+  .dossier-footer {
+    padding: 28px 42px 44px;
+    text-align: center;
+    border-top: 1px dashed rgba(84, 198, 255, 0.25);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--ink-3);
+  }
+  .dossier-footer strong { color: var(--cyan); }
 
   /* Lightbox */
   .lightbox {
-    position: fixed; inset: 0; z-index: 99; background: rgba(32,34,38,0.82); backdrop-filter: blur(6px);
+    position: fixed; inset: 0; z-index: 99;
+    background: rgba(4, 6, 10, 0.9); backdrop-filter: blur(8px);
     display: none; flex-direction: column; align-items: center; justify-content: center; padding: 24px; gap: 14px;
   }
   .lightbox.open { display: flex; }
-  .lightbox img { max-width: 94vw; max-height: 82vh; border-radius: 12px; border: 2px solid #fff; box-shadow: 0 20px 60px rgba(0,0,0,0.45); background: var(--paper); }
-  .lightbox-bar { display: flex; align-items: center; gap: 12px; color: #fff; font-size: 13.5px; font-weight: 700; }
+  .lightbox img { max-width: 94vw; max-height: 82vh; border-radius: 6px; border: 1.5px solid var(--cyan); box-shadow: 0 24px 64px rgba(0,0,0,0.7); }
+  .lb-bar { display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: 12.5px; color: var(--ink); }
 
-  /* Checklist Footer */
-  .gate-card { padding: 20px 22px; background: #fffef4; }
-  .gate-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 10px; margin-top: 12px; }
-  .gate-item {
-    display: flex; align-items: center; gap: 9px; padding: 9px 12px; border-radius: 10px;
-    background: #fff; border: 1.5px solid var(--line-soft); font-size: 12.5px; font-weight: 600;
+  @media (max-width: 720px) {
+    .hero, .section-pad, .block-list, .video-stack { padding-left: 18px; padding-right: 18px; }
+    .position-box, .trace-console { margin-left: 18px; margin-right: 18px; }
+    .hero-center { flex-direction: column; align-items: flex-start; }
+    .hero-second { margin-left: 0; }
+    .hero-dots { margin-left: 0; }
+    .position-box { grid-template-columns: 1fr; }
+    .pos-left { border-right: 0; border-bottom: 1px dashed rgba(255,255,255,0.14); padding: 0 0 12px; }
+    .chapter-ribbon { grid-template-columns: 1fr; gap: 6px; }
+    .ribbon-strip { display: none; }
   }
-  .chk { width: 18px; height: 18px; border-radius: 999px; background: var(--mint-dot); color: #fff; font-size: 11px; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; flex: none; }
-  .chk.wait { background: var(--butter-bg); border: 1.5px solid var(--line); color: var(--ink); }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header class="topbar">
-    <div class="brand">
-      <div class="mascot-box"><img src="data:image/webp;base64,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" alt="OfferU 奶蛙" /></div>
-      <div>
-        <h1>OfferU v4 手账陪伴风 · 高度可视化验收页</h1>
-        <p>《我要做计划》手账美学 × OfferU 奶蛙陪伴 · 前端 + 浏览器插件全量实机录制（已合入 main · 配套工程博客复盘）</p>
+<main class="dossier">
+  <nav class="hud-nav">
+    <div class="hud-brand">
+      <img src="data:image/webp;base64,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" alt="OfferU 奶蛙" />
+      <span><span class="brace">{</span> OfferU::v4 <span class="brace">}</span> 技术方案报告</span>
+    </div>
+    <div class="hud-links">
+      <a href="#panorama">技术全景</a>
+      <a href="#sec-ui">UI 手账体验</a>
+      <a href="#sec-eng">并发与插件</a>
+      <a href="#sec-videos">实机录屏</a>
+      <a href="#sec-gallery">全图切片</a>
+      <a href="#sec-trace">验收日志</a>
+    </div>
+  </nav>
+
+  <!-- 1. HERO POSTER -->
+  <header class="hero">
+    <div class="hero-top">
+      <pre class="boot-code"><span class="cm">// OFFERU_CAREER_OS_BOOT</span>
+<span class="kw">const</span> PRODUCT = "OfferU";
+<span class="kw">const</span> EDITION = "v4 Notebook Companion";
+
+mission = [
+  "Hark for Career · Warmth + Control",
+  "100-Agent Concurrency · Prompt Cache",
+  "Zero-Hallucination Career Assets"
+];</pre>
+      <div class="hero-logo">
+        <div class="hero-logo-mark">OfferU</div>
+        <div class="hero-logo-sub">HARK FOR CAREER · v4</div>
       </div>
     </div>
-    <nav class="nav-pills">
-      <a href="#videos">🎬 真实交互视频 & GIF</a>
-      <a href="#compare">⚖️ 改前 / 改后滑块对比</a>
-      <a href="#gallery">📸 全页面实机画廊</a>
-      <a href="#gates">✅ 工程验收清单</a>
-    </nav>
+
+    <div class="hero-center">
+      <div class="hero-title-group">
+        <h1 class="hero-braced"><span class="b">{</span>OfferU v4 手账引擎<span class="b">}</span></h1>
+        <div class="hero-subline">Notebook Companion × 100-Agent Runtime</div>
+        <div class="hero-second">技术方案与验收公开</div>
+        <div class="hero-dots" aria-hidden="true">
+          <i class="l"></i><i class="l"></i><i class="c"></i><i class="c"></i>
+        </div>
+      </div>
+      <div class="hero-mascot-stage">
+        <div class="hero-mascot-ring"></div>
+        <img src="data:image/webp;base64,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" alt="OfferU 奶蛙" />
+      </div>
+    </div>
+
+    <div class="hero-bottom">
+      <div class="hero-bottom-cn">为求职者构建“有温度、有掌控感”的活工作台</div>
+      <div class="hero-bottom-en">BUILDING A "LIVING NOTEBOOK" FOR EVERY CAREER SPRINT</div>
+    </div>
   </header>
 
-  <section class="kpi-grid" aria-label="验收关键指标">
-    <div class="kpi-card">
-      <span class="kpi-lbl">Design Audit 守门</span>
-      <span class="kpi-val" style="color:var(--mint-text);">0 新增违规</span>
-      <span class="kpi-sub">100% 走 --ou-* 语义 Token · 4/4 单测通过</span>
+  <!-- 2. INTRO NARRATIVE + 5-PILL BAR -->
+  <section class="section-pad">
+    <div class="micro-telemetry">
+      <span>OfferU Engineering</span>
+      <span>VERIFY_STATUS &gt;&gt;&gt; ALL_GREEN</span>
+      <span>OfferU::AI::2026</span>
     </div>
-    <div class="kpi-card">
-      <span class="kpi-lbl">自动化测试通过率</span>
-      <span class="kpi-val">588 / 588</span>
-      <span class="kpi-sub">前端 331 + 插件 249 + 后端文档/路由 8</span>
+
+    <div class="editorial-lead">
+      提到求职管理工具，脑子里冒出来的大概是：<br />
+      “冰冷表格、填不完的表单、用完就关的后台”。<br />
+      <span class="hl-c">但 OfferU v4 不太一样</span>——<br />
+      它像一本摊开在书桌上的奶蛙手账 <img class="inline-mascot" src="data:image/webp;base64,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" alt="" /> ：<br />
+      有节奏、有边界、有陪伴感，底层还跑着单画布百级并发与多级 Prompt Cache。
     </div>
-    <div class="kpi-card">
-      <span class="kpi-lbl">Playwright 实机体检</span>
-      <span class="kpi-val" style="color:var(--mint-text);">0 报错 · 0px 溢出</span>
-      <span class="kpi-sub">覆盖 1440px 桌面 / 390px 移动 / 插件浅深色</span>
+
+    <div class="five-scenes">
+      <div class="five-scenes-top">本次 v4 演进全面覆盖五大核心能力面</div>
+      <div class="five-pills">
+        <span class="wire-pill">手账陪伴视觉</span>
+        <span class="wire-pill">实时 7 天周历</span>
+        <span class="wire-pill">100 并发画布</span>
+        <span class="wire-pill">插件性能治理</span>
+        <span class="wire-pill">HTML 录屏验收</span>
+      </div>
+      <div class="five-scenes-foot">五大环节，全部实机跑通</div>
     </div>
-    <div class="kpi-card">
-      <span class="kpi-lbl">100-Agent 实机压测</span>
-      <span class="kpi-val">100 / 100 · ~54ms</span>
-      <span class="kpi-sub">Prompt Cache 94% · KV 前缀复用 81%</span>
-    </div>
-    <div class="kpi-card" style="background:var(--butter-bg);">
-      <span class="kpi-lbl" style="color:var(--butter-text);">Git 提交状态</span>
-      <span class="kpi-val">已验收合入</span>
-      <span class="kpi-sub" style="color:var(--butter-text);">配套工程博客 + 实机录屏归档</span>
+
+    <div class="editorial-lead" style="font-size:15.5px;">
+      从<span class="hl-l">体验图景</span>到<span class="hl-c">并发与缓存引擎</span>，再到<span class="hl-c">浏览器插件与自动化验收基建</span>——<br />
+      这三层架构，是 OfferU 面向校招与实习生搭建的完整求职工作台底座。
     </div>
   </section>
 
-  <!-- SECTION 1: LIVE RECORDED VIDEOS & GIFS -->
-  <section id="videos">
-    <div class="sec-head">
-      <div>
-        <h2>🎬 Playwright 真实交互录屏（HD 视频 / GIF 动图自由切换）</h2>
-        <p>由 Playwright 驱动真实打包后的 local-web 前端与 Chrome MV3 插件录屏，涵盖页面切换、岗位切换、100 并发一键执行、10×10 矩阵与深色模式切换。</p>
+  <!-- 3. TECHNICAL PANORAMA SVG DIAGRAM -->
+  <section class="section-pad" id="panorama" style="padding-top:0;">
+    <div class="blueprint-window">
+      <div class="bp-win-head">
+        <div class="bp-win-title"><span>✳</span><span>OfferU v4 技术全景</span></div>
+        <div class="bp-win-sub">以手账工作台 · 百级并发画布 · Chrome MV3 插件为例</div>
+      </div>
+
+      <svg class="bp-svg" viewBox="0 0 840 430" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="OfferU v4 三层技术全景图">
+        <!-- Crosshair center -->
+        <path d="M365 215 H395 M380 200 V230" stroke="#54c6ff" stroke-opacity="0.38" stroke-width="1.2"/>
+
+        <!-- Connecting curved arrows -->
+        <path d="M300 84 C365 44, 465 44, 520 82" stroke="#d5f36d" stroke-width="1.6" marker-end="url(#arrLime)"/>
+        <text x="405" y="48" fill="#d5f36d" font-size="13" font-weight="700" font-family="PingFang SC, Microsoft YaHei, sans-serif">调度 / 驱动</text>
+
+        <path d="M625 202 C636 246, 622 280, 596 306" stroke="#54c6ff" stroke-width="1.6" marker-end="url(#arrCyan)"/>
+        <text x="640" y="252" fill="#54c6ff" font-size="13" font-weight="700" font-family="PingFang SC, Microsoft YaHei, sans-serif">实机采集</text>
+        <text x="640" y="270" fill="#54c6ff" font-size="13" font-weight="700" font-family="PingFang SC, Microsoft YaHei, sans-serif">与验收回流</text>
+
+        <path d="M380 358 C240 340, 185 268, 195 196" stroke="#54c6ff" stroke-width="1.6" marker-end="url(#arrCyan)"/>
+        <text x="195" y="294" fill="#54c6ff" font-size="13" font-weight="700" font-family="PingFang SC, Microsoft YaHei, sans-serif">工具承载体验</text>
+
+        <!-- #1 Experience Ellipse (Lime) -->
+        <ellipse cx="220" cy="126" rx="146" ry="58" stroke="#d5f36d" stroke-width="1.4" fill="rgba(213,243,109,0.04)"/>
+        <text x="220" y="108" text-anchor="middle" fill="#f3f7fc" font-size="14" font-weight="600">24px 暖方格纸 / 1.5px 墨线</text>
+        <text x="220" y="130" text-anchor="middle" fill="#b4c2d4" font-size="12.5">7天周历圆点 · 活页环 · 奶蛙陪伴</text>
+        <rect x="132" y="152" width="176" height="28" rx="14" fill="#d5f36d"/>
+        <text x="220" y="171" text-anchor="middle" fill="#07090d" font-size="13.5" font-weight="800">用户的手账体验</text>
+        <text x="98" y="174" fill="#d5f36d" font-size="26" font-weight="900" font-style="italic" font-family="JetBrains Mono, monospace">#1</text>
+        <text x="140" y="147" fill="#d5f36d" font-size="10.5" font-family="JetBrains Mono, monospace">{Experience}</text>
+
+        <!-- #2 Capability Ellipse (Cyan) -->
+        <ellipse cx="565" cy="140" rx="164" ry="74" stroke="#54c6ff" stroke-width="1.4" fill="rgba(84,198,255,0.04)"/>
+        <text x="565" y="106" text-anchor="middle" fill="#f3f7fc" font-size="14" font-weight="600">纯 TS 100-Agent DRR 调度器</text>
+        <text x="565" y="128" text-anchor="middle" fill="#f3f7fc" font-size="13.5" font-weight="600">L1/L2/L3 多级 Prompt Cache (94%)</text>
+        <text x="565" y="150" text-anchor="middle" fill="#b4c2d4" font-size="12.5">Design Tokens v4 · 0 违规门禁</text>
+        <rect x="468" y="172" width="176" height="28" rx="14" fill="#54c6ff"/>
+        <text x="556" y="191" text-anchor="middle" fill="#07090d" font-size="13.5" font-weight="800">背后依靠的引擎</text>
+        <text x="430" y="194" fill="#54c6ff" font-size="26" font-weight="900" font-style="italic" font-family="JetBrains Mono, monospace">#2</text>
+        <text x="472" y="167" fill="#54c6ff" font-size="10.5" font-family="JetBrains Mono, monospace">{Capability}</text>
+
+        <!-- #3 Tools Ellipse (Cyan) -->
+        <ellipse cx="520" cy="336" rx="205" ry="62" stroke="#54c6ff" stroke-width="1.4" fill="rgba(84,198,255,0.04)"/>
+        <text x="520" y="314" text-anchor="middle" fill="#f3f7fc" font-size="14" font-weight="600">Chrome MV3 招聘采集 &amp; 智填助手</text>
+        <text x="520" y="336" text-anchor="middle" fill="#b4c2d4" font-size="12.5">TS 伴侣 8766 直连 · L1 缓存 · 懒扫描</text>
+        <text x="520" y="356" text-anchor="middle" fill="#b4c2d4" font-size="12.5">Playwright 实机录屏 + 交互式 HTML 验收</text>
+        <rect x="438" y="378" width="184" height="28" rx="14" fill="#54c6ff"/>
+        <text x="530" y="397" text-anchor="middle" fill="#07090d" font-size="13.5" font-weight="800">插件与验收工具链</text>
+        <text x="400" y="400" fill="#54c6ff" font-size="26" font-weight="900" font-style="italic" font-family="JetBrains Mono, monospace">#3</text>
+        <text x="444" y="373" fill="#54c6ff" font-size="10.5" font-family="JetBrains Mono, monospace">{Tools}</text>
+
+        <defs>
+          <marker id="arrLime" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0 1 L10 5 L0 9 Z" fill="#d5f36d"/>
+          </marker>
+          <marker id="arrCyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0 1 L10 5 L0 9 Z" fill="#54c6ff"/>
+          </marker>
+        </defs>
+      </svg>
+
+      <div class="bp-terminal">
+        OfferU::AI::2026 &nbsp; 01001111 01100110 01100110 01100101 01110010 01010101<br />
+        &gt; Hark_For_Career::DESIGN_AUDIT = 0_NEW_VIOLATIONS &nbsp;|&nbsp; TESTS = 588/588_PASSED &nbsp;|&nbsp; OVERFLOW = 0PX
       </div>
     </div>
 
-    <div class="video-grid">
-      <article class="nb-card video-card">
-        <div class="spiral-rings"><span class="spiral-ring"></span><span class="spiral-ring"></span><span class="spiral-ring"></span></div>
-        <div class="video-head">
-          <div>
-            <span class="tape tape-butter">Web 全链路实机录屏</span>
-            <strong style="margin-left:8px;font-size:15px;">今天手账 → 岗位清单 → 100 并发实跑 → 矩阵 → 设置</strong>
-          </div>
-          <div class="seg" data-media-switch="web">
-            <button type="button" class="active" data-kind="video">HD 视频 (.webm)</button>
-            <button type="button" data-kind="gif">动图 (.gif)</button>
-          </div>
-        </div>
-        <div class="media-frame" id="media-web">
-          <video autoplay loop muted playsinline controls poster="./assets/2026-12-01-notebook-v4/v4-home.webp" src="./assets/2026-12-01-notebook-v4/offeru-v4-walkthrough.webm"></video>
-          <img src="./assets/2026-12-01-notebook-v4/offeru-v4-walkthrough.gif" alt="Web 全链路动图" style="display:none;" />
-        </div>
-      </article>
-
-      <article class="nb-card video-card">
-        <div class="spiral-rings"><span class="spiral-ring"></span><span class="spiral-ring"></span><span class="spiral-ring"></span></div>
-        <div class="video-head">
-          <div>
-            <span class="tape tape-sky">浏览器插件实机录屏</span>
-            <strong style="margin-left:8px;font-size:15px;">活页岗位卡 → 简历 → 设置 → 深色切换</strong>
-          </div>
-          <div class="seg" data-media-switch="ext">
-            <button type="button" class="active" data-kind="video">HD 视频 (.webm)</button>
-            <button type="button" data-kind="gif">动图 (.gif)</button>
-          </div>
-        </div>
-        <div class="media-frame" id="media-ext">
-          <video autoplay loop muted playsinline controls poster="./assets/2026-12-01-notebook-v4/v4-ext-cart.webp" src="./assets/2026-12-01-notebook-v4/offeru-v4-extension.webm" style="max-width:416px;"></video>
-          <img src="./assets/2026-12-01-notebook-v4/offeru-v4-extension.gif" alt="插件交互动图" style="display:none;max-width:416px;" />
-        </div>
-      </article>
+    <div class="bridge-center">
+      <div class="bridge-pill">EXPERIENCE &gt;&gt;&gt; V4</div>
+      <div class="bridge-title"><span class="b">{</span> 体验图景 <span class="b">}</span></div>
+      <div class="bridge-code">&gt; Notebook_Companion_Visual_System</div>
+      <div class="bridge-sub">求职者每天感知到的一切，都发生在这里</div>
     </div>
   </section>
 
-  <!-- SECTION 2: BEFORE / AFTER DRAGGABLE COMPARISON SLIDERS -->
-  <section id="compare">
-    <div class="sec-head">
-      <div>
-        <h2>⚖️ 改前 vs 改后交互对比（左右拖动奶油黄滑块，或一键切「并排对比」）</h2>
-        <p>左右拖动中央奶油黄手柄即可实时卷帘对比改前与改后细节，也可点右侧按钮一键并排查看。</p>
-      </div>
+  <!-- CHAPTER 1: CYAN RIBBON — UI 手账陪伴体验 -->
+  <div id="sec-ui" class="chapter-ribbon ribbon-cyan">
+    <div class="ribbon-strip"><span class="ribbon-track">OfferU Career OS · Notebook Companion · Hark for Career · OfferU Career OS ·</span></div>
+    <div class="ribbon-center">
+      <div class="ribbon-title"><span class="ribbon-slash">/</span> UI 手账陪伴体验 <span class="ribbon-slash">/</span></div>
+      <div class="ribbon-en">&gt; Warm_Graph_Paper_x_Crisp_Ink_Outlines</div>
     </div>
+    <div class="ribbon-strip"><span class="ribbon-track">Notebook Companion · 24px Graph Paper · Butter Highlight · Notebook Companion ·</span></div>
+  </div>
 
-    <div class="cmp-list">
-      
-      <article class="nb-card cmp-card" id="cmp-home" data-mode="slider">
-        <div class="spiral-rings"><span class="spiral-ring"></span><span class="spiral-ring"></span><span class="spiral-ring"></span></div>
-        <div class="cmp-top">
-          <div>
-            <div class="cmp-title">
-              <span class="tape tape-butter">主入口改造</span>
-              <span>今天工作台（Home）</span>
-            </div>
-            <p class="cmp-desc">温暖 24px 方格手账纸 + 奶蛙贴纸徽章 + 实时 7 天求职周历（带真实日程圆点）+ 薰衣草「✦ 问奶蛙」输入条 + 活页环四象限行动卡</p>
-          </div>
-          <div class="cmp-controls">
-            <button type="button" class="btn" data-jump="cmp-home" data-val="88">看改前</button>
-            <button type="button" class="btn btn-butter" data-jump="cmp-home" data-val="50">50/50 对比</button>
-            <button type="button" class="btn" data-jump="cmp-home" data-val="12">看改后</button>
-            <button type="button" class="btn" data-toggle-mode="cmp-home">切换并排</button>
+  <div class="position-box">
+    <span class="corner-notch"></span>
+    <div class="pos-left">
+      <span class="pos-star">✳</span>
+      <div class="pos-cn">定位</div>
+      <div class="pos-en">POSITION</div>
+    </div>
+    <div class="pos-body">
+      告别发虚的半透明磨砂玻璃与冰冷后台感<br />
+      让求职工作台像一本随时可勾画、有奶蛙陪跑的纸质手账本
+    </div>
+  </div>
+
+  <section class="block-list">
+    
+    <div class="block-item" id="cmp-home" data-mode="slider">
+      <div class="num-head num-cyan">
+        <div class="num-badge-wrap">
+          <span class="num-giant">#1</span>
+          <span class="num-box">今天手账</span>
+        </div>
+        <div class="num-head-right">
+          <h3 class="num-headline">温暖方格手账纸 + 奶蛙陪伴 + 实时 7 天周历</h3>
+          <div class="chip-row">
+            <span class="solid-chip chip-cyan">24px 暖方格手账纸</span><span class="solid-chip chip-lime">实时 7 天求职日程圆点</span><span class="solid-chip chip-amber">活页螺旋环行动卡</span>
           </div>
         </div>
+      </div>
+
+      <div class="dashed-frame frame-cyan">
+        <span class="corner-notch"></span>
+        <div class="frame-head">
+          <div class="frame-kicker">
+            <span class="star-mark">✳</span>
+            <strong>核心表现</strong>
+            <span class="kicker-en">CORE PERFORMANCE</span>
+          </div>
+          <div class="cmp-tools">
+            <button type="button" class="cyber-btn" data-jump="cmp-home" data-val="88">看改前</button>
+            <button type="button" class="cyber-btn is-active" data-jump="cmp-home" data-val="50">50/50</button>
+            <button type="button" class="cyber-btn" data-jump="cmp-home" data-val="12">看改后</button>
+            <button type="button" class="cyber-btn" data-toggle-mode="cmp-home">并排对比</button>
+          </div>
+        </div>
+
+        <p class="quote-lead">把冷灰透明的「工具后台」改造成每天愿意打开的个人求职手账：顶栏左侧是奶蛙贴纸徽章与当天进度，右侧直接呈现<u class="dot-u">从真实待办渲染的 7 天彩色日程圆点</u>，下方 3 张活页环行动卡严格遵守「一屏只有一个墨黑主按钮」。</p>
 
         <div class="slider-stage " data-slider="cmp-home" style="--pos:50%;">
-          <img src="./assets/2026-12-01-notebook-v4/before-home.webp" alt="改前（旧版）" />
+          <img src="./assets/2026-12-01-notebook-v4/before-home.webp" alt="BEFORE · 旧版工作台" />
           <div class="slider-after">
-            <img src="./assets/2026-12-01-notebook-v4/v4-home.webp" alt="改后（v4 手账陪伴风 · 实机）" />
+            <img src="./assets/2026-12-01-notebook-v4/v4-home.webp" alt="AFTER · v4 手账陪伴风" />
           </div>
           <div class="slider-divider"></div>
           <div class="slider-handle">⇄</div>
-          <span class="slider-badge left">改前（旧版）</span>
-          <span class="slider-badge right">改后（v4 手账陪伴风 · 实机）</span>
+          <span class="stage-tag tag-left">BEFORE · 旧版工作台</span>
+          <span class="stage-tag tag-right">AFTER · v4 手账陪伴风</span>
         </div>
 
         <div class="sbs-grid">
           <div class="sbs-pane">
-            <div class="sbs-cap"><span>改前（旧版）</span><span class="tape tape-gray">BEFORE</span></div>
-            <img src="./assets/2026-12-01-notebook-v4/before-home.webp" alt="改前（旧版）" data-zoom="今天工作台（Home） · 改前（旧版）" />
+            <div class="sbs-bar"><span>BEFORE · 旧版工作台</span><span class="sbs-pill">BEFORE</span></div>
+            <img src="./assets/2026-12-01-notebook-v4/before-home.webp" alt="BEFORE · 旧版工作台" data-zoom="温暖方格手账纸 + 奶蛙陪伴 + 实时 7 天周历 · BEFORE · 旧版工作台" />
           </div>
           <div class="sbs-pane">
-            <div class="sbs-cap"><span>改后（v4 手账陪伴风 · 实机）</span><span class="tape tape-butter">AFTER v4</span></div>
-            <img src="./assets/2026-12-01-notebook-v4/v4-home.webp" alt="改后（v4 手账陪伴风 · 实机）" data-zoom="今天工作台（Home） · 改后（v4 手账陪伴风 · 实机）" />
-          </div>
-        </div>
-      </article>
-      
-      <article class="nb-card cmp-card" id="cmp-canvas" data-mode="slider">
-        <div class="spiral-rings"><span class="spiral-ring"></span><span class="spiral-ring"></span><span class="spiral-ring"></span></div>
-        <div class="cmp-top">
-          <div>
-            <div class="cmp-title">
-              <span class="tape tape-lavender">高并发观测台</span>
-              <span>100-Agent 并发手账画布（/canvas）</span>
-            </div>
-            <p class="cmp-desc">去重箱体冗余框线 → 单行 5 列 KPI 遥测带 + 100 节点圆点脉搏条 + 卡片/10×10 矩阵一键切换 + 活页环奶蛙检查器与奶油黄 KV 复用进度条</p>
-          </div>
-          <div class="cmp-controls">
-            <button type="button" class="btn" data-jump="cmp-canvas" data-val="88">看改前</button>
-            <button type="button" class="btn btn-butter" data-jump="cmp-canvas" data-val="50">50/50 对比</button>
-            <button type="button" class="btn" data-jump="cmp-canvas" data-val="12">看改后</button>
-            <button type="button" class="btn" data-toggle-mode="cmp-canvas">切换并排</button>
+            <div class="sbs-bar"><span>AFTER · v4 手账陪伴风</span><span class="sbs-pill pill-cyan">AFTER v4</span></div>
+            <img src="./assets/2026-12-01-notebook-v4/v4-home.webp" alt="AFTER · v4 手账陪伴风" data-zoom="温暖方格手账纸 + 奶蛙陪伴 + 实时 7 天周历 · AFTER · v4 手账陪伴风" />
           </div>
         </div>
 
-        <div class="slider-stage " data-slider="cmp-canvas" style="--pos:50%;">
-          <img src="./assets/2026-12-01-notebook-v4/before-canvas.webp" alt="改前（旧版）" />
-          <div class="slider-after">
-            <img src="./assets/2026-12-01-notebook-v4/v4-canvas-cards.webp" alt="改后（v4 手账陪伴风 · 实机 100/100）" />
+        <div class="media-foot">
+          <span class="foot-note">* 2x Retina Playwright 真实渲染截图 · 支持拖动卷帘或点击放大</span>
+          <span class="chamfer-cap cap-cyan">∴ 今天手账工作台 · 左右拖动滑块对比改造前后</span>
+        </div>
+      </div>
+    </div>
+  
+    <div class="block-item" id="cmp-jobs" data-mode="slider">
+      <div class="num-head num-cyan">
+        <div class="num-badge-wrap">
+          <span class="num-giant">#2</span>
+          <span class="num-box">岗位清单</span>
+        </div>
+        <div class="num-head-right">
+          <h3 class="num-headline">奶油黄匹配分圆章 + 1.5px 墨线分组列表</h3>
+          <div class="chip-row">
+            <span class="solid-chip chip-cyan">奶油黄高光视图切换</span><span class="solid-chip chip-lime">圆形匹配分印章</span><span class="solid-chip chip-amber">零双层粗黑套框</span>
           </div>
-          <div class="slider-divider"></div>
-          <div class="slider-handle">⇄</div>
-          <span class="slider-badge left">改前（旧版）</span>
-          <span class="slider-badge right">改后（v4 手账陪伴风 · 实机 100/100）</span>
+        </div>
+      </div>
+
+      <div class="dashed-frame frame-cyan">
+        <span class="corner-notch"></span>
+        <div class="frame-head">
+          <div class="frame-kicker">
+            <span class="star-mark">✳</span>
+            <strong>核心表现</strong>
+            <span class="kicker-en">CORE PERFORMANCE</span>
+          </div>
+          <div class="cmp-tools">
+            <button type="button" class="cyber-btn" data-jump="cmp-jobs" data-val="88">看改前</button>
+            <button type="button" class="cyber-btn is-active" data-jump="cmp-jobs" data-val="50">50/50</button>
+            <button type="button" class="cyber-btn" data-jump="cmp-jobs" data-val="12">看改后</button>
+            <button type="button" class="cyber-btn" data-toggle-mode="cmp-jobs">并排对比</button>
+          </div>
         </div>
 
-        <div class="sbs-grid">
-          <div class="sbs-pane">
-            <div class="sbs-cap"><span>改前（旧版）</span><span class="tape tape-gray">BEFORE</span></div>
-            <img src="./assets/2026-12-01-notebook-v4/before-canvas.webp" alt="改前（旧版）" data-zoom="100-Agent 并发手账画布（/canvas） · 改前（旧版）" />
-          </div>
-          <div class="sbs-pane">
-            <div class="sbs-cap"><span>改后（v4 手账陪伴风 · 实机 100/100）</span><span class="tape tape-butter">AFTER v4</span></div>
-            <img src="./assets/2026-12-01-notebook-v4/v4-canvas-cards.webp" alt="改后（v4 手账陪伴风 · 实机 100/100）" data-zoom="100-Agent 并发手账画布（/canvas） · 改后（v4 手账陪伴风 · 实机 100/100）" />
-          </div>
-        </div>
-      </article>
-      
-      <article class="nb-card cmp-card" id="cmp-jobs" data-mode="slider">
-        <div class="spiral-rings"><span class="spiral-ring"></span><span class="spiral-ring"></span><span class="spiral-ring"></span></div>
-        <div class="cmp-top">
-          <div>
-            <div class="cmp-title">
-              <span class="tape tape-mint">核心求职主线</span>
-              <span>岗位工作台（/jobs）</span>
-            </div>
-            <p class="cmp-desc">奶油黄选中视图标签 + 1.5px 墨线分组卡片 + 首字方块高亮 + 奶油黄圆形匹配分印章 + 活页环岗位详情焦点卡</p>
-          </div>
-          <div class="cmp-controls">
-            <button type="button" class="btn" data-jump="cmp-jobs" data-val="88">看改前</button>
-            <button type="button" class="btn btn-butter" data-jump="cmp-jobs" data-val="50">50/50 对比</button>
-            <button type="button" class="btn" data-jump="cmp-jobs" data-val="12">看改后</button>
-            <button type="button" class="btn" data-toggle-mode="cmp-jobs">切换并排</button>
-          </div>
-        </div>
+        <p class="quote-lead">淘汰大面积扩散的模糊灰影，改用利落的 1.5px 手绘墨线与实心纸面偏移投影；左侧选中岗位自动浮起奶油黄首字方块，右侧详情焦点卡用<u class="dot-u">奶油黄圆形印章 + 活页环</u>一秒锚定匹配度与唯一主操作。</p>
 
         <div class="slider-stage " data-slider="cmp-jobs" style="--pos:50%;">
-          <img src="./assets/2026-12-01-notebook-v4/before-jobs-v3.webp" alt="上一轮（v3.2 玻璃风）" />
+          <img src="./assets/2026-12-01-notebook-v4/before-jobs-v3.webp" alt="BEFORE · v3.2 磨砂玻璃" />
           <div class="slider-after">
-            <img src="./assets/2026-12-01-notebook-v4/v4-jobs.webp" alt="改后（v4 手账陪伴风 · 实机）" />
+            <img src="./assets/2026-12-01-notebook-v4/v4-jobs.webp" alt="AFTER · v4 手账陪伴风" />
           </div>
           <div class="slider-divider"></div>
           <div class="slider-handle">⇄</div>
-          <span class="slider-badge left">上一轮（v3.2 玻璃风）</span>
-          <span class="slider-badge right">改后（v4 手账陪伴风 · 实机）</span>
+          <span class="stage-tag tag-left">BEFORE · v3.2 磨砂玻璃</span>
+          <span class="stage-tag tag-right">AFTER · v4 手账陪伴风</span>
         </div>
 
         <div class="sbs-grid">
           <div class="sbs-pane">
-            <div class="sbs-cap"><span>上一轮（v3.2 玻璃风）</span><span class="tape tape-gray">BEFORE</span></div>
-            <img src="./assets/2026-12-01-notebook-v4/before-jobs-v3.webp" alt="上一轮（v3.2 玻璃风）" data-zoom="岗位工作台（/jobs） · 上一轮（v3.2 玻璃风）" />
+            <div class="sbs-bar"><span>BEFORE · v3.2 磨砂玻璃</span><span class="sbs-pill">BEFORE</span></div>
+            <img src="./assets/2026-12-01-notebook-v4/before-jobs-v3.webp" alt="BEFORE · v3.2 磨砂玻璃" data-zoom="奶油黄匹配分圆章 + 1.5px 墨线分组列表 · BEFORE · v3.2 磨砂玻璃" />
           </div>
           <div class="sbs-pane">
-            <div class="sbs-cap"><span>改后（v4 手账陪伴风 · 实机）</span><span class="tape tape-butter">AFTER v4</span></div>
-            <img src="./assets/2026-12-01-notebook-v4/v4-jobs.webp" alt="改后（v4 手账陪伴风 · 实机）" data-zoom="岗位工作台（/jobs） · 改后（v4 手账陪伴风 · 实机）" />
-          </div>
-        </div>
-      </article>
-      
-      <article class="nb-card cmp-card" id="cmp-ext-cart" data-mode="slider">
-        <div class="spiral-rings"><span class="spiral-ring"></span><span class="spiral-ring"></span><span class="spiral-ring"></span></div>
-        <div class="cmp-top">
-          <div>
-            <div class="cmp-title">
-              <span class="tape tape-sky">插件默认页重构</span>
-              <span>浏览器插件 · 当前招聘页（Popup）</span>
-            </div>
-            <p class="cmp-desc">彻底消灭默认空白页！新增奶蛙侧栏图标、当前标签页域名/标题活页卡（一键存岗位 + 列表多选）、连接状态胶囊与奶蛙手账贴士卡</p>
-          </div>
-          <div class="cmp-controls">
-            <button type="button" class="btn" data-jump="cmp-ext-cart" data-val="88">看改前</button>
-            <button type="button" class="btn btn-butter" data-jump="cmp-ext-cart" data-val="50">50/50 对比</button>
-            <button type="button" class="btn" data-jump="cmp-ext-cart" data-val="12">看改后</button>
-            <button type="button" class="btn" data-toggle-mode="cmp-ext-cart">切换并排</button>
+            <div class="sbs-bar"><span>AFTER · v4 手账陪伴风</span><span class="sbs-pill pill-cyan">AFTER v4</span></div>
+            <img src="./assets/2026-12-01-notebook-v4/v4-jobs.webp" alt="AFTER · v4 手账陪伴风" data-zoom="奶油黄匹配分圆章 + 1.5px 墨线分组列表 · AFTER · v4 手账陪伴风" />
           </div>
         </div>
 
-        <div class="slider-stage narrow" data-slider="cmp-ext-cart" style="--pos:50%;">
-          <img src="./assets/2026-12-01-notebook-v4/before-ext-cart.webp" alt="改前（空白旧版）" />
+        <div class="media-foot">
+          <span class="foot-note">* 2x Retina Playwright 真实渲染截图 · 支持拖动卷帘或点击放大</span>
+          <span class="chamfer-cap cap-cyan">∴ 岗位列表与详情 · 实机 1440×900 渲染对比</span>
+        </div>
+      </div>
+    </div>
+  
+  </section>
+
+  <!-- CHAPTER 2: LIME RIBBON — 并发与插件工程 -->
+  <div id="sec-eng" class="chapter-ribbon ribbon-lime" style="margin-top:46px;">
+    <div class="ribbon-strip"><span class="ribbon-track">100-Agent Concurrency · Prompt Cache 94% · Extension Perf · Zero Violations ·</span></div>
+    <div class="ribbon-center">
+      <div class="ribbon-title"><span class="ribbon-slash">/</span> 并发与插件工程 <span class="ribbon-slash">/</span></div>
+      <div class="ribbon-en">&gt; High_Concurrency_Canvas_x_Chrome_MV3_Perf</div>
+    </div>
+    <div class="ribbon-strip"><span class="ribbon-track">DRR Scheduler · KV Prefix Reuse 81% · TS Companion 8766 · Extension Perf ·</span></div>
+  </div>
+
+  <div class="position-box pos-lime">
+    <span class="corner-notch"></span>
+    <div class="pos-left">
+      <span class="pos-star">✳</span>
+      <div class="pos-cn">定位</div>
+      <div class="pos-en">POSITION</div>
+    </div>
+    <div class="pos-body">
+      不止换一层皮：同步落地百级 Agent 并发可视化观测台<br />
+      并根治浏览器插件全站 DOM 监听风暴与 TS 伴侣连接误判
+    </div>
+  </div>
+
+  <section class="block-list">
+    
+    <div class="block-item" id="cmp-canvas" data-mode="slider">
+      <div class="num-head num-lime">
+        <div class="num-badge-wrap">
+          <span class="num-giant">#1</span>
+          <span class="num-box">百级画布</span>
+        </div>
+        <div class="num-head-right">
+          <h3 class="num-headline">单画布 100-Agent 实时调度 + 多级 Prompt Cache 观测台</h3>
+          <div class="chip-row">
+            <span class="solid-chip chip-cyan">单批次 100/100 · ~54ms</span><span class="solid-chip chip-lime">Prompt Cache 94% / KV 81%</span><span class="solid-chip chip-amber">卡片 & 10×10 矩阵切换</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="dashed-frame frame-lime">
+        <span class="corner-notch"></span>
+        <div class="frame-head">
+          <div class="frame-kicker">
+            <span class="star-mark">✳</span>
+            <strong>核心表现</strong>
+            <span class="kicker-en">CORE PERFORMANCE</span>
+          </div>
+          <div class="cmp-tools">
+            <button type="button" class="cyber-btn" data-jump="cmp-canvas" data-val="88">看改前</button>
+            <button type="button" class="cyber-btn is-active" data-jump="cmp-canvas" data-val="50">50/50</button>
+            <button type="button" class="cyber-btn" data-jump="cmp-canvas" data-val="12">看改后</button>
+            <button type="button" class="cyber-btn" data-toggle-mode="cmp-canvas">并排对比</button>
+          </div>
+        </div>
+
+        <p class="quote-lead">去掉旧版层层嵌套的冗余边框，将 5 项核心指标收敛进单行遥测带，下方配有<u class="dot-u">100 节点实时脉搏条与 10×10 矩阵视图</u>；右侧活页环奶蛙检查器直接展示用户画像、KV 前缀复用进度条与零溢出执行日志。</p>
+
+        <div class="slider-stage " data-slider="cmp-canvas" style="--pos:50%;">
+          <img src="./assets/2026-12-01-notebook-v4/before-canvas.webp" alt="BEFORE · 旧版并发画布" />
           <div class="slider-after">
-            <img src="./assets/2026-12-01-notebook-v4/v4-ext-cart.webp" alt="改后（v4 手账陪伴风 · 实机）" />
+            <img src="./assets/2026-12-01-notebook-v4/v4-canvas-cards.webp" alt="AFTER · v4 并发手账画布" />
           </div>
           <div class="slider-divider"></div>
           <div class="slider-handle">⇄</div>
-          <span class="slider-badge left">改前（空白旧版）</span>
-          <span class="slider-badge right">改后（v4 手账陪伴风 · 实机）</span>
+          <span class="stage-tag tag-left">BEFORE · 旧版并发画布</span>
+          <span class="stage-tag tag-right">AFTER · v4 并发手账画布</span>
         </div>
 
         <div class="sbs-grid">
           <div class="sbs-pane">
-            <div class="sbs-cap"><span>改前（空白旧版）</span><span class="tape tape-gray">BEFORE</span></div>
-            <img src="./assets/2026-12-01-notebook-v4/before-ext-cart.webp" alt="改前（空白旧版）" data-zoom="浏览器插件 · 当前招聘页（Popup） · 改前（空白旧版）" />
+            <div class="sbs-bar"><span>BEFORE · 旧版并发画布</span><span class="sbs-pill">BEFORE</span></div>
+            <img src="./assets/2026-12-01-notebook-v4/before-canvas.webp" alt="BEFORE · 旧版并发画布" data-zoom="单画布 100-Agent 实时调度 + 多级 Prompt Cache 观测台 · BEFORE · 旧版并发画布" />
           </div>
           <div class="sbs-pane">
-            <div class="sbs-cap"><span>改后（v4 手账陪伴风 · 实机）</span><span class="tape tape-butter">AFTER v4</span></div>
-            <img src="./assets/2026-12-01-notebook-v4/v4-ext-cart.webp" alt="改后（v4 手账陪伴风 · 实机）" data-zoom="浏览器插件 · 当前招聘页（Popup） · 改后（v4 手账陪伴风 · 实机）" />
-          </div>
-        </div>
-      </article>
-      
-      <article class="nb-card cmp-card" id="cmp-ext-settings" data-mode="slider">
-        <div class="spiral-rings"><span class="spiral-ring"></span><span class="spiral-ring"></span><span class="spiral-ring"></span></div>
-        <div class="cmp-top">
-          <div>
-            <div class="cmp-title">
-              <span class="tape tape-coral">TS 伴侣修 bug + 视觉统一</span>
-              <span>浏览器插件 · 设置页（Settings）</span>
-            </div>
-            <p class="cmp-desc">修复旧版误拒 TS 伴侣健康检查的真实 Bug，统一 1.5px 墨线卡片、暖纸输入框与默认 8766 端口指引</p>
-          </div>
-          <div class="cmp-controls">
-            <button type="button" class="btn" data-jump="cmp-ext-settings" data-val="88">看改前</button>
-            <button type="button" class="btn btn-butter" data-jump="cmp-ext-settings" data-val="50">50/50 对比</button>
-            <button type="button" class="btn" data-jump="cmp-ext-settings" data-val="12">看改后</button>
-            <button type="button" class="btn" data-toggle-mode="cmp-ext-settings">切换并排</button>
+            <div class="sbs-bar"><span>AFTER · v4 并发手账画布</span><span class="sbs-pill pill-lime">AFTER v4</span></div>
+            <img src="./assets/2026-12-01-notebook-v4/v4-canvas-cards.webp" alt="AFTER · v4 并发手账画布" data-zoom="单画布 100-Agent 实时调度 + 多级 Prompt Cache 观测台 · AFTER · v4 并发手账画布" />
           </div>
         </div>
 
-        <div class="slider-stage narrow" data-slider="cmp-ext-settings" style="--pos:50%;">
-          <img src="./assets/2026-12-01-notebook-v4/before-ext-settings.webp" alt="改前（旧版蓝框）" />
+        <div class="media-foot">
+          <span class="foot-note">* 2x Retina Playwright 真实渲染截图 · 支持拖动卷帘或点击放大</span>
+          <span class="chamfer-cap cap-lime">∴ 100-Agent 并发画布 · 一键并发 100/100 实跑对比</span>
+        </div>
+      </div>
+    </div>
+  
+    <div class="block-item" id="cmp-ext-cart" data-mode="slider">
+      <div class="num-head num-lime">
+        <div class="num-badge-wrap">
+          <span class="num-giant">#2</span>
+          <span class="num-box">插件首页</span>
+        </div>
+        <div class="num-head-right">
+          <h3 class="num-headline">消灭默认空白页 + 全站 Observer 性能治理</h3>
+          <div class="chip-row">
+            <span class="solid-chip chip-cyan">消灭 <all_urls> subtree 风暴</span><span class="solid-chip chip-lime">懒扫描表单 + 3s TTL 缓存</span><span class="solid-chip chip-amber">奶蛙活页招聘卡 + 深浅双色</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="dashed-frame frame-lime">
+        <span class="corner-notch"></span>
+        <div class="frame-head">
+          <div class="frame-kicker">
+            <span class="star-mark">✳</span>
+            <strong>核心表现</strong>
+            <span class="kicker-en">CORE PERFORMANCE</span>
+          </div>
+          <div class="cmp-tools">
+            <button type="button" class="cyber-btn" data-jump="cmp-ext-cart" data-val="88">看改前</button>
+            <button type="button" class="cyber-btn is-active" data-jump="cmp-ext-cart" data-val="50">50/50</button>
+            <button type="button" class="cyber-btn" data-jump="cmp-ext-cart" data-val="12">看改后</button>
+            <button type="button" class="cyber-btn" data-toggle-mode="cmp-ext-cart">并排对比</button>
+          </div>
+        </div>
+
+        <p class="quote-lead">旧版打开插件默认是一片空白，且后台在每个网页上空跑全树 MutationObserver；重构后首页直接识别当前招聘页域名与标题，提供<u class="dot-u">一键存岗位、列表多选与奶蛙手账贴士</u>，侧栏仅 11 KB 奶蛙图标随 WXT 打包。</p>
+
+        <div class="slider-stage is-narrow" data-slider="cmp-ext-cart" style="--pos:50%;">
+          <img src="./assets/2026-12-01-notebook-v4/before-ext-cart.webp" alt="BEFORE · 空白旧版弹窗" />
           <div class="slider-after">
-            <img src="./assets/2026-12-01-notebook-v4/v4-ext-settings.webp" alt="改后（v4 手账陪伴风 · 实机）" />
+            <img src="./assets/2026-12-01-notebook-v4/v4-ext-cart.webp" alt="AFTER · v4 奶蛙手账插件" />
           </div>
           <div class="slider-divider"></div>
           <div class="slider-handle">⇄</div>
-          <span class="slider-badge left">改前（旧版蓝框）</span>
-          <span class="slider-badge right">改后（v4 手账陪伴风 · 实机）</span>
+          <span class="stage-tag tag-left">BEFORE · 空白旧版弹窗</span>
+          <span class="stage-tag tag-right">AFTER · v4 奶蛙手账插件</span>
         </div>
 
         <div class="sbs-grid">
           <div class="sbs-pane">
-            <div class="sbs-cap"><span>改前（旧版蓝框）</span><span class="tape tape-gray">BEFORE</span></div>
-            <img src="./assets/2026-12-01-notebook-v4/before-ext-settings.webp" alt="改前（旧版蓝框）" data-zoom="浏览器插件 · 设置页（Settings） · 改前（旧版蓝框）" />
+            <div class="sbs-bar"><span>BEFORE · 空白旧版弹窗</span><span class="sbs-pill">BEFORE</span></div>
+            <img src="./assets/2026-12-01-notebook-v4/before-ext-cart.webp" alt="BEFORE · 空白旧版弹窗" data-zoom="消灭默认空白页 + 全站 Observer 性能治理 · BEFORE · 空白旧版弹窗" />
           </div>
           <div class="sbs-pane">
-            <div class="sbs-cap"><span>改后（v4 手账陪伴风 · 实机）</span><span class="tape tape-butter">AFTER v4</span></div>
-            <img src="./assets/2026-12-01-notebook-v4/v4-ext-settings.webp" alt="改后（v4 手账陪伴风 · 实机）" data-zoom="浏览器插件 · 设置页（Settings） · 改后（v4 手账陪伴风 · 实机）" />
+            <div class="sbs-bar"><span>AFTER · v4 奶蛙手账插件</span><span class="sbs-pill pill-lime">AFTER v4</span></div>
+            <img src="./assets/2026-12-01-notebook-v4/v4-ext-cart.webp" alt="AFTER · v4 奶蛙手账插件" data-zoom="消灭默认空白页 + 全站 Observer 性能治理 · AFTER · v4 奶蛙手账插件" />
           </div>
         </div>
-      </article>
-      
-    </div>
-  </section>
 
-  <!-- SECTION 3: FULLSCREEN SCREENSHOT GALLERY -->
-  <section id="gallery">
-    <div class="sec-head">
-      <div>
-        <h2>📸 全页面高清实机画廊（点击任意截图可全屏放大 + 键盘 ← / → 翻页）</h2>
-        <p>所有截图均为 2x Retina 真实渲染（无静态 Mockup 假图），包含 Web 全页面、插件深浅双主题与 390px 移动端适配。</p>
-      </div>
-      <div class="seg" id="gal-filter">
-        <button type="button" class="active" data-filter="all">全部 (12)</button>
-        <button type="button" data-filter="web">Web 工作台 (6)</button>
-        <button type="button" data-filter="ext">浏览器插件 (4)</button>
-        <button type="button" data-filter="mobile">移动端 390px (2)</button>
-      </div>
-    </div>
-
-    <div class="gallery-grid" id="gallery-grid">
-      
-      <figure class="gal-item" style="margin:0;" data-group="web" data-gal-idx="0" data-zoom="今天手账工作台（实机 1440×900）" data-src="./assets/2026-12-01-notebook-v4/v4-home.webp">
-        <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-home.webp" alt="今天手账工作台（实机 1440×900）" /></div>
-        <figcaption class="gal-meta">
-          <span class="gal-title">今天手账工作台（实机 1440×900）</span>
-          <span class="tape tape-butter">Home</span>
-        </figcaption>
-      </figure>
-      
-      <figure class="gal-item" style="margin:0;" data-group="web" data-gal-idx="1" data-zoom="岗位清单与详情（实机 1440×900）" data-src="./assets/2026-12-01-notebook-v4/v4-jobs.webp">
-        <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-jobs.webp" alt="岗位清单与详情（实机 1440×900）" /></div>
-        <figcaption class="gal-meta">
-          <span class="gal-title">岗位清单与详情（实机 1440×900）</span>
-          <span class="tape tape-mint">Jobs</span>
-        </figcaption>
-      </figure>
-      
-      <figure class="gal-item" style="margin:0;" data-group="web" data-gal-idx="2" data-zoom="100-Agent 并发画布 · 卡片态（实机 100/100）" data-src="./assets/2026-12-01-notebook-v4/v4-canvas-cards.webp">
-        <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-canvas-cards.webp" alt="100-Agent 并发画布 · 卡片态（实机 100/100）" /></div>
-        <figcaption class="gal-meta">
-          <span class="gal-title">100-Agent 并发画布 · 卡片态（实机 100/100）</span>
-          <span class="tape tape-lavender">Canvas Cards</span>
-        </figcaption>
-      </figure>
-      
-      <figure class="gal-item" style="margin:0;" data-group="web" data-gal-idx="3" data-zoom="100-Agent 并发画布 · 10×10 矩阵（选中 #042）" data-src="./assets/2026-12-01-notebook-v4/v4-canvas-matrix.webp">
-        <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-canvas-matrix.webp" alt="100-Agent 并发画布 · 10×10 矩阵（选中 #042）" /></div>
-        <figcaption class="gal-meta">
-          <span class="gal-title">100-Agent 并发画布 · 10×10 矩阵（选中 #042）</span>
-          <span class="tape tape-lavender">Canvas Matrix</span>
-        </figcaption>
-      </figure>
-      
-      <figure class="gal-item" style="margin:0;" data-group="web" data-gal-idx="4" data-zoom="对话助手（实机 1440×900）" data-src="./assets/2026-12-01-notebook-v4/v4-chat.webp">
-        <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-chat.webp" alt="对话助手（实机 1440×900）" /></div>
-        <figcaption class="gal-meta">
-          <span class="gal-title">对话助手（实机 1440×900）</span>
-          <span class="tape tape-sky">Chat</span>
-        </figcaption>
-      </figure>
-      
-      <figure class="gal-item" style="margin:0;" data-group="web" data-gal-idx="5" data-zoom="系统设置（实机 1440×900）" data-src="./assets/2026-12-01-notebook-v4/v4-settings.webp">
-        <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-settings.webp" alt="系统设置（实机 1440×900）" /></div>
-        <figcaption class="gal-meta">
-          <span class="gal-title">系统设置（实机 1440×900）</span>
-          <span class="tape tape-gray">Settings</span>
-        </figcaption>
-      </figure>
-      
-      <figure class="gal-item" style="margin:0;" data-group="ext" data-gal-idx="6" data-zoom="插件 · 当前招聘页（浅色手账）" data-src="./assets/2026-12-01-notebook-v4/v4-ext-cart.webp">
-        <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-ext-cart.webp" alt="插件 · 当前招聘页（浅色手账）" /></div>
-        <figcaption class="gal-meta">
-          <span class="gal-title">插件 · 当前招聘页（浅色手账）</span>
-          <span class="tape tape-butter">Extension Light</span>
-        </figcaption>
-      </figure>
-      
-      <figure class="gal-item" style="margin:0;" data-group="ext" data-gal-idx="7" data-zoom="插件 · 当前招聘页（深色手账）" data-src="./assets/2026-12-01-notebook-v4/v4-ext-dark.webp">
-        <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-ext-dark.webp" alt="插件 · 当前招聘页（深色手账）" /></div>
-        <figcaption class="gal-meta">
-          <span class="gal-title">插件 · 当前招聘页（深色手账）</span>
-          <span class="tape tape-lavender">Extension Dark</span>
-        </figcaption>
-      </figure>
-      
-      <figure class="gal-item" style="margin:0;" data-group="ext" data-gal-idx="8" data-zoom="插件 · 简历库（浅色手账）" data-src="./assets/2026-12-01-notebook-v4/v4-ext-resumes.webp">
-        <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-ext-resumes.webp" alt="插件 · 简历库（浅色手账）" /></div>
-        <figcaption class="gal-meta">
-          <span class="gal-title">插件 · 简历库（浅色手账）</span>
-          <span class="tape tape-sky">Extension Resumes</span>
-        </figcaption>
-      </figure>
-      
-      <figure class="gal-item" style="margin:0;" data-group="ext" data-gal-idx="9" data-zoom="插件 · 设置面板（浅色手账）" data-src="./assets/2026-12-01-notebook-v4/v4-ext-settings.webp">
-        <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-ext-settings.webp" alt="插件 · 设置面板（浅色手账）" /></div>
-        <figcaption class="gal-meta">
-          <span class="gal-title">插件 · 设置面板（浅色手账）</span>
-          <span class="tape tape-mint">Extension Settings</span>
-        </figcaption>
-      </figure>
-      
-      <figure class="gal-item" style="margin:0;" data-group="mobile" data-gal-idx="10" data-zoom="移动端 390×844 · 今天手账（0px 溢出）" data-src="./assets/2026-12-01-notebook-v4/v4-mobile-home.webp">
-        <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-mobile-home.webp" alt="移动端 390×844 · 今天手账（0px 溢出）" /></div>
-        <figcaption class="gal-meta">
-          <span class="gal-title">移动端 390×844 · 今天手账（0px 溢出）</span>
-          <span class="tape tape-coral">Mobile Home</span>
-        </figcaption>
-      </figure>
-      
-      <figure class="gal-item" style="margin:0;" data-group="mobile" data-gal-idx="11" data-zoom="移动端 390×844 · 100-Agent 画布（0px 溢出）" data-src="./assets/2026-12-01-notebook-v4/v4-mobile-canvas.webp">
-        <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-mobile-canvas.webp" alt="移动端 390×844 · 100-Agent 画布（0px 溢出）" /></div>
-        <figcaption class="gal-meta">
-          <span class="gal-title">移动端 390×844 · 100-Agent 画布（0px 溢出）</span>
-          <span class="tape tape-coral">Mobile Canvas</span>
-        </figcaption>
-      </figure>
-      
-    </div>
-  </section>
-
-  <!-- SECTION 4: ENGINEERING VERIFICATION GATES -->
-  <section id="gates">
-    <div class="nb-card gate-card">
-      <div class="sec-head" style="margin-bottom:4px;">
-        <div>
-          <h2>✅ 工程与审美验收清单（全绿，等你点头后提交）</h2>
-          <p>本次同时保留了全部浏览器插件性能优化（消除全站 subtree MutationObserver、懒扫描表单、L1 内存缓存、修复 TS 伴侣健康检查）与 AGENTS.md / DOGFOOD.md HTML 验收规则升级。</p>
+        <div class="media-foot">
+          <span class="foot-note">* 2x Retina Playwright 真实渲染截图 · 支持拖动卷帘或点击放大</span>
+          <span class="chamfer-cap cap-lime">∴ Chrome MV3 扩展 · 真实打包弹窗对比</span>
         </div>
       </div>
-      <div class="gate-list">
-        <div class="gate-item"><span class="chk">✓</span>frontend design:audit — 0 新增违规（4/4 规则单测绿）</div>
-        <div class="gate-item"><span class="chk">✓</span>frontend typecheck + vitest — 62 文件 331/331 通过</div>
-        <div class="gate-item"><span class="chk">✓</span>frontend build:web（0 Node 内置）+ desktop build 通过</div>
-        <div class="gate-item"><span class="chk">✓</span>extension typecheck + vitest 249/249 + wxt build 通过</div>
-        <div class="gate-item"><span class="chk">✓</span>backend-ts docs-consistency + route-coverage + worker:dry-run 绿</div>
-        <div class="gate-item"><span class="chk">✓</span>Playwright 桌面 / 移动 / 插件 0 报错 · 0px 溢出</div>
-        <div class="gate-item"><span class="chk">✓</span>已把 HTML 可视化验收 + 录屏/GIF 规则写入 AGENTS.md</div>
-        <div class="gate-item"><span class="chk wait">✓</span>用户已在交互式 HTML 验收页确认同意并完成主线交付</div>
+    </div>
+  
+    <div class="block-item" id="cmp-ext-settings" data-mode="slider">
+      <div class="num-head num-lime">
+        <div class="num-badge-wrap">
+          <span class="num-giant">#3</span>
+          <span class="num-box">TS 伴侣修复</span>
+        </div>
+        <div class="num-head-right">
+          <h3 class="num-headline">根治误拒 TypeScript 伴侣健康检查的真实 Bug</h3>
+          <div class="chip-row">
+            <span class="solid-chip chip-cyan">移除过时 runtime!==python 校验</span><span class="solid-chip chip-lime">Background L1 内存缓存</span><span class="solid-chip chip-amber">ObjectURL pagehide 回收</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="dashed-frame frame-lime">
+        <span class="corner-notch"></span>
+        <div class="frame-head">
+          <div class="frame-kicker">
+            <span class="star-mark">✳</span>
+            <strong>核心表现</strong>
+            <span class="kicker-en">CORE PERFORMANCE</span>
+          </div>
+          <div class="cmp-tools">
+            <button type="button" class="cyber-btn" data-jump="cmp-ext-settings" data-val="88">看改前</button>
+            <button type="button" class="cyber-btn is-active" data-jump="cmp-ext-settings" data-val="50">50/50</button>
+            <button type="button" class="cyber-btn" data-jump="cmp-ext-settings" data-val="12">看改后</button>
+            <button type="button" class="cyber-btn" data-toggle-mode="cmp-ext-settings">并排对比</button>
+          </div>
+        </div>
+
+        <p class="quote-lead">排查 `popup.ts` 发现旧校验硬编码要求 `python` 运行时导致直连 TS 伴侣（8766）必败；修复后同步升级<u class="dot-u">写穿式 L1 配置缓存、120ms 搜索防抖与温和中文离线指引</u>，彻底打通本机伴侣与插件双端。</p>
+
+        <div class="slider-stage is-narrow" data-slider="cmp-ext-settings" style="--pos:50%;">
+          <img src="./assets/2026-12-01-notebook-v4/before-ext-settings.webp" alt="BEFORE · 旧版蓝框设置" />
+          <div class="slider-after">
+            <img src="./assets/2026-12-01-notebook-v4/v4-ext-settings.webp" alt="AFTER · v4 手账设置面板" />
+          </div>
+          <div class="slider-divider"></div>
+          <div class="slider-handle">⇄</div>
+          <span class="stage-tag tag-left">BEFORE · 旧版蓝框设置</span>
+          <span class="stage-tag tag-right">AFTER · v4 手账设置面板</span>
+        </div>
+
+        <div class="sbs-grid">
+          <div class="sbs-pane">
+            <div class="sbs-bar"><span>BEFORE · 旧版蓝框设置</span><span class="sbs-pill">BEFORE</span></div>
+            <img src="./assets/2026-12-01-notebook-v4/before-ext-settings.webp" alt="BEFORE · 旧版蓝框设置" data-zoom="根治误拒 TypeScript 伴侣健康检查的真实 Bug · BEFORE · 旧版蓝框设置" />
+          </div>
+          <div class="sbs-pane">
+            <div class="sbs-bar"><span>AFTER · v4 手账设置面板</span><span class="sbs-pill pill-lime">AFTER v4</span></div>
+            <img src="./assets/2026-12-01-notebook-v4/v4-ext-settings.webp" alt="AFTER · v4 手账设置面板" data-zoom="根治误拒 TypeScript 伴侣健康检查的真实 Bug · AFTER · v4 手账设置面板" />
+          </div>
+        </div>
+
+        <div class="media-foot">
+          <span class="foot-note">* 2x Retina Playwright 真实渲染截图 · 支持拖动卷帘或点击放大</span>
+          <span class="chamfer-cap cap-lime">∴ 浏览器插件设置 · 端口 8766 与手账组件统一</span>
+        </div>
+      </div>
+    </div>
+  
+  </section>
+
+  <!-- CHAPTER 3: LIVE RECORDED VIDEOS & GIFS -->
+  <div id="sec-videos" class="chapter-ribbon ribbon-cyan" style="margin-top:46px;">
+    <div class="ribbon-strip"><span class="ribbon-track">Playwright Live Recording · WebM 60fps · Animated GIF · Real DOM Proof ·</span></div>
+    <div class="ribbon-center">
+      <div class="ribbon-title"><span class="ribbon-slash">/</span> 实机交互录屏 <span class="ribbon-slash">/</span></div>
+      <div class="ribbon-en">&gt; Playwright_Live_Walkthrough_Media</div>
+    </div>
+    <div class="ribbon-strip"><span class="ribbon-track">Real IndexedDB · 100-Agent Live Run · Dark Mode Toggle · Real DOM Proof ·</span></div>
+  </div>
+
+  <section class="video-stack">
+    <div class="dashed-frame">
+      <span class="corner-notch"></span>
+      <div class="frame-head">
+        <div class="frame-kicker">
+          <span class="star-mark">✳</span>
+          <strong>Web 工作台全链路实机录屏</strong>
+          <span class="kicker-en">HOME → JOBS → 100-AGENT RUN → MATRIX → SETTINGS</span>
+        </div>
+        <div class="cmp-tools" data-media-switch="web">
+          <button type="button" class="cyber-btn is-active" data-kind="video">HD 视频 (.webm)</button>
+          <button type="button" class="cyber-btn" data-kind="gif">动图 (.gif)</button>
+        </div>
+      </div>
+      <div class="video-media" id="media-web">
+        <video autoplay loop muted playsinline controls poster="./assets/2026-12-01-notebook-v4/v4-home.webp" src="./assets/2026-12-01-notebook-v4/offeru-v4-walkthrough.webm"></video>
+        <img src="./assets/2026-12-01-notebook-v4/offeru-v4-walkthrough.gif" alt="Web 全链路交互动图" style="display:none;" />
+      </div>
+      <div class="media-foot">
+        <span class="foot-note">* 真实打包后的 local-web 产物实跑录制，非静态原型动画</span>
+        <span class="chamfer-cap cap-cyan">∴ Web 全链路录屏 · 1280×800</span>
+      </div>
+    </div>
+
+    <div class="dashed-frame frame-lime">
+      <span class="corner-notch"></span>
+      <div class="frame-head">
+        <div class="frame-kicker">
+          <span class="star-mark">✳</span>
+          <strong>Chrome MV3 浏览器插件实机录屏</strong>
+          <span class="kicker-en">CART → RESUMES → SETTINGS → DARK NOTEBOOK</span>
+        </div>
+        <div class="cmp-tools" data-media-switch="ext">
+          <button type="button" class="cyber-btn is-active" data-kind="video">HD 视频 (.webm)</button>
+          <button type="button" class="cyber-btn" data-kind="gif">动图 (.gif)</button>
+        </div>
+      </div>
+      <div class="video-media" id="media-ext">
+        <video autoplay loop muted playsinline controls poster="./assets/2026-12-01-notebook-v4/v4-ext-cart.webp" src="./assets/2026-12-01-notebook-v4/offeru-v4-extension.webm" style="max-width:416px;"></video>
+        <img src="./assets/2026-12-01-notebook-v4/offeru-v4-extension.gif" alt="插件交互动图" style="display:none;max-width:416px;" />
+      </div>
+      <div class="media-foot">
+        <span class="foot-note">* WXT 生产产物实机录制 · 展示浅/深色手账实时切换</span>
+        <span class="chamfer-cap cap-lime">∴ 浏览器插件录屏 · 416×590</span>
       </div>
     </div>
   </section>
-</div>
 
-<!-- Lightbox Modal -->
+  <!-- CHAPTER 4: 12-SHOT FULLSCREEN GALLERY -->
+  <section class="section-pad" id="sec-gallery">
+    <div class="dashed-frame">
+      <span class="corner-notch"></span>
+      <div class="frame-head">
+        <div class="frame-kicker">
+          <span class="star-mark">✳</span>
+          <strong>全页面高清切片画廊（12 图 · 点击全屏缩放 + ← / → 翻页）</strong>
+          <span class="kicker-en">VISUAL SLICES</span>
+        </div>
+        <div class="cmp-tools" id="gal-filter">
+          <button type="button" class="cyber-btn is-active" data-filter="all">全部 (12)</button>
+          <button type="button" class="cyber-btn" data-filter="web">Web (6)</button>
+          <button type="button" class="cyber-btn" data-filter="ext">插件 (4)</button>
+          <button type="button" class="cyber-btn" data-filter="mobile">移动端 (2)</button>
+        </div>
+      </div>
+
+      <div class="gallery-grid" id="gallery-grid">
+        
+          <figure class="gal-card" data-group="web" data-gal-idx="0" data-zoom="今天手账工作台 · 1440×900" data-src="./assets/2026-12-01-notebook-v4/v4-home.webp">
+            <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-home.webp" alt="今天手账工作台 · 1440×900" /></div>
+            <figcaption class="gal-cap">
+              <span>今天手账工作台 · 1440×900</span>
+              <span class="gal-tag t-cyan">HOME</span>
+            </figcaption>
+          </figure>
+        
+          <figure class="gal-card" data-group="web" data-gal-idx="1" data-zoom="岗位清单与详情 · 1440×900" data-src="./assets/2026-12-01-notebook-v4/v4-jobs.webp">
+            <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-jobs.webp" alt="岗位清单与详情 · 1440×900" /></div>
+            <figcaption class="gal-cap">
+              <span>岗位清单与详情 · 1440×900</span>
+              <span class="gal-tag t-lime">JOBS</span>
+            </figcaption>
+          </figure>
+        
+          <figure class="gal-card" data-group="web" data-gal-idx="2" data-zoom="100-Agent 画布 · 卡片态 100/100" data-src="./assets/2026-12-01-notebook-v4/v4-canvas-cards.webp">
+            <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-canvas-cards.webp" alt="100-Agent 画布 · 卡片态 100/100" /></div>
+            <figcaption class="gal-cap">
+              <span>100-Agent 画布 · 卡片态 100/100</span>
+              <span class="gal-tag t-cyan">CANVAS</span>
+            </figcaption>
+          </figure>
+        
+          <figure class="gal-card" data-group="web" data-gal-idx="3" data-zoom="100-Agent 画布 · 10×10 矩阵 (#042)" data-src="./assets/2026-12-01-notebook-v4/v4-canvas-matrix.webp">
+            <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-canvas-matrix.webp" alt="100-Agent 画布 · 10×10 矩阵 (#042)" /></div>
+            <figcaption class="gal-cap">
+              <span>100-Agent 画布 · 10×10 矩阵 (#042)</span>
+              <span class="gal-tag t-lime">MATRIX</span>
+            </figcaption>
+          </figure>
+        
+          <figure class="gal-card" data-group="web" data-gal-idx="4" data-zoom="对话助手 · 1440×900" data-src="./assets/2026-12-01-notebook-v4/v4-chat.webp">
+            <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-chat.webp" alt="对话助手 · 1440×900" /></div>
+            <figcaption class="gal-cap">
+              <span>对话助手 · 1440×900</span>
+              <span class="gal-tag t-amber">CHAT</span>
+            </figcaption>
+          </figure>
+        
+          <figure class="gal-card" data-group="web" data-gal-idx="5" data-zoom="系统设置 · 1440×900" data-src="./assets/2026-12-01-notebook-v4/v4-settings.webp">
+            <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-settings.webp" alt="系统设置 · 1440×900" /></div>
+            <figcaption class="gal-cap">
+              <span>系统设置 · 1440×900</span>
+              <span class="gal-tag t-cyan">SETTINGS</span>
+            </figcaption>
+          </figure>
+        
+          <figure class="gal-card" data-group="ext" data-gal-idx="6" data-zoom="插件 · 当前招聘页（浅色手账）" data-src="./assets/2026-12-01-notebook-v4/v4-ext-cart.webp">
+            <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-ext-cart.webp" alt="插件 · 当前招聘页（浅色手账）" /></div>
+            <figcaption class="gal-cap">
+              <span>插件 · 当前招聘页（浅色手账）</span>
+              <span class="gal-tag t-cyan">EXT LIGHT</span>
+            </figcaption>
+          </figure>
+        
+          <figure class="gal-card" data-group="ext" data-gal-idx="7" data-zoom="插件 · 当前招聘页（深色手账）" data-src="./assets/2026-12-01-notebook-v4/v4-ext-dark.webp">
+            <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-ext-dark.webp" alt="插件 · 当前招聘页（深色手账）" /></div>
+            <figcaption class="gal-cap">
+              <span>插件 · 当前招聘页（深色手账）</span>
+              <span class="gal-tag t-lime">EXT DARK</span>
+            </figcaption>
+          </figure>
+        
+          <figure class="gal-card" data-group="ext" data-gal-idx="8" data-zoom="插件 · 简历库（浅色手账）" data-src="./assets/2026-12-01-notebook-v4/v4-ext-resumes.webp">
+            <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-ext-resumes.webp" alt="插件 · 简历库（浅色手账）" /></div>
+            <figcaption class="gal-cap">
+              <span>插件 · 简历库（浅色手账）</span>
+              <span class="gal-tag t-amber">RESUMES</span>
+            </figcaption>
+          </figure>
+        
+          <figure class="gal-card" data-group="ext" data-gal-idx="9" data-zoom="插件 · 设置面板（浅色手账）" data-src="./assets/2026-12-01-notebook-v4/v4-ext-settings.webp">
+            <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-ext-settings.webp" alt="插件 · 设置面板（浅色手账）" /></div>
+            <figcaption class="gal-cap">
+              <span>插件 · 设置面板（浅色手账）</span>
+              <span class="gal-tag t-cyan">EXT CFG</span>
+            </figcaption>
+          </figure>
+        
+          <figure class="gal-card" data-group="mobile" data-gal-idx="10" data-zoom="移动端 390×844 · 今天手账 (0px 溢出)" data-src="./assets/2026-12-01-notebook-v4/v4-mobile-home.webp">
+            <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-mobile-home.webp" alt="移动端 390×844 · 今天手账 (0px 溢出)" /></div>
+            <figcaption class="gal-cap">
+              <span>移动端 390×844 · 今天手账 (0px 溢出)</span>
+              <span class="gal-tag t-lime">MOBILE</span>
+            </figcaption>
+          </figure>
+        
+          <figure class="gal-card" data-group="mobile" data-gal-idx="11" data-zoom="移动端 390×844 · 并发画布 (0px 溢出)" data-src="./assets/2026-12-01-notebook-v4/v4-mobile-canvas.webp">
+            <div class="gal-thumb"><img src="./assets/2026-12-01-notebook-v4/v4-mobile-canvas.webp" alt="移动端 390×844 · 并发画布 (0px 溢出)" /></div>
+            <figcaption class="gal-cap">
+              <span>移动端 390×844 · 并发画布 (0px 溢出)</span>
+              <span class="gal-tag t-amber">MOBILE</span>
+            </figcaption>
+          </figure>
+        
+      </div>
+
+      <div class="media-foot">
+        <span class="foot-note">* 覆盖桌面 1440px、移动端 390px 与扩展浅/深色双主题</span>
+        <span class="chamfer-cap cap-cyan">∴ 12 组全端实机切片</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- CHAPTER 5: TRACE VERIFICATION CONSOLE (inspired by wx-6.png bottom trace block) -->
+  <section id="sec-trace">
+    <div class="trace-console">
+      <div class="trace-console-head">
+        <span>✳ ENGINEERING_VERIFICATION_TRACE · OfferU v4</span>
+        <span>STATUS = ALL_GATES_PASSED</span>
+      </div>
+      <div class="trace-rows">
+        <div class="trace-row"><span class="trace-k tk-pass">AUDIT</span><span class="trace-v">frontend npm run design:audit → 297 files scanned, 0 new violations (4/4 design-audit.test.mjs passed)</span></div>
+        <div class="trace-row"><span class="trace-k tk-pass">TEST</span><span class="trace-v">frontend vitest run → 62 files, 331/331 passed · tsc --noEmit 0 errors</span></div>
+        <div class="trace-row"><span class="trace-k tk-pass">BUILD</span><span class="trace-v">frontend build:web (123 JS chunks, 0 Node built-ins) &amp; desktop build → PASS</span></div>
+        <div class="trace-row"><span class="trace-k tk-call">EXT</span><span class="trace-v">extension typecheck + vitest 249/249 passed + wxt build (471.67 kB, mascot.webp 11.17 kB bundled)</span></div>
+        <div class="trace-row"><span class="trace-k tk-call">BACKEND</span><span class="trace-v">backend-ts docs-consistency 5/5 + route-coverage 3/3 + wrangler worker:dry-run → PASS</span></div>
+        <div class="trace-row"><span class="trace-k tk-info">RUNTIME</span><span class="trace-v">Playwright live check → pageErrors: [], inspectorOverflowPx: 0, desktopOverflowPx: 0, mobileOverflowPx: 0</span></div>
+        <div class="trace-row"><span class="trace-k tk-info">BENCH</span><span class="trace-v">100-Agent canvas batch → 100/100 completed in ~54ms · Prompt Cache 94% · KV Prefix Reuse 81%</span></div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="dossier-footer">
+    <strong>OfferU · Hark for Career</strong> &nbsp;|&nbsp; Notebook Companion v4 Visual &amp; Engineering Dossier &nbsp;|&nbsp; 2026-12-01
+  </footer>
+</main>
+
+<!-- Fullscreen Lightbox -->
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="图片放大预览">
   <img id="lb-img" alt="" />
-  <div class="lightbox-bar">
-    <button type="button" class="btn" id="lb-prev">← 上一张</button>
+  <div class="lb-bar">
+    <button type="button" class="cyber-btn" id="lb-prev">← PREV</button>
     <span id="lb-caption"></span>
-    <button type="button" class="btn" id="lb-next">下一张 →</button>
-    <button type="button" class="btn btn-butter" id="lb-close">关闭 (Esc)</button>
+    <button type="button" class="cyber-btn" id="lb-next">NEXT →</button>
+    <button type="button" class="cyber-btn is-active" id="lb-close">CLOSE (ESC)</button>
   </div>
 </div>
 
 <script>
-  // 1. Video / GIF switcher
+  // Video / GIF toggle
   document.querySelectorAll("[data-media-switch]").forEach((bar) => {
     const key = bar.getAttribute("data-media-switch");
     const box = document.getElementById("media-" + key);
     if (!box) return;
     bar.querySelectorAll("button").forEach((btn) => {
       btn.addEventListener("click", () => {
-        bar.querySelectorAll("button").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
+        bar.querySelectorAll("button").forEach((b) => b.classList.remove("is-active"));
+        btn.classList.add("is-active");
         const kind = btn.getAttribute("data-kind");
         const vid = box.querySelector("video");
         const gif = box.querySelector("img");
@@ -708,7 +1553,7 @@
     });
   });
 
-  // 2. Draggable Before/After Sliders
+  // Draggable Before/After Sliders
   document.querySelectorAll("[data-slider]").forEach((stage) => {
     let dragging = false;
     const setPos = (clientX) => {
@@ -731,7 +1576,11 @@
       const id = btn.getAttribute("data-jump");
       const val = btn.getAttribute("data-val");
       const card = document.getElementById(id);
-      if (card) card.setAttribute("data-mode", "slider");
+      if (card) {
+        card.setAttribute("data-mode", "slider");
+        card.querySelectorAll("[data-jump]").forEach((b) => b.classList.remove("is-active"));
+        btn.classList.add("is-active");
+      }
       const stage = document.querySelector('[data-slider="' + id + '"]');
       if (stage) stage.style.setProperty("--pos", val + "%");
     });
@@ -744,24 +1593,25 @@
       if (!card) return;
       const next = card.getAttribute("data-mode") === "sbs" ? "slider" : "sbs";
       card.setAttribute("data-mode", next);
-      btn.textContent = next === "sbs" ? "切回滑块" : "切换并排";
+      btn.textContent = next === "sbs" ? "切回滑块" : "并排对比";
+      btn.classList.toggle("is-active", next === "sbs");
     });
   });
 
-  // 3. Gallery filter
-  const galItems = Array.from(document.querySelectorAll(".gal-item"));
+  // Gallery filter
+  const galCards = Array.from(document.querySelectorAll(".gal-card"));
   document.querySelectorAll("#gal-filter button").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll("#gal-filter button").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
+      document.querySelectorAll("#gal-filter button").forEach((b) => b.classList.remove("is-active"));
+      btn.classList.add("is-active");
       const f = btn.getAttribute("data-filter");
-      galItems.forEach((el) => {
+      galCards.forEach((el) => {
         el.style.display = (f === "all" || el.getAttribute("data-group") === f) ? "" : "none";
       });
     });
   });
 
-  // 4. Lightbox
+  // Lightbox
   const lb = document.getElementById("lightbox");
   const lbImg = document.getElementById("lb-img");
   const lbCap = document.getElementById("lb-caption");
@@ -773,7 +1623,7 @@
     zoomIdx = index;
     const cur = zoomList[zoomIdx];
     lbImg.src = cur.src;
-    lbCap.textContent = cur.title + " (" + (zoomIdx + 1) + "/" + zoomList.length + ")";
+    lbCap.textContent = cur.title + " [" + (zoomIdx + 1) + "/" + zoomList.length + "]";
     lb.classList.add("open");
   };
   const stepLightbox = (delta) => {
@@ -782,9 +1632,9 @@
     openLightbox(zoomList, zoomIdx);
   };
 
-  galItems.forEach((el, idx) => {
+  galCards.forEach((el, idx) => {
     el.addEventListener("click", () => {
-      const items = galItems.map((n) => ({ src: n.getAttribute("data-src"), title: n.getAttribute("data-zoom") }));
+      const items = galCards.map((n) => ({ src: n.getAttribute("data-src"), title: n.getAttribute("data-zoom") }));
       openLightbox(items, idx);
     });
   });
