@@ -546,7 +546,13 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
         </div>
       </header>
 
-      <motion.section className="jb-hero" aria-label="匹配和下一步" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={SPRING} key={job.id}>
+      <motion.section className="jb-hero ou-spiral-card" aria-label="匹配和下一步" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={SPRING} key={job.id}>
+        <div className="ou-spiral-rings" aria-hidden>
+          <span className="ou-spiral-ring" />
+          <span className="ou-spiral-ring" />
+          <span className="ou-spiral-ring" />
+          <span className="ou-spiral-ring" />
+        </div>
         <div className="jb-hero-score">
           <span className="jb-hero-num" data-empty={job.score == null ? "" : undefined}>{job.score ?? "—"}</span>
           <span className="jb-hero-label">匹配分</span>

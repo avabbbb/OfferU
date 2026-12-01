@@ -32,4 +32,7 @@
 | Inspora 5-8 · *Animated thinking orb*（Jakub Antalik，npm `thinking-orbs`，MIT） | 点阵球按阶段换形态、静态标签 + 省略号、全圆角胶囊、换场模糊 + 滑动 + 淡出 | `AgentWorkingOrb`、`.ou-orb-pill`、`lib/agentWorkingOrb.ts` |
 | Motif（motif.sweetretry.com，MIT） | 上下文用量环、「已处理 · N 次工具调用」折叠头、思考扫光 | `components/ui/agent/ContextUsageRing`、`.ou-activity`、`.ou-shimmer` |
 | vechooool.com · *gilhuybrecht* 设计套件 | DESIGN.md 的一页式套件结构 | [DESIGN.md](DESIGN.md) |
+| [Refero Styles · Apple iPhone Duo](https://styles.refero.design/style/a73148b9-449b-42cd-9f38-86ef694f500e) | Gallery White `#ffffff` + Studio Mist `#f5f5f7` 明度分层、克制 Graphite Ink `#1d1d1f`、紧收标题字距、去重烟雾阴影、0.5px 建筑发丝边、单列发丝分隔指标带 | `design-tokens.css` (v3.2)、`components.css`、`canvas/page.tsx`、`extension/static/popup.css` |
+| [Inspora · Product](https://www.inspora.design/) | 100 节点圆点/矩阵实时状态条（Promises to pay / Storage 矩阵）、克制单色主操作胶囊、卡片悬停静默微操 | `canvas/page.tsx`、`.ou-canvas-*`、`HomeActionDeck.tsx`、`extension/` 悬浮条与弹窗 |
+| [我要做计划（手账陪伴风）](https://www.woyaozuojihua.com/#/) | 温暖 24px 方格手账纸（`#fcfbf7`）、1.5px 利落手绘墨线卡片 + 实心纸面偏移投影、奶油黄（`#fff2b2`）高光选中态与进度条、螺旋活页环、圆形任务打卡圈、糖果荧光胶带标签与奶蛙贴纸陪伴感 | `design-tokens.css` (v4 Notebook Companion)、`globals.css`、`components.css`、`jobs.css`、`settings.css`、`Sidebar.tsx`、`page.tsx`、`HomeActionDeck.tsx`、`canvas/page.tsx`、`JobDetail.tsx`、`extension/` |
 | Apple HIG | 颜色只表达一种意思、减少动态效果、焦点可见 | 全局 |

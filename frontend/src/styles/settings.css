@@ -29,11 +29,12 @@
   flex-direction: column;
   min-width: 0;
   padding: var(--ou-space-1);
+  border: var(--ou-border-ink);
   border-radius: var(--ou-radius-panel);
   background: var(--ou-bg-surface);
   box-shadow: var(--ou-shadow-card-raised);
 }
-.ou-settings-nav .ou-settings-card { padding: 0; background: transparent; box-shadow: none; }
+.ou-settings-nav .ou-settings-card { border: 0; padding: 0; background: transparent; box-shadow: none; }
 
 /* ── 列表行（目录）：图标方块 · 标题 · 右侧状态值 · 箭头；≥ 44px ── */
 .ou-settings-row {
@@ -75,9 +76,10 @@
 .ou-settings-row-pill {
   position: absolute;
   inset: 0;
+  border: var(--ou-border-ink);
   border-radius: inherit;
-  background: var(--ou-capsule-bg);
-  box-shadow: var(--ou-capsule-shadow);
+  background: var(--ou-nb-butter-bg);
+  box-shadow: var(--ou-shadow-ink-sm);
 }
 .ou-settings-nav .ou-settings-row .ou-tile { width: 1.75rem; height: 1.75rem; }
 

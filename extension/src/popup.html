@@ -11,7 +11,7 @@
   <body>
     <div class="popup-shell">
       <nav class="side-nav">
-        <div class="brand-mark"></div>
+        <img class="brand-mascot" src="../static/mascot.webp" alt="OfferU 奶蛙" width="30" height="30" />
         <button class="tab-btn active" data-tab="cart" type="button" title="岗位">
           <svg class="tab-icon" viewBox="0 0 24 24"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4zM3 6h18M16 10a4 4 0 01-8 0" /></svg>
         </button>
@@ -25,7 +25,7 @@
 
       <div class="main-shell">
         <div class="topbar">
-          <h2 class="top-title">OfferU</h2>
+          <h2 class="top-title">OfferU 助手</h2>
           <button class="open-web-button" id="openWebAppBtn" type="button" title="在新标签页打开 https://offeru.avabbbb.com/">打开 OfferU</button>
           <button class="open-button" id="openServerBtn" type="button" aria-label="打开本机 OfferU 网页" title="打开本机 OfferU（127.0.0.1:7410）">↗</button>
         </div>
@@ -34,20 +34,55 @@
 
         <section class="tab-panel active" id="panel-cart" data-panel="cart">
           <div class="panel-head">
-            <div class="panel-title">岗位</div>
-            <div class="panel-tools">
-              <button class="text-action" id="addCurrentBtn" type="button">存为岗位</button>
-              <button class="text-action" id="listSelectBtn" type="button" title="勾选当前 BOSS / 小红书搜索结果页里的岗位，一次存多个">列表多选</button>
+            <div class="panel-title">当前招聘页</div>
+            <div class="cart-conn-pill" id="cartConnPill">
+              <span class="service-dot" id="cartConnDot"></span>
+              <span id="cartConnText">检测连接中</span>
             </div>
           </div>
+
+          <div class="cart-hero-card" id="cartHeroCard">
+            <div class="spiral-rings" aria-hidden="true">
+              <span class="spiral-ring"></span>
+              <span class="spiral-ring"></span>
+              <span class="spiral-ring"></span>
+            </div>
+            <div class="cart-page-domain" id="cartPageDomain">读取当前标签页…</div>
+            <div class="cart-page-title" id="cartPageTitle">打开任意招聘详情或官网网申页，即可一键保存岗位。</div>
+            <div class="cart-hero-actions">
+              <button class="btn btn-primary" id="addCurrentBtn" type="button">+ 存为岗位</button>
+              <button class="btn btn-secondary" id="listSelectBtn" type="button" title="勾选当前 BOSS / 小红书搜索结果页里的岗位，一次存多个">列表多选</button>
+            </div>
+          </div>
+
           <div class="list-select hidden" id="listSelectPanel"></div>
+
+          <div class="cart-guide-card" aria-label="快捷能力说明">
+            <div class="cart-guide-title">✦ 奶蛙手账贴士</div>
+            <ul class="cart-guide-list">
+              <li>
+                <span class="cart-guide-dot dot-coral"></span>
+                <span><strong>一键存岗位</strong>：支持官网 JD、飞书 / Moka / 北森及主流招聘页</span>
+              </li>
+              <li>
+                <span class="cart-guide-dot dot-sky"></span>
+                <span><strong>网申智填预览</strong>：逐字段灰色预览与撤销，提交始终由你本人确认</span>
+              </li>
+              <li>
+                <span class="cart-guide-dot dot-mint"></span>
+                <span><strong>邮箱进度同步</strong>：读信页点「交给 OfferU」，自动更新看板日程</span>
+              </li>
+            </ul>
+          </div>
         </section>
 
         <section class="tab-panel" id="panel-resumes" data-panel="resumes">
           <div class="panel-head">
             <div class="panel-title">简历 <span class="round-badge" id="resumeTotalBadge">0</span></div>
             <div class="panel-tools">
-              <button class="icon-small-btn" id="resumeSearchToggleBtn" type="button" title="搜索">🔍</button>
+              <button class="icon-small-btn" id="resumeSearchToggleBtn" type="button" title="搜索简历" aria-label="搜索简历">
+                <svg class="inline-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+              </button>
               <button class="text-action" id="resumeSortBtn" type="button">筛选</button>
             </div>
           </div>
@@ -88,8 +123,8 @@
             <div class="settings-row">
               <span class="settings-label">OfferU 后端 API 地址（非网页）</span>
             </div>
-            <input type="url" id="serverUrl" placeholder="http://127.0.0.1:8765" spellcheck="false">
-            <p class="help-text">网页入口固定为 http://127.0.0.1:7410；8080 只可能是模型服务端点，不要在浏览器中打开。</p>
+            <input type="url" id="serverUrl" placeholder="http://127.0.0.1:8766" spellcheck="false">
+            <p class="help-text">网页入口固定为 http://127.0.0.1:7410；8080 仅可能是模型服务端点，请勿在浏览器打开。</p>
             <div class="inline-actions">
               <button class="mini-tag" id="saveSettingsBtn" type="button">保存</button>
               <button class="mini-tag" id="checkServerBtn" type="button">检查连接</button>

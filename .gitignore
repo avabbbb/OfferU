@@ -86,6 +86,9 @@ docs/design/*
 !docs/eval/v3-goal-matrix.md
 !docs/blog/
 !docs/blog/*.md
+!docs/blog/*.html
+!docs/blog/assets/
+!docs/blog/assets/**
 !docs/archive/
 !docs/archive/**
 # Eval 原始截图/trace 默认只保留本地；正式报告必须包含脱敏后的关键证据。

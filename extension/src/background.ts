@@ -100,6 +100,23 @@ const pendingClipboardRequests = new Map<string, (result: ClipboardCopyResponse)
 let smartFillDebugEnabledCache = false;
 let smartFillDebugCacheAt = 0;
 
+// In-memory L1 caches (write-through & invalidated by chrome.storage.onChanged) to avoid
+// redundant chrome.storage.local IPC deserialization during rapid SmartFill / popup bursts.
+const SETTINGS_CACHE_TTL_MS = 15_000;
+let settingsMemoryCache: { value: ExtensionSettings; at: number } | null = null;
+let smartFillSettingsMemoryCache: { value: SmartFillAiSettings; at: number } | null = null;
+let smartFillMapStoreMemoryCache: SmartFillMapCacheStore | null = null;
+
+if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local") return;
+    if (SETTINGS_KEY in changes) settingsMemoryCache = null;
+    if (SMART_FILL_SETTINGS_KEY in changes) smartFillSettingsMemoryCache = null;
+    if (SMART_FILL_MAP_CACHE_KEY in changes) smartFillMapStoreMemoryCache = null;
+    if (SMART_FILL_DEBUG_FLAG_KEY in changes) smartFillDebugCacheAt = 0;
+  });
+}
+
 function buildOffscreenRequestId(): string {
   return `copy-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
@@ -207,12 +224,18 @@ async function copyImageToClipboardViaOffscreen(imageUrl: string): Promise<Clipb
 }
 
 async function getSettings(): Promise<ExtensionSettings> {
+  const now = nowMs();
+  if (settingsMemoryCache && (now - settingsMemoryCache.at) < SETTINGS_CACHE_TTL_MS) {
+    return settingsMemoryCache.value;
+  }
   const result = await chrome.storage.local.get(SETTINGS_KEY);
   const stored = (result[SETTINGS_KEY] as Partial<ExtensionSettings> | undefined) || {};
-  return {
+  const resolved: ExtensionSettings = {
     ...DEFAULT_SETTINGS,
     serverUrl: normalizeOfferUServerUrl(stored.serverUrl),
   };
+  settingsMemoryCache = { value: resolved, at: now };
+  return resolved;
 }
 
 function sanitizeSmartFillSettings(input: unknown): SmartFillAiSettings {
@@ -243,8 +266,14 @@ function sanitizeSmartFillSettings(input: unknown): SmartFillAiSettings {
 }
 
 async function getSmartFillSettings(): Promise<SmartFillAiSettings> {
+  const now = nowMs();
+  if (smartFillSettingsMemoryCache && (now - smartFillSettingsMemoryCache.at) < SETTINGS_CACHE_TTL_MS) {
+    return smartFillSettingsMemoryCache.value;
+  }
   const result = await chrome.storage.local.get(SMART_FILL_SETTINGS_KEY);
-  return sanitizeSmartFillSettings(result[SMART_FILL_SETTINGS_KEY]);
+  const resolved = sanitizeSmartFillSettings(result[SMART_FILL_SETTINGS_KEY]);
+  smartFillSettingsMemoryCache = { value: resolved, at: now };
+  return resolved;
 }
 
 function nowMs(): number {
@@ -410,8 +439,13 @@ function sanitizeSmartFillMapCacheStore(input: unknown): SmartFillMapCacheStore 
 }
 
 async function getSmartFillMapCacheStore(): Promise<SmartFillMapCacheStore> {
+  if (smartFillMapStoreMemoryCache) {
+    return smartFillMapStoreMemoryCache;
+  }
   const result = await chrome.storage.local.get(SMART_FILL_MAP_CACHE_KEY);
-  return sanitizeSmartFillMapCacheStore(result[SMART_FILL_MAP_CACHE_KEY]);
+  const sanitized = sanitizeSmartFillMapCacheStore(result[SMART_FILL_MAP_CACHE_KEY]);
+  smartFillMapStoreMemoryCache = sanitized;
+  return sanitized;
 }
 
 function pruneSmartFillMapCacheEntries(
@@ -441,9 +475,9 @@ async function readSmartFillMapCache(
     const nextEntries = { ...store.entries };
     delete nextEntries[key];
     const maxEntries = resolveSmartFillCacheMaxEntries(settings);
-    await chrome.storage.local.set({
-      [SMART_FILL_MAP_CACHE_KEY]: { version: 1, entries: pruneSmartFillMapCacheEntries(nextEntries, maxEntries) },
-    });
+    const nextStore: SmartFillMapCacheStore = { version: 1, entries: pruneSmartFillMapCacheEntries(nextEntries, maxEntries) };
+    smartFillMapStoreMemoryCache = nextStore;
+    await chrome.storage.local.set({ [SMART_FILL_MAP_CACHE_KEY]: nextStore });
     return null;
   }
   return entry;
@@ -475,16 +509,17 @@ async function writeSmartFillMapCache(
       runId: payload.runId,
     },
   };
-  await chrome.storage.local.set({
-    [SMART_FILL_MAP_CACHE_KEY]: {
-      version: 1,
-      entries: pruneSmartFillMapCacheEntries(nextEntries, maxEntries),
-    },
-  });
+  const nextStore: SmartFillMapCacheStore = {
+    version: 1,
+    entries: pruneSmartFillMapCacheEntries(nextEntries, maxEntries),
+  };
+  smartFillMapStoreMemoryCache = nextStore;
+  await chrome.storage.local.set({ [SMART_FILL_MAP_CACHE_KEY]: nextStore });
 }
 
 async function saveSmartFillSettings(settings: SmartFillAiSettings): Promise<void> {
   const sanitized = sanitizeSmartFillSettings(settings);
+  smartFillSettingsMemoryCache = { value: sanitized, at: nowMs() };
   await chrome.storage.local.set({ [SMART_FILL_SETTINGS_KEY]: sanitized });
 }
 

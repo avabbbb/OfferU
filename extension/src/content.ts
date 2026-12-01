@@ -589,37 +589,47 @@ function createFloatingDock(): void {
   const style = document.createElement("style");
   style.textContent = `
     .dock {
-      font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Microsoft YaHei", sans-serif;
       user-select: none;
       -webkit-user-select: none;
       touch-action: none;
       position: relative;
       width: fit-content;
-      --motion: cubic-bezier(0.22, 1, 0.36, 1);
+      --motion: cubic-bezier(0.2, 0, 0, 1);
+      --ink: #202226;
+      --ink-2: #555861;
+      --ink-3: #838792;
+      --surface: #ffffff;
+      --surface-soft: #f7f4ec;
+      --butter: #fff2b2;
+      --line: #e6e2d8;
+      --shadow-dock: 0 0 0 1.5px #23252a, 0 3px 0 rgba(32, 34, 38, 0.14);
+      --shadow-panel: 0 0 0 1.5px #23252a, 0 5px 0 rgba(32, 34, 38, 0.14), 0 18px 36px -8px rgba(32, 34, 38, 0.14);
     }
     .compact {
       all: initial;
       font-family: inherit;
-      border: 1px solid #dbe2ea;
+      border: 0;
       border-radius: ${DOCK_RADIUS}px;
-      background: #fffffff2;
-      color: #111827;
+      background: var(--surface);
+      -webkit-backdrop-filter: saturate(165%) blur(20px);
+      backdrop-filter: saturate(165%) blur(20px);
+      color: var(--ink);
       width: ${DOCK_COMPACT_WIDTH}px;
       height: ${DOCK_COMPACT_HEIGHT}px;
       padding: 0 12px;
-      box-shadow: 0 0 0 0.5px rgba(15, 23, 42, 0.06), 0 2px 6px rgba(15, 23, 42, 0.08), 0 12px 28px rgba(15, 23, 42, 0.2);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), var(--shadow-dock);
       display: inline-flex;
       align-items: center;
       justify-content: center;
       cursor: pointer;
-      transition: width 0.22s var(--motion), height 0.22s var(--motion), padding 0.22s var(--motion), border-radius 0.22s var(--motion), box-shadow 0.22s var(--motion), background 0.22s var(--motion), backdrop-filter 0.22s var(--motion), opacity 0.18s var(--motion);
+      transition: width 0.22s var(--motion), height 0.22s var(--motion), padding 0.22s var(--motion), border-radius 0.22s var(--motion), box-shadow 0.22s var(--motion), background 0.22s var(--motion), opacity 0.18s var(--motion);
     }
     .dock.is-muted .compact {
-      filter: grayscale(0.92);
-      opacity: 0.64;
+      opacity: 0.78;
     }
     .compact:focus-visible {
-      outline: 2px solid #2563eb;
+      outline: 2px solid var(--ink);
       outline-offset: 2px;
     }
     .compact-inner {
@@ -635,51 +645,54 @@ function createFloatingDock(): void {
       min-width: 0;
     }
     .brand {
-      font-size: 16px;
-      font-weight: 700;
-      color: #0057be;
+      font-size: 14px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      color: var(--ink);
       line-height: 1;
     }
     .compact-actions {
       margin-left: auto;
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 4px;
     }
     .mini-btn {
       all: initial;
       width: 28px;
       height: 28px;
+      border-radius: 999px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       cursor: pointer;
       background: transparent;
       border: none;
+      transition: background-color 0.14s var(--motion), color 0.14s var(--motion);
     }
     .mini-btn:hover {
-      opacity: 0.72;
+      background: rgba(15, 23, 42, 0.055);
     }
     .mini-icon {
       font-size: 10px;
       line-height: 1;
-      color: #1b1b1e;
+      color: var(--ink-2);
     }
     .mini-icon-arrow {
-      width: 22px;
-      height: 22px;
+      width: 18px;
+      height: 18px;
       fill: none;
       stroke: currentColor;
-      stroke-width: 2.2;
+      stroke-width: 2;
       stroke-linecap: round;
       stroke-linejoin: round;
     }
     .mini-icon-chevron {
-      width: 22px;
-      height: 22px;
+      width: 18px;
+      height: 18px;
       fill: none;
       stroke: currentColor;
-      stroke-width: 2.2;
+      stroke-width: 2;
       stroke-linecap: round;
       stroke-linejoin: round;
       transition: transform 0.18s var(--motion);
@@ -689,20 +702,21 @@ function createFloatingDock(): void {
     }
     .panel {
       position: absolute;
-      top: calc(100% + 6px);
+      top: calc(100% + 8px);
       width: ${DOCK_PANEL_WIDTH}px;
-      min-height: ${DOCK_PANEL_HEIGHT}px;
-      border: 1px solid #ffffff;
+      min-height: 164px;
+      border: 0;
       border-radius: ${DOCK_RADIUS}px;
-      background: #ffffffe6;
-      backdrop-filter: blur(10px);
-      box-shadow: 0 0 0 0.5px rgba(2, 6, 23, 0.06), 0 2px 6px rgba(2, 6, 23, 0.05), 0 24px 60px rgba(2, 6, 23, 0.2);
-      padding: 10px;
+      background: var(--surface);
+      -webkit-backdrop-filter: saturate(165%) blur(24px);
+      backdrop-filter: saturate(165%) blur(24px);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), var(--shadow-panel);
+      padding: 12px;
       opacity: 0;
       visibility: hidden;
       pointer-events: none;
-      transform: translateY(-10px) scale(0.94);
-      transition: opacity 0.22s var(--motion), transform 0.22s var(--motion), visibility 0.22s linear;
+      transform: translateY(-6px) scale(0.97);
+      transition: opacity 0.2s var(--motion), transform 0.2s var(--motion), visibility 0.2s linear;
     }
     .panel.show {
       opacity: 1;
@@ -711,32 +725,40 @@ function createFloatingDock(): void {
       transform: translateY(0) scale(1);
     }
     .smart-fill-card {
-      margin-top: 8px;
+      margin-top: 2px;
       display: grid;
-      gap: 6px;
+      gap: 8px;
     }
     .smart-fill-btn {
       all: initial;
       font-family: inherit;
       border-radius: 10px;
-      min-height: 44px;
+      min-height: 40px;
       box-sizing: border-box;
-      padding: 8px 10px;
-      font-size: 12px;
-      font-weight: 700;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       cursor: pointer;
-      border: 1px solid #1f88ff;
-      background: linear-gradient(135deg, #0f66e9, #1f88ff);
+      border: 0;
+      background: var(--ink);
       color: #ffffff;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12), 0 4px 12px -2px rgba(15, 23, 42, 0.16);
       line-height: 1.2;
       text-align: center;
-      transition: transform 0.18s var(--motion), opacity 0.18s var(--motion);
+      transition: background-color 0.14s var(--motion), transform 0.14s var(--motion), opacity 0.16s var(--motion);
+    }
+    .smart-fill-btn:hover:not([disabled]) {
+      background: #000000;
+    }
+    .smart-fill-btn:active:not([disabled]) {
+      transform: scale(0.98);
     }
     .smart-fill-btn[disabled] {
-      opacity: 0.7;
+      opacity: 0.65;
       cursor: default;
     }
     .smart-fill-btn.is-busy {
@@ -746,11 +768,17 @@ function createFloatingDock(): void {
       all: initial;
       font-family: inherit;
       cursor: pointer;
-      color: #0f66e9;
-      font-size: 11px;
-      font-weight: 600;
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 550;
       text-align: center;
-      line-height: 1.2;
+      line-height: 1.3;
+      padding: 4px 8px;
+      border-radius: 8px;
+      background: var(--surface-soft);
+    }
+    .smart-fill-link:hover {
+      background: rgba(15, 23, 42, 0.08);
     }
     .smart-fill-nav {
       margin-top: 2px;
@@ -842,46 +870,48 @@ function createFloatingDock(): void {
       color: #b45309;
     }
     .dock.theme-dark .compact {
-      border-color: #3f3f46;
-      background: #27272a;
-      color: #f9fafb;
-      box-shadow: 0 6px 14px rgba(0, 0, 0, 0.4);
+      background: rgba(28, 28, 32, 0.92);
+      color: #f3f4f6;
+      box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 8px 24px rgba(0, 0, 0, 0.42);
     }
     .dock.theme-dark .brand {
-      color: #006fee;
+      color: #f3f4f6;
     }
     .dock.theme-dark .mini-btn {
       background: transparent;
       border: none;
     }
     .dock.theme-dark .mini-btn:hover {
-      opacity: 0.72;
+      background: rgba(255, 255, 255, 0.08);
     }
     .dock.theme-dark .mini-icon {
       color: #a1a1aa;
     }
     .dock.theme-dark .panel {
-      border-color: #3f3f46;
-      background: #27272a;
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+      background: rgba(28, 28, 32, 0.94);
+      box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 16px 36px rgba(0, 0, 0, 0.48);
     }
     .dock.theme-dark .action-btn {
       border-color: transparent;
-      background: #3f3f46;
+      background: #2c2c32;
       color: #e5e7eb;
     }
     .dock.theme-dark .action-btn.primary {
-      background: linear-gradient(135deg, #1d4ed8, #2563eb);
-      border-color: #2563eb;
-      color: #ffffff;
+      background: #f5f5f7;
+      border-color: transparent;
+      color: #1d1d1f;
     }
     .dock.theme-dark .smart-fill-btn {
-      border-color: #2563eb;
-      background: linear-gradient(135deg, #1d4ed8, #2563eb);
-      color: #ffffff;
+      border: 0;
+      background: #f5f5f7;
+      color: #1d1d1f;
+    }
+    .dock.theme-dark .smart-fill-btn:hover:not([disabled]) {
+      background: #ffffff;
     }
     .dock.theme-dark .smart-fill-link {
-      color: #93c5fd;
+      color: #e5e7eb;
+      background: rgba(255, 255, 255, 0.08);
     }
     .dock.theme-dark .smart-fill-nav {
       color: #9ca3af;
@@ -967,20 +997,19 @@ function createFloatingDock(): void {
       display: none;
     }
     .dock.mode-edge .brand {
-      font-size: 16px;
-      color: #0057be;
+      font-size: 13px;
+      color: var(--ink);
     }
     .dock.mode-edge:hover .compact,
     .dock.mode-edge.mode-dragging .compact {
       opacity: 1;
     }
     .dock.theme-dark.mode-edge .compact {
-      background: #1f1f23;
-      border-color: #3f3f46;
-      box-shadow: 0 6px 14px rgba(0, 0, 0, 0.42);
+      background: rgba(28, 28, 32, 0.94);
+      box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 6px 18px rgba(0, 0, 0, 0.45);
     }
     .dock.theme-dark.mode-edge .brand {
-      color: #006fee;
+      color: #f3f4f6;
     }
     .dock.mode-edge.side-left .compact-inner,
     .dock.mode-edge.side-right .compact-inner,
@@ -1175,22 +1204,30 @@ function createFloatingDock(): void {
     wrap.classList.toggle("theme-dark", resolved === "dark");
   }
 
-  function resolveSmartFillCollectability(): {
+  const COLLECTABILITY_CACHE_TTL_MS = 3000;
+  let collectabilityCache: { url: string; at: number; result: { text: string; tone: "ok" | "warn" } } | null = null;
+
+  function resolveSmartFillCollectability(force = false): {
     text: string;
     tone: "ok" | "warn";
   } {
-    const fieldCount = scanFieldsSync(document).length;
-    if (fieldCount > 0) {
-      return {
-        text: "当前页面：支持智填",
-        tone: "ok",
-      };
+    const now = Date.now();
+    const currentUrl = window.location.href;
+    if (!force && collectabilityCache && collectabilityCache.url === currentUrl && (now - collectabilityCache.at) < COLLECTABILITY_CACHE_TTL_MS) {
+      return collectabilityCache.result;
     }
-
-    return {
-      text: "当前页面：未检测到可填写表单",
-      tone: "warn",
-    };
+    const fieldCount = scanFieldsSync(document).length;
+    const result = fieldCount > 0
+      ? {
+          text: `当前页面：支持智填（识别到 ${fieldCount} 个字段）`,
+          tone: "ok" as const,
+        }
+      : {
+          text: "当前页面：未检测到可填写表单",
+          tone: "warn" as const,
+        };
+    collectabilityCache = { url: currentUrl, at: now, result };
+    return result;
   }
 
   function syncPanelSummaryText(): void {
@@ -2065,7 +2102,9 @@ function createFloatingDock(): void {
   wrap.addEventListener("mouseenter", () => {
     hovering = true;
     updatePeek();
-    void refreshFloatingStatus();
+    if (expanded) {
+      void refreshFloatingStatus();
+    }
   });
 
   wrap.addEventListener("mouseleave", () => {
@@ -2107,7 +2146,8 @@ function createFloatingDock(): void {
   loadThemePreference();
   loadShortcutPreference();
   updatePeek();
-  void refreshFloatingStatus();
+  // Defer DOM field scanning until the user actually expands the floating panel
+  // so idle pages never pay synchronous DOM-walk overhead at page load.
 }
 
 function run(): void {
@@ -2117,6 +2157,7 @@ function run(): void {
 let refreshTimer: number | null = null;
 
 function scheduleRun(): void {
+  if (document.getElementById(FLOATING_DOCK_ID)) return;
   if (refreshTimer !== null) {
     window.clearTimeout(refreshTimer);
   }
@@ -2130,11 +2171,24 @@ function init(): void {
   if (!shouldMountFloatingDock(window.location, document)) return;
   run();
 
+  // Only watch direct children of document.body (no subtree: true!) so high-frequency
+  // SPA / video / streaming DOM mutations inside the page trigger ZERO observer callbacks.
   const observer = new MutationObserver(() => {
-    scheduleRun();
+    if (!document.getElementById(FLOATING_DOCK_ID)) {
+      scheduleRun();
+    }
   });
 
-  observer.observe(document.body, { childList: true, subtree: true });
+  if (document.body) {
+    observer.observe(document.body, { childList: true });
+    window.addEventListener("pagehide", () => {
+      observer.disconnect();
+      if (refreshTimer !== null) {
+        window.clearTimeout(refreshTimer);
+        refreshTimer = null;
+      }
+    }, { once: true });
+  }
 }
 
 if (document.readyState === "loading") {

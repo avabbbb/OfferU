@@ -43,7 +43,7 @@ export default function ChatPage() {
   return (
     <div className="ou-page ou-page-wide flex h-[calc(100dvh-5.5rem)] min-h-[540px] flex-col gap-3 md:h-[calc(100dvh-3.5rem)]" data-testid="personal-agent-chat-page">
       {/* Compact single-row Context & Project Switcher */}
-      <header className="ou-sheet flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+      <header className="ou-chat-bar">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5" aria-label="岗位项目上下文切换">
           <Button
             variant={selectedJobId === null ? "secondary" : "ghost"}

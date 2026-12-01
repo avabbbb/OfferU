@@ -1,18 +1,18 @@
-# OfferU Visual System · v3 Glass
+# OfferU Visual System · v4 Notebook Companion（手账陪伴风）
 
-> 状态：**有效规范**（2026-11-13 起）。取代 [v2 Minimal](archive/visual-system-v2.md)（v2 取代 [v1](archive/visual-system-v1.md)）。所有新增或迁移的界面以本文件为准；Token 在 `frontend/src/styles/design-tokens.css`，组件在 `frontend/src/components/ui/`，组件规格见 [components.md](components.md)。
+> 状态：**有效规范**（2026-12-01 起）。取代 [v3 Glass](archive/visual-system-v3.md)（v3 取代 [v2 Minimal](archive/visual-system-v2.md) 与 [v1](archive/visual-system-v1.md)）。所有新增或迁移的界面以本文件为准；Token 在 `frontend/src/styles/design-tokens.css`，组件在 `frontend/src/components/ui/`，组件规格见 [components.md](components.md)。
 >
-> 参考：主参考 Inspora · Rolando「[Bleep App](https://www.inspora.design/posts/bleep-app)」（Glass / Soft / Rounded）；辅参考 Inspora · Jeet「[Coding agent](https://www.inspora.design/posts/coding-agent)」（灰壳 + 白卡、状态单色、mono 只给机器信息）；以及 Apple HIG（Materials / Color / Accessibility）、Radix Colors 色阶用途表、Notion / 飞书的文档与数据库视图。只借思路，不声称与这些产品有设计关联。
+> 参考：主参考 [我要做计划（手账陪伴风）](https://www.woyaozuojihua.com/#/)（方格手账纸、1.5px 手绘墨线卡、奶油黄高光选中态、活页螺旋环、圆形打卡圈与糖果荧光胶带标签）× OfferU 原生吉祥物 **奶蛙**；辅参考 Inspora Product（100 节点矩阵遥测带、运行胶囊）与 Apple HIG（Color / Accessibility）。只借思路，不声称与对方有设计关联。
 >
-> **v3 相对 v2 改了什么**（用户 2026-11-13 拍板，「之前那个没有这个好看」）：v2 的「黑白灰为主、不用渐变」硬规则作废。画布换成冷暖渐变，内容面换成半透明白玻璃，L1–L2 去掉 1px 描边环只留柔和大阴影，圆角整体加大，悬停 / 选中从「灰底」改成「白胶囊」，图标放进磨砂小方块，简历编辑器改成一页文档。**没变的**：墨黑主按钮、橙色 = 紧急 / 委托、紫色 = Agent、状态胶囊九色、字号阶梯、间距、动效 Token。
+> **v4 相对 v3 改了什么**（用户 2026-12-01 拍板并经 HTML 交互验收）：淘汰冷暖渐变底、大面积扩散烟雾灰影与无边半透明磨砂玻璃；改为温暖 `#fcfbf7` 24px 方格手账纸画布 + `1.5px` 利落手绘墨线轮廓与实心纸面偏移投影 + 奶油黄 `#fff2b2` 高光选中态与进度条 + 活页环与圆形打卡圈，并在网页与浏览器插件双端保持浅/深色一致。**没变的**：墨黑主按钮（一屏最多一个）、橙/珊瑚 = 紧急 / 委托、紫 = Agent、九色荧光标签、字号阶梯、间距、动效 Token、`design:audit` 零新增违规纪律。
 
 ## 中文速览（新 Agent 先读这一节）
 
-1. **风格：Glass（Bleep）。** 整页底是一层很淡的冷暖渐变（左上冷蓝 `#C9D6F2` → 右下桃色 `#F6E3D2`，`--ou-bg-wash`）；侧栏、顶栏是磨砂玻璃窗格；内容是半透明白纸面；文字是暖近黑。墨黑做主按钮；橙色只表示「紧急 / 委托给 Agent」；紫色只属于 Agent；状态和标签一律「浅底 + 深字 + 圆点」胶囊。
-2. **按用途取色，不按深浅取色。** 页面里只写语义 Token（`--ou-bg-*`、`--ou-glass-*`、`--ou-capsule-*`、`--ou-text-*`、`--ou-line-*`、`--ou-tone-*`），不直接写色阶编号，更不写 Hex / rgba。
-3. **层级 L0–L4 靠透明度和阴影，不靠描边。** 渐变底 → 玻璃窗格 / 白纸面 → 卡片 → 浮层 → 弹窗。L1–L2 只有宽而淡的阴影（`--ou-elev-1/2`），L3–L4 多一圈 0.5px 极淡环保证可读。几乎不出现 1px 分隔线。
+1. **风格：Notebook Companion（手账陪伴风）。** 整页底是温暖 24px 方格手账纸（`#fcfbf7` + `--ou-bg-wash` + `--ou-grid-size`）；侧栏与内容主卡是实白纸面 + `1.5px solid var(--ou-line-ink)` 墨线边框 + 实心纸面偏移投影；当前导航、分段选中、匹配分印章与 KV 进度条使用奶油黄高光（`--ou-nb-butter-bg`）；墨黑做主按钮；橙/珊瑚表示紧急；紫色只属于 Agent；标签一律用浅粉彩胶带风格（`.ou-pill`）。
+2. **按用途取色，不按深浅取色。** 页面里只写语义 Token（`--ou-bg-*`、`--ou-nb-*`、`--ou-capsule-*`、`--ou-text-*`、`--ou-line-*`、`--ou-tone-*`、`--ou-border-*`），不直接写 Hex / rgba、字体 px 或手写阴影。
+3. **内外容器分层，拒绝双层粗黑套框。** 外层主卡（`.ou-sheet`、`.ou-card`、`.jb-card`、`.ou-settings-card`）使用 `1.5px` 墨线 + 纸面偏移投影；内嵌子块（`.ou-sheet .ou-sheet`、`.ou-canvas-well`）自动降级为暖米纸底（`--ou-bg-control`）+ 柔和软边（`--ou-border-soft`），零阴影。
 4. **先有组件，再有页面。** 新 UI 只组合 `components/ui`；没有合适组件就先补组件。禁止裸 `<select>`、手写菜单 / 弹层 / 阴影（`design:audit` 会拦）。
-5. **弹性布局。** 页面容器按类型取宽（reading / page / wide），留白 `--ou-gutter` 随视口从 390 流到 1920；二维数据（表格、看板、甘特）在自己的容器里横向滚动，不让整页滚。
+5. **弹性布局与 HTML 高度可视化验收。** 页面容器按类型取宽（reading / page / wide），留白 `--ou-gutter` 随视口从 390 流到 1920；所有 UI 改版验收必须交付独立交互式 HTML（含改前/改后对比截图 + Playwright 录屏视频/GIF），确认后再提交。
 
 ![色卡 v2](assets/palette-v2.png)
 

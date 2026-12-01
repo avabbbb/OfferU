@@ -40,6 +40,63 @@ function timeGreeting(): string {
   return "晚上好";
 }
 
+const WEEKDAY_ZH = ["日", "一", "二", "三", "四", "五", "六"] as const;
+
+interface WeekStripDay {
+  iso: string;
+  weekday: string;
+  dayNum: number;
+  isToday: boolean;
+  dots: Array<{ key: string; kind: string }>;
+}
+
+function buildWeekStrip(todayIso: string, todos: Overview["todos"]): WeekStripDay[] {
+  const parsed = todayIso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const base = parsed
+    ? new Date(Number(parsed[1]), Number(parsed[2]) - 1, Number(parsed[3]))
+    : new Date();
+  const offsetFromMon = (base.getDay() + 6) % 7;
+  const monday = new Date(base);
+  monday.setDate(base.getDate() - offsetFromMon);
+
+  const byDate = new Map<string, Array<{ key: string; kind: string }>>();
+  const allEvents = [
+    ...todos.overdue,
+    ...todos.today,
+    ...todos.week,
+    ...todos.later,
+  ];
+  for (const ev of allEvents) {
+    const m = String(ev.at ?? "").match(/^(\d{4}-\d{2}-\d{2})/);
+    if (!m) continue;
+    const list = byDate.get(m[1]) ?? [];
+    if (list.length < 3) {
+      list.push({ key: `${ev.id}`, kind: ev.done ? "done" : String(ev.kind || "other") });
+    }
+    byDate.set(m[1], list);
+  }
+
+  return Array.from({ length: 7 }, (_, idx) => {
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + idx);
+    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    return {
+      iso,
+      weekday: WEEKDAY_ZH[d.getDay()],
+      dayNum: d.getDate(),
+      isToday: iso === todayIso,
+      dots: byDate.get(iso) ?? [],
+    };
+  });
+}
+
+function formatDateTape(todayIso: string): string {
+  const m = todayIso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return todayIso;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return `${Number(m[2])}月${Number(m[3])}日 · 周${WEEKDAY_ZH[d.getDay()]}`;
+}
+
 /**
  * Hark+ Agent-first Home (`/`):
  * Converged from 8 stacked dashboard blocks into 3 calm default zones + persistent Personal Agent input:
@@ -83,45 +140,70 @@ export default function TodayPage() {
   };
 
   const isBrandNew = data.stage === "not_started" && activeJobCount === 0 && !userName;
+  const weekDays = buildWeekStrip(data.today, data.todos);
   const heroSubtitle = isBrandNew
     ? "先建一份档案，后续岗位筛选、定制简历和面试准备都会自动复用你的真实经历。"
     : `${todoCount > 0 ? `近期有 ${todoCount} 项安排待推进，` : ""}OfferU 已把最值得先做的事排在下面。`;
 
   return (
-    <div className="ou-page ou-page-wide space-y-6" data-testid="hark-home-workspace">
-      {/* Ambient Personalized Header + Persistent Personal Agent Input */}
-      <header className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="min-w-0 space-y-1">
-            <p className="text-xs text-[var(--ou-text-secondary)]">
-              {data.today} · {STAGE[data.stage] ?? data.stage}
-              {activeJobCount > 0 ? ` · ${activeJobCount} 个岗位跟进中` : ""}
-            </p>
-            <h1 className="text-[length:var(--ou-type-page)] font-semibold tracking-tight text-[var(--ou-text-primary)]">
-              {timeGreeting()}{userName ? `，${userName}` : ""}
-            </h1>
-            <p className="text-sm text-[var(--ou-text-secondary)]">{heroSubtitle}</p>
+    <div className="ou-page ou-page-wide space-y-7" data-testid="hark-home-workspace">
+      {/* Notebook Companion Header: Mascot Badge + Date Tape + Live 7-Day Mini Calendar */}
+      <header className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex min-w-0 flex-1 items-center gap-3.5">
+            <div className="ou-mascot-badge" aria-hidden>
+              <img src="/mascot/naiwa-thinking.webp" alt="" width={42} height={42} className="h-10 w-10 object-contain" />
+            </div>
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[var(--ou-text-secondary)]">
+                <span className="ou-nb-tape ou-nb-tape-butter">{formatDateTape(data.today)}</span>
+                <span>
+                  {STAGE[data.stage] ?? data.stage}
+                  {activeJobCount > 0 ? ` · ${activeJobCount} 个岗位跟进中` : ""}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => toggleDrawer("goal")}
+                  data-testid="home-goal-chip"
+                  className="inline-flex items-center gap-1 rounded-[var(--ou-radius-1)] px-1.5 py-0.5 text-xs font-semibold text-[var(--ou-color-purple)] transition-colors hover:bg-[var(--ou-tone-purple-bg)]"
+                >
+                  <Target size={12} aria-hidden className="shrink-0" />
+                  <span className="max-w-[200px] truncate">
+                    {activeGoal ? `目标：${activeGoal.title}` : "设定长期求职目标"}
+                  </span>
+                </button>
+              </div>
+              <h1 className="text-[length:var(--ou-type-page)] font-bold leading-tight tracking-[var(--ou-tracking-display)] text-[var(--ou-text-primary)]">
+                {timeGreeting()}{userName ? `，${userName}` : ""}
+              </h1>
+              <p className="text-sm text-[var(--ou-text-secondary)]">{heroSubtitle}</p>
+            </div>
           </div>
 
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => toggleDrawer("goal")}
-            data-testid="home-goal-chip"
-          >
-            <Target size={13} aria-hidden className="shrink-0 text-[var(--ou-color-purple)]" />
-            <span className="max-w-[320px] truncate lg:max-w-[460px]">
-              {activeGoal ? `目标：${activeGoal.title}` : "设定你的长期求职目标"}
-            </span>
-          </Button>
+          <div className="ou-week-strip shrink-0" aria-label="本周求职周历">
+            {weekDays.map((day) => (
+              <div key={day.iso} className="ou-week-day" data-today={day.isToday ? "true" : undefined}>
+                <span className="ou-week-day-w">{day.weekday}</span>
+                <span className="ou-week-day-d">{day.dayNum}</span>
+                <span className="ou-week-dots" aria-hidden>
+                  {day.dots.map((dot) => (
+                    <i key={dot.key} className="ou-week-dot" data-kind={dot.kind} />
+                  ))}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
 
-        {/* Continuous Personal Agent Main Composer right on Home */}
+        {/* Continuous Personal Agent Main Composer right on Home (Notebook ink-lined bar) */}
         <div
-          className="ou-sheet flex items-center gap-2 p-2 pl-3.5"
+          className="ou-home-composer"
           data-testid="home-agent-composer"
         >
-          <Sparkles size={15} aria-hidden className="shrink-0 text-[var(--ou-color-purple)]" />
+          <span className="ou-nb-tape ou-nb-tape-lavender shrink-0">
+            <Sparkles size={12} aria-hidden />
+            问奶蛙
+          </span>
           <Input
             value={agentInput}
             onChange={(e) => setAgentInput(e.target.value)}
@@ -133,7 +215,7 @@ export default function TodayPage() {
             className="min-w-0 flex-1"
           />
           <Button
-            variant="secondary"
+            variant={agentInput.trim() ? "primary" : "secondary"}
             size="sm"
             disabled={!agentInput.trim()}
             onClick={() => sendToPersonalAgent()}

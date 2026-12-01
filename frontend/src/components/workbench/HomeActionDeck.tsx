@@ -451,10 +451,15 @@ export function HomeActionDeck({ overview }: { overview: Overview }) {
           {visibleQueue.map((action, index) => (
             <article
               key={action.id}
-              className="ou-sheet flex flex-col justify-between gap-3 p-4"
+              className="group ou-sheet ou-spiral-card flex flex-col justify-between gap-4 p-5"
               data-testid={`home-action-card-${index}`}
             >
-              <div className="space-y-2">
+              <div className="ou-spiral-rings" aria-hidden>
+                <span className="ou-spiral-ring" />
+                <span className="ou-spiral-ring" />
+                <span className="ou-spiral-ring" />
+              </div>
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <Pill tone={action.tone}>{action.verb}</Pill>
                   <Button
@@ -462,15 +467,19 @@ export function HomeActionDeck({ overview }: { overview: Overview }) {
                     size="sm"
                     aria-label={`暂不处理 ${action.title}`}
                     onClick={() => void dismissAction(action)}
+                    className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
                   >
                     <X size={13} aria-hidden />
                   </Button>
                 </div>
-                <p className="text-sm font-semibold leading-snug text-[var(--ou-text-primary)]">{action.title}</p>
-                <p className="text-xs leading-relaxed text-[var(--ou-text-secondary)]">{action.reason}</p>
+                <div className="flex items-start gap-2.5">
+                  <span className="ou-check-circle" data-tone={action.tone} aria-hidden />
+                  <p className="text-sm font-bold leading-snug tracking-[var(--ou-tracking-tight)] text-[var(--ou-text-primary)]">{action.title}</p>
+                </div>
+                <p className="pl-7 text-xs leading-relaxed text-[var(--ou-text-secondary)]">{action.reason}</p>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="ou-nb-card-foot flex flex-wrap items-center justify-between gap-2">
                 {action.secondaryExternalUrl ? (
                   <a
                     href={action.secondaryExternalUrl}

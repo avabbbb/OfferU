@@ -108,15 +108,15 @@
 .ou-tag {
   display: inline-flex;
   max-width: 100%;
-  min-height: 1.375rem;
+  min-height: 1.5rem;
   align-items: center;
   gap: 0.375rem;
-  padding: 0 var(--ou-space-2) 0 0.4375rem;
+  padding: 0.125rem var(--ou-space-2) 0.125rem 0.4375rem;
   border-radius: var(--ou-radius-pill);
   background: var(--ou-bg-control);
   color: var(--ou-text-secondary);
   font-size: var(--ou-type-xs);
-  line-height: 1;
+  line-height: 1.3;
   white-space: nowrap;
   transition: background-color var(--ou-motion-fast) var(--ou-ease-standard), color var(--ou-motion-fast) var(--ou-ease-standard);
 }
@@ -209,10 +209,10 @@ button.ou-tag:hover { background: var(--ou-bg-selected); color: var(--ou-text-pr
 .ou-button:disabled { opacity: 0.5; cursor: not-allowed; }
 .ou-button-primary:disabled { opacity: var(--ou-action-disabled-alpha, 0.5); background: var(--ou-action-disabled-bg, var(--ou-action-primary)); color: var(--ou-on-action-disabled, var(--ou-on-action-primary)); }
 .ou-button-sm { min-height: 1.75rem; padding: 0 var(--ou-space-3); }
-.ou-button-primary { background: var(--ou-action-primary); color: var(--ou-on-action-primary); }
-.ou-button-primary:hover:not(:disabled) { background: var(--ou-action-primary-hover); }
-.ou-button-secondary { background: var(--ou-capsule-bg); color: var(--ou-text-primary); box-shadow: var(--ou-capsule-shadow); }
-.ou-button-secondary:hover:not(:disabled) { box-shadow: var(--ou-elev-2); }
+.ou-button-primary { border: var(--ou-border-ink); background: var(--ou-action-primary); color: var(--ou-on-action-primary); box-shadow: var(--ou-capsule-shadow); }
+.ou-button-primary:hover:not(:disabled) { background: var(--ou-action-primary-hover); box-shadow: var(--ou-elev-2); }
+.ou-button-secondary { border: var(--ou-border-ink); background: var(--ou-capsule-bg); color: var(--ou-text-primary); box-shadow: var(--ou-capsule-shadow); }
+.ou-button-secondary:hover:not(:disabled) { background: var(--ou-nb-paper-tint); box-shadow: var(--ou-elev-2); }
 .ou-button-ghost { background: transparent; color: var(--ou-text-secondary); }
 .ou-button-ghost:hover:not(:disabled) { background: var(--ou-bg-hover); color: var(--ou-text-primary); }
 /* 圆形 ghost 图标按钮；成组时放进 .ou-button-group（一颗磨砂胶囊里排一串圆钮，Bleep 的 ‹ › / 搜索 …）。 */
@@ -329,16 +329,20 @@ button.ou-tag:hover { background: var(--ou-bg-selected); color: var(--ou-text-pr
 .ou-panel-section + .ou-panel-section { padding-top: var(--ou-space-2); }
 .ou-panel-section-title { font-size: var(--ou-type-sm); font-weight: 600; color: var(--ou-text-secondary); }
 
-/* ── 玻璃材质（v3 Glass）──
-   .ou-glass：贴在冷暖渐变底上的磨砂窗格（侧栏、顶栏、Agent 栏）。
-   .ou-sheet：半透明白纸面（表格、文档、面板），不描边，只靠透明度 + 柔和大阴影浮起。 */
+/* ── 手账纸面容器（v4 Notebook Companion）── */
 .ou-glass {
+  border: var(--ou-border-ink);
   background: var(--ou-glass-bg);
-  -webkit-backdrop-filter: saturate(var(--ou-glass-saturate)) blur(var(--ou-glass-blur));
-  backdrop-filter: saturate(var(--ou-glass-saturate)) blur(var(--ou-glass-blur));
-  box-shadow: var(--ou-glass-highlight), var(--ou-elev-pane);
+  box-shadow: var(--ou-elev-pane);
 }
-.ou-sheet { border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); box-shadow: var(--ou-shadow-card-raised); }
+.ou-sheet { border: var(--ou-border-ink); border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); box-shadow: var(--ou-shadow-card-raised); }
+.ou-sheet .ou-sheet,
+.ou-settings-card .ou-sheet {
+  border: var(--ou-border-soft);
+  border-radius: var(--ou-radius-card);
+  background: var(--ou-bg-control);
+  box-shadow: none;
+}
 
 /* 磨砂小方块里放图标（侧栏、筛选、面板标题）：一个半径，到处一样。 */
 .ou-tile {
@@ -368,11 +372,11 @@ button.ou-tag:hover { background: var(--ou-bg-selected); color: var(--ou-text-pr
 .ou-capsule-row:hover { background: var(--ou-capsule-hover); color: var(--ou-text-primary); }
 .ou-capsule-row[aria-current="page"], .ou-capsule-row[data-selected] { background: var(--ou-capsule-bg); box-shadow: var(--ou-capsule-shadow); color: var(--ou-text-primary); }
 
-/* 分段控件：玻璃轨道 + 选中段是白胶囊（二级标签、视图切换）。 */
-.ou-segment { display: inline-flex; align-items: center; gap: 0.125rem; padding: 0.1875rem; border-radius: var(--ou-radius-pill); background: var(--ou-glass-subtle); box-shadow: var(--ou-glass-highlight); }
-.ou-segment-item { display: inline-flex; min-height: 1.875rem; align-items: center; gap: var(--ou-space-1); padding: 0 var(--ou-space-3); border-radius: var(--ou-radius-pill); color: var(--ou-text-secondary); font-size: var(--ou-type-sm); font-weight: 500; transition: background-color var(--ou-motion-fast) var(--ou-ease-standard), box-shadow var(--ou-motion-fast) var(--ou-ease-standard), color var(--ou-motion-fast) var(--ou-ease-standard); }
+/* 分段控件：暖纸轨道 + 奶油黄高光选中态。 */
+.ou-segment { display: inline-flex; align-items: center; gap: 0.125rem; padding: 0.1875rem; border: var(--ou-border-soft); border-radius: var(--ou-radius-pill); background: var(--ou-nb-cream); }
+.ou-segment-item { display: inline-flex; min-height: 1.875rem; align-items: center; gap: var(--ou-space-1); padding: 0 var(--ou-space-3); border: var(--ou-border-soft); border-color: transparent; border-radius: var(--ou-radius-pill); color: var(--ou-text-secondary); font-size: var(--ou-type-sm); font-weight: 550; transition: background-color var(--ou-motion-fast) var(--ou-ease-standard), box-shadow var(--ou-motion-fast) var(--ou-ease-standard), color var(--ou-motion-fast) var(--ou-ease-standard), border-color var(--ou-motion-fast) var(--ou-ease-standard); }
 .ou-segment-item:hover { color: var(--ou-text-primary); }
-.ou-segment-item[aria-current="page"], .ou-segment-item[aria-checked="true"], .ou-segment-item[aria-selected="true"] { background: var(--ou-capsule-bg); box-shadow: var(--ou-capsule-shadow); color: var(--ou-text-primary); }
+.ou-segment-item[aria-current="page"], .ou-segment-item[aria-checked="true"], .ou-segment-item[aria-selected="true"] { border-color: var(--ou-line-ink); background: var(--ou-nb-butter-bg); box-shadow: var(--ou-shadow-ink-sm); color: var(--ou-text-primary); font-weight: 700; }
 
 /* 共享选中胶囊（ActivePill，Bleep 侧栏）：宿主里只有一颗白胶囊，选中项变化时平移过去（不拉伸、无回弹），
    跨行越多略慢一点（--ou-pill-span ≤ 1.45）。脚本接管后（data-pill-ready）各项自己的选中底色让给胶囊；脚本没跑时仍是逐项白胶囊。 */
@@ -434,12 +438,13 @@ button.ou-tag:hover { background: var(--ou-bg-selected); color: var(--ou-text-pr
 .ou-add-event-kind { width: 7.5rem; }
 .ou-add-event-at { width: auto; max-width: 13rem; }
 
-/* 岗位表格：放在一张白色纸面上（大圆角 + 柔和阴影），不再是贴边的白块。 */
+/* 岗位表格：放在一张白色手账纸面上（利落墨线 + 纸面偏移投影）。 */
 .ou-jobs-sheet > p { margin: 0; padding: var(--ou-space-1) var(--ou-space-4) var(--ou-space-3); }
-.ou-jobs-sheet { overflow: hidden; padding-top: var(--ou-space-1); border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-shadow-card-raised); }
+.ou-jobs-sheet { overflow: hidden; padding-top: var(--ou-space-1); border: var(--ou-border-ink); border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-shadow-card-raised); }
 
 /* ── 卡片 L2（看板卡、列表卡）── */
 .ou-card {
+  border: var(--ou-border-ink);
   border-radius: var(--ou-radius-card);
   background: var(--ou-bg-surface);
   box-shadow: var(--ou-shadow-card-raised);
@@ -954,3 +959,483 @@ button.ou-tag:hover { background: var(--ou-bg-selected); color: var(--ou-text-pr
 /* 轨道里浮起的一块白胶囊卡（分段选择选中态的静态版）。 */
 .ou-capsule-card { background: var(--ou-capsule-bg); box-shadow: var(--ou-capsule-shadow); }
 @media (max-width: 30rem) { .ou-segmented-cards { grid-template-columns: minmax(0, 1fr); } }
+
+/* ── Notebook Companion v4 Home Composer & Chat Context Strip ── */
+.ou-home-composer {
+  display: flex;
+  align-items: center;
+  gap: var(--ou-space-2);
+  padding: var(--ou-space-2) var(--ou-space-2) var(--ou-space-2) var(--ou-space-3);
+  border: var(--ou-border-ink);
+  border-radius: var(--ou-radius-card);
+  background: var(--ou-bg-surface-solid);
+  box-shadow: var(--ou-elev-composer);
+  transition: box-shadow var(--ou-motion-base) var(--ou-ease-standard);
+}
+.ou-home-composer:focus-within {
+  box-shadow: var(--ou-ring-composer);
+}
+.ou-home-composer .ou-input {
+  min-height: 2.375rem;
+  padding-inline: var(--ou-space-1);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.ou-home-composer .ou-input:hover,
+.ou-home-composer .ou-input:focus-visible {
+  box-shadow: none;
+}
+
+.ou-chat-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ou-space-2);
+  padding: var(--ou-space-2) var(--ou-space-3);
+  border: var(--ou-border-ink);
+  border-radius: var(--ou-radius-panel);
+  background: var(--ou-bg-surface-solid);
+  box-shadow: var(--ou-shadow-card-raised);
+}
+
+/* ── 100-Agent Concurrency Studio (/canvas, Notebook Companion v4) ── */
+.ou-canvas-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--ou-space-4);
+}
+.ou-canvas-title {
+  font-size: var(--ou-type-page);
+  font-weight: 700;
+  letter-spacing: var(--ou-tracking-display);
+  line-height: 1.15;
+  color: var(--ou-text-primary);
+}
+.ou-canvas-sub {
+  max-width: var(--ou-width-reading);
+  font-size: var(--ou-type-sm);
+  line-height: var(--ou-line-body);
+  color: var(--ou-text-secondary);
+}
+.ou-canvas-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ou-space-2);
+}
+.ou-canvas-limit {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ou-space-2);
+  padding: var(--ou-space-1) var(--ou-space-2) var(--ou-space-1) var(--ou-space-3);
+  border: var(--ou-border-ink);
+  border-radius: var(--ou-radius-pill);
+  background: var(--ou-bg-surface-solid);
+  box-shadow: var(--ou-capsule-shadow);
+  font-size: var(--ou-type-xs);
+  font-weight: 600;
+  color: var(--ou-text-primary);
+  white-space: nowrap;
+}
+.ou-canvas-limit-input {
+  width: 3.5rem;
+  min-height: 1.625rem;
+  padding: 0 var(--ou-space-2);
+  border: 0;
+  border-radius: var(--ou-radius-1);
+  background: var(--ou-nb-butter-bg);
+  color: var(--ou-nb-butter-text);
+  font-size: var(--ou-type-sm);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+}
+.ou-canvas-limit-input:focus-visible {
+  box-shadow: var(--ou-ring-focus);
+}
+
+/* 5-column ink-framed telemetry ribbon */
+.ou-canvas-telemetry {
+  overflow: hidden;
+  border: var(--ou-border-ink);
+  border-radius: var(--ou-radius-panel);
+  background: var(--ou-bg-surface-solid);
+  box-shadow: var(--ou-shadow-card-raised);
+}
+.ou-canvas-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border-bottom: var(--ou-border-ink);
+}
+@media (max-width: 64rem) {
+  .ou-canvas-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 38rem) {
+  .ou-canvas-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ou-canvas-kpi { border-bottom: 1px solid var(--ou-line-separator); }
+  .ou-canvas-kpi:nth-child(2n) { border-right: 0; }
+  .ou-canvas-kpi:last-child { grid-column: 1 / -1; border-right: 0; border-bottom: 0; }
+}
+.ou-canvas-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ou-space-1);
+  padding: var(--ou-space-4);
+  border-right: 1px solid var(--ou-line-separator);
+}
+.ou-canvas-kpi:last-child { border-right: 0; }
+.ou-canvas-kpi-label {
+  display: flex;
+  align-items: center;
+  gap: var(--ou-space-1);
+  font-size: var(--ou-type-xs);
+  font-weight: 600;
+  color: var(--ou-text-tertiary);
+  white-space: nowrap;
+}
+.ou-canvas-kpi-value {
+  font-size: var(--ou-type-metric);
+  font-weight: 700;
+  letter-spacing: var(--ou-tracking-heading);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  color: var(--ou-text-primary);
+  white-space: nowrap;
+}
+.ou-canvas-kpi-foot {
+  font-size: var(--ou-type-xs);
+  color: var(--ou-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 100-agent live telemetry dot matrix strip on warm paper */
+.ou-canvas-strip-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ou-space-3);
+  padding: var(--ou-space-3) var(--ou-space-4);
+  background: var(--ou-bg-surface-solid);
+}
+.ou-canvas-matrix-strip {
+  display: grid;
+  grid-template-columns: repeat(50, minmax(0, 1fr));
+  gap: 0.1875rem;
+  width: 100%;
+  padding: var(--ou-space-3) var(--ou-space-4);
+  border-bottom: var(--ou-border-dashed);
+  background: var(--ou-nb-cream);
+}
+@media (max-width: 48rem) {
+  .ou-canvas-matrix-strip { grid-template-columns: repeat(25, minmax(0, 1fr)); }
+}
+.ou-canvas-dot {
+  height: 0.4375rem;
+  border-radius: var(--ou-radius-pill);
+  background: var(--ou-neutral-5);
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  transition: transform var(--ou-motion-fast) var(--ou-ease-standard), background-color var(--ou-motion-base) var(--ou-ease-standard);
+}
+.ou-canvas-dot:hover { transform: scaleY(1.45); }
+.ou-canvas-dot[data-status="completed"] { background: var(--ou-tone-green-dot); }
+.ou-canvas-dot[data-status="running"] { background: var(--ou-tone-purple-dot); animation: ou-island-pulse 1s var(--ou-ease-standard) infinite; }
+.ou-canvas-dot[data-status="failed"] { background: var(--ou-tone-red-dot); }
+.ou-canvas-dot[data-selected="true"] { background: var(--ou-action-primary); transform: scaleY(1.6); }
+
+/* Split workspace: Ink-Framed Agent Grid + Sticky Spiral Inspector */
+.ou-canvas-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 21.5rem;
+  gap: var(--ou-space-4);
+  align-items: start;
+}
+@media (max-width: 72rem) {
+  .ou-canvas-stage { grid-template-columns: minmax(0, 1fr); }
+}
+.ou-canvas-grid-panel {
+  border: var(--ou-border-ink);
+  border-radius: var(--ou-radius-panel);
+  background: var(--ou-bg-surface);
+  box-shadow: var(--ou-shadow-card-raised);
+  padding: var(--ou-space-4);
+}
+.ou-canvas-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--ou-space-2);
+  max-height: 36rem;
+  overflow-y: auto;
+  padding: 0.125rem;
+}
+@media (max-width: 80rem) {
+  .ou-canvas-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 56rem) {
+  .ou-canvas-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.ou-canvas-grid-compact {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: var(--ou-space-2);
+  padding: 0.125rem;
+}
+@media (max-width: 56rem) {
+  .ou-canvas-grid-compact { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+
+.ou-canvas-node {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ou-space-1);
+  padding: var(--ou-space-3);
+  border: var(--ou-border-soft);
+  border-radius: var(--ou-radius-control);
+  background: var(--ou-bg-surface-solid);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--ou-motion-fast) var(--ou-ease-standard), box-shadow var(--ou-motion-fast) var(--ou-ease-standard), transform var(--ou-motion-fast) var(--ou-ease-standard), background-color var(--ou-motion-fast) var(--ou-ease-standard);
+}
+.ou-canvas-node:hover {
+  border-color: var(--ou-line-ink);
+  box-shadow: var(--ou-elev-1);
+  transform: translateY(-1px);
+}
+.ou-canvas-node[data-selected="true"] {
+  border-color: var(--ou-line-ink);
+  background: var(--ou-nb-paper-tint);
+  box-shadow: var(--ou-shadow-ink-offset);
+}
+.ou-canvas-node-compact {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  min-height: 3.25rem;
+  padding: var(--ou-space-2);
+  border: var(--ou-border-soft);
+  border-radius: var(--ou-radius-control);
+  background: var(--ou-bg-surface-solid);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color var(--ou-motion-fast) var(--ou-ease-standard), box-shadow var(--ou-motion-fast) var(--ou-ease-standard), transform var(--ou-motion-fast) var(--ou-ease-standard);
+}
+.ou-canvas-node-compact:hover { border-color: var(--ou-line-ink); box-shadow: var(--ou-elev-1); transform: translateY(-1px); }
+.ou-canvas-node-compact[data-selected="true"] { border-color: var(--ou-line-ink); background: var(--ou-nb-paper-tint); box-shadow: var(--ou-shadow-ink-offset); }
+
+.ou-canvas-status-dot {
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-radius: var(--ou-radius-pill);
+  flex: none;
+  background: var(--ou-tone-gray-dot);
+}
+.ou-canvas-status-dot[data-status="completed"] { background: var(--ou-tone-green-dot); }
+.ou-canvas-status-dot[data-status="running"] { background: var(--ou-tone-purple-dot); animation: ou-island-pulse 1s var(--ou-ease-standard) infinite; }
+.ou-canvas-status-dot[data-status="failed"] { background: var(--ou-tone-red-dot); }
+
+.ou-canvas-inspector {
+  position: sticky;
+  top: var(--ou-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ou-space-4);
+  padding: var(--ou-space-4);
+  border: var(--ou-border-ink);
+  border-radius: var(--ou-radius-panel);
+  background: var(--ou-bg-surface-solid);
+  box-shadow: var(--ou-shadow-card-raised);
+  min-width: 0;
+}
+.ou-canvas-well {
+  padding: var(--ou-space-3);
+  border: var(--ou-border-soft);
+  border-radius: var(--ou-radius-control);
+  background: var(--ou-nb-cream);
+  font-size: var(--ou-type-xs);
+  line-height: var(--ou-line-body);
+  color: var(--ou-text-primary);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.ou-canvas-kv-track {
+  height: 0.5rem;
+  width: 100%;
+  overflow: hidden;
+  border: var(--ou-border-ink);
+  border-radius: var(--ou-radius-pill);
+  background: var(--ou-nb-cream);
+}
+.ou-canvas-kv-fill {
+  height: 100%;
+  background: var(--ou-nb-butter-bg);
+  border-right: var(--ou-border-ink);
+  transition: width var(--ou-motion-slow) var(--ou-ease-glide);
+}
+
+/* ── Notebook Companion v4 Reusable Primitives (ref: 《我要做计划》× OfferU 奶蛙) ── */
+.ou-spiral-card {
+  position: relative;
+  margin-top: var(--ou-space-2);
+  padding-top: var(--ou-space-6);
+}
+.ou-spiral-rings {
+  position: absolute;
+  top: -0.5625rem;
+  left: var(--ou-space-4);
+  display: flex;
+  gap: 0.625rem;
+  pointer-events: none;
+}
+.ou-spiral-ring {
+  position: relative;
+  width: 0.6875rem;
+  height: 1.0625rem;
+  border-radius: var(--ou-radius-pill);
+  border: var(--ou-border-ink);
+  background: var(--ou-bg-canvas);
+}
+.ou-spiral-ring::after {
+  content: "";
+  position: absolute;
+  bottom: -0.1875rem;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0.3125rem;
+  height: 0.3125rem;
+  border-radius: var(--ou-radius-pill);
+  background: var(--ou-line-ink);
+}
+.ou-mascot-badge {
+  display: inline-flex;
+  width: 3.5rem;
+  height: 3.5rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: var(--ou-border-ink);
+  border-radius: var(--ou-radius-panel);
+  background: var(--ou-nb-butter-bg);
+  box-shadow: var(--ou-shadow-ink-offset);
+}
+.ou-week-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--ou-space-1);
+  padding: var(--ou-space-2) var(--ou-space-3);
+  border: var(--ou-border-ink);
+  border-radius: var(--ou-radius-card);
+  background: var(--ou-bg-surface-solid);
+  box-shadow: var(--ou-shadow-card-raised);
+  overflow-x: auto;
+  max-width: 100%;
+}
+.ou-week-day {
+  display: flex;
+  min-width: 2.625rem;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1875rem;
+  padding: var(--ou-space-1) 0;
+  border-radius: var(--ou-radius-control);
+}
+.ou-week-day-w {
+  font-size: var(--ou-type-xs);
+  font-weight: 600;
+  color: var(--ou-text-tertiary);
+}
+.ou-week-day-d {
+  display: inline-flex;
+  width: 1.625rem;
+  height: 1.625rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--ou-radius-pill);
+  font-size: var(--ou-type-sm);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ou-text-primary);
+}
+.ou-week-day[data-today="true"] .ou-week-day-d {
+  background: var(--ou-action-primary);
+  color: var(--ou-on-action-primary);
+}
+.ou-week-day[data-today="true"] .ou-week-day-w {
+  color: var(--ou-text-primary);
+  font-weight: 700;
+}
+.ou-week-dots {
+  display: flex;
+  align-items: center;
+  gap: 0.1875rem;
+  height: 0.375rem;
+}
+.ou-week-dot {
+  width: 0.3125rem;
+  height: 0.3125rem;
+  border-radius: var(--ou-radius-pill);
+  background: var(--ou-tone-blue-dot);
+}
+.ou-week-dot[data-kind="interview"] { background: var(--ou-tone-red-dot); }
+.ou-week-dot[data-kind="test"] { background: var(--ou-tone-orange-dot); }
+.ou-week-dot[data-kind="deadline"] { background: var(--ou-tone-purple-dot); }
+.ou-week-dot[data-kind="done"] { background: var(--ou-tone-green-dot); }
+
+.ou-check-circle {
+  display: inline-flex;
+  width: 1.125rem;
+  height: 1.125rem;
+  flex: none;
+  margin-top: 0.125rem;
+  align-items: center;
+  justify-content: center;
+  border: var(--ou-border-ink);
+  border-radius: var(--ou-radius-pill);
+  background: var(--ou-bg-surface-solid);
+}
+.ou-check-circle[data-tone="orange"],
+.ou-check-circle[data-tone="red"] {
+  border-color: var(--ou-tone-red-dot);
+  background: var(--ou-tone-red-bg);
+}
+.ou-check-circle[data-tone="blue"] {
+  border-color: var(--ou-tone-blue-dot);
+  background: var(--ou-tone-blue-bg);
+}
+.ou-check-circle[data-tone="purple"] {
+  border-color: var(--ou-tone-purple-dot);
+  background: var(--ou-tone-purple-bg);
+}
+.ou-check-circle[data-tone="green"] {
+  border-color: var(--ou-tone-green-dot);
+  background: var(--ou-tone-green-bg);
+}
+.ou-nb-tape {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  padding: 0.125rem var(--ou-space-2);
+  border-radius: var(--ou-radius-1);
+  font-size: var(--ou-type-xs);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.ou-nb-tape-butter { background: var(--ou-nb-butter-bg); color: var(--ou-nb-butter-text); }
+.ou-nb-tape-lavender { background: var(--ou-tone-purple-bg); color: var(--ou-tone-purple-text); }
+.ou-nb-card-foot { border-top: var(--ou-border-dashed); padding-top: var(--ou-space-3); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ou-canvas-dot, .ou-canvas-node, .ou-canvas-node-compact, .ou-canvas-kv-fill { transition: none; }
+  .ou-canvas-dot[data-status="running"], .ou-canvas-status-dot[data-status="running"] { animation: none; }
+}

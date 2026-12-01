@@ -223,19 +223,19 @@ export class FieldOverlay {
     style.textContent = `
       :host {
         all: initial;
-        --ink: #231d19; --text-2: #69625d; --text-3: #827a75;
-        --glass: rgba(255,255,255,.9); --field: rgba(60,50,80,.05);
-        --capsule-shadow: 0 1px 2px rgba(60,50,80,.06), 0 4px 12px rgba(60,50,80,.07);
-        /* 圆角 / 阴影与网页版 design-tokens.css 同名同值（2026-11-30 改方加深）：浮层 12、卡片 10、控件 8；高于约 40px 的不做胶囊 */
-        --ou-radius-control: 8px; --ou-radius-card: 10px; --ou-radius-floating: 12px;
-        --ou-elev-menu: 0 0 0 .5px rgba(60,50,80,.07), 0 2px 6px rgba(60,50,80,.05), 0 24px 60px rgba(60,50,80,.18);
-        --ou-shadow-card-raised: 0 0 0 .5px rgba(60,50,80,.07), 0 1px 3px rgba(60,50,80,.10), 0 8px 20px rgba(60,50,80,.10), 0 24px 56px rgba(60,50,80,.18);
-        --ou-elev-2-hover: 0 0 0 .5px rgba(60,50,80,.08), 0 2px 4px rgba(60,50,80,.10), 0 12px 28px rgba(60,50,80,.12), 0 32px 72px rgba(60,50,80,.22);
-        --green-bg: #e5f5e8; --green-dot: #63ab74; --green-text: #2e693e;
-        --red-bg: #ffe8e5; --red-dot: #e66e68; --red-text: #953734;
+        --ink: #1d1d1f; --text-2: #52555d; --text-3: #70737b;
+        --glass: rgba(255,255,255,.94); --field: rgba(15,23,42,.04);
+        --capsule-shadow: 0 0 0 .5px rgba(15,23,42,.065), 0 1px 2px rgba(15,23,42,.05), 0 3px 8px -2px rgba(15,23,42,.05);
+        /* 圆角 / 阴影与网页版 design-tokens.css v3.2 同名同值 */
+        --ou-radius-control: 10px; --ou-radius-card: 12px; --ou-radius-floating: 14px;
+        --ou-elev-menu: 0 0 0 1.5px #23252a, 0 4px 0 rgba(32,34,38,.14), 0 16px 32px -8px rgba(32,34,38,.14);
+        --ou-shadow-card-raised: 0 0 0 1.5px #23252a, 0 3px 0 rgba(32,34,38,.10);
+        --ou-elev-2-hover: 0 0 0 1.5px #23252a, 0 4px 0 rgba(32,34,38,.16);
+        --green-bg: #e0f5e8; --green-dot: #42b872; --green-text: #1c6538;
+        --red-bg: #ffe5e5; --red-dot: #ef6b6b; --red-text: #a32c2c;
         --fast: 120ms; --base: 200ms; --glide: 300ms;
         --ease: cubic-bezier(.2,0,0,1); --spring: cubic-bezier(.2,.9,.25,1.2);
-        --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Microsoft YaHei", sans-serif;
       }
       @media (prefers-reduced-motion: reduce) { :host { --fast: 0ms; --base: 0ms; --glide: 0ms; } }
       .offeru-spot {

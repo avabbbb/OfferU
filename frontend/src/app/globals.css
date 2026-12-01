@@ -76,12 +76,13 @@ body,
   min-height: 100%;
 }
 
-/* v3 Glass：整页底是冷暖渐变（左上冷蓝 → 右下桃色），所有面板都是叠在它上面的半透明玻璃。 */
+/* v4 Notebook Companion：温暖方格手账纸画布 + 1.5px 利落墨线卡片。 */
 body {
   min-height: 100vh;
   min-height: 100dvh;
   background-color: var(--ou-bg-canvas);
   background-image: var(--ou-bg-wash);
+  background-size: var(--ou-grid-size);
   background-attachment: fixed;
   color: var(--foreground);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
@@ -1072,49 +1073,76 @@ body {
   font-size: 0.8rem;
 }
 
-/* 侧栏（v3）：浮在冷暖渐变上的一块磨砂玻璃窗格，四周留一点缝，20px 圆角，没有分隔线。 */
+/* 侧栏（v4 Notebook Companion）：手账活页白卡 + 1.5px 利落墨线 + 奶油黄高光选中态。 */
 .offeru-sidebar {
   margin: var(--ou-pane-inset) 0 var(--ou-pane-inset) var(--ou-pane-inset);
   height: calc(100% - 2 * var(--ou-pane-inset)) !important;
-  border-right: 0 !important;
+  border: var(--ou-border-ink) !important;
   border-radius: var(--ou-radius-panel);
-  background: var(--ou-glass-bg) !important;
-  -webkit-backdrop-filter: saturate(var(--ou-glass-saturate)) blur(var(--ou-glass-blur));
-  backdrop-filter: saturate(var(--ou-glass-saturate)) blur(var(--ou-glass-blur));
-  box-shadow: var(--ou-glass-highlight), var(--ou-elev-pane);
+  background: var(--ou-bg-sidebar) !important;
+  box-shadow: var(--ou-elev-pane);
 }
 
-.offeru-sidebar-mark { width: 1.875rem; height: 1.875rem; flex-shrink: 0; transform-origin: 50% 90%; transition: transform var(--ou-motion-fast) var(--ou-ease-standard); }
+.offeru-sidebar-mark { width: 2.125rem; height: 2.125rem; flex-shrink: 0; transform-origin: 50% 90%; transition: transform var(--ou-motion-fast) var(--ou-ease-standard); }
 .offeru-sidebar-brand a:hover .offeru-sidebar-mark { transform: rotate(-8deg); }
 
-/* 右上角 Agent 栏开关：一颗磨砂圆钮。 */
-.offeru-rail-toggle { position: fixed; top: 0.875rem; right: 0.875rem; z-index: var(--ou-layer-popover); width: 2.25rem; height: 2.25rem; color: var(--ou-text-secondary); }
-.offeru-rail-toggle:hover { background: var(--ou-capsule-bg); color: var(--ou-text-primary); }
+/* 右上角 Agent 栏开关：利落手账圆钮。 */
+.offeru-rail-toggle { position: fixed; top: 0.875rem; right: 0.875rem; z-index: var(--ou-layer-popover); width: 2.25rem; height: 2.25rem; border: var(--ou-border-ink); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-capsule-shadow); color: var(--ou-text-secondary); }
+.offeru-rail-toggle:hover { background: var(--ou-nb-butter-bg); color: var(--ou-text-primary); }
 
-/* 侧栏底部的「使用我的 Agent」：玻璃上的半透明胶囊卡，悬停变实白，不描边。 */
-.offeru-sidebar [data-testid="agent-connection-status"] { border-color: transparent; border-radius: var(--ou-radius-card); background: var(--ou-capsule-hover); transition: background-color var(--ou-motion-fast) var(--ou-ease-standard), box-shadow var(--ou-motion-fast) var(--ou-ease-standard); }
-.offeru-sidebar [data-testid="agent-connection-status"]:hover { border-color: transparent; background: var(--ou-capsule-bg); box-shadow: var(--ou-capsule-shadow); }
+/* 侧栏底部的「使用我的 Agent」：虚线手账便签条。 */
+.offeru-sidebar [data-testid="agent-connection-status"] { border: var(--ou-border-dashed); border-radius: var(--ou-radius-card); background: var(--ou-bg-control); transition: background-color var(--ou-motion-fast) var(--ou-ease-standard), border-color var(--ou-motion-fast) var(--ou-ease-standard), box-shadow var(--ou-motion-fast) var(--ou-ease-standard); }
+.offeru-sidebar [data-testid="agent-connection-status"]:hover { border-style: solid; border-color: var(--ou-line-ink); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-capsule-shadow); }
 
-/* ⌘K 入口：玻璃上的一条白色搜索胶囊。 */
+/* ⌘K 入口：暖纸底搜索条 + 柔和边线。 */
 .offeru-sidebar-searchbox {
   display: flex;
   width: 100%;
-  min-height: 2.25rem;
+  min-height: 2.375rem;
   align-items: center;
   gap: var(--ou-space-2);
   padding: 0 var(--ou-space-3);
+  border: var(--ou-border-soft);
   border-radius: var(--ou-radius-control);
-  background: var(--ou-capsule-hover);
+  background: var(--ou-bg-control);
   color: var(--ou-text-tertiary);
   font-size: var(--ou-type-sm);
-  transition: background-color var(--ou-motion-fast) var(--ou-ease-standard), box-shadow var(--ou-motion-fast) var(--ou-ease-standard);
+  transition: background-color var(--ou-motion-fast) var(--ou-ease-standard), border-color var(--ou-motion-fast) var(--ou-ease-standard), box-shadow var(--ou-motion-fast) var(--ou-ease-standard);
 }
-.offeru-sidebar-searchbox:hover { background: var(--ou-capsule-bg); box-shadow: var(--ou-capsule-shadow); color: var(--ou-text-secondary); }
+.offeru-sidebar-searchbox:hover { border-color: var(--ou-line-ink); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-capsule-shadow); color: var(--ou-text-primary); }
+
+.offeru-sidebar-nav .ou-active-pill {
+  border: var(--ou-border-ink);
+  background: var(--ou-nb-butter-bg);
+  box-shadow: var(--ou-shadow-ink-sm);
+}
+.offeru-sidebar-nav .ou-capsule-row {
+  border: var(--ou-border-soft);
+  border-color: transparent;
+}
+.offeru-sidebar-nav .ou-capsule-row:hover {
+  background: var(--ou-nb-cream);
+}
+.offeru-sidebar-nav .ou-capsule-row[aria-current="page"] {
+  border: var(--ou-border-ink);
+  background: var(--ou-nb-butter-bg);
+  box-shadow: var(--ou-shadow-ink-sm);
+  color: var(--ou-text-primary);
+}
+.offeru-sidebar-nav.ou-pill-host[data-pill-ready] .ou-capsule-row[aria-current="page"],
+.offeru-sidebar-nav.ou-pill-host[data-pill-ready] .ou-capsule-row[aria-current="page"]:hover {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+.offeru-sidebar-nav .ou-tile {
+  background: transparent;
+  box-shadow: none;
+}
 
 .offeru-sidebar-brand p:last-child {
   font-family: var(--font-sans);
-  font-size: 1.12rem;
-  letter-spacing: -0.02em;
+  letter-spacing: var(--ou-tracking-tight);
 }
 
 .offeru-nav-link {
@@ -2612,8 +2640,7 @@ body {
 
 /* 「增强对比度」由 design-tokens.css 的 prefers-contrast 统一加深，旧变量经 var() 桥接自动跟随。 */
 
-/* ── 色卡 v2：状态 / 标签胶囊（Notion 式「浅底 + 深字 + 同色描边 + 圆点」）──
-   每个色相只取 --ou-tone-*-{bg,border,dot,text} 四级，见 docs/design/visual-system.md §2。 */
+/* ── 色卡 v4：手账荧光胶带标签（浅粉彩底 + 深墨字 + 圆点）── */
 .ou-pill {
   display: inline-flex;
   min-width: 0;
@@ -2622,10 +2649,10 @@ body {
   gap: 0.375rem;
   overflow: hidden;
   white-space: nowrap;
-  padding: 0 0.5rem 0 0.4375rem;
-  border-radius: var(--ou-radius-pill);
+  padding: 0.0625rem 0.5625rem 0.0625rem 0.4375rem;
+  border-radius: var(--ou-radius-1);
   font-size: var(--ou-type-pill);
-  font-weight: 500;
+  font-weight: 650;
   line-height: 1.25rem;
   background: var(--ou-pill-bg);
   color: var(--ou-pill-text);

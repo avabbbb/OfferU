@@ -1,41 +1,40 @@
 # OfferU · DESIGN.md
 
-> **求职工作台 · Agent 协作 · v3 Glass 设计套件（2026-11-13 起）**
+> **求职工作台 · Agent 协作 · v4 Notebook Companion 手账陪伴风设计套件（2026-12-01 起）**
 >
-> 像一扇磨砂玻璃窗：窗外是一片很淡的天色——左上冷蓝、右下桃色（`--ou-bg-wash`）；窗里是一块磨砂侧栏和几张半透明的白纸，只有一支墨黑的笔在写字。层次靠透明度、柔和的大阴影和留白，几乎没有 1px 边框；悬停是一颗白胶囊浮起来。橙色只在「今天 / 截止 / 交给 OfferU」时亮一下，紫色只出现在 Agent 身上。适用于校招求职者每天打开、一待就是半天的工作台。
+> 像一本摊开在书桌上的奶蛙求职计划本：底面是温暖 24px 方格手账纸（`#fcfbf7`，`--ou-bg-wash`），侧栏与核心卡片用 `1.5px` 利落手绘墨线（`#23252a`）和实心纸面偏移投影稳稳立住；当前页、分段切换、岗位匹配分圆章与进度条涂上奶油黄荧光笔高光（`#fff2b2`），关键焦点卡缀以活页螺旋环与彩色打卡圆圈。一屏最多一个墨黑主按钮，橙/珊瑚提醒紧急，紫色属于 Agent。
 >
-> 主参考：Inspora · Rolando「[Bleep App](https://www.inspora.design/posts/bleep-app)」；辅参考：Inspora · Jeet「[Coding agent](https://www.inspora.design/posts/coding-agent)」。v2 Minimal 已归档到 [archive/visual-system-v2.md](archive/visual-system-v2.md)。
+> 主参考：[我要做计划（手账陪伴风）](https://www.woyaozuojihua.com/#/) × OfferU 奶蛙；辅参考 Inspora Product。v3 Glass 已归档到 [archive/visual-system-v3.md](archive/visual-system-v3.md)，v2 Minimal 在 [archive/visual-system-v2.md](archive/visual-system-v2.md)。
 
 | | |
 | --- | --- |
-| Accent | `#231D19` 墨黑（N12），主按钮是墨黑胶囊 |
-| Canvas | 冷暖渐变 `#C9D6F2` → `#EEECF1` → `#F6E3D2`（`--ou-bg-wash`） |
-| Surfaces | 磨砂玻璃（白 55% + 24px 模糊）· 半透明白纸（白 84%）· 浮层白 90% + 模糊 |
-| Palette | 渐变底 + 暖近黑文字 · 1 个提示色 + 1 个身份色 |
+| Accent | `#202226` 墨黑主按钮 · `#FFF2B2` 奶油黄高光选中态 |
+| Canvas | 温暖 24px 方格手账纸 `#FCFBF7`（深色模式 `#16171B` 方格纸，`--ou-bg-wash` + `--ou-grid-size`） |
+| Surfaces | 实白手账纸卡（`1.5px solid #23252A` + 偏移纸影）· 内嵌暖纸块 `#F7F4EC` · 浮层实白高对比 |
+| Palette | 暖手账中性色 + 奶油黄 / 珊瑚红 / 天空蓝 / 薄荷绿 / 薰衣草紫糖果荧光胶带色 |
 | Source | `frontend/src/styles/design-tokens.css`（唯一写字面值的地方） |
-| 字体 | 系统字体（SF Pro / PingFang SC / Segoe UI / Microsoft YaHei） |
+| 字体 | 系统字体（SF Pro / PingFang SC / Segoe UI / Microsoft YaHei）+ 等宽数字 `tabular-nums` |
 | 细则 | [visual-system.md](visual-system.md) · [components.md](components.md) · [references.md](references.md) |
 
-本文件是**一页式设计套件**，写法参照 vechooool.com 的 *gilhuybrecht* 套件（概览 → 色 → 字 → 按钮 → 图标 → 间距 → 层次 → 形状 → 内容单元 → 推导控件 → 底层逻辑 → 规范与禁忌 → 动效）。数值细则在 visual-system.md，组件规格在 components.md；三者冲突时以 Token 文件为准。
+本文件是**一页式设计套件**，数值细则在 visual-system.md，组件规格在 components.md；三者冲突时以 Token 文件为准。
 
-> **动手前先找参考。** 做任何新界面或动效之前，按 [references.md](references.md) 的流程在 Inspora / Awwwards / GSAP Showcase / Refero 找 2–3 个参考，写进 PR 描述。
+> **动手前先找参考，改完先交 HTML 高度可视化验收页。** 做任何新界面或动效之前，按 [references.md](references.md) 找 2–3 个参考；改版对比必须输出独立交互式 HTML（含改前/改后对比截图与 Playwright 录屏视频/GIF），确认同意后再提交。
 
 ---
 
-## v3 改了什么 · 怎么看
+## v4 改了什么 · 怎么看
 
-| | v2 Minimal（已归档） | v3 Glass（现行） |
+| | v3 Glass（已归档） | v4 Notebook Companion（现行） |
 | --- | --- | --- |
-| 画布 | 暖白纯色 N1 | 冷蓝 → 桃色的淡渐变，整站只此一处渐变 |
-| 侧栏 / Agent 栏 | 深一级的纸色 + 1px 分隔线 | 浮在渐变上的磨砂玻璃窗格，四周留 8px 缝，12px 圆角 |
-| 内容面 | 纯白 + 1px 描边 | 半透明白纸，无描边，柔和大阴影 |
-| 层级 | 每级「描边 + 阴影」成对 | L1–L2 只有阴影；L3–L4 加 0.5px 极淡环 + 模糊 |
-| 圆角 | 6 / 10 / 14 | 8 / 10 / 12（输入 / 卡片 / 面板，2026-11-30 改方），≤36px 按钮胶囊，更高的不做胶囊 |
-| 悬停 / 选中 | 灰底 N4 / N5 | 玻璃上白胶囊，白面上半透明墨 |
-| 图标 | 裸图标 | 放进 28px 磨砂小方块（侧栏、面板标题、文档模块） |
-| 简历编辑器 | 白卡 + 灰输入框 | 一页文档：正文直接写在纸上，16px / 1.6，左侧留白里的 + 和 ⋮⋮ |
+| 画布 | 冷蓝 → 桃色渐变 | `#fcfbf7` 温暖 24px 方格手账纸（深色 `#16171b`） |
+| 侧栏 / 主卡 | 半透明磨砂玻璃 + 无描边宽阴影 | 实白纸卡 + `1.5px` 手绘墨线轮廓 + 实心偏移投影 |
+| 嵌套子块 | 透明层叠加 | 暖米纸 `#f7f4ec` + 柔和软边（绝无双层粗黑框） |
+| 选中态 | 实白胶囊 | 奶油黄 `#fff2b2` + `1.5px` 墨线 + 偏移投影 |
+| 标签 `.ou-pill` | 全圆角胶囊 | 6px 圆角糖果荧光胶带（珊瑚 / 天空 / 薄荷 / 奶油 / 薰衣草） |
+| 陪伴原语 | 无 | 奶蛙贴纸徽章、实时 7 天求职周历圆点、活页螺旋环、圆形打卡圈、圆形匹配分印章 |
+| 浏览器插件 | 浅灰玻璃 / 默认空白岗位页 | 同步手账方格纸 + 奶蛙侧栏 + 当前招聘页活页卡 + 深浅双色主题 |
 
-不变：墨黑主按钮（一屏一个）、橙 = 紧急 / 委托、紫 = Agent、九色状态胶囊、字号阶梯、间距、动效 Token、HIG 无障碍要求。
+不变：墨黑主按钮（一屏一个）、橙/珊瑚 = 紧急 / 委托、紫 = Agent、九色语义标签、字号阶梯、动效 Token、`design:audit` 零新增违规与 HIG 无障碍要求。
 
 **怎么看**：`frontend/` 里 `npm run build`，再 `cd backend-ts && npm run cli -- start --no-browser`（托管 `frontend/dist` + API，8766），打开 `http://127.0.0.1:8766/#/`（今天）、`#/jobs`、`#/resume`；或 `npm run dev` 看 `http://127.0.0.1:7410`。PR：#196（Token + 外壳）、#197（简历编辑器文档化）。
 

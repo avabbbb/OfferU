@@ -8,18 +8,18 @@ const HOST_ID = "offeru-mail-overlay";
 const STYLE = `
   :host {
     all: initial;
-    --ink: #231d19; --text-2: #69625d; --text-3: #827a75;
-    --glass: rgba(255,255,255,.92); --field: rgba(60,50,80,.05);
-    --capsule-shadow: 0 1px 2px rgba(60,50,80,.06), 0 4px 12px rgba(60,50,80,.07);
-    /* 圆角 / 阴影与网页版 design-tokens.css 同名同值（2026-11-30 改方加深）：浮层 12、卡片 10、控件 8；高于约 40px 的不做胶囊 */
-    --ou-radius-control: 8px; --ou-radius-card: 10px; --ou-radius-floating: 12px;
-    --ou-elev-menu: 0 0 0 .5px rgba(60,50,80,.07), 0 2px 6px rgba(60,50,80,.05), 0 24px 60px rgba(60,50,80,.18);
-    --green-bg: #e5f5e8; --green-text: #2e693e;
-    --yellow-bg: #fff3d6; --yellow-text: #7a5512;
-    --red-bg: #ffe8e5; --red-text: #953734;
+    --ink: #202226; --text-2: #555861; --text-3: #838792;
+    --glass: #ffffff; --field: #f7f4ec;
+    --capsule-shadow: 0 0 0 1.5px #23252a, 0 2px 0 rgba(32,34,38,.12);
+    /* 圆角 / 阴影与网页版 design-tokens.css v4 Notebook Companion 同名同值 */
+    --ou-radius-control: 10px; --ou-radius-card: 12px; --ou-radius-floating: 14px;
+    --ou-elev-menu: 0 0 0 1.5px #23252a, 0 4px 0 rgba(32,34,38,.14), 0 16px 32px -8px rgba(32,34,38,.14);
+    --green-bg: #e0f5e8; --green-text: #1c6538;
+    --yellow-bg: #fff2b2; --yellow-text: #6e5000;
+    --red-bg: #ffe5e5; --red-text: #a32c2c;
     --fast: 120ms; --base: 200ms; --glide: 300ms;
     --ease: cubic-bezier(.2,0,0,1); --spring: cubic-bezier(.2,.9,.25,1.2);
-    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Microsoft YaHei", sans-serif;
   }
   @media (prefers-reduced-motion: reduce) { :host { --fast: 0ms; --base: 0ms; --glide: 0ms; } }
   .card, .pill {

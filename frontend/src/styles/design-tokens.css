@@ -1,40 +1,62 @@
 /* OfferU workspace tokens. New UI uses --ou-*; legacy variables in app/globals.css bridge to these via var().
- * v3 "Glass" (2026-11-13): cool→warm wash canvas, translucent white surfaces with backdrop blur, soft broad
- * shadows instead of 1px rings, large radii, white hover/selected capsules. Reference: Inspora · Rolando "Bleep App".
- * Ink text, ink primary button, orange = urgent / delegate, purple = Agent are unchanged from v2.
+ * v4 "Notebook Companion" (2026-12-01, ref: 《我要做计划》手账陪伴风 × OfferU 奶蛙):
+ * Warm Hobonichi-style 24px graph-grid paper (#fcfbf7), crisp 1.5px ink-line cards (#23252a) with tactile
+ * offset shadows, butter-yellow (#fff2b2) active highlights & progress bars, highlighter-tape pastel tags
+ * (coral / sky / mint / butter / lavender), spiral binder rings, circular task checkboxes, and obsidian ink CTAs.
  */
 :root {
-  /* 5 brand roles: paper / surface / ink / orange / purple. Lavender = purple derivative. */
-  --ou-color-paper: #fff3e6;
+  /* 5 brand roles: warm paper / crisp white card / charcoal ink / coral-orange / lavender-purple. */
+  --ou-color-paper: #fcfbf7;
   --ou-color-surface: #ffffff;
-  --ou-color-ink: #201515;
+  --ou-color-ink: #202226;
   --ou-color-orange: #ff4f00;
-  --ou-color-purple: #2b2358;
+  --ou-color-purple: #4d3799;
   --ou-color-lavender: #c1b7ff;
-  --ou-color-ink-soft: rgba(32, 21, 21, 0.74);
-  --ou-color-ink-muted: rgba(32, 21, 21, 0.62);
-  --ou-color-border: rgba(32, 21, 21, 0.12);
-  --ou-color-field: rgba(32, 21, 21, 0.045);
-  --ou-color-hover: rgba(32, 21, 21, 0.07);
+  --ou-color-ink-soft: rgba(32, 34, 38, 0.78);
+  --ou-color-ink-muted: rgba(32, 34, 38, 0.56);
+  --ou-color-border: #e6e2d8;
+  --ou-color-field: #f7f4ec;
+  --ou-color-hover: rgba(32, 34, 38, 0.05);
   /* On orange, prefer dark ink text: white normal-weight text does not pass AA. */
   --ou-color-on-orange: var(--ou-color-ink);
 
   /* Feedback roles are not additional brand colors; never communicate state through hue alone. */
-  --ou-color-danger: #b42318;
-  --ou-color-warning: #875918;
-  --ou-color-success: #326b4a;
+  --ou-color-danger: #a32c2c;
+  --ou-color-warning: #6e5000;
+  --ou-color-success: #1c6538;
+
+  /* Notebook Companion v4 signature tokens */
+  --ou-nb-butter-bg: #fff2b2;
+  --ou-nb-butter-border: #e5c654;
+  --ou-nb-butter-text: #6e5000;
+  --ou-nb-cream: #f7f4ec;
+  --ou-nb-paper-tint: #fffdf5;
+  --ou-nb-note-bg: #fffef4;
+  --ou-line-ink: #23252a;
+  --ou-line-dashed: #cfc9bb;
+  --ou-border-ink: 1.5px solid var(--ou-line-ink);
+  --ou-border-soft: 1.5px solid var(--ou-line-separator);
+  --ou-border-dashed: 1.5px dashed var(--ou-line-dashed);
+  --ou-grid-size: 1.5rem 1.5rem;
+  --ou-shadow-ink-offset: 0 2.5px 0 var(--ou-line-ink);
+  --ou-shadow-ink-sm: 0 2px 0 var(--ou-line-ink);
+  --ou-shadow-ink-lg: 0 3px 0 var(--ou-line-ink);
 
   --ou-type-xs: 0.75rem;
   --ou-type-sm: 0.8125rem;
   --ou-type-body: 0.875rem;
   --ou-type-section: 1rem;
-  --ou-type-page: clamp(1.375rem, 1.2rem + 0.45vw, 1.75rem);
+  --ou-type-page: clamp(1.5rem, 1.25rem + 0.55vw, 1.875rem);
+  --ou-type-metric: clamp(1.25rem, 1.1rem + 0.35vw, 1.5rem);
+  --ou-tracking-display: -0.025em;
+  --ou-tracking-heading: -0.018em;
+  --ou-tracking-tight: -0.01em;
   --ou-line-body: 1.55;
-  /* Document view (resume editor, long-form): Bleep reading column. */
+  /* Document view (resume editor, long-form) */
   --ou-type-doc: 1rem;
   --ou-type-doc-heading: 1.25rem;
   --ou-line-doc: 1.6;
-  --ou-width-doc: 46rem; /* ≈ 736px centered column */
+  --ou-width-doc: 46rem;
   --ou-font-mono: "JetBrains Mono", "SF Mono", ui-monospace, "Cascadia Code", monospace;
 
   --ou-space-1: 0.25rem;
@@ -44,21 +66,19 @@
   --ou-space-6: 1.5rem;
   --ou-space-8: 2rem;
 
-  /* Radii (2026-11-30, user: 「圆角太圆了，我还是喜欢更方一点，然后多加一点阴影」→「可以，我觉得好很多」, applied
-     site-wide): squarer. Panels 12 · cards / rows 10 · fields 8. Nothing taller than ~40px is a pill; small chips,
-     segmented tabs, switches and ≤36px icon buttons stay pills. */
-  --ou-radius-1: 0.625rem;  /* 10px menu items, rows, small controls */
-  --ou-radius-2: 0.625rem;  /* 10px cards, rows, disclosures, tall (≥40px) buttons — was 18px */
-  --ou-radius-3: 0.75rem;   /* 12px menus / popovers — was 16px */
-  --ou-radius-4: 0.75rem;   /* 12px window panes, panels, dialogs — was 20px */
-  --ou-radius-tile: 0.625rem; /* 10px frosted icon tiles */
-  --ou-radius-input: 0.5rem; /* 8px inputs, search fields, textareas — was 12px */
+  /* Radii (Notebook Companion v4): Panels 14 · cards 12 · controls 10 · tape chips 6. */
+  --ou-radius-1: 0.375rem;    /* 6px tape chips, micro tags, kbd */
+  --ou-radius-2: 0.75rem;     /* 12px notebook cards, rows */
+  --ou-radius-3: 0.875rem;    /* 14px menus / popovers */
+  --ou-radius-4: 0.875rem;    /* 14px window panes, sidebar, dialogs */
+  --ou-radius-tile: 0.5rem;   /* 8px icon tiles */
+  --ou-radius-input: 0.625rem; /* 10px inputs, search fields, nav pills */
 
-  /* Shadow ink: a cool violet-gray, so shadows read as depth on the wash instead of dirt. */
-  --ou-shadow-ink: rgba(60, 50, 80, 1);
-  --ou-shadow-1: 0 1px 2px rgba(60, 50, 80, 0.05), 0 4px 14px rgba(60, 50, 80, 0.06);
-  --ou-shadow-2: 0 1px 2px rgba(60, 50, 80, 0.05), 0 12px 32px rgba(60, 50, 80, 0.10);
-  --ou-shadow-3: 0 12px 32px rgba(60, 50, 80, 0.14);
+  /* Tactile paper offset shadows (replacing blurry grey smog) */
+  --ou-shadow-ink: rgba(32, 34, 38, 1);
+  --ou-shadow-1: 0 2px 0 rgba(32, 34, 38, 0.06);
+  --ou-shadow-2: 0 3px 0 rgba(32, 34, 38, 0.10);
+  --ou-shadow-3: 0 5px 0 rgba(32, 34, 38, 0.12), 0 14px 28px -8px rgba(32, 34, 38, 0.12);
 
   --ou-layer-base: 0;
   --ou-layer-sticky: 10;
@@ -66,297 +86,300 @@
   --ou-layer-overlay: 30;
   --ou-layer-modal: 40;
   --ou-layer-toast: 50;
-  /* ⌘K sits above every legacy layer (legacy z-index values go up to 80 until migrated). */
   --ou-layer-command: 90;
 
-  /* Glass materials (v3). bg = chrome panes (sidebar, top bars); strong = floating menus / dialogs. */
-  --ou-glass-bg: rgba(255, 255, 255, 0.55);
-  --ou-glass-strong: rgba(255, 255, 255, 0.9);
-  --ou-glass-subtle: rgba(255, 255, 255, 0.36);
-  --ou-glass-blur: 24px;
-  --ou-glass-saturate: 170%;
-  --ou-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  /* Crisp notebook paper surfaces (replacing smoky translucent glass) */
+  --ou-glass-bg: #ffffff;
+  --ou-glass-strong: rgba(255, 255, 255, 0.97);
+  --ou-glass-subtle: #f7f4ec;
+  --ou-glass-blur: 14px;
+  --ou-glass-saturate: 130%;
+  --ou-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
 
-  /* Canvas wash: cool blue top-left → peach bottom-right, kept quiet so text stays on near-white. */
-  --ou-wash-cool: #c9d6f2;
-  --ou-wash-warm: #f6e3d2;
-  --ou-wash-mid: #eeecf1;
+  /* Canvas wash: Hobonichi-style warm graph-grid paper (#fcfbf7 + 24px 4.8% ink grid lines). */
+  --ou-wash-cool: #fcfbf7;
+  --ou-wash-warm: #f7f4ec;
+  --ou-wash-mid: #fcfbf7;
   --ou-bg-wash:
-    radial-gradient(110% 80% at 0% 0%, rgba(201, 214, 242, 0.95) 0%, rgba(201, 214, 242, 0) 60%),
-    radial-gradient(110% 90% at 100% 100%, rgba(246, 227, 210, 0.95) 0%, rgba(246, 227, 210, 0) 62%),
-    linear-gradient(135deg, #dfe6f5 0%, #eeecf1 48%, #f6e9df 100%);
+    linear-gradient(to right, rgba(32, 34, 38, 0.048) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(32, 34, 38, 0.048) 1px, transparent 1px);
 
-  /* Warm neutral ramp N1–N12 (OKLCH hue 55). Pick a step by its role, not by eye — see docs/design/visual-system.md §2. */
-  --ou-neutral-1: #fffcf9; /* canvas */
-  --ou-neutral-2: #fcf6f1; /* sidebar / content-subtle */
-  --ou-neutral-3: #f6efeb; /* control bg */
-  --ou-neutral-4: #f1e9e4; /* hover */
-  --ou-neutral-5: #ece3de; /* selected */
-  --ou-neutral-6: #e3dad5; /* separator */
-  --ou-neutral-7: #d7cec8; /* control border */
-  --ou-neutral-8: #c4bab4; /* strong border / focus */
-  --ou-neutral-9: #928a85; /* placeholder */
-  --ou-neutral-10: #827a75; /* icon */
-  --ou-neutral-11: #69625d; /* secondary text */
-  --ou-neutral-12: #231d19; /* primary text */
-  /* Status + tag tones: bg (step 3) / border (6) / dot (9) / text (11). Text on bg ≥ 5.7:1. */
-  --ou-tone-gray-bg: #f1f0ee; --ou-tone-gray-border: #d7d3d1; --ou-tone-gray-dot: #9e9691; --ou-tone-gray-text: #605955;
-  --ou-tone-brown-bg: #f8eee8; --ou-tone-brown-border: #e3d0c4; --ou-tone-brown-dot: #b68f75; --ou-tone-brown-text: #72533f;
-  --ou-tone-orange-bg: #ffeadd; --ou-tone-orange-border: #fac8ae; --ou-tone-orange-dot: #e1773b; --ou-tone-orange-text: #913f01;
-  --ou-tone-yellow-bg: #f9efdb; --ou-tone-yellow-border: #e6d2a9; --ou-tone-yellow-dot: #bd9121; --ou-tone-yellow-text: #775400;
-  --ou-tone-green-bg: #e5f5e8; --ou-tone-green-border: #bedec3; --ou-tone-green-dot: #63ab74; --ou-tone-green-text: #2e693e;
-  --ou-tone-blue-bg: #e3f2ff; --ou-tone-blue-border: #bad8f7; --ou-tone-blue-dot: #5b9ddf; --ou-tone-blue-text: #275e91;
-  --ou-tone-purple-bg: #f1edff; --ou-tone-purple-border: #d6cef5; --ou-tone-purple-dot: #9e88da; --ou-tone-purple-text: #5f4e8e;
-  --ou-tone-pink-bg: #ffe9f3; --ou-tone-pink-border: #f1c6d9; --ou-tone-pink-dot: #cf78a3; --ou-tone-pink-text: #844063;
-  --ou-tone-red-bg: #ffe8e5; --ou-tone-red-border: #fec4be; --ou-tone-red-dot: #e66e68; --ou-tone-red-text: #953734;
+  /* Warm notebook neutral ramp N1–N12 */
+  --ou-neutral-1: #ffffff;
+  --ou-neutral-2: #fcfbf7;
+  --ou-neutral-3: #f7f4ec;
+  --ou-neutral-4: #efeae0;
+  --ou-neutral-5: #e6e2d8;
+  --ou-neutral-6: #dcd7cb;
+  --ou-neutral-7: #cfc9bb;
+  --ou-neutral-8: #a8a397;
+  --ou-neutral-9: #838792;
+  --ou-neutral-10: #6c707a;
+  --ou-neutral-11: #555861;
+  --ou-neutral-12: #202226;
 
-  /* Semantic surfaces (v3 Glass, 2026-11-13). Components use these, not neutral steps directly. */
-  --ou-bg-canvas: var(--ou-wash-mid);       /* L0 solid fallback; the visible canvas is --ou-bg-wash */
-  --ou-bg-sidebar: var(--ou-glass-bg);      /* app sidebar, agent rail: frosted pane */
-  --ou-bg-surface: rgba(255, 255, 255, 0.84); /* L1–L2 content surfaces: translucent white sheet */
-  --ou-bg-surface-solid: var(--ou-color-surface); /* where content must not show through (A4 paper, inputs on glass) */
-  --ou-bg-floating: var(--ou-glass-strong); /* L3–L4 menus, popovers, dialogs (always with backdrop blur) */
-  --ou-bg-control: rgba(60, 50, 80, 0.05);  /* segmented tracks, kanban lanes on white */
-  --ou-bg-field: rgba(60, 50, 80, 0.04);    /* text-field fill on white */
-  --ou-bg-hover: rgba(60, 50, 80, 0.055);   /* hover on white surfaces */
-  --ou-bg-selected: rgba(60, 50, 80, 0.085);
-  /* Hover / selected on glass = a solid white capsule that lifts (Bleep), not a border. */
-  --ou-capsule-bg: var(--ou-color-surface);
-  --ou-capsule-hover: rgba(255, 255, 255, 0.62);
-  --ou-capsule-shadow: 0 1px 2px rgba(60, 50, 80, 0.06), 0 4px 12px rgba(60, 50, 80, 0.07);
-  --ou-tile-bg: rgba(255, 255, 255, 0.72); /* frosted icon tile */
-  --ou-tile-shadow: 0 1px 2px rgba(60, 50, 80, 0.08);
-  --ou-highlight-code: #fbebc8; /* pale amber behind inline code */
-  --ou-line-separator: rgba(60, 50, 80, 0.08);
-  --ou-line-control: rgba(60, 50, 80, 0.14);
-  --ou-line-strong: rgba(60, 50, 80, 0.24);
+  /* Highlighter tape tones (ref: 我要做计划): pastel fill / crisp dot / AA-passing deep ink text. */
+  --ou-tone-gray-bg: #f4f1e8;   --ou-tone-gray-border: #dfd9cb;   --ou-tone-gray-dot: #838792;   --ou-tone-gray-text: #4c5058;
+  --ou-tone-brown-bg: #f7eee4;  --ou-tone-brown-border: #e3ccb6;  --ou-tone-brown-dot: #b5835a;  --ou-tone-brown-text: #6a4628;
+  --ou-tone-orange-bg: #fff0e0; --ou-tone-orange-border: #f5c493; --ou-tone-orange-dot: #e87a38; --ou-tone-orange-text: #993c08;
+  --ou-tone-yellow-bg: #fff2b2; --ou-tone-yellow-border: #e5c654; --ou-tone-yellow-dot: #d9a416; --ou-tone-yellow-text: #6e5000;
+  --ou-tone-green-bg: #e0f5e8;  --ou-tone-green-border: #7dce9c;  --ou-tone-green-dot: #42b872;  --ou-tone-green-text: #1c6538;
+  --ou-tone-blue-bg: #e3f1ff;   --ou-tone-blue-border: #8ec0f5;   --ou-tone-blue-dot: #4ea1f0;   --ou-tone-blue-text: #185896;
+  --ou-tone-purple-bg: #f0ebff; --ou-tone-purple-border: #b8a4f6; --ou-tone-purple-dot: #866de3; --ou-tone-purple-text: #4d3799;
+  --ou-tone-pink-bg: #ffebf4;   --ou-tone-pink-border: #f0b9d3;   --ou-tone-pink-dot: #d96b9f;   --ou-tone-pink-text: #852e58;
+  --ou-tone-red-bg: #ffe5e5;    --ou-tone-red-border: #f09595;    --ou-tone-red-dot: #ef6b6b;    --ou-tone-red-text: #a32c2c;
+
+  /* Semantic surfaces */
+  --ou-bg-canvas: #fcfbf7;
+  --ou-bg-sidebar: #ffffff;
+  --ou-bg-surface: #ffffff;
+  --ou-bg-surface-solid: #ffffff;
+  --ou-bg-floating: rgba(255, 255, 255, 0.98);
+  --ou-bg-control: #f7f4ec;
+  --ou-bg-field: #f7f4ec;
+  --ou-bg-hover: rgba(32, 34, 38, 0.045);
+  --ou-bg-selected: #fffdf2;
+  --ou-capsule-bg: #ffffff;
+  --ou-capsule-hover: #f7f4ec;
+  --ou-capsule-shadow: 0 2px 0 rgba(32, 34, 38, 0.10);
+  --ou-tile-bg: #f7f4ec;
+  --ou-tile-shadow: inset 0 0 0 1px #e6e2d8;
+  --ou-highlight-code: #fff2b2;
+  --ou-line-separator: #e6e2d8;
+  --ou-line-control: #d5d0c4;
+  --ou-line-strong: #23252a;
   --ou-text-primary: var(--ou-neutral-12);
   --ou-text-secondary: var(--ou-neutral-11);
   --ou-text-tertiary: var(--ou-neutral-10);
   --ou-text-placeholder: var(--ou-neutral-9);
-  --ou-action-primary: var(--ou-neutral-12); /* primary button = ink; orange is never a button fill in-app */
-  --ou-action-primary-hover: var(--ou-neutral-11);
-  --ou-on-action-primary: var(--ou-color-surface);
-  --ou-focus-ring: var(--ou-neutral-8);
-  --ou-selection: color-mix(in oklab, var(--ou-color-ink) 14%, transparent);
-  --ou-scrollbar: color-mix(in oklab, var(--ou-color-ink) 16%, transparent);
-  --ou-scrollbar-hover: color-mix(in oklab, var(--ou-color-ink) 28%, transparent);
-  --ou-scrim: rgba(60, 50, 80, 0.16);
+  --ou-action-primary: #202226;
+  --ou-action-primary-hover: #000000;
+  --ou-on-action-primary: #ffffff;
+  --ou-focus-ring: #23252a;
+  --ou-selection: rgba(255, 242, 178, 0.85);
+  --ou-scrollbar: rgba(32, 34, 38, 0.16);
+  --ou-scrollbar-hover: rgba(32, 34, 38, 0.30);
+  --ou-scrim: rgba(32, 34, 38, 0.24);
   --ou-scrim-blur: 6px;
-  --ou-shadow-color: rgba(60, 50, 80, 0.10);
+  --ou-shadow-color: rgba(32, 34, 38, 0.10);
 
-  /* Elevation L0–L4 (v3): broad, soft, low-contrast shadows. L1–L2 have no hairline ring; L3–L4 keep a
-   * 0.5px whisper so floating glass stays legible over busy content. */
+  /* Elevation L0–L4: tactile crisp notebook paper offsets */
   --ou-elev-0: none;
-  --ou-elev-1: 0 1px 2px rgba(60, 50, 80, 0.04), 0 6px 20px rgba(60, 50, 80, 0.06);
-  --ou-elev-2: 0 1px 2px rgba(60, 50, 80, 0.05), 0 12px 32px rgba(60, 50, 80, 0.10);
-  --ou-elev-2-hover: 0 0 0 0.5px rgba(60, 50, 80, 0.08), 0 2px 4px rgba(60, 50, 80, 0.10), 0 12px 28px rgba(60, 50, 80, 0.12), 0 32px 72px rgba(60, 50, 80, 0.22); /* above --ou-shadow-card-raised */
-  --ou-elev-3: 0 0 0 0.5px rgba(60, 50, 80, 0.08), 0 12px 32px rgba(60, 50, 80, 0.16);
-  --ou-elev-4: 0 0 0 0.5px rgba(60, 50, 80, 0.08), 0 28px 72px rgba(60, 50, 80, 0.24);
-  --ou-elev-pane: 0 1px 2px rgba(60, 50, 80, 0.04), 0 12px 40px rgba(60, 50, 80, 0.08); /* sidebar / rail panes */
-  /* Raised card (2026-11-30, site-wide resting shadow for cards, sheets and panels): stronger and more layered
-     than --ou-elev-2 — tight contact shadow + mid + broad soft falloff, plus a 0.5px rim so the squarer edge stays
-     crisp on the wash. Hover goes to --ou-elev-2-hover, which sits above it. */
-  --ou-shadow-card-raised: 0 0 0 0.5px rgba(60, 50, 80, 0.07), 0 1px 3px rgba(60, 50, 80, 0.10), 0 8px 20px rgba(60, 50, 80, 0.10), 0 24px 56px rgba(60, 50, 80, 0.18);
-  /* Raised field (site-wide resting shadow for inputs, textareas, rich-text box): capsule shadow with more body. */
-  --ou-shadow-field-raised: 0 0 0 0.5px rgba(60, 50, 80, 0.07), 0 1px 2px rgba(60, 50, 80, 0.10), 0 4px 12px rgba(60, 50, 80, 0.10);
-  --ou-shadow-field-hover: 0 0 0 0.5px rgba(60, 50, 80, 0.09), 0 1px 2px rgba(60, 50, 80, 0.10), 0 6px 18px rgba(60, 50, 80, 0.14);
+  --ou-elev-1: 0 2px 0 rgba(32, 34, 38, 0.07);
+  --ou-elev-2: 0 3px 0 rgba(32, 34, 38, 0.11);
+  --ou-elev-2-hover: 0 4px 0 rgba(32, 34, 38, 0.16);
+  --ou-elev-3: 0 4px 0 rgba(32, 34, 38, 0.12), 0 14px 28px -8px rgba(32, 34, 38, 0.14);
+  --ou-elev-4: 0 6px 0 rgba(32, 34, 38, 0.14), 0 24px 48px -12px rgba(32, 34, 38, 0.18);
+  --ou-elev-pane: 3px 3px 0 rgba(32, 34, 38, 0.08);
+  --ou-shadow-card-raised: 0 3px 0 rgba(32, 34, 38, 0.08);
+  --ou-shadow-field-raised: inset 0 0 0 1.5px #e6e2d8;
+  --ou-shadow-field-hover: inset 0 0 0 1.5px #bdb7a8;
 
   --ou-radius-pill: 999px;
-  --ou-radius-control: var(--ou-radius-input); /* inputs, fields; buttons ≤36px are pills, taller ones use --ou-radius-card */
+  --ou-radius-control: var(--ou-radius-input);
   --ou-radius-button: var(--ou-radius-pill);
   --ou-radius-card: var(--ou-radius-2);
   --ou-radius-floating: var(--ou-radius-3);
   --ou-radius-panel: var(--ou-radius-4);
 
-  /* Fluid layout: page containers by page type; gutters scale 390 → 1920. */
+  /* Fluid layout */
   --ou-gutter: clamp(1rem, 0.6rem + 1.6vw, 2.5rem);
-  --ou-width-reading: 46rem;  /* forms, settings, job detail text */
-  --ou-width-page: 72rem;     /* Today, lists */
-  --ou-width-wide: 100rem;    /* tables, kanban, gantt */
-  --ou-board-column: 17rem;            /* kanban column (KDocs-style fixed width, 272px) */
-  --ou-board-column-collapsed: 2.75rem; /* folded column strip */
-  --ou-sidebar-width: clamp(14rem, 10rem + 5vw, 16rem);
+  --ou-width-reading: 46rem;
+  --ou-width-page: 72rem;
+  --ou-width-wide: 100rem;
+  --ou-board-column: 17rem;
+  --ou-board-column-collapsed: 2.75rem;
+  --ou-sidebar-width: clamp(14rem, 10rem + 5vw, 15.5rem);
 
-  --ou-ring-hover: 0 0 0 1px var(--ou-line-control);
-  --ou-ring-focus: 0 0 0 1px var(--ou-line-strong), 0 0 0 4px rgba(60, 50, 80, 0.08);
-  --ou-check-ring: inset 0 0 0 1.5px var(--ou-line-control); /* empty round check in filter chips */
-  --ou-pane-inset: 0.5rem; /* gap between the viewport edge and floating glass panes */
+  --ou-ring-hover: inset 0 0 0 1.5px var(--ou-line-separator);
+  --ou-ring-selected: 0 0 0 1.5px var(--ou-line-ink), 0 2.5px 0 var(--ou-line-ink);
+  --ou-ring-focus: 0 0 0 1.5px var(--ou-line-ink), 0 0 0 4px rgba(255, 242, 178, 0.9);
+  --ou-check-ring: inset 0 0 0 1.8px var(--ou-line-ink);
+  --ou-pane-inset: 0.75rem;
   --ou-pill-ring: inset 0 0 0 1px var(--ou-pill-border, transparent);
-  --ou-type-pill: 0.78125rem; /* 12.5px */
+  --ou-type-pill: 0.75rem;
 
   --ou-motion-fast: 120ms;
   --ou-motion-base: 200ms;
   --ou-ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  /* Motion v2: Apple-like spring curves. Slow = page and list entrances; shimmer = "thinking" sweep. */
   --ou-motion-slow: 320ms;
   --ou-motion-shimmer: 1800ms;
-  /* Shared selected pill (Bleep sidebar): slides between items, fast out, decelerates in, no visible overshoot. */
-  --ou-motion-glide: 300ms;
+  --ou-motion-glide: 280ms;
   --ou-ease-glide: cubic-bezier(0.2, 0.9, 0.2, 1);
   --ou-ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
   --ou-ease-emphasized: cubic-bezier(0.2, 0.9, 0.1, 1.08);
   --ou-stagger: 28ms;
   --ou-rise: 0.375rem;
 
-  /* Light-glass menus (2026-11-13, ref Inspora · Mona "feature menu" adapted to light): a rounder, more
-   * translucent panel with heavier blur; hierarchy comes from opacity steps of one ink, not weight. */
-  --ou-glass-menu: rgba(255, 255, 255, 0.7);
-  --ou-glass-blur-heavy: 40px;
-  --ou-radius-menu: 0.75rem; /* 12px — was 22px (2026-11-30 squarer pass) */
-  --ou-elev-menu: 0 0 0 0.5px rgba(60, 50, 80, 0.07), 0 2px 6px rgba(60, 50, 80, 0.05), 0 24px 60px rgba(60, 50, 80, 0.18);
+  /* Crisp notebook menus & popovers */
+  --ou-glass-menu: rgba(255, 255, 255, 0.98);
+  --ou-glass-blur-heavy: 20px;
+  --ou-radius-menu: 0.875rem;
+  --ou-elev-menu: 0 0 0 1.5px #23252a, 0 5px 0 rgba(32, 34, 38, 0.14), 0 18px 36px -8px rgba(32, 34, 38, 0.14);
   --ou-alpha-strong: 0.96;
-  --ou-alpha-soft: 0.78;
-  --ou-alpha-muted: 0.55;
-  --ou-alpha-faint: 0.4;
-  --ou-menu-row: 2.5rem; /* 40px pill rows */
-  --ou-nudge: 0.25rem;   /* hovered label slides right */
-  --ou-ease-spring-soft: cubic-bezier(0.2, 0.9, 0.25, 1.2); /* small overshoot: menus, swatches */
-  /* Label picker / tag chip (ref Inspora · kian bazza "Morphing braille loader"). */
-  --ou-tag-dot: 0.5rem;
+  --ou-alpha-soft: 0.82;
+  --ou-alpha-muted: 0.6;
+  --ou-alpha-faint: 0.44;
+  --ou-menu-row: 2.5rem;
+  --ou-nudge: 0.25rem;
+  --ou-ease-spring-soft: cubic-bezier(0.2, 0.9, 0.25, 1.2);
+  --ou-tag-dot: 0.4375rem;
   --ou-check-size: 1.125rem;
-  --ou-radius-check: 0.3125rem;
+  --ou-radius-check: 999px;
 
-  /* Event / job swatches (ref Inspora · sam "Event Swatch"): pastel tone face, inset white rim,
-   * slightly darker bottom edge for thickness; hover lifts + scales on a spring, drag tilts. */
-  --ou-radius-swatch: 0.625rem; /* 10px — was 16px */
-  --ou-swatch-rim: inset 0 0 0 1px rgba(255, 255, 255, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.7);
-  --ou-swatch-edge: 0.1875rem; /* 3px darker bottom edge */
-  --ou-swatch-shadow: 0 1px 2px rgba(60, 50, 80, 0.06), 0 8px 18px rgba(60, 50, 80, 0.10);
-  --ou-swatch-shadow-hover: 0 2px 4px rgba(60, 50, 80, 0.07), 0 18px 32px rgba(60, 50, 80, 0.16);
-  --ou-swatch-shadow-drag: 0 4px 8px rgba(60, 50, 80, 0.08), 0 28px 48px rgba(60, 50, 80, 0.24);
-  --ou-swatch-mix: 58%; /* how much of the tone's light bg vs. its mid border the face takes */
-  --ou-swatch-scale: 1.04;
-  --ou-swatch-tilt: -5deg;
-  --ou-line-faint: rgba(60, 50, 80, 0.05);
+  /* Event / job swatches */
+  --ou-radius-swatch: 0.625rem;
+  --ou-swatch-rim: inset 0 0 0 1.5px rgba(32, 34, 38, 0.16);
+  --ou-swatch-edge: 0.1875rem;
+  --ou-swatch-shadow: 0 2px 0 rgba(32, 34, 38, 0.08);
+  --ou-swatch-shadow-hover: 0 4px 0 rgba(32, 34, 38, 0.15);
+  --ou-swatch-shadow-drag: 0 6px 0 rgba(32, 34, 38, 0.20);
+  --ou-swatch-mix: 68%;
+  --ou-swatch-scale: 1.03;
+  --ou-swatch-tilt: -4deg;
+  --ou-line-faint: rgba(32, 34, 38, 0.055);
+
   /* Week calendar */
-  --ou-cal-hour: 3.25rem;    /* 52px per hour */
+  --ou-cal-hour: 3.25rem;
   --ou-cal-gutter: 3.5rem;
   --ou-cal-day-min: 7.5rem;
-  /* Scroll-edge fades (useScrollEdges): wide on horizontal tracks so "more to the right" reads at a glance. */
   --ou-scroll-fade-x: 5rem;
   --ou-scroll-fade-y: 2rem;
-  /* Agent composer (ref Inspora · Seb Cornelius "composer mockup"): one rounded glass card; whole-card rings. */
-  --ou-radius-composer: 0.75rem; /* 12px — was 26px */
-  --ou-elev-composer: 0 1px 2px rgba(60, 50, 80, 0.05), 0 10px 30px rgba(60, 50, 80, 0.12);
-  --ou-ring-composer: 0 0 0 1px var(--ou-line-strong), 0 0 0 4px rgba(60, 50, 80, 0.06);
-  --ou-ring-agent: 0 0 0 1.5px var(--ou-tone-purple-dot), 0 0 0 5px rgba(158, 136, 218, 0.18);
-  --ou-ring-error: inset 0 0 0 1px var(--ou-tone-red-border);
-  /* Agent pane edge: no ring on the light wash (shadow is enough); dark gets a 0.5px rim, see below. */
+
+  /* Notebook Composer */
+  --ou-radius-composer: 0.75rem;
+  --ou-elev-composer: 0 3px 0 rgba(32, 34, 38, 0.10);
+  --ou-ring-composer: 0 0 0 1.5px var(--ou-line-ink), 0 3px 0 var(--ou-line-ink);
+  --ou-ring-agent: 0 0 0 1.5px var(--ou-tone-purple-dot), 0 0 0 4px rgba(134, 109, 227, 0.20);
+  --ou-ring-error: inset 0 0 0 1.5px var(--ou-tone-red-dot);
   --ou-ring-pane: 0 0 0 0 transparent;
-  --ou-radius-pixel: 0.0625rem; /* 1px cells of the composer's pixel loader */
-  /* Drawer panes below xl (Agent rail / focus-mode Agent) and their scrim. */
+  --ou-radius-pixel: 0.0625rem;
   --ou-layer-drawer-scrim: var(--ou-layer-modal);
   --ou-layer-drawer: var(--ou-layer-toast);
 }
 
-/* Prospective dark tokens for migrated surfaces. No existing dark styles are overridden. */
+/* Dark Notebook Mode (dark charcoal graph paper + crisp muted ink outlines) */
 :root.dark,
 :root[data-theme="dark"] {
-  --ou-color-paper: #181519;
-  --ou-color-surface: #242027;
-  --ou-color-ink: #f7f3f4;
+  --ou-color-paper: #16171b;
+  --ou-color-surface: #1f2127;
+  --ou-color-ink: #f4f2ec;
   --ou-color-orange: #ff875b;
   --ou-color-purple: #c1b7ff;
   --ou-color-lavender: #443c66;
-  --ou-color-ink-soft: rgba(247, 243, 244, 0.82);
-  --ou-color-ink-muted: rgba(247, 243, 244, 0.65);
-  --ou-color-border: rgba(247, 243, 244, 0.14);
-  --ou-color-field: rgba(247, 243, 244, 0.06);
-  --ou-color-hover: rgba(247, 243, 244, 0.09);
+  --ou-color-ink-soft: rgba(244, 242, 236, 0.84);
+  --ou-color-ink-muted: rgba(244, 242, 236, 0.62);
+  --ou-color-border: #30333c;
+  --ou-color-field: #262932;
+  --ou-color-hover: rgba(244, 242, 236, 0.07);
   --ou-color-on-orange: #201515;
   --ou-color-danger: #ff9b8e;
-  --ou-color-warning: #f0c57e;
-  --ou-color-success: #9cd4b0;
-  /* v3 dark glass (coherent, not polished): deep blue → umber wash, smoky translucent panes. */
-  --ou-glass-bg: rgba(30, 28, 36, 0.58);
-  --ou-glass-strong: rgba(36, 32, 42, 0.88);
-  --ou-glass-subtle: rgba(255, 255, 255, 0.075); /* kanban lanes, segmented tracks: 4% vanished on the dark wash */
-  --ou-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --ou-glass-menu: rgba(36, 32, 42, 0.8);
-  --ou-swatch-rim: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --ou-color-warning: #f5d87e;
+  --ou-color-success: #8ce0ad;
+
+  --ou-nb-butter-bg: #473c17;
+  --ou-nb-butter-border: #8c7426;
+  --ou-nb-butter-text: #fbe594;
+  --ou-nb-cream: #252830;
+  --ou-nb-paper-tint: #252730;
+  --ou-nb-note-bg: #24241e;
+  --ou-line-ink: #474b58;
+  --ou-line-dashed: #3a3e49;
+  --ou-border-ink: 1.5px solid var(--ou-line-ink);
+  --ou-border-soft: 1.5px solid var(--ou-line-separator);
+  --ou-border-dashed: 1.5px dashed var(--ou-line-dashed);
+  --ou-shadow-ink-offset: 0 2.5px 0 #0b0c0f;
+  --ou-shadow-ink-sm: 0 2px 0 #0b0c0f;
+  --ou-shadow-ink-lg: 0 3px 0 #0b0c0f;
+
+  --ou-glass-bg: #1c1e24;
+  --ou-glass-strong: rgba(31, 33, 39, 0.96);
+  --ou-glass-subtle: #252830;
+  --ou-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --ou-glass-menu: rgba(31, 33, 39, 0.96);
+  --ou-swatch-rim: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   --ou-swatch-mix: 80%;
-  /* Swatch bottom edge: light mode mixes toward the tone's dot (darker there); in dark the dot is the
-   * brightest step, so the edge read as a highlight. Mix toward near-black instead. */
-  --ou-swatch-edge-tint: #0c0a0e;
+  --ou-swatch-edge-tint: #0b0c0f;
   --ou-swatch-edge-mix: 45%;
-  --ou-swatch-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 18px rgba(0, 0, 0, 0.28);
-  --ou-swatch-shadow-hover: 0 2px 4px rgba(0, 0, 0, 0.32), 0 18px 32px rgba(0, 0, 0, 0.42);
-  --ou-swatch-shadow-drag: 0 4px 8px rgba(0, 0, 0, 0.36), 0 28px 48px rgba(0, 0, 0, 0.52);
-  /* Rings: the light halo is violet-gray ink, invisible on dark glass — use a white halo. */
-  --ou-ring-focus: 0 0 0 1px var(--ou-line-strong), 0 0 0 4px rgba(255, 255, 255, 0.09);
-  --ou-ring-composer: 0 0 0 1px var(--ou-line-strong), 0 0 0 4px rgba(255, 255, 255, 0.07);
-  --ou-elev-composer: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 30px rgba(0, 0, 0, 0.35);
-  --ou-ring-pane: 0 0 0 0.5px rgba(255, 255, 255, 0.1);
-  /* Disabled primary (ink) button: 50% of near-white ink glared as a pale gray slab; use a quiet fill. */
+  --ou-swatch-shadow: 0 2px 0 rgba(0, 0, 0, 0.45);
+  --ou-swatch-shadow-hover: 0 4px 0 rgba(0, 0, 0, 0.6);
+  --ou-swatch-shadow-drag: 0 6px 0 rgba(0, 0, 0, 0.72);
+  --ou-ring-focus: 0 0 0 1.5px #f4f2ec, 0 0 0 4px rgba(251, 229, 148, 0.22);
+  --ou-ring-selected: 0 0 0 1.5px #f4f2ec, 0 2.5px 0 #0b0c0f;
+  --ou-ring-composer: 0 0 0 1.5px #767c90, 0 3px 0 #0b0c0f;
+  --ou-elev-composer: 0 3px 0 rgba(0, 0, 0, 0.45);
+  --ou-ring-pane: 0 0 0 0.5px rgba(255, 255, 255, 0.08);
   --ou-action-disabled-bg: rgba(255, 255, 255, 0.08);
   --ou-on-action-disabled: var(--ou-neutral-9);
   --ou-action-disabled-alpha: 1;
-  --ou-line-faint: rgba(255, 255, 255, 0.05);
-  --ou-elev-menu: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 24px 60px rgba(0, 0, 0, 0.5);
-  --ou-wash-cool: #1d2436;
-  --ou-wash-warm: #2e231d;
-  --ou-wash-mid: #1c1a20;
+  --ou-line-faint: rgba(255, 255, 255, 0.045);
+  --ou-elev-menu: 0 0 0 1.5px #474b58, 0 6px 0 rgba(0, 0, 0, 0.5), 0 20px 44px rgba(0, 0, 0, 0.55);
+  --ou-wash-cool: #16171b;
+  --ou-wash-warm: #1a1b20;
+  --ou-wash-mid: #16171b;
+  --ou-bg-canvas: #16171b;
   --ou-bg-wash:
-    radial-gradient(110% 80% at 0% 0%, rgba(40, 52, 84, 0.9) 0%, rgba(40, 52, 84, 0) 60%),
-    radial-gradient(110% 90% at 100% 100%, rgba(66, 46, 34, 0.9) 0%, rgba(66, 46, 34, 0) 62%),
-    linear-gradient(135deg, #1b2131 0%, #1c1a20 50%, #261e1a 100%);
-  --ou-bg-surface-solid: #242027;
-  --ou-bg-control: rgba(255, 255, 255, 0.06);
-  --ou-bg-field: rgba(255, 255, 255, 0.05);
+    linear-gradient(to right, rgba(255, 255, 255, 0.042) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.042) 1px, transparent 1px);
+  --ou-bg-sidebar: #1c1e24;
+  --ou-bg-surface: #1f2127;
+  --ou-bg-surface-solid: #1f2127;
+  --ou-bg-floating: rgba(31, 33, 39, 0.97);
+  --ou-bg-control: #252830;
+  --ou-bg-field: #252830;
   --ou-bg-hover: rgba(255, 255, 255, 0.07);
-  --ou-bg-selected: rgba(255, 255, 255, 0.11);
-  --ou-capsule-bg: rgba(255, 255, 255, 0.12);
-  --ou-capsule-hover: rgba(255, 255, 255, 0.07);
-  --ou-capsule-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --ou-tile-bg: rgba(255, 255, 255, 0.08);
-  --ou-tile-shadow: none;
-  --ou-highlight-code: #4a3a1c;
-  --ou-line-separator: rgba(255, 255, 255, 0.08);
-  --ou-line-control: rgba(255, 255, 255, 0.14);
-  --ou-line-strong: rgba(255, 255, 255, 0.24);
-  --ou-scrim: rgba(0, 0, 0, 0.45);
-  --ou-elev-1: 0 1px 2px rgba(0, 0, 0, 0.25), 0 6px 20px rgba(0, 0, 0, 0.2);
-  --ou-elev-2: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 32px rgba(0, 0, 0, 0.3);
-  --ou-elev-2-hover: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 2px 4px rgba(0, 0, 0, 0.38), 0 10px 24px rgba(0, 0, 0, 0.34), 0 30px 64px rgba(0, 0, 0, 0.5);
-  --ou-elev-3: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 12px 32px rgba(0, 0, 0, 0.45);
-  --ou-elev-4: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 28px 72px rgba(0, 0, 0, 0.55);
-  --ou-elev-pane: 0 12px 40px rgba(0, 0, 0, 0.3);
-  --ou-shadow-card-raised: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 16px rgba(0, 0, 0, 0.3), 0 22px 48px rgba(0, 0, 0, 0.42);
-  --ou-shadow-field-raised: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.35);
-  --ou-shadow-field-hover: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 1px 2px rgba(0, 0, 0, 0.35), 0 4px 12px rgba(0, 0, 0, 0.3);
-  /* Dark neutral ramp + tones (prospective). */
-  --ou-neutral-1: #120f0c;
-  --ou-neutral-2: #191513;
-  --ou-neutral-3: #211d1b;
-  --ou-neutral-4: #272320;
-  --ou-neutral-5: #2d2926;
-  --ou-neutral-6: #342f2d;
-  --ou-neutral-7: #413c39;
-  --ou-neutral-8: #534f4c;
-  --ou-neutral-9: #75706d;
-  --ou-neutral-10: #8a8582;
-  --ou-neutral-11: #b5b0ac;
-  --ou-neutral-12: #f3ede9;
-  --ou-tone-gray-bg: #2d2b29; --ou-tone-gray-border: #454240; --ou-tone-gray-dot: #a59d97; --ou-tone-gray-text: #d5d0cd; /* 9.2:1 */
-  --ou-tone-brown-bg: #342921; --ou-tone-brown-border: #4e3f35; --ou-tone-brown-dot: #bc957b; --ou-tone-brown-text: #e3ccbd; /* 9.2:1 */
-  --ou-tone-orange-bg: #402313; --ou-tone-orange-border: #5f3621; --ou-tone-orange-dot: #e87e42; --ou-tone-orange-text: #ffc1a2; /* 9.1:1 */
-  --ou-tone-yellow-bg: #36290e; --ou-tone-yellow-border: #51401a; --ou-tone-yellow-dot: #c3972a; --ou-tone-yellow-text: #e7ce9b; /* 9.3:1 */
-  --ou-tone-green-bg: #1d3121; --ou-tone-green-border: #2f4a34; --ou-tone-green-dot: #69b27a; --ou-tone-green-text: #b6ddbc; /* 9.3:1 */
-  --ou-tone-blue-bg: #1b2d40; --ou-tone-blue-border: #2b445e; --ou-tone-blue-dot: #61a3e6; --ou-tone-blue-text: #b1d5fb; /* 9.2:1 */
-  --ou-tone-purple-bg: #2d273e; --ou-tone-purple-border: #443d5c; --ou-tone-purple-dot: #a48fe1; --ou-tone-purple-text: #d3c9f9; /* 9.2:1 */
-  --ou-tone-pink-bg: #3b222e; --ou-tone-pink-border: #583646; --ou-tone-pink-dot: #d67ea9; --ou-tone-pink-text: #f4c0d7; /* 9.2:1 */
-  --ou-tone-red-bg: #42201e; --ou-tone-red-border: #613330; --ou-tone-red-dot: #ed756e; --ou-tone-red-text: #ffbcb6; /* 9.0:1 */
-  --ou-bg-surface: rgba(40, 36, 46, 0.78);
+  --ou-bg-selected: #2a2d36;
+  --ou-capsule-bg: #262932;
+  --ou-capsule-hover: #2d303b;
+  --ou-capsule-shadow: 0 2px 0 rgba(0, 0, 0, 0.45);
+  --ou-tile-bg: #252830;
+  --ou-tile-shadow: inset 0 0 0 1px #363a45;
+  --ou-highlight-code: #473c17;
+  --ou-line-separator: #30333c;
+  --ou-line-control: #434754;
+  --ou-line-strong: #767c90;
+  --ou-action-primary: #f4f2ec;
+  --ou-action-primary-hover: #ffffff;
+  --ou-on-action-primary: #16171b;
+  --ou-scrim: rgba(0, 0, 0, 0.55);
+  --ou-elev-1: 0 2px 0 rgba(0, 0, 0, 0.4);
+  --ou-elev-2: 0 3px 0 rgba(0, 0, 0, 0.5);
+  --ou-elev-2-hover: 0 4px 0 rgba(0, 0, 0, 0.65);
+  --ou-elev-3: 0 5px 0 rgba(0, 0, 0, 0.55), 0 16px 32px rgba(0, 0, 0, 0.5);
+  --ou-elev-4: 0 6px 0 rgba(0, 0, 0, 0.6), 0 24px 56px rgba(0, 0, 0, 0.6);
+  --ou-elev-pane: 3px 3px 0 rgba(0, 0, 0, 0.45);
+  --ou-shadow-card-raised: 0 3px 0 rgba(0, 0, 0, 0.45);
+  --ou-shadow-field-raised: inset 0 0 0 1.5px #333742;
+  --ou-shadow-field-hover: inset 0 0 0 1.5px #4e5363;
+  --ou-neutral-1: #141519;
+  --ou-neutral-2: #191b20;
+  --ou-neutral-3: #22252d;
+  --ou-neutral-4: #292c36;
+  --ou-neutral-5: #313540;
+  --ou-neutral-6: #393d4a;
+  --ou-neutral-7: #484d5c;
+  --ou-neutral-8: #5e6476;
+  --ou-neutral-9: #7d8292;
+  --ou-neutral-10: #959aa8;
+  --ou-neutral-11: #bcc0cc;
+  --ou-neutral-12: #f4f2ec;
+  --ou-tone-gray-bg: #292c35;   --ou-tone-gray-border: #3d414e;   --ou-tone-gray-dot: #9ea3b0;   --ou-tone-gray-text: #d5d8e0;
+  --ou-tone-brown-bg: #352a21;  --ou-tone-brown-border: #514033;  --ou-tone-brown-dot: #c99770;  --ou-tone-brown-text: #e8ceb8;
+  --ou-tone-orange-bg: #3f2414; --ou-tone-orange-border: #643a20; --ou-tone-orange-dot: #ee8849; --ou-tone-orange-text: #ffc59e;
+  --ou-tone-yellow-bg: #3e3312; --ou-tone-yellow-border: #63511d; --ou-tone-yellow-dot: #e2b93b; --ou-tone-yellow-text: #f9e091;
+  --ou-tone-green-bg: #1a3324;  --ou-tone-green-border: #2c523b;  --ou-tone-green-dot: #58c984;  --ou-tone-green-text: #aee8c4;
+  --ou-tone-blue-bg: #192d42;   --ou-tone-blue-border: #29496b;   --ou-tone-blue-dot: #63aef7;   --ou-tone-blue-text: #b7dafc;
+  --ou-tone-purple-bg: #2c2542; --ou-tone-purple-border: #463b69; --ou-tone-purple-dot: #a48ef0; --ou-tone-purple-text: #d7cbff;
+  --ou-tone-pink-bg: #3c2230;   --ou-tone-pink-border: #5e354b;   --ou-tone-pink-dot: #de7fae;   --ou-tone-pink-text: #f7c2dc;
+  --ou-tone-red-bg: #422020;    --ou-tone-red-border: #663333;    --ou-tone-red-dot: #f27979;    --ou-tone-red-text: #ffbfbf;
 }
 
-/* Increase Contrast: separators and secondary text step one level darker. */
 @media (prefers-contrast: more) {
   :root {
     --ou-line-separator: var(--ou-neutral-8);
-    --ou-line-control: var(--ou-neutral-9);
+    --ou-line-control: var(--ou-line-ink);
     --ou-bg-surface: var(--ou-color-surface);
-    --ou-glass-bg: rgba(255, 255, 255, 0.86);
+    --ou-glass-bg: var(--ou-color-surface);
     --ou-text-secondary: var(--ou-neutral-12);
     --ou-text-tertiary: var(--ou-neutral-11);
   }
@@ -375,12 +398,11 @@
 
 @media (prefers-reduced-transparency: reduce) {
   :root {
-    --ou-glass-bg: var(--ou-neutral-2);
+    --ou-glass-bg: var(--ou-color-surface);
     --ou-glass-strong: var(--ou-color-surface);
     --ou-glass-menu: var(--ou-color-surface);
     --ou-glass-subtle: var(--ou-neutral-3);
     --ou-bg-surface: var(--ou-color-surface);
-    --ou-bg-wash: var(--ou-bg-canvas);
     --ou-glass-blur: 0px;
   }
 }

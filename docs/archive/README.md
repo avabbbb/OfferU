@@ -139,3 +139,5 @@ On 2026-10-05 the latter four source documents were preserved, their relative Ma
 2026-10-05 对四份过时检查点保留正文、修正相对链接并规范行尾空白；旧架构路径保留短入口。原始测试数字仍属于原日期，未据此提升当前发布状态。
 
 2026-11-13：设计规范 v2 Minimal 被 v3 Glass（参考 Inspora · Bleep App）取代，原文归档在 [docs/design/archive/visual-system-v2.md](../design/archive/visual-system-v2.md)（与 v1 同目录）。
+
+2026-12-01：设计规范 v3 Glass 被 **v4 Notebook Companion（手账陪伴风，参考《我要做计划》× OfferU 奶蛙）** 取代，原文归档在 [docs/design/archive/visual-system-v3.md](../design/archive/visual-system-v3.md)。

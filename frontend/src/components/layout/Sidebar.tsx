@@ -57,10 +57,13 @@ export function Sidebar() {
   return (
     <>
       <aside className="offeru-sidebar relative hidden h-full w-[var(--ou-sidebar-width)] shrink-0 overflow-hidden md:flex md:flex-col">
-        <div className="offeru-sidebar-brand relative z-10 px-4 pb-2 pt-5">
+        <div className="offeru-sidebar-brand relative z-[var(--ou-layer-sticky)] px-4 pb-2 pt-5">
           <Link href="/" className="flex items-center gap-2.5 rounded-md px-1.5 py-1">
-            <img className="offeru-sidebar-mark" src="/mascot/naiwa-thinking.webp" alt="" width={30} height={30} />
-            <p className="text-[length:var(--ou-type-section)] font-semibold tracking-tight text-[var(--foreground)]">OfferU</p>
+            <img className="offeru-sidebar-mark" src="/mascot/naiwa-thinking.webp" alt="" width={34} height={34} />
+            <div className="min-w-0 flex flex-col">
+              <p className="text-[length:var(--ou-type-section)] font-bold leading-tight tracking-tight text-[var(--ou-text-primary)]">OfferU</p>
+              <span className="truncate text-[length:var(--ou-type-xs)] text-[var(--ou-text-tertiary)]">和奶蛙一起做求职计划</span>
+            </div>
           </Link>
         </div>
 

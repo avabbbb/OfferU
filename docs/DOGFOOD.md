@@ -55,3 +55,5 @@
 | 2026-11-09 | 简历定制 | 用户确认过的内容不能被模型删，也不能加用户没做的东西；数字要能追到 Git 或公开数据；拿不准的措辞按助手推荐来 | tailor 提示词 + core/verify.py |
 | 2026-11-30 | Git Push / 文档治理 | 每次 `git push`（尤其推 `main`）前写一篇 Anthropic / OpenAI 风格、产品负责人高度的工程博客（`docs/blog/`）探讨为什么这么做与为什么不那么做，并自查 `docs/` 过时或冲突文档做蒸馏归档与优化 | `GEMINI.md`（全局）+ `AGENTS.md` + `docs/blog/` |
 | 2026-11-30 | 产品定位 / 架构边界 | 定位是 **Hark for Career**（Hark 的体验 × Obsidian 的知识资产 × 求职方法论，Pi 只是轻量底座），不是造通用 Coding Agent 或通用 Agent Harness；不做无明确业务收益的底层重构、通用多 Agent 编排、分布式调度或未经 Eval 证伪的向量库；坚持 Less is More RSI | `AGENTS.md` + `PRD.md` + `ARCHITECTURE.md` + `DESIGN.md` |
+| 2026-12-01 | 视觉审美 / UI 风格 | 喜欢《我要做计划》的手账陪伴风 UI（温暖方格纸底 + 1.5px 利落墨线卡 + 奶油黄高光选中态 + 螺旋活页环 + 糖果荧光胶带标签 + 奶蛙陪伴感） | `AGENTS.md` + `design-tokens.css` + `frontend/` + `extension/` |
+| 2026-12-01 | UI 验收与大 Push 交付 | 改 UI 前先截图给用户确认，同意后才能提交；以后截图对比与视觉验收一律用独立交互式 **HTML 页面**（不要 `.md`），包含高度可视化的对比截图、GIF 动图或 Playwright 录制视频，并在每次大 Push 写工程 Blog 时一并附上 | `AGENTS.md` + `docs/blog/` |

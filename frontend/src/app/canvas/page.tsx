@@ -2,9 +2,9 @@
 
 import { useCallback, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Cpu, Layers, Play, RotateCcw, Square, Zap } from "lucide-react";
+import { ArrowLeft, Cpu, Gauge, Grid2X2, LayoutGrid, Play, RotateCcw, Sparkles, Square, Zap } from "lucide-react";
 
-import { Button, Input, Pill, SegmentedProgress, type Tone } from "@/components/ui";
+import { Button, Pill, type Tone } from "@/components/ui";
 import { resolveApiBase } from "@/lib/apiBase";
 import { bridgeHeaders } from "@/lib/bridge";
 
@@ -117,6 +117,14 @@ function statusLabel(status: CanvasNodeState["status"]): string {
   }
 }
 
+function priorityLabel(priority: CanvasNodeState["priority"]): string {
+  switch (priority) {
+    case "interactive": return "交互";
+    case "background": return "后台";
+    default: return "画布";
+  }
+}
+
 export default function AgentCanvasPage() {
   const [nodes, setNodes] = useState<CanvasNodeState[]>(() => build100RealUserTraces());
   const [concurrency, setConcurrency] = useState("100");
@@ -124,6 +132,7 @@ export default function AgentCanvasPage() {
   const [summary, setSummary] = useState<CanvasSummary | null>(null);
   const [selectedId, setSelectedId] = useState<string>("trace_001");
   const [filterStatus, setFilterStatus] = useState<"all" | "completed" | "running" | "failed">("all");
+  const [viewMode, setViewMode] = useState<"cards" | "matrix">("cards");
   const [errorMsg, setErrorMsg] = useState<string>("");
   const abortRef = useRef<AbortController | null>(null);
 
@@ -237,45 +246,46 @@ export default function AgentCanvasPage() {
     }
   }, [concurrency]);
 
-  const progressDoneSegments = Math.round((counts.completed / Math.max(1, counts.total)) * 20);
+  const cacheHitPct = summary ? Math.round((summary.prompt_cache?.hitRate ?? 0) * 100) : null;
+  const kvReusePct = summary ? Math.round((summary.prompt_cache?.providerCacheHitRate ?? 0) * 100) : null;
 
   return (
-    <div className="ou-page ou-page-wide flex flex-col gap-4 pb-8" data-testid="agent-canvas-page">
-      <header className="ou-sheet flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <Link href="/chat" className="ou-button ou-button-secondary ou-button-sm no-underline">
-            <ArrowLeft size={14} aria-hidden />
-            <span>返回助手</span>
+    <div className="ou-page ou-page-wide flex flex-col gap-6 pb-10" data-testid="agent-canvas-page">
+      {/* Unboxed Editorial Studio Header (Refero Apple Duo + Inspora restraint) */}
+      <header className="ou-canvas-header">
+        <div className="min-w-0 space-y-2">
+          <Link
+            href="/chat"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ou-text-tertiary)] transition-colors hover:text-[var(--ou-text-primary)]"
+          >
+            <ArrowLeft size={13} aria-hidden />
+            <span>返回对话助手</span>
           </Link>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <Layers size={16} aria-hidden className="text-[var(--ou-color-purple)]" />
-              <h1 className="m-0 text-base font-semibold text-[var(--ou-text-primary)]">100-Agent 高并发画布</h1>
-              <Pill tone="purple">DRR + Vegas/AIMD + SingleFlight</Pill>
-            </div>
-            <p className="m-0 mt-0.5 text-xs text-[var(--ou-text-secondary)]">
-              单画布同时调度 100 个独立 Agent 节点 · 多级 Prompt Cache 共享静态前缀 · 结构共享低内存内核
+          <div className="space-y-1">
+            <h1 className="ou-canvas-title m-0">100-Agent 并发画布</h1>
+            <p className="ou-canvas-sub m-0">
+              单画布并行调度 100 个求职 Agent 节点，通过公平轮转、拥塞控制与多级 Prompt Cache 共享静态前缀。
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-1.5 text-xs text-[var(--ou-text-secondary)]" htmlFor="canvas-concurrency-input">
+        <div className="ou-canvas-controls">
+          <label className="ou-canvas-limit" htmlFor="canvas-concurrency-input">
             <span>并发上限</span>
-            <Input
+            <input
               id="canvas-concurrency-input"
               type="number"
               min={1}
               max={128}
               value={concurrency}
               onChange={(e) => setConcurrency(e.target.value)}
-              className="w-20"
+              className="ou-canvas-limit-input"
               data-testid="canvas-concurrency-input"
             />
           </label>
           <Button variant="secondary" size="sm" onClick={resetCanvas} disabled={running} data-testid="canvas-reset">
             <RotateCcw size={13} aria-hidden />
-            <span>重置 100 Trace</span>
+            <span>重置</span>
           </Button>
           {running ? (
             <Button variant="secondary" size="sm" onClick={() => void stopAll()} data-testid="canvas-stop">
@@ -285,40 +295,72 @@ export default function AgentCanvasPage() {
           ) : (
             <Button variant="primary" size="sm" onClick={() => void runCanvas100()} data-testid="canvas-run-100">
               <Play size={13} aria-hidden />
-              <span>启动 100 并发 Agent</span>
+              <span>启动 100 并发</span>
             </Button>
           )}
         </div>
       </header>
 
-      {/* Live Progress & Telemetry Strip */}
-      <section className="ou-sheet flex flex-col gap-3 px-4 py-3" data-testid="canvas-telemetry">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ou-text-secondary)]">
-          <div className="flex flex-wrap items-center gap-2">
-            <Pill tone={counts.completed === 100 ? "green" : running ? "purple" : "gray"} data-testid="canvas-progress-pill">
-              进度 {counts.completed} / {counts.total}
-            </Pill>
-            {summary && (
-              <>
-                <Pill tone="blue" data-testid="canvas-wallclock-pill">
-                  <Zap size={11} aria-hidden />
-                  总耗时 {summary.wall_clock_ms.toFixed(1)} ms
-                </Pill>
-                <Pill tone="purple" data-testid="canvas-peak-pill">
-                  <Cpu size={11} aria-hidden />
-                  峰值并发 {summary.scheduler?.peakConcurrency ?? 0}
-                </Pill>
-                <Pill tone="green" data-testid="canvas-cache-pill">
-                  Prompt Cache 命中 {Math.round((summary.prompt_cache?.hitRate ?? 0) * 100)}% · KV 前缀复用 {Math.round((summary.prompt_cache?.providerCacheHitRate ?? 0) * 100)}%
-                </Pill>
-                <Pill tone="gray" data-testid="canvas-latency-pill">
-                  单 Agent P50 {summary.scheduler?.latency.p50Ms.toFixed(1) ?? "0"} ms / P95 {summary.scheduler?.latency.p95Ms.toFixed(1) ?? "0"} ms
-                </Pill>
-              </>
-            )}
+      {/* Gallery White 5-Column Hairline Telemetry Ribbon + 100-Cell Live Strip */}
+      <section className="ou-canvas-telemetry" data-testid="canvas-telemetry">
+        <div className="ou-canvas-kpis">
+          <div className="ou-canvas-kpi" data-testid="canvas-progress-pill">
+            <span className="ou-canvas-kpi-label">完成进度</span>
+            <span className="ou-canvas-kpi-value">{counts.completed} / {counts.total}</span>
+            <span className="ou-canvas-kpi-foot">
+              {counts.failed > 0 ? `${counts.failed} 失败` : running ? `${counts.active} 个运行中` : counts.completed === 100 ? "全部节点已完成" : "100 条真实 Trace 就绪"}
+            </span>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="ou-canvas-kpi" data-testid="canvas-wallclock-pill">
+            <span className="ou-canvas-kpi-label"><Zap size={12} aria-hidden />端到端总耗时</span>
+            <span className="ou-canvas-kpi-value">{summary ? `${summary.wall_clock_ms.toFixed(1)} ms` : "—"}</span>
+            <span className="ou-canvas-kpi-foot">{summary ? "单批次并发完成" : "启动后实时统计"}</span>
+          </div>
+
+          <div className="ou-canvas-kpi" data-testid="canvas-peak-pill">
+            <span className="ou-canvas-kpi-label"><Cpu size={12} aria-hidden />峰值并发</span>
+            <span className="ou-canvas-kpi-value">{summary ? `${summary.scheduler?.peakConcurrency ?? 0}` : "—"}</span>
+            <span className="ou-canvas-kpi-foot">上限 {concurrency || 100} · DRR 公平调度</span>
+          </div>
+
+          <div className="ou-canvas-kpi" data-testid="canvas-cache-pill">
+            <span className="ou-canvas-kpi-label"><Sparkles size={12} aria-hidden />Prompt Cache</span>
+            <span className="ou-canvas-kpi-value">{cacheHitPct !== null ? `${cacheHitPct}%` : "—"}</span>
+            <span className="ou-canvas-kpi-foot">{kvReusePct !== null ? `KV 前缀复用 ${kvReusePct}%` : "L1/L2/L3 多级前缀复用"}</span>
+          </div>
+
+          <div className="ou-canvas-kpi" data-testid="canvas-latency-pill">
+            <span className="ou-canvas-kpi-label"><Gauge size={12} aria-hidden />单节点 P50 / P95</span>
+            <span className="ou-canvas-kpi-value">
+              {summary ? `${summary.scheduler?.latency.p50Ms.toFixed(1) ?? "0"} / ${summary.scheduler?.latency.p95Ms.toFixed(1) ?? "0"} ms` : "—"}
+            </span>
+            <span className="ou-canvas-kpi-foot">
+              {summary ? `合并执行 ${summary.scheduler?.coalescedExecutions ?? 0} 次` : "SingleFlight 请求折叠"}
+            </span>
+          </div>
+        </div>
+
+        {/* 100-Cell Live Telemetry Matrix Strip (Inspora dot-bar aesthetic) */}
+        <div className="ou-canvas-matrix-strip" role="list" aria-label="100 个 Agent 实时状态分布">
+          {nodes.map((node) => (
+            <button
+              key={node.id}
+              type="button"
+              role="listitem"
+              title={`${node.label} · ${node.category} · ${statusLabel(node.status)}${node.duration_ms !== undefined ? ` (${node.duration_ms.toFixed(1)} ms)` : ""}`}
+              aria-label={`定位到 ${node.label}`}
+              data-status={node.status}
+              data-selected={node.id === selectedNode?.id ? "true" : "false"}
+              className="ou-canvas-dot"
+              onClick={() => setSelectedId(node.id)}
+            />
+          ))}
+        </div>
+
+        {/* Filter & View Switch Bar */}
+        <div className="ou-canvas-strip-bar">
+          <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="按节点状态筛选">
             {(["all", "completed", "running", "failed"] as const).map((tab) => (
               <Button
                 key={tab}
@@ -331,38 +373,83 @@ export default function AgentCanvasPage() {
               </Button>
             ))}
           </div>
+
+          <div className="ou-segment" role="group" aria-label="视图模式">
+            <button
+              type="button"
+              className="ou-segment-item"
+              aria-pressed={viewMode === "cards"}
+              aria-selected={viewMode === "cards"}
+              onClick={() => setViewMode("cards")}
+            >
+              <LayoutGrid size={13} aria-hidden />
+              <span>卡片</span>
+            </button>
+            <button
+              type="button"
+              className="ou-segment-item"
+              aria-pressed={viewMode === "matrix"}
+              aria-selected={viewMode === "matrix"}
+              onClick={() => setViewMode("matrix")}
+            >
+              <Grid2X2 size={13} aria-hidden />
+              <span>10×10 矩阵</span>
+            </button>
+          </div>
         </div>
-        <SegmentedProgress total={20} done={progressDoneSegments} label={`100 并发 Agent 进度 ${counts.completed}/${counts.total}`} />
-        {errorMsg && <p role="alert" className="m-0 text-xs text-[var(--ou-color-danger)]">{errorMsg}</p>}
+
+        {errorMsg && <p role="alert" className="m-0 px-4 pb-3 text-xs text-[var(--ou-color-danger)]">{errorMsg}</p>}
       </section>
 
-      {/* Main Split: 100-Agent Canvas Grid + Selected Node Inspector */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
-        <section className="ou-sheet lg:col-span-3 p-3">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-5" data-testid="canvas-grid">
+      {/* Main Split Stage: Sculpted Agent Grid + Sticky Editorial Inspector */}
+      <div className="ou-canvas-stage">
+        <section className="ou-canvas-grid-panel">
+          <div
+            className={viewMode === "matrix" ? "ou-canvas-grid-compact" : "ou-canvas-grid"}
+            data-testid="canvas-grid"
+          >
             {visibleNodes.map((node) => {
               const isSelected = node.id === selectedNode?.id;
+              if (viewMode === "matrix") {
+                return (
+                  <button
+                    key={node.id}
+                    type="button"
+                    onClick={() => setSelectedId(node.id)}
+                    data-testid={`canvas-node-${node.id}`}
+                    data-selected={isSelected ? "true" : "false"}
+                    aria-pressed={isSelected}
+                    title={`${node.label} · ${node.category} · ${statusLabel(node.status)}`}
+                    className="ou-canvas-node-compact"
+                  >
+                    <span className="ou-canvas-status-dot" data-status={node.status} />
+                    <span className="font-mono text-xs font-medium text-[var(--ou-text-primary)]">{node.id.slice(-3)}</span>
+                  </button>
+                );
+              }
               return (
                 <button
                   key={node.id}
                   type="button"
                   onClick={() => setSelectedId(node.id)}
                   data-testid={`canvas-node-${node.id}`}
+                  data-selected={isSelected ? "true" : "false"}
                   aria-pressed={isSelected}
-                  className={`flex flex-col items-start gap-1 rounded-[var(--ou-radius-md)] p-2.5 text-left transition-colors ${
-                    isSelected
-                      ? "bg-[var(--ou-bg-surface-solid)] ring-1 ring-[var(--ou-line-strong)]"
-                      : "bg-[var(--ou-bg-control)] hover:bg-[var(--ou-bg-hover)]"
-                  }`}
+                  className="ou-canvas-node"
                 >
-                  <div className="flex w-full items-center justify-between gap-1">
-                    <span className="whitespace-nowrap font-mono text-xs font-medium text-[var(--ou-text-primary)]">#{node.id.slice(-3)}</span>
-                    <Pill tone={statusTone(node.status)}>{statusLabel(node.status)}</Pill>
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-medium text-[var(--ou-text-tertiary)]">#{node.id.slice(-3)}</span>
+                    <span className="inline-flex items-center gap-1.5 text-xs text-[var(--ou-text-tertiary)]">
+                      <span className="ou-canvas-status-dot" data-status={node.status} />
+                      <span>{statusLabel(node.status)}</span>
+                    </span>
                   </div>
-                  <span className="line-clamp-1 text-xs text-[var(--ou-text-secondary)]">{node.category}</span>
-                  <div className="flex w-full items-center justify-between text-xs text-[var(--ou-text-tertiary)]">
-                    <span className="truncate">{node.priority}</span>
-                    {node.duration_ms !== undefined && <span className="font-mono">{node.duration_ms.toFixed(1)}ms</span>}
+                  <span className="line-clamp-1 text-sm font-medium text-[var(--ou-text-primary)]">{node.category}</span>
+                  <div className="mt-1 flex w-full items-center justify-between gap-2 text-xs text-[var(--ou-text-tertiary)]">
+                    <span className="truncate">{priorityLabel(node.priority)}</span>
+                    <span className="shrink-0 whitespace-nowrap font-mono tabular-nums">
+                      {node.duration_ms !== undefined ? `${node.duration_ms.toFixed(1)} ms` : "—"}
+                    </span>
                   </div>
                 </button>
               );
@@ -370,38 +457,66 @@ export default function AgentCanvasPage() {
           </div>
         </section>
 
-        <aside className="ou-sheet flex flex-col gap-3 p-4 lg:sticky lg:top-4 lg:self-start" data-testid="canvas-inspector">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="m-0 text-sm font-semibold text-[var(--ou-text-primary)]">{selectedNode?.label ?? "节点详情"}</h2>
+        <aside className="ou-canvas-inspector ou-spiral-card" data-testid="canvas-inspector">
+          <div className="ou-spiral-rings" aria-hidden>
+            <span className="ou-spiral-ring" />
+            <span className="ou-spiral-ring" />
+            <span className="ou-spiral-ring" />
+          </div>
+          <div className="flex items-start justify-between gap-2 border-b border-dashed border-[var(--ou-line-separator)] pb-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <img src="/mascot/naiwa-thinking.webp" alt="" width={28} height={28} className="h-7 w-7 shrink-0 object-contain" />
+              <div className="min-w-0">
+                <p className="m-0 text-xs text-[var(--ou-text-tertiary)]">节点手账详情</p>
+                <h2 className="m-0 mt-0.5 text-base font-bold tracking-tight text-[var(--ou-text-primary)]">
+                  {selectedNode?.label ?? "节点详情"}
+                </h2>
+              </div>
+            </div>
             {selectedNode && <Pill tone={statusTone(selectedNode.status)}>{statusLabel(selectedNode.status)}</Pill>}
           </div>
+
           {selectedNode && (
-            <div className="flex flex-col gap-2.5 text-xs">
-              <div>
+            <div className="flex flex-col gap-3.5 text-xs">
+              <div className="space-y-1">
                 <div className="text-[var(--ou-text-tertiary)]">模拟用户画像</div>
-                <div className="mt-0.5 text-[var(--ou-text-primary)]">{selectedNode.persona}</div>
+                <div className="text-sm font-medium text-[var(--ou-text-primary)]">{selectedNode.persona}</div>
               </div>
-              <div className="flex flex-wrap gap-1.5">
+
+              <div className="flex flex-wrap items-center gap-1.5">
                 <Pill tone="blue">{selectedNode.category}</Pill>
-                <Pill tone="gray">优先级: {selectedNode.priority}</Pill>
+                <Pill tone="gray">队列 · {priorityLabel(selectedNode.priority)}</Pill>
                 {selectedNode.duration_ms !== undefined && (
                   <Pill tone="green">{selectedNode.duration_ms.toFixed(1)} ms</Pill>
                 )}
               </div>
-              <div>
+
+              {kvReusePct !== null && selectedNode.status === "completed" && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[var(--ou-text-secondary)]">
+                    <span>Prompt Cache 前缀复用</span>
+                    <span className="font-mono font-semibold tabular-nums text-[var(--ou-text-primary)]">{kvReusePct}%</span>
+                  </div>
+                  <div className="ou-canvas-kv-track">
+                    <div className="ou-canvas-kv-fill" style={{ width: `${Math.min(100, Math.max(0, kvReusePct))}%` }} />
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
                 <div className="text-[var(--ou-text-tertiary)]">用户 Trace 指令</div>
-                <p className="m-0 mt-1 rounded-[var(--ou-radius-sm)] bg-[var(--ou-bg-field)] p-2 text-[var(--ou-text-primary)]">
-                  {selectedNode.message}
-                </p>
+                <p className="ou-canvas-well m-0">{selectedNode.message}</p>
               </div>
+
               {selectedNode.assistant_message && (
-                <div>
+                <div className="space-y-1.5">
                   <div className="text-[var(--ou-text-tertiary)]">Agent 执行结果</div>
-                  <p className="m-0 mt-1 rounded-[var(--ou-radius-sm)] bg-[var(--ou-bg-surface-solid)] p-2 text-[var(--ou-text-primary)]" data-testid="canvas-inspector-reply">
+                  <p className="ou-canvas-well m-0 font-mono" data-testid="canvas-inspector-reply">
                     {selectedNode.assistant_message}
                   </p>
                 </div>
               )}
+
               {selectedNode.error && (
                 <p role="alert" className="m-0 text-[var(--ou-color-danger)]">{selectedNode.error}</p>
               )}

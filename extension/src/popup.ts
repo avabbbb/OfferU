@@ -92,6 +92,10 @@ const topbarEl = document.querySelector(".topbar") as HTMLElement | null;
 const messageEl = document.getElementById("message") as HTMLDivElement;
 
 const addCurrentBtn = document.getElementById("addCurrentBtn") as HTMLButtonElement;
+const cartPageDomainEl = document.getElementById("cartPageDomain") as HTMLDivElement | null;
+const cartPageTitleEl = document.getElementById("cartPageTitle") as HTMLDivElement | null;
+const cartConnDotEl = document.getElementById("cartConnDot") as HTMLSpanElement | null;
+const cartConnTextEl = document.getElementById("cartConnText") as HTMLSpanElement | null;
 
 const resumeTotalBadgeEl = document.getElementById("resumeTotalBadge") as HTMLSpanElement;
 const resumeSearchToggleBtn = document.getElementById("resumeSearchToggleBtn") as HTMLButtonElement;
@@ -936,7 +940,10 @@ async function refreshResumes(): Promise<void> {
     renderResumes();
   } catch (error: unknown) {
     const text = safeExtensionError(error, "读取失败");
-    resumeListEl.innerHTML = `<div class="empty-state">读取简历失败：${escapeHtml(text)}</div>`;
+    const friendly = /failed to fetch|networkerror|err_connection/i.test(text)
+      ? "尚未连接到本机 OfferU 服务，请在「设置」检查连接或先打开桌面端。"
+      : `读取简历失败：${text}`;
+    resumeListEl.innerHTML = `<div class="empty-state">${escapeHtml(friendly)}</div>`;
   }
 }
 
@@ -1327,6 +1334,18 @@ function setServiceStatus(text: string, mode: "pending" | "ok" | "error"): void 
   if (mode === "error") {
     serviceStatusDotEl.classList.add("err");
   }
+  if (cartConnDotEl && cartConnTextEl) {
+    cartConnDotEl.classList.remove("ok", "err");
+    if (mode === "ok") {
+      cartConnDotEl.classList.add("ok");
+      cartConnTextEl.textContent = "已连接本机";
+    } else if (mode === "error") {
+      cartConnDotEl.classList.add("err");
+      cartConnTextEl.textContent = "未连接本机";
+    } else {
+      cartConnTextEl.textContent = "检测中…";
+    }
+  }
 }
 
 async function checkServerConnection(): Promise<void> {
@@ -1337,12 +1356,13 @@ async function checkServerConnection(): Promise<void> {
     const health = await fetchJson<{
       status: string;
       service: string;
-      runtime: string;
+      runtime?: string;
     }>(`${serverUrl}/api/health`);
-    if (health.status !== "ok" || health.service !== "OfferU" || health.runtime !== "python") {
+    if (health.status !== "ok" || health.service !== "OfferU") {
       throw new Error("OfferU 后端健康检查失败");
     }
-    setServiceStatus(`连接正常：${health.service} (${health.status})`, "ok");
+    const runtimeLabel = health.runtime ? ` · ${health.runtime}` : "";
+    setServiceStatus(`连接正常：${health.service} (${health.status}${runtimeLabel})`, "ok");
   } catch {
     setServiceStatus("连接失败：请先启动 OfferU 后端服务", "error");
   }
@@ -1755,8 +1775,15 @@ function bindResumeEvents(): void {
     }
   });
 
+  let resumeSearchTimer: number | null = null;
   resumeSearchInput.addEventListener("input", () => {
-    renderResumes();
+    if (resumeSearchTimer !== null) {
+      window.clearTimeout(resumeSearchTimer);
+    }
+    resumeSearchTimer = window.setTimeout(() => {
+      resumeSearchTimer = null;
+      renderResumes();
+    }, 120);
   });
 
   resumeSearchClearBtn.addEventListener("click", () => {
@@ -2139,6 +2166,33 @@ function bindGlobalEvents(): void {
   });
 }
 
+async function refreshCurrentTabSummary(): Promise<void> {
+  if (!cartPageDomainEl || !cartPageTitleEl) return;
+  if (EMBED_MODE) {
+    cartPageDomainEl.textContent = "页面内悬浮抽屉";
+    cartPageTitleEl.textContent = "点击「存为岗位」即可将当前招聘页保存到 OfferU。";
+    return;
+  }
+  try {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    const tab = tabs[0];
+    const urlStr = tab?.url || "";
+    const title = (tab?.title || "").trim();
+    let domain = "当前标签页";
+    if (urlStr) {
+      try {
+        domain = new URL(urlStr).hostname.replace(/^www\./, "") || domain;
+      } catch {
+        // ignore invalid URL
+      }
+    }
+    cartPageDomainEl.textContent = domain;
+    cartPageTitleEl.textContent = title || "打开招聘详情页或官网网申页，即可一键保存岗位。";
+  } catch {
+    cartPageDomainEl.textContent = "当前标签页";
+  }
+}
+
 async function bootstrap(): Promise<void> {
   bindTabEvents();
   bindCartEvents();
@@ -2147,6 +2201,10 @@ async function bootstrap(): Promise<void> {
   ensureThemeControls();
   bindSettingsEvents();
   bindGlobalEvents();
+
+  window.addEventListener("pagehide", () => {
+    cleanupResumeThumbCache(new Set<number>());
+  }, { once: true });
 
   syncResumeFilterControls();
   updateStatusTextEl.textContent = `当前版本：v${chrome.runtime.getManifest().version}`;
@@ -2162,6 +2220,7 @@ async function bootstrap(): Promise<void> {
   setDesktopDockerStatus("未检测", "pending");
 
   activateTab(resolveInitialTab());
+  void refreshCurrentTabSummary();
   void checkServerConnection();
 }
 
