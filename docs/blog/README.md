@@ -1,6 +1,6 @@
 # OfferU Engineering Blog（产品与 Agent 工程笔记）
 
-> 面向工程师、产品负责人与关注 Personal Agent 落地的读者。每次向 `main` 推送实质性演进时新增一篇，参照 Anthropic Engineering / OpenAI Engineering 写作范式：**少谈宏大愿景，多讲具体取舍——为什么这么做、为什么刻意不那么做、哪里真翻过车，以及我们用什么证据验证了改进。**
+> 面向工程师、产品负责人与关注 Personal Agent 落地的读者。**宁缺毋滥**：只有积累到足以达到 Anthropic Engineering / OpenAI Engineering 水准的里程碑演进（含真实架构取舍、踩坑复盘与实测基准）时才新增一篇；日常 UI / 功能提交只需交付交互式 HTML 截图与 GIF / 视频，不强行凑博客。写作范式：**少谈宏大愿景，多讲具体取舍——为什么这么做、为什么刻意不那么做、哪里真翻过车，以及我们用什么证据验证了改进。**
 
 | 日期 | 标题 | 核心议题 |
 | --- | --- | --- |

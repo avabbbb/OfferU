@@ -13,7 +13,7 @@
 | [数据文件夹格式](./vault.md) | 导出全部数据 / 从导出恢复：存了什么、落到哪、目录、frontmatter、uid、密钥文件、导入规则 |
 | [视觉系统](./design/visual-system.md) | 新 UI 的视觉与交互 |
 | [DOGFOOD](./DOGFOOD.md) | 真实使用中的卡点和偏好 |
-| [工程博客](./blog/README.md) | 每次推 `main` 的 Anthropic / OpenAI 风格产品与架构复盘（最新：[v4 手账陪伴风与插件性能治理复盘](./blog/2026-12-01-notebook-companion-v4-and-extension-perf.md) · [HTML 展示页](./blog/2026-12-01-notebook-companion-v4-showcase.html)） |
+| [工程博客](./blog/README.md) | 仅在达到 Anthropic / OpenAI Engineering Blog 水准的里程碑演进时沉淀产品与架构复盘（最新：[v4 手账陪伴风与插件性能治理复盘](./blog/2026-12-01-notebook-companion-v4-and-extension-perf.md) · [HTML 展示页](./blog/2026-12-01-notebook-companion-v4-showcase.html)） |
 | [V3 验收与证据矩阵](./eval/v3-goal-matrix.md) | Self-Evolving Personal Career Agent V3 唯一执行状态、基线对照、文档审计与复现证据索引 |
 
 规则：

@@ -67,7 +67,9 @@ OfferU 的定位是 **Hark for Career**（**Hark 的自然主动体验 × Obsidi
 7. `test` 分支：没有保护，不用等 CI，可以直接合进去试。
 8. 不要碰用户自己没提交的改动；需要干净工作区时用 `git worktree`。合完同步本地 `main`。
 9. **每次 `git push`（尤其推 `main`）前必做两项交付自检**：
-   - **工程博客复盘 + 高度可视化 HTML 证据**：在 `docs/blog/<YYYY-MM-DD>-<主题>.md` 写一篇 Anthropic / OpenAI 工程博客风格的产品架构复盘（以产品负责人高度讲清「为什么这么做、为什么不那么做、取舍与实测证据」），涉及界面或端到端体验的大改动必须同步产出交互式 **HTML 可视化验收/展示页**（包含改前/改后高清截图与 Playwright 录制的真实运行视频或 GIF 动图，直接在博客与回复中给出链接），并在 `docs/blog/README.md` 与 `docs/README.md` 登记索引（纯单行 typo / 紧急回滚除外）。
+   - **可视化 HTML 验收与按门槛写工程博客**：
+     - **常规提交（含所有 UI / 交互改动）**：不需要凑篇幅写博客；涉及界面或端到端体验时，只需产出独立的交互式 **HTML 验收/展示页**（包含改前/改后高清截图与 Playwright 录制的真实交互 GIF / `.webm` 视频）供确认。
+     - **达到 Anthropic / OpenAI Engineering Blog 标准的里程碑提交**：只有当改动积累了足够扎实的产品/架构取舍、非显而易见的踩坑教训与可复现基准数据时，才在 `docs/blog/<YYYY-MM-DD>-<主题>.md` 撰写一篇高质量工程复盘博客（同步挂载交互式 HTML 截图与 GIF/视频证据），并在 `docs/blog/README.md` 与 `docs/README.md` 登记索引。
    - **文档时效与冲突自查**：自查 `docs/` 现行文档是否与最新技术路线冲突或过时；过时内容必须蒸馏提炼并归档至 `docs/archive/<YYYY-MM>/`（在归档 README 留痕），同时优化更新现行权威文档，确保仓库文档与主线代码零冲突。
 
 ## 文档
