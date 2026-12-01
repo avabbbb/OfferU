@@ -1,17 +1,22 @@
-// Built-in Agent system prompt — port of backend/app/core/agent.py
-// (system_prompt / memory_index / memory_full), core/tailor.py rules(), plus
-// the host suffix from services/embedded_agent_host.py _system_prompt.
-// The rule text is copied verbatim from Python.
+// Built-in Agent system prompt — canonical static-first prefix ordering with
+// multi-tier PromptCacheEngine (L1 static prefix, L2 epoch-versioned shared
+// workspace context + SingleFlight coalescing, L3 compiled prompt LRU).
+//
+// Ordering (stable → volatile) maximizes upstream LLM KV-cache prefix reuse
+// across turns AND across 100 concurrent canvas agents:
+//   Block 0 [Immutable]   Role identity + CORE_RULES + sorted capabilityIndex + step budget
+//   Block 1 [Semi-Stable] Today + overview summary + goals + preferences + global memory index
+//   Block 2 [Dynamic]     Active job project context + matched skill index & bodies
 
-import { epochCached } from "../concurrency";
 import { DOC_KIND, JOB_STATUS, MEMORY_KIND, label } from "../labels";
 import { PROMPT_CACHE_BOUNDARY, promptCacheKeyFor, splitPromptForCache } from "../llm";
 import { overview } from "../operations";
 import { capabilityIndex } from "../tools/catalog";
 import { goalPromptBlock } from "./goals";
-import { hierarchicalMemoryIndex } from "./memory-layer";
-import { CORE_RULES, loadAllSkills, matchSkills, skillPrompt, type AgentSkill } from "./skills";
+import { formatMemorySupplementBlock, hierarchicalMemoryIndex, selectMemorySupplementIds } from "./memory-layer";
+import { CORE_RULES, loadAllSkills, matchSkills, skillPrompt } from "./skills";
 import { MAX_STEPS } from "./limits";
+import { fnv1aHex, globalPromptCache, type CompiledPrompt, type PromptCacheEngine } from "./prompt-cache";
 
 export { MAX_STEPS } from "./limits";
 export { PROMPT_CACHE_BOUNDARY, promptCacheKeyFor, splitPromptForCache } from "../llm";
@@ -21,7 +26,6 @@ export const AGENT_ACTOR = "助手";
 const INDEX_LINES = 60;
 const INDEX_CHARS = 3000;
 export type MemoryArm = "none" | "index" | "full";
-
 
 export const HOST_PROMPT_SUFFIX = "\n缺少只有用户能定的偏好或取舍时，用 request_user_input 问一句。";
 
@@ -84,18 +88,19 @@ export interface PromptOptions {
   skillTexts?: readonly string[];
   /** Active job project id for job-scoped conversations (conv_job_<id>_*). */
   activeJobId?: number | null;
+  /** Optional custom PromptCacheEngine (defaults to globalPromptCache). */
+  cache?: PromptCacheEngine;
 }
 
 async function projectContextBlock(store: CoreStore, jobId: number | null | undefined): Promise<string> {
   if (!jobId) return "";
   const job = await store.get("job", jobId);
   if (!job) return "";
-  const [docs, events] = await Promise.all([
-    store.all("doc"),
-    store.all("event"),
+  const [jobDocs, jobEventsAll] = await Promise.all([
+    store.all("doc", jobId),
+    store.all("event", jobId),
   ]);
-  const jobDocs = docs.filter((doc) => doc.job_id === jobId);
-  const jobEvents = events.filter((event) => event.job_id === jobId && !event.done);
+  const jobEvents = jobEventsAll.filter((event) => !event.done);
   const docSummary = jobDocs.length
     ? jobDocs.map((doc) => `#${doc.id} [${DOC_KIND[doc.kind as DocKind] ?? String(doc.kind ?? "文档")}] ${String(doc.title ?? "未命名")}`).join("；")
     : "暂无";
@@ -115,7 +120,7 @@ const STATIC_PREFIX_CACHE = new Map<string, string>();
 const MAX_STATIC_PREFIX_CACHE = 64;
 
 /**
- * Build the byte-stable static prompt prefix (Identity + CORE_RULES + capabilityIndex + step cap).
+ * Build the byte-stable static prompt prefix (Identity + CORE_RULES + step cap + capabilityIndex).
  * Memoized in O(1) across turns and across 100+ concurrent agents so upstream LLM KV prompt caches
  * (Anthropic cache_control / OpenAI prompt_cache_key / DeepSeek / Qwen prefix cache) achieve maximal hit rate.
  */
@@ -139,48 +144,136 @@ export function buildStaticPromptPrefix(tools?: readonly string[], maxSteps?: nu
   return prefix;
 }
 
-export async function agentSystemPrompt(store: CoreStore, ctx: CoreContext, options: PromptOptions = {}): Promise<string> {
+/**
+ * Compile the canonical static-first Agent system prompt with PROMPT_CACHE_BOUNDARY,
+ * 3-tier PromptCacheEngine (L1 static, L2 epoch shared + SingleFlight, L3 semantic-ID LRU),
+ * and OpenAI/Anthropic KV-cache hints.
+ */
+export async function agentSystemPromptCompiled(
+  store: CoreStore,
+  ctx: CoreContext,
+  options: PromptOptions = {},
+): Promise<CompiledPrompt> {
+  const cache = options.cache ?? globalPromptCache;
+  const version = typeof store.version === "function" ? store.version() : null;
+  const maxSteps = options.maxSteps || MAX_STEPS;
   const arm = options.memoryArm ?? "index";
-  const staticPrefix = buildStaticPromptPrefix(options.tools, options.maxSteps);
+  const toolList = options.tools?.length ? options.tools : [];
+  const staticKey = `${maxSteps}|${toolList.join(",")}`;
 
-  // Execute all dynamic reads in parallel, with epoch-cached + singleflight-coalesced shared snapshots.
-  const [view, goalBlock, project, allSkills, memory] = await Promise.all([
-    overview(store, ctx),
-    epochCached(store, "prompt:goal", () => goalPromptBlock(store)),
-    options.activeJobId
-      ? epochCached(store, `prompt:project:${options.activeJobId}`, () => projectContextBlock(store, options.activeJobId))
-      : Promise.resolve(""),
-    epochCached(store, "prompt:skills", () => loadAllSkills(store)),
-    arm === "index"
-      ? Promise.all([
-        epochCached(store, "prompt:pref_rules", () => preferenceRules(store)),
-        options.skillTexts?.length
-          ? hierarchicalMemoryIndex(store, options.activeJobId, 60, 3200, options.skillTexts)
-          : epochCached(store, `prompt:mem_idx:${options.activeJobId ?? "global"}`, () => hierarchicalMemoryIndex(store, options.activeJobId, 60, 3200)),
-      ]).then(([ruled, idx]) =>
-        `用户的分层记忆索引（全局跨岗位继承 + 当前项目专属；只有标题，要细节请 get / search）：\n${idx}\n`
-        + (ruled ? `用户的口径和偏好（必须遵守，不当作事实）：\n${ruled}\n` : ""))
-      : arm === "full"
-        ? epochCached(store, "prompt:mem_full", () => memoryFull(store)).then(
-          (full) => `用户的记忆（全文，新的在前；标「待确认」的还不能当事实）：\n${full}\n`,
-        )
-        : Promise.resolve(""),
-  ]);
+  // Tier 0 (L1): Immutable Static Prefix — 100% byte-identical across turns, days, queries, and 100 canvas agents.
+  const staticBlock = cache.getOrBuildStatic(staticKey, () => buildStaticPromptPrefix(toolList, maxSteps));
 
-  const summary: Record<string, unknown> = {
-    stage: view.stage,
-    next_step: view.next_step,
-    jobs: Object.fromEntries(Object.entries(view.jobs).filter(([, count]) => count)),
-    todos: Object.fromEntries(Object.entries(view.todos).filter(([, items]) => items.length).map(([key, items]) => [key, items.length])),
-  };
-  if (view.mail) summary.mail = view.mail;
+  // Tier 1 (L2): Epoch-versioned Shared Workspace Context (coalesced via SingleFlight).
+  const sharedKey = `${ctx.today}|${arm}`;
+  const shared = await cache.getOrBuildShared(store, version, sharedKey, async () => {
+    const [view, goalBlock, allSkills, ruled, baseMemory, rawMemories, rawJobs] = await Promise.all([
+      overview(store, ctx),
+      goalPromptBlock(store),
+      loadAllSkills(store),
+      arm === "index" ? preferenceRules(store) : Promise.resolve(""),
+      arm === "index"
+        ? hierarchicalMemoryIndex(store, null, 60, 3200)
+        : arm === "full"
+          ? memoryFull(store)
+          : Promise.resolve(""),
+      arm === "index" ? store.all("memory") : Promise.resolve([]),
+      arm === "index" ? store.all("job") : Promise.resolve([]),
+    ]);
+    const jobScopedMemoryIds = new Set<number>();
+    for (const mem of rawMemories) {
+      if (typeof mem.job_id === "number" && mem.job_id > 0) jobScopedMemoryIds.add(mem.job_id);
+    }
+    const jobLabels: Record<number, string> = {};
+    for (const job of rawJobs) jobLabels[job.id] = label(job);
+    const shownMemoryIds = new Set<number>();
+    if (arm === "index" && baseMemory) {
+      for (const line of baseMemory.split("\n")) {
+        if (line.charCodeAt(0) === 35 /* '#' */) {
+          const sp = line.indexOf(" ");
+          const id = Number(sp > 1 ? line.slice(1, sp) : line.slice(1));
+          if (Number.isFinite(id) && id > 0) shownMemoryIds.add(id);
+        }
+      }
+    }
+    const summary: Record<string, unknown> = {
+      stage: view.stage,
+      next_step: view.next_step,
+      jobs: Object.fromEntries(Object.entries(view.jobs).filter(([, count]) => count)),
+      todos: Object.fromEntries(Object.entries(view.todos).filter(([, items]) => items.length).map(([key, items]) => [key, items.length])),
+    };
+    if (view.mail) summary.mail = view.mail;
 
-  const dynamicSuffix = `今天是 ${view.today}。\n`
-    + `用户现在的情况（overview 摘要）：${pyJson(summary)}\n`
-    + goalBlock
-    + project
-    + memory
-    + skillPrompt(matchSkills(options.skillTexts ?? [], allSkills), allSkills);
+    let memory = "";
+    if (arm === "index") {
+      memory = `用户的分层记忆索引（全局跨岗位继承 + 当前项目专属；只有标题，要细节请 get / search）：\n${baseMemory}\n`
+        + (ruled ? `用户的口径和偏好（必须遵守，不当作事实）：\n${ruled}\n` : "");
+    } else if (arm === "full") {
+      memory = `用户的记忆（全文，新的在前；标「待确认」的还不能当事实）：\n${baseMemory}\n`;
+    }
 
-  return `${staticPrefix}${PROMPT_CACHE_BOUNDARY}${dynamicSuffix}`;
+    const sharedBlock = `今天是 ${view.today}。\n`
+      + `用户现在的情况（overview 摘要）：${pyJson(summary)}\n`
+      + goalBlock
+      + memory;
+
+    return {
+      version: version ?? -1,
+      today: ctx.today,
+      memoryArm: arm,
+      sharedBlock,
+      allSkills,
+      memories: rawMemories,
+      jobLabels,
+      shownMemoryIds,
+      jobScopedMemoryIds,
+    };
+  });
+
+  // Match skills in-memory (pure RegExp test over small skill list — ~5us) to derive exact L3 key.
+  const matched = matchSkills(options.skillTexts ?? [], shared.allSkills);
+  const matchedIds = matched.map((s) => s.id).join(",");
+  const jobId = options.activeJobId ?? null;
+  const queryTexts = options.skillTexts?.filter(Boolean) ?? [];
+  const hasJobScopedMemory = jobId !== null && shared.jobScopedMemoryIds.has(jobId);
+  // O(|queryTokens|) zero-alloc inverted-index Top-K supplement lookup: canonicalizes L3 key by recalled memory IDs.
+  const needsMemorySupplement = arm === "index" && (
+    hasJobScopedMemory || (shared.memories.length > shared.shownMemoryIds.size && queryTexts.length > 0)
+  );
+  const supplement = needsMemorySupplement
+    ? selectMemorySupplementIds(
+      shared.memories,
+      shared.shownMemoryIds,
+      hasJobScopedMemory ? jobId : null,
+      queryTexts,
+    )
+    : { idsKey: "", records: [] };
+  const compiledKey = `${staticBlock.hash}|${sharedKey}|j:${jobId ?? 0}|s:${matchedIds}|m:${supplement.idsKey}`;
+
+  return cache.getOrCompile(store, version, compiledKey, async () => {
+    const project = await projectContextBlock(store, jobId);
+    const supplementBlock = formatMemorySupplementBlock(supplement.records, shared.jobLabels);
+    const skillsBlock = skillPrompt(matched, shared.allSkills);
+    const text = `${staticBlock.text}${PROMPT_CACHE_BOUNDARY}${shared.sharedBlock}${project}${supplementBlock}${skillsBlock}`;
+    const staticChars = staticBlock.text.length;
+    const sharedChars = staticChars + PROMPT_CACHE_BOUNDARY.length + shared.sharedBlock.length;
+    const promptCacheKey = `offeru_p_${staticBlock.hash}_${fnv1aHex(shared.sharedBlock).slice(0, 8)}`;
+    return {
+      text,
+      staticChars,
+      sharedChars,
+      promptCacheKey,
+      cacheHints: {
+        enableBreakpoints: true,
+        staticSystemChars: staticChars,
+        sharedSystemChars: sharedChars,
+        promptCacheKey,
+      },
+    };
+  });
+}
+
+export async function agentSystemPrompt(store: CoreStore, ctx: CoreContext, options: PromptOptions = {}): Promise<string> {
+  const compiled = await agentSystemPromptCompiled(store, ctx, options);
+  return compiled.text;
 }

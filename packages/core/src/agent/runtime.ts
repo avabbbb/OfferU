@@ -25,7 +25,7 @@ import {
 import { CoreError, type CoreContext, type CoreStore, type Json } from "../types";
 import { AgentHost, type AgentHostDeps, type PreparedAttachments, type ResolvedLlm, type RunOptions } from "./host";
 import type { AgentTool } from "./loop";
-import { AGENT_ACTOR, agentSystemPrompt, type MemoryArm } from "./prompt";
+import { AGENT_ACTOR, agentSystemPrompt, agentSystemPromptCompiled, type MemoryArm } from "./prompt";
 import { AgentConversations, AgentRunState, jobIdFromConversationId, type AgentRunStore } from "./run-state";
 import { CORE_TOOL_SPECS, coreToolSpecs, registrySpecs } from "./tool-specs";
 import { skillReadTool, toolManualTool } from "./discovery";
@@ -129,6 +129,13 @@ export function createAgentRuntime(deps: AgentRuntimeDeps): AgentHost {
       return (await deps.store.changes(1000)).filter((row) => row.op === op).map((row) => row.id).sort((a, b) => a - b);
     },
     systemPrompt: ({ maxSteps, texts, conversationId }) => agentSystemPrompt(deps.store, agentContext(), {
+      maxSteps,
+      memoryArm: deps.memoryArm,
+      tools: toolNames(),
+      skillTexts: texts,
+      activeJobId: jobIdFromConversationId(conversationId),
+    }),
+    systemPromptCompiled: ({ maxSteps, texts, conversationId }) => agentSystemPromptCompiled(deps.store, agentContext(), {
       maxSteps,
       memoryArm: deps.memoryArm,
       tools: toolNames(),

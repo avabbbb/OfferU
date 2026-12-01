@@ -32,6 +32,58 @@ import { checkStyle, LEGACY_TEMPLATE } from "./resume/style";
 
 type Args = Record<string, unknown>;
 
+interface SearchEntry {
+  id: number;
+  label: string;
+  raw: string;
+  lower: string;
+}
+
+interface StoreReadMemo {
+  version: number;
+  searchByType: Map<RecordType, SearchEntry[]>;
+  searchQueryCache: Map<string, Array<{ type: RecordType; id: number; label: string; snippet: string }>>;
+}
+
+const readMemos = new WeakMap<CoreStore, StoreReadMemo>();
+
+function readMemoFor(store: CoreStore): { version: number; memo: StoreReadMemo } | null {
+  if (typeof store.version !== "function") return null;
+  const version = store.version();
+  let memo = readMemos.get(store);
+  if (!memo || memo.version !== version) {
+    memo = {
+      version,
+      searchByType: new Map(),
+      searchQueryCache: new Map(),
+    };
+    readMemos.set(store, memo);
+  }
+  return { version, memo };
+}
+
+function countOccurrences(haystack: string, needle: string): number {
+  let count = 0;
+  let pos = haystack.indexOf(needle);
+  const step = needle.length;
+  while (pos !== -1) {
+    count += 1;
+    pos = haystack.indexOf(needle, pos + step);
+  }
+  return count;
+}
+
+function buildSearchEntry(record: StoredRecord): SearchEntry {
+  const parts: string[] = [];
+  for (const [key, value] of Object.entries(record)) {
+    if (key === "id" || key === "type" || key === "created_at" || key === "updated_at" || key === "job_id") continue;
+    if (value === null || value === undefined || value === "") continue;
+    parts.push(typeof value === "string" ? value : JSON.stringify(value));
+  }
+  const raw = parts.join(" ");
+  return { id: record.id, label: label(record), raw, lower: raw.toLowerCase() };
+}
+
 const recordType = (value: unknown): RecordType => {
   if (!isRecordType(value)) throw new CoreError("type 只能是 profile / memory / job / event / doc");
   return value;
@@ -519,29 +571,54 @@ export async function searchRecords(store: CoreStore, args: Args): Promise<{ ite
   const picked = Array.isArray(args.types) ? args.types.filter(isRecordType) : [];
   const types = picked.length ? picked : (["profile", "memory", "job", "event", "doc"] as RecordType[]);
   const limit = Math.max(1, Math.min(100, typeof args.limit === "number" ? args.limit : 20));
+  const memoCtx = readMemoFor(store);
+  const queryCacheKey = memoCtx ? `${types.join(",")}|${limit}|${terms.join("\0")}` : "";
+  if (memoCtx) {
+    const cachedResult = memoCtx.memo.searchQueryCache.get(queryCacheKey);
+    if (cachedResult) return { items: cachedResult.slice() };
+  }
   const hits: Array<{ score: number; item: { type: RecordType; id: number; label: string; snippet: string } }> = [];
-  for (const type of types) {
-    for (const record of (await store.all(type))) {
-      const raw = Object.entries(record)
-        .filter(([key, value]) => !["id", "type", "created_at", "updated_at", "job_id"].includes(key) && value !== null && value !== "")
-        .map(([, value]) => (typeof value === "string" ? value : JSON.stringify(value)))
-        .join(" ");
-      const text = raw.toLowerCase();
-      const score = terms.reduce((sum, term) => sum + text.split(term).length - 1, 0);
+  const typeEntries = await Promise.all(types.map(async (type) => {
+    if (memoCtx) {
+      let cached = memoCtx.memo.searchByType.get(type);
+      if (!cached) {
+        cached = (await store.all(type)).map(buildSearchEntry);
+        memoCtx.memo.searchByType.set(type, cached);
+      }
+      return { type, entries: cached };
+    }
+    return { type, entries: (await store.all(type)).map(buildSearchEntry) };
+  }));
+  const firstTerm = terms[0];
+  for (const { type, entries } of typeEntries) {
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i];
+      let score = 0;
+      for (let t = 0; t < terms.length; t += 1) {
+        score += countOccurrences(entry.lower, terms[t]);
+      }
       if (!score) continue;
-      const at = Math.max(0, text.indexOf(terms[0]));
+      const at = Math.max(0, entry.lower.indexOf(firstTerm));
       hits.push({
         score,
         item: {
           type,
-          id: record.id,
-          label: label(record),
-          snippet: raw.slice(Math.max(0, at - 40), at + 80),
+          id: entry.id,
+          label: entry.label,
+          snippet: entry.raw.slice(Math.max(0, at - 40), at + 80),
         },
       });
     }
   }
-  return { items: hits.sort((a, b) => b.score - a.score).slice(0, limit).map((hit) => hit.item) };
+  const items = hits.sort((a, b) => b.score - a.score).slice(0, limit).map((hit) => hit.item);
+  if (memoCtx) {
+    if (memoCtx.memo.searchQueryCache.size >= 64) {
+      const oldest = memoCtx.memo.searchQueryCache.keys().next().value;
+      if (oldest !== undefined) memoCtx.memo.searchQueryCache.delete(oldest);
+    }
+    memoCtx.memo.searchQueryCache.set(queryCacheKey, items);
+  }
+  return { items: items.slice() };
 }
 
 export type Overview = {
@@ -584,6 +661,7 @@ export async function overview(store: CoreStore, ctx: CoreContext): Promise<Over
       .sort((a, b) => String(a.at ?? "9999").localeCompare(String(b.at ?? "9999")));
 
     const todos: Overview["todos"] = { overdue: [], today: [], week: [], later: [], undated: [] };
+    const weekLimit = addDays(ctx.today, 7);
     for (const event of events) {
       const day = dayOf(event.at);
       const bucket = !day
@@ -592,7 +670,7 @@ export async function overview(store: CoreStore, ctx: CoreContext): Promise<Over
           ? "overdue"
           : day === ctx.today
             ? "today"
-            : day <= addDays(ctx.today, 7)
+            : day <= weekLimit
               ? "week"
               : "later";
       todos[bucket].push(brief(event));
@@ -614,10 +692,12 @@ export async function overview(store: CoreStore, ctx: CoreContext): Promise<Over
             : jobs.length
               ? "preparing"
               : "not_started";
+    const soonLimit = addDays(ctx.today, 2);
     const soon = [...todos.today, ...todos.week].filter((event) =>
       ["test", "interview", "deadline"].includes(String(event.kind))
-      && (dayOf(event.at) ?? "9999") <= addDays(ctx.today, 2));
-    const stale = statuses.applied.filter((job) => String(job.updated_at).slice(0, 10) <= addDays(ctx.today, -7));
+      && (dayOf(event.at) ?? "9999") <= soonLimit);
+    const staleLimit = addDays(ctx.today, -7);
+    const stale = statuses.applied.filter((job) => String(job.updated_at).slice(0, 10) <= staleLimit);
 
     let nextStep: Overview["next_step"];
     if (todos.overdue.length) {

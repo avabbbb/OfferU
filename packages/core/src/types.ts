@@ -113,6 +113,11 @@ export interface CoreStore {
   replaceAll?(rows: import("./data").DataRows): Promise<void>;
   /** Optional: engine-level check (SQLite PRAGMA integrity_check / foreign_key_check / user_version). */
   checkIntegrity?(): Promise<{ integrity_check: string[]; foreign_key_violations: unknown[][]; user_version: number }>;
+  /**
+   * Optional monotonic write-epoch counter (and external DB data_version check on SQLite).
+   * Enables O(1) coherent read & prompt caching with zero stale reads.
+   */
+  version?(): number;
 }
 
 /**

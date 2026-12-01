@@ -11,6 +11,6 @@ export function toneOf(text: string): Tone {
   return TONES[hash % TONES.length];
 }
 
-export function Pill({ tone, children, title }: { tone: Tone; children: ReactNode; title?: string }) {
-  return <span className={`ou-pill ou-tone-${tone}`} title={title}><span className="truncate">{children}</span></span>;
+export function Pill({ tone, children, title, "data-testid": testId }: { tone: Tone; children: ReactNode; title?: string; "data-testid"?: string }) {
+  return <span className={`ou-pill ou-tone-${tone}`} title={title} data-testid={testId}><span className="truncate">{children}</span></span>;
 }

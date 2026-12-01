@@ -6,6 +6,7 @@ import { PageLoading } from "@/components/layout/PageState";
 
 const TodayPage = lazy(() => import("@/app/page"));
 const ChatPage = lazy(() => import("@/app/chat/page"));
+const CanvasPage = lazy(() => import("@/app/canvas/page"));
 const JobsPage = lazy(() => import("@/app/jobs/page"));
 const JobDetailPage = lazy(() => import("@/app/jobs/[id]/page"));
 const ResumePage = lazy(() => import("@/app/resume/page"));
@@ -28,6 +29,7 @@ export function OfferURoutes() {
       <Routes>
         <Route path="/" element={<TodayPage />} />
         <Route path="/chat" element={<ChatPage />} />
+        <Route path="/canvas" element={<CanvasPage />} />
         <Route path="/jobs" element={<JobsPage />} />
         <Route path="/jobs/:id" element={<JobDetailPage />} />
         <Route path="/resume" element={<ResumePage />} />

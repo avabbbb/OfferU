@@ -13,6 +13,15 @@ export class BrowserDemoStore implements CoreStore {
   private loading: Promise<void> | null = null;
   private writes: Promise<void> = Promise.resolve();
   private txQueue: Promise<unknown> = Promise.resolve();
+  private _version = 1;
+  private persistScheduled = false;
+  private persistWaiters: Array<() => void> = [];
+
+  // O(1) read indexes rebuilt lazily when `_indexedVersion !== _version`
+  private _indexedVersion = -1;
+  private byType = new Map<RecordType, StoredRecord[]>();
+  private byTypeId = new Map<RecordType, Map<number, StoredRecord>>();
+  private byTypeJob = new Map<RecordType, Map<number, StoredRecord[]>>();
 
   private readonly storage: LocalForage;
 
@@ -24,6 +33,45 @@ export class BrowserDemoStore implements CoreStore {
     this.storage = localforage.createInstance({ name: database, storeName: "records" });
   }
 
+  version(): number {
+    return this._version;
+  }
+
+  private bump(): void {
+    this._version += 1;
+  }
+
+  private ensureIndex(): void {
+    if (this._indexedVersion === this._version) return;
+    this.byType.clear();
+    this.byTypeId.clear();
+    this.byTypeJob.clear();
+    const state = this.current();
+    for (const record of state.records) {
+      let arr = this.byType.get(record.type);
+      if (!arr) { arr = []; this.byType.set(record.type, arr); }
+      arr.push(record);
+
+      let idMap = this.byTypeId.get(record.type);
+      if (!idMap) { idMap = new Map(); this.byTypeId.set(record.type, idMap); }
+      idMap.set(record.id, record);
+
+      if (record.job_id !== null && record.job_id !== undefined) {
+        let jobMap = this.byTypeJob.get(record.type);
+        if (!jobMap) { jobMap = new Map(); this.byTypeJob.set(record.type, jobMap); }
+        let jobArr = jobMap.get(record.job_id);
+        if (!jobArr) { jobArr = []; jobMap.set(record.job_id, jobArr); }
+        jobArr.push(record);
+      }
+    }
+    const cmp = (a: StoredRecord, b: StoredRecord) => String(b.updated_at).localeCompare(String(a.updated_at)) || b.id - a.id;
+    for (const arr of this.byType.values()) arr.sort(cmp);
+    for (const jobMap of this.byTypeJob.values()) {
+      for (const arr of jobMap.values()) arr.sort(cmp);
+    }
+    this._indexedVersion = this._version;
+  }
+
   async ready(): Promise<Promise<void>> {
     this.loading ??= this.load();
     await this.loading;
@@ -33,9 +81,11 @@ export class BrowserDemoStore implements CoreStore {
     const saved = await this.storage.getItem<DemoState>(STATE_KEY);
     if (saved && saved.version === 1 && Array.isArray(saved.records) && Array.isArray(saved.changes)) {
       this.state = saved;
+      this.bump();
       return;
     }
     this.state = this.initialState();
+    this.bump();
     await this.storage.setItem(STATE_KEY, this.state);
   }
 
@@ -45,16 +95,26 @@ export class BrowserDemoStore implements CoreStore {
   }
 
   async all(type: RecordType, jobId?: number | null): Promise<StoredRecord[]> {
-    const items = this.current().records.filter((record) => record.type === type && (jobId === undefined || record.job_id === jobId));
-    return [...items].sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)) || b.id - a.id);
+    this.ensureIndex();
+    if (jobId === undefined) return (this.byType.get(type) ?? []).slice();
+    if (jobId === null) return (this.byType.get(type) ?? []).filter((r) => r.job_id === null);
+    return (this.byTypeJob.get(type)?.get(jobId) ?? []).slice();
   }
 
   async get(type: RecordType, id: number): Promise<StoredRecord | null> {
-    return this.current().records.find((record) => record.type === type && record.id === id) ?? null;
+    this.ensureIndex();
+    return this.byTypeId.get(type)?.get(id) ?? null;
   }
 
   async first(type: RecordType): Promise<StoredRecord | null> {
-    return this.current().records.filter((record) => record.type === type).sort((a, b) => a.id - b.id)[0] ?? null;
+    this.ensureIndex();
+    const list = this.byType.get(type);
+    if (!list || !list.length) return null;
+    let best = list[0];
+    for (let i = 1; i < list.length; i += 1) {
+      if (list[i].id < best.id) best = list[i];
+    }
+    return best;
   }
 
   async put(type: RecordType, data: Json, options: PutOptions): Promise<StoredRecord> {
@@ -89,7 +149,8 @@ export class BrowserDemoStore implements CoreStore {
         if (merged[key] === null && !["job_id"].includes(key)) delete merged[key];
       }
       state.records = state.records.map((record) => (record.id === existing.id ? merged : record));
-      return clone(merged);
+      this.bump();
+      return { ...merged };
     }
     const id = options.id ?? state.nextRecordId++;
     if (options.id !== undefined) state.nextRecordId = Math.max(state.nextRecordId, id + 1);
@@ -102,16 +163,19 @@ export class BrowserDemoStore implements CoreStore {
       updated_at: options.now,
     };
     state.records.push(record);
-    return clone(record);
+    this.bump();
+    return { ...record };
   }
 
   async remove(type: RecordType, id: number): Promise<void> {
     const state = this.current();
     state.records = state.records.filter((record) => !(record.type === type && record.id === id));
+    this.bump();
   }
 
   async changes(limit: number): Promise<ChangeRow[]> {
-    return clone([...this.current().changes].sort((a, b) => b.id - a.id).slice(0, limit));
+    const list = this.current().changes;
+    return [...list].sort((a, b) => b.id - a.id).slice(0, limit).map((row) => ({ ...row }));
   }
 
   async getChange(id: number): Promise<ChangeRow | null> {
@@ -119,13 +183,20 @@ export class BrowserDemoStore implements CoreStore {
   }
 
   async lastChange(): Promise<ChangeRow | null> {
-    return this.current().changes.reduce<ChangeRow | null>((last, row) => (!last || row.id > last.id ? row : last), null);
+    const list = this.current().changes;
+    if (!list.length) return null;
+    let best = list[0];
+    for (let i = 1; i < list.length; i += 1) {
+      if (list[i].id > best.id) best = list[i];
+    }
+    return best;
   }
 
   async addChange(row: Omit<ChangeRow, "id" | "undone_at">): Promise<number> {
     const state = this.current();
     const id = state.nextChangeId++;
     state.changes.push({ ...row, id, undone_at: null });
+    this.bump();
     return id;
   }
 
@@ -133,28 +204,26 @@ export class BrowserDemoStore implements CoreStore {
     const row = this.current().changes.find((change) => change.id === id);
     if (!row) throw new Error(`改动 #${id} 不存在`);
     Object.assign(row, patch);
+    this.bump();
   }
 
-  /**
-   * All-or-nothing over the in-memory state: on failure the snapshot taken at
-   * BEGIN is restored, on success the state is flushed to IndexedDB.
-   *
-   * Transactions are strictly serialized and never nest (CoreStore contract).
-   * There is no AsyncLocalStorage in the page, so an instance flag cannot tell
-   * "nested call from inside fn" from "independent request that arrived while
-   * fn was awaiting" — the old `inTx` shortcut let the independent one join and
-   * then vanish in the first one's rollback. Every call now queues; composite
-   * writes use saveRecordInTx instead of opening an inner transaction.
-   */
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.txQueue.then(async () => {
-      const before = clone(this.current());
+      const cur = this.current();
+      const snapRecords = cur.records.slice();
+      const snapChanges = cur.changes.map((c) => ({ ...c }));
+      const snapNextRecordId = cur.nextRecordId;
+      const snapNextChangeId = cur.nextChangeId;
       try {
         const result = await fn();
         await this.flush();
         return result;
       } catch (error) {
-        this.state = before;
+        cur.records = snapRecords;
+        cur.changes = snapChanges;
+        cur.nextRecordId = snapNextRecordId;
+        cur.nextChangeId = snapNextChangeId;
+        this.bump();
         throw error;
       }
     });
@@ -162,13 +231,23 @@ export class BrowserDemoStore implements CoreStore {
     return run;
   }
 
-  /** Persist the current snapshot; writes are serialized so a slow IndexedDB write never reorders. */
+  /** Coalesced IndexedDB persistence: bursts of writes share a single microtask flush. */
   flush(): Promise<void> {
-    const snapshot = this.state ? clone(this.state) : null;
-    this.writes = this.writes.then(async () => {
-      if (snapshot) await this.storage.setItem(STATE_KEY, snapshot);
+    return new Promise<void>((resolve) => {
+      this.persistWaiters.push(resolve);
+      if (this.persistScheduled) return;
+      this.persistScheduled = true;
+      queueMicrotask(() => {
+        this.persistScheduled = false;
+        const waiters = this.persistWaiters.splice(0, this.persistWaiters.length);
+        const stateRef = this.state;
+        this.writes = this.writes.then(async () => {
+          if (stateRef) await this.storage.setItem(STATE_KEY, stateRef);
+        }).catch(() => undefined).finally(() => {
+          for (const done of waiters) done();
+        });
+      });
     });
-    return this.writes;
   }
 
   /** export_data: both "tables", ids ascending. */
@@ -188,18 +267,21 @@ export class BrowserDemoStore implements CoreStore {
     const top = Math.max(0, ...rows.records.map((row) => row.id), ...rows.changes.map((row) => row.record_id));
     state.nextRecordId = top + 1;
     state.nextChangeId = Math.max(0, ...rows.changes.map((row) => row.id)) + 1;
+    this.bump();
   }
 
   /** Replace the entire demo state, e.g. after importing a portable data package. */
   async replace(next: DemoState): Promise<Promise<void>> {
     await this.writes;
     this.state = clone(next);
+    this.bump();
     await this.storage.setItem(STATE_KEY, this.state);
   }
 
   async reset(): Promise<Promise<void>> {
     await this.writes;
     this.state = this.initialState();
+    this.bump();
     await this.storage.setItem(STATE_KEY, this.state);
   }
 
@@ -214,4 +296,3 @@ export const demoStore = new BrowserDemoStore();
 export async function resetDemoData(): Promise<void> {
   await demoStore.reset();
 }
-

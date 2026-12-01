@@ -11,7 +11,7 @@ import { AdaptivePriorityBulkhead, type BulkheadProviderSnapshot, type Concurren
 import { LlmHttpError, type ChatRequest, type ChatResult, type LlmChatOptions, type LlmClient, type LlmMessage, type LlmStreamEvent } from "./llm";
 
 /** Concurrent model requests per provider when nothing else is configured. */
-export const MODEL_CALLS_PER_PROVIDER = 4;
+export const MODEL_CALLS_PER_PROVIDER = 16;
 
 function isThrottleError(cause: unknown): boolean {
   if (cause instanceof LlmHttpError) return cause.status === 429 || cause.status === 503;
@@ -104,8 +104,11 @@ export function limitLlm(client: LlmClient, limiter: ModelCallLimiter, priority:
       const permit = await limiter.acquirePermit(key, { priority, signal: request.signal });
       try {
         const result = await complete(request);
-        if (result.finishReason === "error" && isThrottleError(result.error)) permit.reportThrottle();
-        else permit.reportSuccess();
+        if (result.errorStatus === 429 || result.errorStatus === 503 || (result.finishReason === "error" && isThrottleError(result.error))) {
+          permit.reportThrottle();
+        } else {
+          permit.reportSuccess();
+        }
         return result;
       } catch (cause) {
         if (isThrottleError(cause)) permit.reportThrottle();
@@ -122,7 +125,7 @@ export function limitLlm(client: LlmClient, limiter: ModelCallLimiter, priority:
       let throttled = false;
       try {
         for await (const ev of completeStream(request)) {
-          if (ev.type === "done" && ev.result.finishReason === "error" && isThrottleError(ev.result.error)) {
+          if (ev.type === "done" && (ev.result.errorStatus === 429 || ev.result.errorStatus === 503 || (ev.result.finishReason === "error" && isThrottleError(ev.result.error)))) {
             throttled = true;
           }
           yield ev;

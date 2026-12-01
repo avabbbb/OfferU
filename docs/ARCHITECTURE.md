@@ -15,8 +15,8 @@
 
 ```text
 packages/core/            纯规则：types / operations（records + changes + 撤销）/ concurrency（RingDeque / Singleflight / StoreEpochCache / AdaptivePriorityBulkhead）/ tools（工具表与 schema）
-                          llm（静态前置 + 3 断点 Prompt Cache 与 400 回退）/ llm-limit（AIMD 自适应并发隔离舱）/ llm-config / llm-presets / config（/api/config 规则）/ career-vault（Markdown Vault 轻量投影、Epoch 缓存与冲突回写）
-                          research / resume / attachments / data / data-backups / agent（含目标、分层记忆与 Top-K 相关召回、混合上下文压缩、只读并发写屏障、动态面板 2.0、自然语言定时任务 `schedules`、混合主动推理、邮箱同步、零Token初筛、Role Intelligence、面试自进化、Hark Specialties & RSI、以及 7 大求职复合工作流与 `career_vault` / `career_specialty` / `career_schedule`）/ agent-board
+                          llm（静态前置 + 3/4 断点 Prompt Cache、PiiSessionVault 跨轮稳定脱敏与 400 回退）/ llm-limit（AIMD 自适应并发隔离舱）/ llm-config / llm-presets / config（/api/config 规则）/ career-vault（Markdown Vault 轻量投影、Epoch 缓存与冲突回写）
+                          research / resume / attachments / data / data-backups / agent（含目标、分层记忆与零分配倒排索引 Top-K 召回、混合上下文压缩、三层 PromptCacheEngine、100-Agent 并发画布调度器 `agent/concurrency.ts`、只读并发写屏障、动态面板 2.0、自然语言定时任务 `schedules`、混合主动推理、邮箱同步、零Token初筛、Role Intelligence、面试自进化、Hark Specialties & RSI、以及 7 大求职复合工作流与 `career_vault` / `career_specialty` / `career_schedule`）/ agent-board
                           vault（records ⇄ Markdown 文件、YAML 子集、文件名规则、zip 读写；格式见 vault.md）
 backend-ts/src/app.ts     createApp(deps)：CORS、配对 token、/api/health、错误映射，挂 routes/
 backend-ts/src/routes/    运行时无关的路由模块，每个领域一个文件（含 career-os.ts、data.ts 等）；只解析参数、调 core、回 JSON
@@ -59,7 +59,7 @@ frontend/src/lib/demo/    展示站 demo 的 BrowserDemoStore（网页版复用�
 | 命名备份 / 恢复 | ✅ IndexedDB | ❌ | ✅ `<data>/backups` | |
 | 导出全部数据 / 从导出恢复（`/api/data/export-all*`、`/api/data/import-all*`） | ✅ 页面里打 zip 下载、上传 zip 恢复 | ❌ | ✅ 写到文件夹 + 旁边 zip、从文件夹恢复；`offeru data export` / `offeru data import` | 密钥只在设了导出口令时加密进 `.offeru/secrets.enc`。清单和格式见 [vault.md](./vault.md) |
 | 模型设置（`/api/config`） | ✅ 加密存 IndexedDB | ❌ | ✅ `<data>/offeru-ts-config.json`（0600） | 一键导入未迁，501；不接系统钥匙串。从 Python 桌面版升级后模型列表会从 `<data>/config.json` 导入，但 Key 在系统钥匙串里读不到，需要重填 |
-| 内置 Agent（运行、流式、恢复） | ✅ 运行记录存 IndexedDB | ❌ | ✅ SQLite | 关页面会中断运行，重开后标记可恢复 |
+| 内置 Agent（运行、流式、恢复、100 并发画布 `#/canvas`） | ✅ 运行记录存 IndexedDB（结构共享 + 微任务合并刷盘） | ❌ | ✅ SQLite（Epoch CoW 缓存 + `data_version` 一致性） | 关页面会中断运行，重开后标记可恢复；画布通过 `/api/agent/canvas/*` 支持最多 128 并发调度与 Prompt Cache 遥测 |
 | 模型调用 | 直连，失败走 `/llm-proxy` | 转发 | 直连 | 本地模型（localhost）始终直连 |
 | 联网搜索（Bocha / Tavily / Serper / Exa / Brave） | ✅ 设置加密存 IndexedDB + 插件 5 域名白名单转发 | ❌ | ✅ 设置文件或环境变量（自动回退链） | Key 在「设置 › 账号与来源」配置；网页版配合插件零 CORS 障碍直连搜索服务商，不经 Worker |
 | Career OS 主动工作流（`/api/agent/*`：邮箱归档、初筛、Role Intelligence、原汤化原食、面试自进化、动态面板 2.0 `reply/restore/layout`、Skill RSI） | ✅ 规则、BYOK 推理与插件网页邮箱/搜索均可用 | ❌ 501 | ✅ 规则 + BYOK 或继承本机外部 Super Agent（`agy` 等） | 伴侣侧另有 SQLite 后台任务账本与 L0–L3 常驻调度器（关闭页面仍可运行，电脑关机不常驻） |

@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -6,14 +5,19 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MemoryS3, openPairing } from "@offeru/sync";
+import { ensureBundledCli, runBundledCli } from "./helpers/fast-cli";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dirs: string[] = [];
 const servers: Server[] = [];
 
-afterEach(() => {
+beforeAll(async () => {
+  await ensureBundledCli();
+});
+
+afterAll(() => {
   servers.splice(0).forEach((server) => server.close());
   dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true }));
 });
@@ -50,15 +54,7 @@ function s3Server(s3: MemoryS3): Promise<string> {
 }
 
 function cli(dir: string, args: string[], env: Record<string, string> = {}, stdin?: string) {
-  return new Promise<{ code: number; out: string; err: string }>((done) => {
-    // No OFFERU_LLM_* from the developer's shell: the model must come from the saved settings.
-    const base = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("OFFERU_LLM_")));
-    const child = execFile(process.execPath, ["--import", "tsx", join(here, "../src/cli.ts"), ...args], {
-      cwd: join(here, ".."),
-      env: { ...base, OFFERU_DATA_DIR: dir, OFFERU_DB_PATH: join(dir, "offeru.db"), ...env },
-    }, (error, stdout, stderr) => done({ code: error ? Number(error.code) : 0, out: stdout, err: stderr }));
-    if (stdin !== undefined) child.stdin?.end(stdin);
-  });
+  return runBundledCli(dir, args, env, stdin, true);
 }
 
 /** An OpenAI-compatible endpoint that answers every chat with one resume item. */

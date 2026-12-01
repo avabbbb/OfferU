@@ -75,6 +75,14 @@ export default function ChatPage() {
               ? "已自动带入该岗位的描述、定制简历、邮件记录与面试复盘"
               : "切换岗位即可自动带入上下文，无需重复贴材料"}
           </span>
+          <Link
+            href="/canvas"
+            className="ou-button ou-button-secondary ou-button-sm shrink-0 no-underline"
+            data-testid="chat-open-canvas"
+          >
+            <span>100 并发画布</span>
+            <ArrowUpRight size={12} aria-hidden />
+          </Link>
           {selectedJob && (
             <Link
               href={`/jobs/${selectedJob.id}`}

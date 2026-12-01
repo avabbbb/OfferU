@@ -4,6 +4,7 @@
 
 | 日期 | 标题 | 核心议题 |
 | --- | --- | --- |
+| 2026-12-01 | [单画布 100 Agent 并发、22x 堆内存削减与 420x 热缓存 CI：OfferU 运行时性能与质量工程复盘](./2026-12-01-high-concurrency-prompt-cache-fast-ci.md) | 100 并发画布 DRR+Vegas/AIMD 调度、三层 Prompt Cache 与零分配倒排记忆召回、PiiSessionVault 修复跨轮 KV 击穿、Playwright 100-Trace 实机录屏、500 画像商业清洗数据集与 SHA-256 增量 CI |
 | 2026-12-01 | [为什么「100 倍加速」不能靠吹牛：OfferU 的 3 断点前缀 Prompt Cache、纯 TS 百级并发引擎与 Hark Pro++ 完整闭环](./2026-12-01-prompt-cache-100-agent-concurrency-hark-pro-plus.md) | 区分本地延迟与上游 KV-Cache 物理边界、静态前置 + 3 断点滚动 Prompt Cache（`0%→100%` 前缀稳定、`92.94%` 多轮可缓存）、纯 TS 百级并发引擎（`RingDeque`/`Singleflight`/`StoreEpochCache`/`AdaptivePriorityBulkhead`）、只读并发写屏障、Hark Pro++ 10/10 齐平与 `Schedules` |
 | 2026-11-30 | [插件跟上网页版：为什么复制 Token 而不是共享 Token](./2026-11-30-extension-squarer-corners.md) | 插件弹窗 / 填表浮层 / 邮件浮层跟全站改方加深；Shadow DOM 里同名同值的局部 Token、按高度定形状的规则 |
 | 2026-11-30 | [OfferU = Hark for Career：为什么我们喊停「再造 Agent Runtime」，用 Less is More 消融验证 7 大求职工作流、Specialties 与零向量库 Vault](./2026-11-30-hark-for-career-less-is-more.md) | Hark for Career 产品边界校准、7 大求职复合工具零平行复用、Hark Specialties 极简实现、80 条记忆与 Obsidian Vault 消融实证（为何拒绝提前上向量库） |

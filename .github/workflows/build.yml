@@ -23,6 +23,17 @@ on:
 permissions:
   contents: read
 
+# Cancel superseded runs on the same PR/branch immediately (eliminates redundant runner minutes & memory).
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  VITEST_MAX_WORKERS: "2"
+  NODE_OPTIONS: "--max-old-space-size=1024"
+  NPM_CONFIG_AUDIT: "false"
+  NPM_CONFIG_FUND: "false"
+
 jobs:
   changes:
     name: Detect changed areas
@@ -109,17 +120,24 @@ jobs:
           cache: npm
           cache-dependency-path: backend-ts/package-lock.json
 
+      - name: Restore content-addressed CI test cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-cache
+          key: ci-cache-backend-${{ runner.os }}-${{ hashFiles('packages/core/src/**', 'packages/sync/src/**', 'backend-ts/src/**', 'backend-ts/test/**', 'backend-ts/package-lock.json') }}
+          restore-keys: |
+            ci-cache-backend-${{ runner.os }}-
+
       - name: Install TS backend dependencies
         working-directory: backend-ts
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Typecheck TS backend
         working-directory: backend-ts
         run: npm run typecheck
 
       - name: Run TS backend tests
-        working-directory: backend-ts
-        run: npm test
+        run: node scripts/ci/fast-ci.mjs --tasks backend-tests
 
   frontend-quality:
     name: Frontend typecheck and build
@@ -141,19 +159,25 @@ jobs:
             frontend/package-lock.json
             backend-ts/package-lock.json
 
+      - name: Restore content-addressed CI frontend cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-cache
+          key: ci-cache-frontend-${{ runner.os }}-${{ hashFiles('packages/core/src/**', 'backend-ts/src/**', 'frontend/src/**', 'frontend/package-lock.json') }}
+          restore-keys: |
+            ci-cache-frontend-${{ runner.os }}-
+
       # The web build and the typecheck compile backend-ts/src (in-page backend), so both need their dependencies.
       - name: Install frontend and TS backend dependencies
         run: |
-          npm --prefix backend-ts ci
-          npm --prefix frontend ci
+          npm --prefix backend-ts ci --prefer-offline --no-audit --no-fund
+          npm --prefix frontend ci --prefer-offline --no-audit --no-fund
 
       - name: Typecheck
-        working-directory: frontend
-        run: npm run typecheck
+        run: node scripts/ci/fast-ci.mjs --tasks frontend-typecheck
 
       - name: Run frontend tests
-        working-directory: frontend
-        run: npm test
+        run: node scripts/ci/fast-ci.mjs --tasks frontend-tests
 
       - name: Test visual design audit rules
         working-directory: frontend
@@ -257,11 +281,20 @@ jobs:
             backend-ts/package-lock.json
             frontend/package-lock.json
 
+      - name: Cache Playwright Chromium browser binary
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('backend-ts/package-lock.json') }}
+
       - name: Install smoke dependencies
         run: |
-          npm --prefix backend-ts ci
-          npm --prefix frontend ci
-          node backend-ts/node_modules/playwright-core/cli.js install --with-deps chromium
+          npm --prefix backend-ts ci --prefer-offline --no-audit --no-fund
+          npm --prefix frontend ci --prefer-offline --no-audit --no-fund
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
+            node backend-ts/node_modules/playwright-core/cli.js install --with-deps chromium
+          fi
 
       - name: Start isolated frontend
         shell: bash

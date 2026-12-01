@@ -9,9 +9,16 @@ import type { Context, Hono } from "hono";
 import { streamSSE, type SSEStreamingApi } from "hono/streaming";
 import {
   CoreError,
+  MAX_CONCURRENT_AGENT_RUNS,
   MAX_UPLOAD_BYTES,
   MemoryAgentRunStore,
+  RingQueue,
+  globalPromptCache,
   loadAttachment,
+  type ChatRequest,
+  type LlmClient,
+  type LlmStreamEvent,
+  type SchedulerPriority,
   prepareAttachmentMessage,
   saveAttachment,
   type AttachmentDeps,
@@ -194,7 +201,7 @@ async function writeEvent(stream: SSEStreamingApi, event: RawRunEvent, durable?:
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** Replay durable events after `after`, then follow until the run's turn is finished. */
+/** Replay durable events after `after`, then follow until the run's turn is finished (sub-ms EventBus wakeup). */
 async function followRun(host: AgentHost, stream: SSEStreamingApi, runId: string, after: number): Promise<void> {
   let cursor = Math.max(0, Math.trunc(after) || 0);
   try {
@@ -214,7 +221,7 @@ async function followRun(host: AgentHost, stream: SSEStreamingApi, runId: string
         await stream.writeSSE({ event: "message", data: JSON.stringify({ response: runtimeResponseFromRun(run, conversation?.title || "") }) });
         return;
       }
-      await sleep(FOLLOW_POLL_MS);
+      await host.eventBus.waitFor(runId, FOLLOW_POLL_MS);
     }
   } catch (cause) {
     await stream.writeSSE({ event: "error", data: JSON.stringify(streamErrorPayload(cause, { run_id: runId })) });
@@ -225,23 +232,23 @@ function followResponse(c: Context<AppEnv>, host: AgentHost, runId: string, afte
   return streamSSE(c, (stream) => followRun(host, stream, runId, after));
 }
 
-/** A tiny async queue so the run never waits on a slow SSE client. */
+/** O(1) bounded RingQueue so the run never waits on a slow SSE client and avoids O(N) array shift churn. */
 function eventQueue() {
-  const items: RawRunEvent[] = [];
+  const items = new RingQueue<RawRunEvent>(1024);
   let wake: (() => void) | null = null;
   return {
     push(event: RawRunEvent) {
-      if (items.length >= 1000) return; // durable log stays authoritative
-      items.push(event);
+      if (!items.push(event)) return; // durable log stays authoritative
       wake?.();
     },
     async next(timeoutMs: number): Promise<RawRunEvent | null> {
-      if (items.length) return items.shift()!;
+      const first = items.shift();
+      if (first !== undefined) return first;
       await Promise.race([new Promise<void>((resolve) => { wake = resolve; }), sleep(timeoutMs)]);
       wake = null;
       return items.shift() ?? null;
     },
-    get size() { return items.length; },
+    get size() { return items.size; },
   };
 }
 
@@ -525,5 +532,329 @@ export function registerAgent(app: Hono<AppEnv>): void {
   app.post("/api/agent/runtime/actions/:actionId/undo", async (c) => {
     const ctx = { actor: USER_ACTOR, now: nowIso(), today: todayIso() };
     return c.json(await undoAgentAction(c.get("deps").store, c.req.param("actionId"), ctx));
+  });
+
+  // ---- 100-Agent High-Concurrency Canvas API (Vegas/AIMD + DRR + SingleFlight + Prompt Cache) ----
+
+  app.get("/api/agent/canvas/metrics", (c) => {
+    const host = agentHost(c.get("deps"));
+    const mem = typeof (globalThis as { process?: { memoryUsage?: () => { heapUsed: number; heapTotal: number; rss: number } } }).process?.memoryUsage === "function"
+      ? (globalThis as unknown as { process: { memoryUsage(): { heapUsed: number; heapTotal: number; rss: number } } }).process.memoryUsage()
+      : null;
+    return c.json({
+      runtime: host.status(),
+      scheduler: host.canvasScheduler.metrics(),
+      prompt_cache: globalPromptCache.stats(),
+      memory: mem ? { heap_used_bytes: mem.heapUsed, heap_total_bytes: mem.heapTotal, rss_bytes: mem.rss } : null,
+    });
+  });
+
+  app.post("/api/agent/canvas/cancel", (c) => {
+    const host = agentHost(c.get("deps"));
+    return c.json({ ok: true, cancelled: host.canvasScheduler.cancelAll() });
+  });
+
+  interface CanvasTaskInput {
+    id: string;
+    label?: string;
+    persona?: string;
+    category?: string;
+    message: string;
+    conversation_id?: string;
+    priority?: SchedulerPriority;
+    group?: string;
+    job_id?: number | null;
+    sandbox?: "read_only" | "workspace_write";
+    max_steps?: number;
+  }
+
+  function parseCanvasBatch(raw: unknown): { tasks: CanvasTaskInput[]; maxConcurrency: number; simulation: boolean } {
+    const body = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Json : {};
+    const list = Array.isArray(body.tasks) ? body.tasks : [];
+    if (!list.length || list.length > MAX_CONCURRENT_AGENT_RUNS) {
+      throw new CoreError(`tasks 需要 1–${MAX_CONCURRENT_AGENT_RUNS} 项`, "invalid");
+    }
+    const maxConcurrency = Math.min(
+      MAX_CONCURRENT_AGENT_RUNS,
+      Math.max(1, Math.trunc(Number(body.max_concurrency ?? 100)) || 100),
+    );
+    const simulation = Boolean(body.simulation);
+    const tasks: CanvasTaskInput[] = list.map((item, idx) => {
+      const obj = item && typeof item === "object" && !Array.isArray(item) ? item as Json : {};
+      const message = str(obj.message).trim();
+      if (!message || message.length > 4000) throw new CoreError(`tasks[${idx}].message 需要 1–4000 字符`, "invalid");
+      const rawPri = str(obj.priority || "canvas");
+      const priority: SchedulerPriority = rawPri === "interactive" || rawPri === "background" ? rawPri : "canvas";
+      const rawSandbox = str(obj.sandbox || "read_only");
+      const sandbox = rawSandbox === "workspace_write" ? "workspace_write" : "read_only";
+      return {
+        id: str(obj.id || `agent_${idx + 1}`).slice(0, 64),
+        label: str(obj.label || `Agent #${idx + 1}`).slice(0, 80),
+        persona: str(obj.persona || "").slice(0, 80),
+        category: str(obj.category || "general").slice(0, 48),
+        message,
+        conversation_id: obj.conversation_id ? str(obj.conversation_id).slice(0, 80) : undefined,
+        priority,
+        group: str(obj.group || obj.category || "canvas").slice(0, 48),
+        job_id: typeof obj.job_id === "number" && Number.isInteger(obj.job_id) && obj.job_id > 0 ? obj.job_id : null,
+        sandbox,
+        max_steps: Math.min(12, Math.max(1, Math.trunc(Number(obj.max_steps || 4)) || 4)),
+      };
+    });
+    return { tasks, maxConcurrency, simulation };
+  }
+
+  /**
+   * Deterministic offline trace LlmClient used ONLY when caller explicitly sets `simulation: true`
+   * (e.g. 100-agent canvas stress test & Playwright 100-trace replay). Executes real OfferU tools
+   * (overview / search / get / list / skill_read) through the full AgentHost + PromptCacheEngine loop.
+   */
+  function createSimulationLlm(task: CanvasTaskInput): LlmClient {
+    let step = 0;
+    return {
+      provider: "canvas-sim",
+      model: "offeru-canvas-trace-v1",
+      async chat() { return "模拟完成"; },
+      async *completeStream(request: ChatRequest): AsyncIterable<LlmStreamEvent> {
+        step += 1;
+        const sysText = String(request.messages[0]?.content ?? "");
+        const staticChars = request.cacheHints?.staticSystemChars ?? 0;
+        const sharedChars = request.cacheHints?.sharedSystemChars ?? staticChars;
+        const totalChars = Math.max(1, sysText.length);
+        const estimatedInput = Math.ceil(totalChars / 3);
+        const cachedTokens = Math.min(estimatedInput, Math.ceil(sharedChars / 3));
+
+        if (step === 1) {
+          const toolCalls = task.job_id
+            ? [
+              { id: `sim_${task.id}_1`, name: "get", arguments: JSON.stringify({ type: "job", id: task.job_id }), args: { type: "job", id: task.job_id } },
+              { id: `sim_${task.id}_2`, name: "overview", arguments: "{}", args: {} },
+            ]
+            : [
+              { id: `sim_${task.id}_1`, name: "overview", arguments: "{}", args: {} },
+              { id: `sim_${task.id}_2`, name: "search", arguments: JSON.stringify({ query: task.category || "简历", limit: 3 }), args: { query: task.category || "简历", limit: 3 } },
+            ];
+          yield {
+            type: "done",
+            result: {
+              provider: "canvas-sim",
+              model: "offeru-canvas-trace-v1",
+              content: "",
+              reasoning: "",
+              toolCalls,
+              finishReason: "tool_calls",
+              usage: { input_tokens: estimatedInput, output_tokens: 42, total_tokens: estimatedInput + 42, estimated: false, cached_input_tokens: cachedTokens },
+            },
+          };
+          return;
+        }
+        const reply = `[${task.label}] 已完成「${task.category}」核查（KV 缓存命中 ${Math.round((cachedTokens / Math.max(1, estimatedInput)) * 100)}%，prefix=${request.cacheHints?.promptCacheKey ?? "none"}），已基于真实记录产出可执行建议。`;
+        yield { type: "text_delta", text: reply };
+        yield {
+          type: "done",
+          result: {
+            provider: "canvas-sim",
+            model: "offeru-canvas-trace-v1",
+            content: reply,
+            reasoning: "",
+            toolCalls: [],
+            finishReason: "stop",
+            usage: { input_tokens: estimatedInput + 180, output_tokens: 58, total_tokens: estimatedInput + 238, estimated: false, cached_input_tokens: estimatedInput },
+          },
+        };
+      },
+    };
+  }
+
+  function createCanvasRunner(deps: AppDeps, maxConcurrency: number, simulation: boolean): AgentHost {
+    if (!simulation) {
+      const host = agentHost(deps);
+      host.canvasScheduler.setMaxConcurrency(maxConcurrency);
+      return host;
+    }
+    const taskLlmByConv = new Map<string, LlmClient>();
+    const simHost = createAgentRuntime({
+      store: deps.store,
+      runs: new MemoryAgentRunStore(),
+      llm: (options) => {
+        const key = options.journey_id || "";
+        return taskLlmByConv.get(key) ?? createSimulationLlm({ id: key || "sim", message: "" });
+      },
+      toolDeps: (ctx, call) => {
+        const { ctx: _ctx, ...rest } = toolDeps(toolRuntime(deps), ctx.actor, call?.signal, call?.callId);
+        return rest;
+      },
+      handlers: deps.companion?.handlers,
+      maxConcurrentRuns: maxConcurrency,
+      streamGuard: false,
+      compaction: false,
+    });
+    simHost.canvasScheduler.setMaxConcurrency(maxConcurrency);
+    (simHost as AgentHost & { _registerSimLlm?: (id: string, llm: LlmClient) => void })._registerSimLlm = (id, llm) => {
+      taskLlmByConv.set(id, llm);
+    };
+    return simHost;
+  }
+
+  app.post("/api/agent/canvas/batch", async (c) => {
+    const deps = c.get("deps");
+    requireRunStorage(deps);
+    const { tasks, maxConcurrency, simulation } = parseCanvasBatch(await jsonBody(c));
+    const runner = createCanvasRunner(deps, maxConcurrency, simulation) as AgentHost & { _registerSimLlm?: (id: string, llm: LlmClient) => void };
+    const cacheBefore = globalPromptCache.stats();
+
+    const batch = await runner.canvasScheduler.runBatch(
+      tasks.map((task) => {
+        if (simulation) runner._registerSimLlm?.(task.id, createSimulationLlm(task));
+        const convId = task.conversation_id || (task.job_id ? `conv_job_${task.job_id}_${task.id}` : `conv_canvas_${task.id}`);
+        return {
+          id: task.id,
+          label: task.label,
+          priority: task.priority,
+          group: task.group,
+          lockKey: convId,
+          execute: async () => {
+            const res = await runner.startRun({
+              message: task.message,
+              conversationId: convId,
+              options: {
+                max_steps: task.max_steps,
+                sandbox: task.sandbox,
+                journey_id: task.id,
+              },
+            });
+            return {
+              id: task.id,
+              label: task.label,
+              persona: task.persona,
+              category: task.category,
+              run_id: res.run.id,
+              ok: res.ok,
+              steps_used: Number(res.run.final_result?.steps_used ?? 0),
+              assistant_message: res.assistant_message,
+            };
+          },
+        };
+      }),
+    );
+
+    const cacheAfter = globalPromptCache.stats();
+    const succeeded = batch.outcomes.filter((o) => o.status === "completed" && o.value?.ok).length;
+    const failed = batch.outcomes.length - succeeded;
+
+    return c.json({
+      ok: failed === 0,
+      total: batch.outcomes.length,
+      succeeded,
+      failed,
+      simulation,
+      wall_clock_ms: batch.wallClockMs,
+      scheduler: batch.metrics,
+      prompt_cache: cacheAfter,
+      prompt_cache_delta: {
+        hits: cacheAfter.l3CompiledHits - cacheBefore.l3CompiledHits,
+        misses: cacheAfter.misses - cacheBefore.misses,
+        provider_cached_tokens: cacheAfter.providerCachedTokens - cacheBefore.providerCachedTokens,
+        provider_input_tokens: cacheAfter.providerInputTokens - cacheBefore.providerInputTokens,
+      },
+      results: batch.outcomes.map((o) => ({
+        id: o.id,
+        status: o.status,
+        queued_ms: Number(o.queuedMs.toFixed(3)),
+        duration_ms: Number(o.durationMs.toFixed(3)),
+        ...(o.value ? o.value : {}),
+        ...(o.error ? { error: o.error } : {}),
+      })),
+    });
+  });
+
+  app.post("/api/agent/canvas/stream", async (c) => {
+    const deps = c.get("deps");
+    requireRunStorage(deps);
+    const { tasks, maxConcurrency, simulation } = parseCanvasBatch(await jsonBody(c));
+    const runner = createCanvasRunner(deps, maxConcurrency, simulation) as AgentHost & { _registerSimLlm?: (id: string, llm: LlmClient) => void };
+
+    return streamSSE(c, async (stream) => {
+      const cacheBefore = globalPromptCache.stats();
+      const ctrl = new AbortController();
+      stream.onAbort(() => ctrl.abort());
+      await stream.writeSSE({
+        event: "canvas.started",
+        data: JSON.stringify({ total: tasks.length, max_concurrency: maxConcurrency, simulation }),
+      });
+
+      const batch = await runner.canvasScheduler.runBatch(
+        tasks.map((task) => {
+          if (simulation) runner._registerSimLlm?.(task.id, createSimulationLlm(task));
+          const convId = task.conversation_id || (task.job_id ? `conv_job_${task.job_id}_${task.id}` : `conv_canvas_${task.id}`);
+          return {
+            id: task.id,
+            label: task.label,
+            priority: task.priority,
+            group: task.group,
+            lockKey: convId,
+            execute: async () => {
+              const res = await runner.startRun({
+                message: task.message,
+                conversationId: convId,
+                options: { max_steps: task.max_steps, sandbox: task.sandbox, journey_id: task.id },
+              });
+              return {
+                id: task.id,
+                label: task.label,
+                persona: task.persona,
+                category: task.category,
+                run_id: res.run.id,
+                ok: res.ok,
+                steps_used: Number(res.run.final_result?.steps_used ?? 0),
+                assistant_message: res.assistant_message,
+              };
+            },
+          };
+        }),
+        {
+          signal: ctrl.signal,
+          onProgress: (outcome, completed, total) => {
+            if (stream.aborted) return;
+            void stream.writeSSE({
+              event: "canvas.progress",
+              data: JSON.stringify({
+                completed,
+                total,
+                id: outcome.id,
+                status: outcome.status,
+                queued_ms: Number(outcome.queuedMs.toFixed(2)),
+                duration_ms: Number(outcome.durationMs.toFixed(2)),
+                ...(outcome.value ? outcome.value : {}),
+                ...(outcome.error ? { error: outcome.error } : {}),
+              }),
+            }).catch(() => undefined);
+          },
+        },
+      );
+
+      if (!stream.aborted) {
+        const cacheAfter = globalPromptCache.stats();
+        const succeeded = batch.outcomes.filter((o) => o.status === "completed" && o.value?.ok).length;
+        await stream.writeSSE({
+          event: "canvas.completed",
+          data: JSON.stringify({
+            ok: succeeded === batch.outcomes.length,
+            total: batch.outcomes.length,
+            succeeded,
+            failed: batch.outcomes.length - succeeded,
+            wall_clock_ms: batch.wallClockMs,
+            scheduler: batch.metrics,
+            prompt_cache: cacheAfter,
+            prompt_cache_delta: {
+              hits: cacheAfter.l3CompiledHits - cacheBefore.l3CompiledHits,
+              misses: cacheAfter.misses - cacheBefore.misses,
+              provider_cached_tokens: cacheAfter.providerCachedTokens - cacheBefore.providerCachedTokens,
+              provider_input_tokens: cacheAfter.providerInputTokens - cacheBefore.providerInputTokens,
+            },
+          }),
+        });
+      }
+    });
   });
 }

@@ -16,6 +16,8 @@ import { compactionPolicyFor, type CompactionPolicy } from "./compaction";
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, resolveContextWindow } from "../llm-context";
 import type { StreamGuardPolicy } from "./stream-guard";
 import { MAX_STEPS } from "./prompt";
+import { globalPromptCache, type CompiledPrompt } from "./prompt-cache";
+import { CanvasAgentScheduler, MAX_CONCURRENT_AGENT_RUNS, RunEventBus } from "./concurrency";
 import { applySandbox, resolveSandbox, type SandboxMode } from "./sandbox";
 import {
   AgentConversations,
@@ -80,6 +82,8 @@ export interface AgentHostDeps {
   subagents?: boolean;
   /** `texts`: the user's message + recent conversation, for auto-loading matching skills. */
   systemPrompt(options: { maxSteps: number; texts?: string[]; conversationId?: string }): Promise<string>;
+  /** Optional compiled prompt with KV-cache breakpoints & routing key (prompt-cache.ts). */
+  systemPromptCompiled?(options: { maxSteps: number; texts?: string[]; conversationId?: string }): Promise<CompiledPrompt>;
   /** Read uploaded attachments; absent means attachments are unsupported here. */
   prepareAttachments?(message: string, ids: string[]): Promise<PreparedAttachments>;
   /** User decisions on queued actions the Agent has not heard about (action_gate.take_decisions_for_agent). */
@@ -129,10 +133,15 @@ export interface AdmissionTicket {
   release(): void;
 }
 
-/** Maximum configurable simultaneous Agent runs (supports 100+ concurrent agents cleanly). */
-export const MAX_CONCURRENT_AGENT_RUNS = 128;
+export { MAX_CONCURRENT_AGENT_RUNS } from "./concurrency";
 
 const clampRuns = (value: unknown): number => Math.min(MAX_CONCURRENT_AGENT_RUNS, Math.max(1, Math.trunc(Number(value)) || 3));
+const DEFAULT_EXIT_CRITERIA: readonly string[] = Object.freeze([
+  "the user goal is answered from tool results",
+  "every irreversible write is either confirmed by the user or visibly waiting",
+]);
+const SKILL_SNAPSHOT_FROZEN: Json = Object.freeze({ id: SKILL_ID, name: "OfferU" });
+const RUNTIME_TAG_FROZEN = Object.freeze({ runtime: RUNTIME_ID, provider_id: "embedded" });
 
 /** Same heuristics as embedded_agent_host._announces_next_step / _dangling_reference. */
 export function announcesNextStep(text: string): boolean {
@@ -212,6 +221,12 @@ export class AgentHost {
   private readonly resuming = new Set<string>();
   /** Conversations with a turn in flight: one turn per conversation at a time. */
   private readonly busyConversations = new Set<string>();
+  /** Shared cached tool sets per sandbox mode (avoids duplicating 30 tool schemas across 100 concurrent runs). */
+  private readonly cachedSandboxTools = new Map<SandboxMode, { tools: AgentTool[]; describe: Map<string, string>; activeToolNames: readonly string[] }>();
+  /** Sub-millisecond Pub/Sub event bus for SSE followers (replaces 250ms polling). */
+  readonly eventBus = new RunEventBus();
+  /** High-concurrency 100-agent Canvas orchestrator (Vegas/AIMD + DRR + SingleFlight). */
+  readonly canvasScheduler = new CanvasAgentScheduler(100);
   private lastLimit = 3;
 
   constructor(private readonly deps: AgentHostDeps) {}
@@ -283,7 +298,9 @@ export class AgentHost {
       active_runs: this.active.size,
       admitting_runs: this.admitting.size,
       max_concurrent_runs: this.maxConcurrentRuns(),
-      features: { persistent_sessions: true, compaction: true, steer: true, follow_up: false, registry_tools_only: true },
+      features: { persistent_sessions: true, compaction: true, steer: true, follow_up: false, registry_tools_only: true, prompt_cache: true, canvas_100_agents: true },
+      prompt_cache: globalPromptCache.stats() as unknown as Json,
+      canvas_scheduler: this.canvasScheduler.metrics() as unknown as Json,
     };
   }
 
@@ -410,11 +427,8 @@ export class AgentHost {
         mode: "core",
         skill_id: SKILL_ID,
         skill_version: "core",
-        skill_snapshot: { id: SKILL_ID, name: "OfferU" },
-        exit_criteria: [
-          "the user goal is answered from tool results",
-          "every irreversible write is either confirmed by the user or visibly waiting",
-        ],
+        skill_snapshot: SKILL_SNAPSHOT_FROZEN,
+        exit_criteria: DEFAULT_EXIT_CRITERIA as string[],
         llm_runtime: { runtime: RUNTIME_ID, provider_id: "embedded", protocol_version: PROTOCOL_VERSION, stream_protocol: "cursor_v1", status: "configuring" },
         run_id: input.requestedRunId,
       });
@@ -440,16 +454,19 @@ export class AgentHost {
     const publishPersisted = (event: AgentRunEvent) => publish(event.type, event.payload || {}, { sequence: event.sequence, event_id: event.event_id, timestamp: event.timestamp, durable: true });
     const persistAndPublish = async (type: string, payload: Json) => {
       const event = await state.appendEvent(runId, type, payload);
+      this.eventBus.notify(runId);
       await publishPersisted(event);
       return event;
     };
-    const runtimeTag = { runtime: RUNTIME_ID, provider_id: "embedded" };
+    const runtimeTag = RUNTIME_TAG_FROZEN;
 
     const deltaBuffer: Array<{ delta_index: number; delta: string }> = [];
+    let deltaBufferedChars = 0;
     let nextDeltaIndex = 0;
     const flushDeltas = async () => {
       if (!deltaBuffer.length) return;
       const parts = deltaBuffer.splice(0, deltaBuffer.length);
+      deltaBufferedChars = 0;
       const event = await state.appendEvent(runId, "message.delta", {
         delta: parts.map((part) => part.delta).join(""),
         parts,
@@ -457,6 +474,7 @@ export class AgentHost {
         delta_index_end: parts[parts.length - 1].delta_index,
         ...runtimeTag,
       });
+      this.eventBus.notify(runId);
       await publish("stream.cursor", { cursor_for: "message.delta", delta_index_end: parts[parts.length - 1].delta_index }, { sequence: event.sequence });
     };
     const persistWorkerEvent = async (type: string, payload: Json, source: string) => {
@@ -466,8 +484,14 @@ export class AgentHost {
 
     const turnState: { inputRequest: AgentInputRequest | null } = { inputRequest: null };
     const sandbox = resolveSandbox(options.sandbox, run.llm_runtime?.sandbox);
-    const tools = applySandbox(this.deps.tools(), sandbox);
-    const describe = new Map(tools.map((tool) => [tool.name, tool.description]));
+    let sharedToolSet = this.cachedSandboxTools.get(sandbox);
+    if (!sharedToolSet) {
+      const builtTools = applySandbox(this.deps.tools(), sandbox);
+      const names = [...builtTools.map((tool) => tool.name), ...(this.deps.subagents === false ? [] : ["delegate_research"]), "request_user_input"];
+      sharedToolSet = { tools: builtTools, describe: new Map(builtTools.map((tool) => [tool.name, tool.description])), activeToolNames: Object.freeze(names) };
+      this.cachedSandboxTools.set(sandbox, sharedToolSet);
+    }
+    const { tools, describe, activeToolNames } = sharedToolSet;
     const askTool: AgentTool = {
       name: "request_user_input",
       description: REQUEST_USER_INPUT_DESCRIPTION,
@@ -519,6 +543,7 @@ export class AgentHost {
       await persistAndPublish("run.turn_finished", { status: "failed" });
       const reloaded = await state.loadRun(runId) || failed;
       failed = await state.saveRun({ ...reloaded, final_result: { ...reloaded.final_result, turn_finished: true } });
+      this.eventBus.notify(runId);
       return { ok: false, run: failed, assistant_message: "", pending_actions: [], errors: [message] };
     };
 
@@ -546,7 +571,7 @@ export class AgentHost {
       })];
       const allTools = [...tools, ...delegate, askTool];
       const current = await state.loadRun(runId) || run;
-      run = await state.saveRun({ ...current, llm_runtime: { ...current.llm_runtime, ...metadata, status: "active", session_id: runId, sandbox, active_tools: allTools.map((tool) => tool.name) } });
+      run = await state.saveRun({ ...current, llm_runtime: { ...current.llm_runtime, ...metadata, status: "active", session_id: runId, sandbox, active_tools: activeToolNames as string[] } });
 
       let promptMessage = input.resumeRunId && !input.continuation
         ? `Resume this interrupted OfferU Agent Run from the persisted Agent Session. Do not claim interrupted work completed. Original goal:\n${goal}`
@@ -561,10 +586,15 @@ export class AgentHost {
 
       activeRun.promptActive = true;
       const recent = (input.contextMessages || []).slice(-6).map((item) => String(item.content || ""));
-      const systemPrompt = await this.deps.systemPrompt({ maxSteps, texts: [goal, ...recent], conversationId: run.conversation_id });
+      const promptReq = { maxSteps, texts: [goal, ...recent], conversationId: run.conversation_id };
+      const compiledPrompt = this.deps.systemPromptCompiled
+        ? await this.deps.systemPromptCompiled(promptReq)
+        : null;
+      const systemPrompt = compiledPrompt ? compiledPrompt.text : await this.deps.systemPrompt(promptReq);
       const result = await runAgentLoop({
         client: llm.client,
         systemPrompt,
+        cacheHints: compiledPrompt?.cacheHints,
         messages: session,
         tools: allTools,
         softLimit: maxSteps,
@@ -583,8 +613,9 @@ export class AgentHost {
               const part = { delta_index: nextDeltaIndex, delta: event.text };
               nextDeltaIndex += 1;
               deltaBuffer.push(part);
+              deltaBufferedChars += event.text.length;
               await publish("message.delta", { ...part, ...runtimeTag });
-              if (deltaBuffer.reduce((size, item) => size + item.delta.length, 0) >= DELTA_FLUSH_CHARS) await flushDeltas();
+              if (deltaBufferedChars >= DELTA_FLUSH_CHARS) await flushDeltas();
               return;
             }
             case "thinking_delta":
@@ -671,6 +702,7 @@ export class AgentHost {
       await persistAndPublish("run.turn_finished", { status: latest.status });
       const reloaded = await state.loadRun(runId) || latest;
       const finished = await state.saveRun({ ...reloaded, final_result: { ...reloaded.final_result, turn_finished: true } });
+      this.eventBus.notify(runId);
       return { ok: true, run: finished, assistant_message: assistant, pending_actions: pendingActions, input_request: inputRequest };
     } catch (cause) {
       activeRun.promptActive = false;

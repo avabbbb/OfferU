@@ -43,13 +43,22 @@ export function compactionPolicyFor(windowTokens: number): CompactionPolicy {
 /** Default: the 256K window (llm-context DEFAULT_CONTEXT_WINDOW_TOKENS). */
 export const DEFAULT_COMPACTION: CompactionPolicy = compactionPolicyFor(DEFAULT_CONTEXT_WINDOW_TOKENS);
 
-/** Rough token count: ~4 ASCII chars per token, ~0.7 token per CJK / other char. */
+/** Rough token count: ~4 ASCII chars per token, ~0.7 token per CJK / other char (zero-alloc loop). */
 export function estimateTokens(text: string): number {
   let ascii = 0;
   let other = 0;
-  for (const char of text) {
-    if (char.charCodeAt(0) < 128) ascii += 1;
-    else other += 1;
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 128) ascii += 1;
+    else {
+      // Skip low surrogate of astral pair so count matches codepoint iteration.
+      if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+        const next = text.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+      }
+      other += 1;
+    }
   }
   return Math.ceil(ascii / 4 + other * 0.7);
 }

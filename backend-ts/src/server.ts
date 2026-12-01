@@ -126,6 +126,6 @@ export function main(): void {
   process.on("SIGTERM", shutdown);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && !/cli[^/\\]*\.m?[jt]s$/i.test(process.argv[1])) {
   main();
 }

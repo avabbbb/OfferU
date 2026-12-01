@@ -2,7 +2,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { NodeAgentBoard } from "./routes/companion/agent-board";
 import { dbPath } from "./paths";
@@ -131,7 +131,7 @@ function toolIndex(): string {
  * `sync configure` input: JSON (arg, @file or - for stdin) + flags + secrets from env.
  * Secrets have no flags on purpose: argv shows up in `ps` and shell history.
  */
-function syncConfigureInput(args: string[]): Record<string, unknown> {
+function syncConfigureInput(args: string[], stdinText?: string): Record<string, unknown> {
   const flags: Array<[string, string]> = [
     ["--endpoint", "endpoint"], ["--bucket", "bucket"], ["--region", "region"], ["--prefix", "prefix"], ["--access-key-id", "accessKeyId"],
   ];
@@ -142,24 +142,24 @@ function syncConfigureInput(args: string[]): Record<string, unknown> {
   }
   if (takeSwitch(args, "--path-style")) fromFlags.pathStyle = true;
   if (takeSwitch(args, "--no-path-style")) fromFlags.pathStyle = false;
-  const input = { ...(args[0] ? payloadOf(args[0]) as Record<string, unknown> : {}), ...fromFlags };
+  const input = { ...(args[0] ? payloadOf(args[0], stdinText) as Record<string, unknown> : {}), ...fromFlags };
   if (!input.secretAccessKey && process.env.OFFERU_SYNC_SECRET_ACCESS_KEY) input.secretAccessKey = process.env.OFFERU_SYNC_SECRET_ACCESS_KEY;
   if (!input.passphrase && process.env.OFFERU_SYNC_PASSPHRASE) input.passphrase = process.env.OFFERU_SYNC_PASSPHRASE;
   return input;
 }
 
-function payloadOf(raw: string | undefined): unknown {
+function payloadOf(raw: string | undefined, stdinText?: string): unknown {
   // utf-8-sig like Python: PowerShell writes a BOM.
   const text = raw === "-"
-    ? readFileSync(0, "utf8")
+    ? (stdinText !== undefined ? stdinText : readFileSync(0, "utf8"))
     : raw?.startsWith("@")
       ? readFileSync(raw.slice(1), "utf8")
       : raw || "{}";
   return JSON.parse(text.replace(/^\uFEFF/, "") || "{}");
 }
 
-async function main(): Promise<number> {
-  const args = process.argv.slice(2);
+export async function runCli(argv: string[] = process.argv.slice(2), stdinText?: string): Promise<number> {
+  const args = [...argv];
   // Python `offeru --data-dir <dir> ...`: the Skill command pins the database of this install.
   const dataDir = takeFlag(args, "--data-dir");
   if (dataDir) process.env.OFFERU_DATA_DIR = dataDir;
@@ -248,7 +248,7 @@ async function main(): Promise<number> {
           : sub === "now"
             ? await sync.syncNow()
             : sub === "configure"
-              ? await sync.configure(syncConfigureInput(args))
+              ? await sync.configure(syncConfigureInput(args, stdinText))
               : null;
         if (result === null) {
           process.stderr.write(HELP);
@@ -274,7 +274,9 @@ async function main(): Promise<number> {
         return 2;
       }
       // Never a flag: argv shows up in `ps` and shell history.
-      const passphrase = process.env.OFFERU_EXPORT_PASSPHRASE || (withSecrets ? readFileSync(0, "utf8").split(/\r?\n/)[0] : "") || undefined;
+      const passphrase = process.env.OFFERU_EXPORT_PASSPHRASE
+        || (withSecrets ? (stdinText !== undefined ? stdinText : readFileSync(0, "utf8")).split(/\r?\n/)[0] : "")
+        || undefined;
       try {
         const deps = nodeDataDeps(store, config);
         if (sub === "export") {
@@ -325,11 +327,11 @@ async function main(): Promise<number> {
         // Agent board bookkeeping: --actor is the calling Agent; never fails the call.
         await new NodeAgentBoard({ dataDir: dirname(dbPath()) }).recordClientCall(actor).catch(() => "");
         // No model configured: the calling Agent is the model (see handoff.ts).
-        const handoff = runtime.llm() ? null : new HandoffLlm(answersArg ? payloadOf(answersArg) as Record<string, string> : {});
+        const handoff = runtime.llm() ? null : new HandoffLlm(answersArg ? payloadOf(answersArg, stdinText) as Record<string, string> : {});
         if (handoff) runtime.llm = () => handoff;
         let result: unknown;
         try {
-          result = await callTool(name, payloadOf(args[0]), runtime, actor);
+          result = await callTool(name, payloadOf(args[0], stdinText), runtime, actor);
         } catch (cause) {
           if (!handoff?.pending.length) throw cause;
         }
@@ -392,9 +394,11 @@ async function main(): Promise<number> {
   }
 }
 
-void main().then((code) => {
-  if (code !== 0) process.exitCode = code;
-}).catch((cause) => {
-  process.stderr.write(`OfferU TS CLI: ${cause instanceof Error ? cause.message : String(cause)}\n`);
-  process.exitCode = 1;
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  void runCli(process.argv.slice(2)).then((code) => {
+    if (code !== 0) process.exitCode = code;
+  }).catch((cause) => {
+    process.stderr.write(`OfferU TS CLI: ${cause instanceof Error ? cause.message : String(cause)}\n`);
+    process.exitCode = 1;
+  });
+}

@@ -153,29 +153,200 @@ function formatLine(memory: StoredRecord, jobLabels: Record<number, string>): st
   return `#${memory.id} [${kind}] ${title}${scope}${quoteTag}${pending}`;
 }
 
-function relevanceScore(memory: StoredRecord, queryTokens: Set<string>): number {
-  if (!queryTokens.size) return 0;
-  const titleTokens = tokenSet(String(memory.title ?? ""));
-  const bodyTokens = tokenSet(`${String(memory.body ?? "")} ${String(memory.quote ?? "")}`);
-  const tagTokens = tokenSet(Array.isArray(memory.tags) ? memory.tags.join(" ") : "");
-  let hits = 0;
-  for (const tok of queryTokens) {
-    if (titleTokens.has(tok)) hits += 3;
-    else if (tagTokens.has(tok)) hits += 2;
-    else if (bodyTokens.has(tok)) hits += 1.2;
-  }
-  if (hits === 0) return 0;
-  return hits + (memory.confirmed !== false ? 0.5 : 0);
+interface Posting {
+  idx: number;
+  weight: number;
 }
 
-function rankByQueryAndRecency(items: readonly StoredRecord[], queryTokens: Set<string>): StoredRecord[] {
-  if (!queryTokens.size) return [...items].sort((a, b) => b.id - a.id);
-  const scored = items.map((item) => ({ item, score: relevanceScore(item, queryTokens) }));
-  scored.sort((a, b) => {
+interface MemoryInvertedIndex {
+  sorted: StoredRecord[];
+  postings: Map<string, Posting[]>;
+  /** Reusable synchronous scratch buffers (zero heap allocation per recall). */
+  scratchScores: Float32Array;
+  scratchTouched: Int32Array;
+  /** Pre-collected indices of job-scoped memories per job_id for O(1) project lookup. */
+  byJobId: Map<number, number[]>;
+}
+
+const invertedIndexCache = new WeakMap<readonly StoredRecord[], MemoryInvertedIndex>();
+
+function getMemoryInvertedIndex(memories: readonly StoredRecord[]): MemoryInvertedIndex {
+  const cached = invertedIndexCache.get(memories);
+  if (cached) return cached;
+  const sorted = [...memories].sort((a, b) => b.id - a.id);
+  const postings = new Map<string, Posting[]>();
+  const byJobId = new Map<number, number[]>();
+  const add = (tok: string, idx: number, weight: number) => {
+    let list = postings.get(tok);
+    if (!list) {
+      list = [];
+      postings.set(tok, list);
+    }
+    list.push({ idx, weight });
+  };
+  for (let idx = 0; idx < sorted.length; idx += 1) {
+    const memory = sorted[idx];
+    if (typeof memory.job_id === "number" && memory.job_id > 0) {
+      let jl = byJobId.get(memory.job_id);
+      if (!jl) {
+        jl = [];
+        byJobId.set(memory.job_id, jl);
+      }
+      jl.push(idx);
+    }
+    const titleTokens = tokenSet(String(memory.title ?? ""));
+    const tagTokens = tokenSet(Array.isArray(memory.tags) ? memory.tags.join(" ") : "");
+    const bodyTokens = tokenSet(`${String(memory.body ?? "")} ${String(memory.quote ?? "")}`);
+    for (const tok of titleTokens) add(tok, idx, 3);
+    for (const tok of tagTokens) {
+      if (!titleTokens.has(tok)) add(tok, idx, 2);
+    }
+    for (const tok of bodyTokens) {
+      if (!titleTokens.has(tok) && !tagTokens.has(tok)) add(tok, idx, 1.2);
+    }
+  }
+  const built: MemoryInvertedIndex = {
+    sorted,
+    postings,
+    scratchScores: new Float32Array(sorted.length),
+    scratchTouched: new Int32Array(sorted.length),
+    byJobId,
+  };
+  invertedIndexCache.set(memories, built);
+  return built;
+}
+
+const PURE_DIGITS = /^\d+$/;
+
+function scoreIndices(index: MemoryInvertedIndex, queryTokens: Set<string>): Map<number, number> {
+  const scores = new Map<number, number>();
+  if (!queryTokens.size) return scores;
+  for (const tok of queryTokens) {
+    const list = index.postings.get(tok);
+    if (!list) continue;
+    for (let i = 0; i < list.length; i += 1) {
+      const p = list[i];
+      scores.set(p.idx, (scores.get(p.idx) ?? 0) + p.weight);
+    }
+  }
+  for (const [idx, hits] of scores) {
+    if (index.sorted[idx].confirmed !== false) scores.set(idx, hits + 0.5);
+  }
+  return scores;
+}
+
+function rankSubset(
+  index: MemoryInvertedIndex,
+  scores: Map<number, number>,
+  predicate: (m: StoredRecord) => boolean,
+): StoredRecord[] {
+  const matched: Array<{ m: StoredRecord; score: number }> = [];
+  const rest: StoredRecord[] = [];
+  for (let idx = 0; idx < index.sorted.length; idx += 1) {
+    const m = index.sorted[idx];
+    if (!predicate(m)) continue;
+    const sc = scores.get(idx) ?? 0;
+    if (sc > 0) matched.push({ m, score: sc });
+    else rest.push(m);
+  }
+  if (matched.length > 1) {
+    matched.sort((a, b) => (b.score !== a.score ? b.score - a.score : b.m.id - a.m.id));
+  }
+  return matched.length ? [...matched.map((e) => e.m), ...rest] : rest;
+}
+
+/**
+ * Zero-allocation O(|queryTokens|) Top-K supplement selector for memories NOT
+ * already present in the epoch-shared system prompt block.
+ * Uses IDF specificity filtering (skipping pure numbers and >50% DF stopwords)
+ * and reusable Float32Array scratch buffers, returning canonical IDs so
+ * PromptCacheEngine L3 keys deduplicate across concurrent canvas agents.
+ */
+export function selectMemorySupplementIds(
+  memories: readonly StoredRecord[],
+  shownMemoryIds: ReadonlySet<number>,
+  activeJobId: number | null,
+  queryTexts: readonly string[],
+  maxExtra = 12,
+): { idsKey: string; records: StoredRecord[] } {
+  if (!memories.length) return { idsKey: "", records: [] };
+  const index = getMemoryInvertedIndex(memories);
+  const scores = index.scratchScores;
+  const touched = index.scratchTouched;
+  let touchedCount = 0;
+
+  const maxDf = Math.max(20, Math.floor(index.sorted.length * 0.5));
+  if (queryTexts.length > 0) {
+    const seenQueryTok = new Set<string>();
+    for (let q = 0; q < queryTexts.length; q += 1) {
+      const raw = queryTexts[q];
+      if (!raw || !raw.trim()) continue;
+      const toks = tokenSet(raw);
+      for (const tok of toks) {
+        if (seenQueryTok.has(tok) || PURE_DIGITS.test(tok)) continue;
+        seenQueryTok.add(tok);
+        const list = index.postings.get(tok);
+        if (!list || list.length > maxDf) continue;
+        for (let i = 0; i < list.length; i += 1) {
+          const p = list[i];
+          if (scores[p.idx] === 0) touched[touchedCount++] = p.idx;
+          scores[p.idx] += p.weight;
+        }
+      }
+    }
+  }
+
+  // Also include any unshown job-scoped memories for the active job.
+  if (activeJobId !== null) {
+    const jobIndices = index.byJobId.get(activeJobId);
+    if (jobIndices) {
+      for (let i = 0; i < jobIndices.length; i += 1) {
+        const idx = jobIndices[i];
+        if (scores[idx] === 0) touched[touchedCount++] = idx;
+        scores[idx] += 1000; // Prioritize current job project memories
+      }
+    }
+  }
+
+  if (touchedCount === 0) return { idsKey: "", records: [] };
+
+  const candidates: Array<{ idx: number; score: number }> = [];
+  for (let i = 0; i < touchedCount; i += 1) {
+    const idx = touched[i];
+    const sc = scores[idx];
+    scores[idx] = 0; // Reset scratch buffer immediately
+    const m = index.sorted[idx];
+    if (shownMemoryIds.has(m.id)) continue;
+    candidates.push({ idx, score: sc + (m.confirmed !== false ? 0.5 : 0) });
+  }
+  if (!candidates.length) return { idsKey: "", records: [] };
+
+  candidates.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
-    return b.item.id - a.item.id;
+    return index.sorted[b.idx].id - index.sorted[a.idx].id;
   });
-  return scored.map((entry) => entry.item);
+
+  const picked = candidates.slice(0, maxExtra);
+  const records = picked.map((e) => index.sorted[e.idx]);
+  const idsKey = records.map((r) => r.id).join(",");
+  return { idsKey, records };
+}
+
+export function formatMemorySupplementBlock(
+  records: readonly StoredRecord[],
+  jobLabels: Record<number, string>,
+  maxChars = 1400,
+): string {
+  if (!records.length) return "";
+  const lines: string[] = [];
+  let chars = 0;
+  for (const m of records) {
+    const line = formatLine(m, jobLabels);
+    if (chars + line.length + 1 > maxChars) break;
+    lines.push(line);
+    chars += line.length + 1;
+  }
+  return lines.length ? `与本轮问题高相关的历史/项目记忆补充：\n${lines.join("\n")}\n` : "";
 }
 
 /**
@@ -192,8 +363,8 @@ export async function hierarchicalMemoryIndex(
   queryTexts?: readonly string[],
 ): Promise<string> {
   const [memories, jobs] = await Promise.all([store.all("memory"), store.all("job")]);
-  const sorted = [...memories].sort((a, b) => b.id - a.id);
-  if (!sorted.length) return "（还没有记忆）";
+  if (!memories.length) return "（还没有记忆）";
+  const index = getMemoryInvertedIndex(memories);
 
   const jobLabels: Record<number, string> = {};
   for (const job of jobs) jobLabels[job.id] = label(job);
@@ -204,14 +375,16 @@ export async function hierarchicalMemoryIndex(
     ...(activeJob ? [String(activeJob.company ?? ""), String(activeJob.title ?? ""), String(activeJob.jd ?? "").slice(0, 400)] : []),
   ];
   const queryTokens = queryParts.length ? tokenSet(queryParts.join(" ")) : new Set<string>();
+  const scores = scoreIndices(index, queryTokens);
 
-  const globalMems = rankByQueryAndRecency(sorted.filter((m) => !m.job_id), queryTokens);
+  const globalMems = rankSubset(index, scores, (m) => !m.job_id);
   const currentProjectMems = activeJobId
-    ? rankByQueryAndRecency(sorted.filter((m) => m.job_id === activeJobId), queryTokens)
+    ? rankSubset(index, scores, (m) => m.job_id === activeJobId)
     : [];
-  const otherProjectMems = rankByQueryAndRecency(
-    sorted.filter((m) => typeof m.job_id === "number" && m.job_id !== activeJobId),
-    queryTokens,
+  const otherProjectMems = rankSubset(
+    index,
+    scores,
+    (m) => typeof m.job_id === "number" && m.job_id !== activeJobId,
   );
 
   const lines: string[] = [];
@@ -237,8 +410,8 @@ export async function hierarchicalMemoryIndex(
   }
 
   const shownCount = lines.filter((line) => line.startsWith("#")).length;
-  if (sorted.length > shownCount) {
-    lines.push(`……还有 ${sorted.length - shownCount} 条更早的没列出，要找就 search`);
+  if (index.sorted.length > shownCount) {
+    lines.push(`……还有 ${index.sorted.length - shownCount} 条更早的没列出，要找就 search`);
   }
   return lines.join("\n");
 }

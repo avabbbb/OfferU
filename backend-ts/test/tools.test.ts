@@ -1,7 +1,6 @@
 // Contract tests for the shared tool surface (Python app/core/tools.py, main.py /api/tools,
 // entry.py `offeru tool`): same tool list, same results, same guards.
 
-import { execFile } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,6 +13,7 @@ import { createApp, type AppDeps } from "../src/app";
 import { createLocalFiles, fnmatchRegex } from "../src/routes/companion/files";
 import { SqliteCoreStore } from "../src/store";
 import { callTool, toolDeps } from "../src/tools";
+import { runBundledCli } from "./helpers/fast-cli";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PYTHON_TOOL_ORDER = [
@@ -300,11 +300,10 @@ describe("evaluate_jobs / enrich_jobs tools", () => {
 
 describe("CLI surface", () => {
   it("`offeru-ts tool` lists tools, runs as agent by default and prints {error, code} on failure", async () => {
-    const run = (args: string[], env: Record<string, string> = {}) => new Promise<{ code: number; out: string }>((done) => {
-      execFile(process.execPath, ["--import", "tsx", join(here, "../src/cli.ts"), ...args], {
-        cwd: join(here, ".."), env: { ...process.env, OFFERU_DATA_DIR: tmp, OFFERU_DB_PATH: join(tmp, "offeru.db"), ...env },
-      }, (error, stdout) => done({ code: error ? Number(error.code) : 0, out: stdout }));
-    });
+    const run = async (args: string[], env: Record<string, string> = {}) => {
+      const r = await runBundledCli(tmp, args, env, undefined, false);
+      return { code: r.code, out: r.out };
+    };
     const [listed, listedJson, help, unknown, recipe] = await Promise.all([
       run(["tool"]),
       run(["tool", "--json"]),

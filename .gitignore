@@ -55,6 +55,7 @@ coverage/
 .playwright-mcp/
 *playwright-cli/
 .temp/
+.ci-cache/
 # 文档默认保持本地；只版本化下面白名单里的现行文档和归档。
 docs/*
 # 内部 Alpha 的实现代码和用户协议不进公开仓库

@@ -1,5 +1,7 @@
 export * from "./loop";
 export * from "./prompt";
+export * from "./prompt-cache";
+export * from "./concurrency";
 export * from "./run-state";
 export * from "./events";
 export * from "./host";

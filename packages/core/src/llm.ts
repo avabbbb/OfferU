@@ -410,6 +410,18 @@ export interface LlmToolSpec {
   parameters: Record<string, unknown>;
 }
 
+/** Provider-level KV Prompt Cache breakpoint & routing metadata. */
+export interface PromptCacheHints {
+  /** Emit Anthropic cache_control breakpoints & OpenAI prompt_cache_key. */
+  enableBreakpoints?: boolean;
+  /** End character offset of immutable static system prompt prefix (Block 0). */
+  staticSystemChars?: number;
+  /** End character offset of epoch-stable shared workspace prefix (Block 0 + Block 1). */
+  sharedSystemChars?: number;
+  /** Deterministic prefix hash for OpenAI prompt_cache_key affinity routing. */
+  promptCacheKey?: string;
+}
+
 export interface ChatRequest {
   messages: ChatMessage[];
   tools?: LlmToolSpec[];
@@ -423,6 +435,8 @@ export interface ChatRequest {
   /** Deterministic key identifying the static prompt prefix (OpenAI prompt_cache_key). */
   promptCacheKey?: string;
   signal?: AbortSignal;
+  /** Optional provider KV Prompt Cache breakpoint & routing hints. */
+  cacheHints?: PromptCacheHints;
 }
 
 export interface LlmUsage {
@@ -434,6 +448,8 @@ export interface LlmUsage {
   cached_input_tokens?: number;
   /** Input tokens written into provider KV prompt cache (Anthropic cache_creation_input_tokens). */
   cache_creation_input_tokens?: number;
+  /** Alias for cache_creation_input_tokens (telemetry). */
+  cache_creation_tokens?: number;
 }
 
 /** Explicit boundary separating the byte-stable cacheable static prefix from dynamic per-turn context. */
@@ -595,26 +611,33 @@ function estimatedUsage(text: string): LlmUsage {
 
 function usageOf(raw: Record<string, unknown> | undefined, text: string): LlmUsage {
   if (!raw || !Object.keys(raw).length) return estimatedUsage(text);
-  const input = Number(raw.prompt_tokens ?? raw.input_tokens ?? 0) || 0;
-  const output = Number(raw.completion_tokens ?? raw.output_tokens ?? 0) || 0;
+  const baseInput = Number(raw.prompt_tokens ?? raw.input_tokens ?? 0) || 0;
   const details = (raw.prompt_tokens_details && typeof raw.prompt_tokens_details === "object")
     ? (raw.prompt_tokens_details as Record<string, unknown>)
     : null;
-  const cached = Number(
+  const cacheRead = Number(
     details?.cached_tokens
     ?? raw.cache_read_input_tokens
     ?? raw.prompt_cache_hit_tokens
     ?? 0,
   ) || 0;
   const cacheCreation = Number(raw.cache_creation_input_tokens ?? 0) || 0;
-  return {
+  // Anthropic excludes cache_read & cache_creation from base input_tokens; OpenAI includes cached_tokens inside prompt_tokens.
+  const isAnthropicUsage = raw.cache_read_input_tokens !== undefined || raw.cache_creation_input_tokens !== undefined;
+  const input = isAnthropicUsage ? baseInput + cacheRead + cacheCreation : baseInput;
+  const output = Number(raw.completion_tokens ?? raw.output_tokens ?? 0) || 0;
+  const usage: LlmUsage = {
     input_tokens: input,
     output_tokens: output,
     total_tokens: Number(raw.total_tokens ?? input + output) || input + output,
     estimated: false,
-    ...(cached > 0 ? { cached_input_tokens: cached } : {}),
-    ...(cacheCreation > 0 ? { cache_creation_input_tokens: cacheCreation } : {}),
   };
+  if (cacheRead > 0) usage.cached_input_tokens = cacheRead;
+  if (cacheCreation > 0) {
+    usage.cache_creation_input_tokens = cacheCreation;
+    usage.cache_creation_tokens = cacheCreation;
+  }
+  return usage;
 }
 
 type Slot = { id: string; name: string; arguments: string };
@@ -690,7 +713,8 @@ function openAiBody(endpoint: LlmEndpoint, request: ChatRequest, stream: boolean
   if (stream) body.stream = true;
   if (full) {
     if (stream) body.stream_options = { include_usage: true };
-    if (request.promptCacheKey) body.prompt_cache_key = request.promptCacheKey;
+    const cacheKey = request.promptCacheKey || request.cacheHints?.promptCacheKey;
+    if (cacheKey) body.prompt_cache_key = cacheKey;
     const reasoning = buildReasoningParams(request.reasoningEffort || "", endpoint);
     Object.assign(body, reasoning.params);
     if (reasoning.dropTemperature) delete body.temperature;
@@ -767,38 +791,54 @@ function anthropicBody(endpoint: LlmEndpoint, request: ChatRequest, stream: bool
     if (last && last.role === role) last.content.push(...blocks);
     else native.push({ role, content: blocks });
   }
+  const hints = request.cacheHints;
   const split = splitPromptForCache(system);
-  const useCacheBlocks = withCacheControl && split.hasBoundary && split.staticPrefix.length > 0;
-  // 3-breakpoint Anthropic Prompt Caching (within the 4-breakpoint ceiling):
-  //   1) tools[last]           — caches all tool schemas across users & conversations
-  //   2) system[0] (static)    — caches rules & capability index across days & queries
-  //   3) messages[last][-1]    — rolling checkpoint on multi-turn/tool loops (native.length >= 2)
-  //      so step k+1 reads prior dynamic context + tool results straight from KV cache.
-  if (useCacheBlocks && native.length >= 2) {
-    const tailMsg = native[native.length - 1];
-    const tailBlock = tailMsg?.content[tailMsg.content.length - 1];
-    if (tailBlock) tailBlock.cache_control = { type: "ephemeral" };
-  }
-  const systemField: unknown = useCacheBlocks
-    ? [
+  const useHintBreakpoints = withCacheControl && Boolean(hints?.enableBreakpoints) && system.length > 0;
+  const useSplitBreakpoints = withCacheControl && !useHintBreakpoints && split.hasBoundary && split.staticPrefix.length > 0;
+  const useAnyCacheControl = useHintBreakpoints || useSplitBreakpoints;
+  let systemPayload: unknown = system;
+  if (useHintBreakpoints) {
+    const blocks: Array<Record<string, unknown>> = [];
+    const s1 = Math.max(0, Math.min(system.length, hints?.staticSystemChars ?? system.length));
+    const s2 = Math.max(s1, Math.min(system.length, hints?.sharedSystemChars ?? s1));
+    if (s1 > 0) blocks.push({ type: "text", text: system.slice(0, s1), cache_control: { type: "ephemeral" } });
+    if (s2 > s1) blocks.push({ type: "text", text: system.slice(s1, s2), cache_control: { type: "ephemeral" } });
+    if (s2 < system.length) blocks.push({ type: "text", text: system.slice(s2) });
+    if (blocks.length) systemPayload = blocks;
+    if (native.length >= 2) {
+      // Sliding conversation breakpoint on penultimate turn when explicit 4-breakpoint hints are set.
+      const targetMsg = native[native.length - 2];
+      const lastBlock = targetMsg?.content[targetMsg.content.length - 1];
+      if (lastBlock) lastBlock.cache_control = { type: "ephemeral" };
+    }
+  } else if (useSplitBreakpoints) {
+    // 3-breakpoint Anthropic Prompt Caching (within the 4-breakpoint ceiling):
+    //   1) tools[last]           — caches all tool schemas across users & conversations
+    //   2) system[0] (static)    — caches rules & capability index across days & queries
+    //   3) messages[last][-1]    — rolling checkpoint on multi-turn/tool loops (native.length >= 2)
+    systemPayload = [
       { type: "text", text: split.staticPrefix, cache_control: { type: "ephemeral" } },
       ...(split.dynamicSuffix.trim() ? [{ type: "text", text: split.dynamicSuffix }] : []),
-    ]
-    : system;
+    ];
+    if (native.length >= 2) {
+      const tailMsg = native[native.length - 1];
+      const tailBlock = tailMsg?.content[tailMsg.content.length - 1];
+      if (tailBlock) tailBlock.cache_control = { type: "ephemeral" };
+    }
+  }
   const body: Record<string, unknown> = {
     model: request.model || endpoint.model,
     max_tokens: request.maxTokens || 8192,
-    system: systemField,
+    system: systemPayload,
     messages: native,
   };
   if (request.temperature !== undefined) body.temperature = request.temperature;
   if (request.tools?.length) {
-    body.tools = request.tools.map((tool, index) => ({
-      name: tool.name,
-      description: tool.description,
-      input_schema: tool.parameters,
-      ...(useCacheBlocks && index === request.tools!.length - 1 ? { cache_control: { type: "ephemeral" } } : {}),
-    }));
+    const tools = request.tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.parameters }) as Record<string, unknown>);
+    if (useAnyCacheControl && tools.length) {
+      tools[tools.length - 1].cache_control = { type: "ephemeral" };
+    }
+    body.tools = tools;
   }
   if (stream) body.stream = true;
   return body;
@@ -918,8 +958,8 @@ function toolCallingMethods(endpoint: LlmEndpoint, fetchFn: FetchLike): Required
       usageRaw = {
         input_tokens: usageRaw.input_tokens,
         output_tokens: usageRaw.output_tokens,
-        ...(usageRaw.cache_read_input_tokens ? { cache_read_input_tokens: usageRaw.cache_read_input_tokens } : {}),
-        ...(usageRaw.cache_creation_input_tokens ? { cache_creation_input_tokens: usageRaw.cache_creation_input_tokens } : {}),
+        ...(usageRaw.cache_read_input_tokens !== undefined ? { cache_read_input_tokens: usageRaw.cache_read_input_tokens } : {}),
+        ...(usageRaw.cache_creation_input_tokens !== undefined ? { cache_creation_input_tokens: usageRaw.cache_creation_input_tokens } : {}),
       };
     }
     yield {

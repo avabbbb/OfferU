@@ -9,6 +9,7 @@
     "cli": "tsx src/cli.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:fast": "node ../scripts/ci/fast-ci.mjs --tasks backend-tests",
     "build:web": "npm --prefix ../frontend run build:web",
     "worker:dev": "wrangler dev",
     "worker:dry-run": "wrangler deploy --dry-run",

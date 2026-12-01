@@ -1,19 +1,23 @@
 // The Agent loop: stream one assistant turn, run its tool calls, repeat until
-// the model stops calling tools or the step budget runs out. Port of
-// backend/app/agent/loop.py (run_agent_loop) as the embedded worker drives it
-// (services/embedded_agent_worker.py): sequential tool execution, soft limit
-// reminder at `softLimit` turns, hard stop at `hardLimit`, steering messages
-// injected at tool boundaries, PII masked on the way out.
+// the model stops calling tools or the step budget runs out.
+//
+// Performance & Prompt Cache optimizations:
+//   - Per-run PiiSessionVault: single stable nonce per run + WeakMap per-message
+//     cache → byte-for-byte stable KV-cache prefix across turns + O(1) masking/turn.
+//   - Parallel read-only tool batch execution while keeping deterministic ordering
+//     and strict sequential write execution for undoable change-log invariants.
+//   - Passes PromptCacheHints to provider and records provider cached-token telemetry.
 //
 // Pure TS: the LLM is an injected LlmClient, tools are plain async functions.
 
-import { desensitize, restore } from "../desensitize";
+import { PiiSessionVault } from "../desensitize";
 import type { ReasoningEffort } from "../llm-reasoning";
 import { classifyToolError, toolFailure, unknownToolFailure, type ToolFailure } from "../tools/preflight";
 import { compactSession, estimateTokens, isContextOverflow, type CompactionPolicy, DEFAULT_COMPACTION } from "./compaction";
-import { DEFAULT_STREAM_GUARD, guardedStream, type StreamGuardPolicy, type StreamRetryReason } from "./stream-guard";
+import { globalPromptCache } from "./prompt-cache";
 import { isReadOnlyCall } from "./sandbox";
-import { splitPromptForCache, streamCompletion, type ChatMessage, type ChatToolCall, type LlmClient, type LlmUsage, type ParsedToolCall, type LlmToolSpec } from "../llm";
+import { DEFAULT_STREAM_GUARD, guardedStream, type StreamGuardPolicy, type StreamRetryReason } from "./stream-guard";
+import { splitPromptForCache, streamCompletion, type ChatMessage, type ChatToolCall, type LlmClient, type LlmUsage, type ParsedToolCall, type LlmToolSpec, type PromptCacheHints } from "../llm";
 
 export interface AgentToolContext {
   callId: string;
@@ -60,6 +64,8 @@ export type LoopEvent =
 export interface LoopOptions {
   client: LlmClient;
   systemPrompt: string;
+  /** Optional provider KV Prompt Cache breakpoint & routing hints. */
+  cacheHints?: PromptCacheHints;
   /** The session so far, ending with the new user message. */
   messages: ChatMessage[];
   tools: AgentTool[];
@@ -71,8 +77,7 @@ export interface LoopOptions {
   takeSteering?: () => ChatMessage[];
   /**
    * Called with the full session at every point a resume must not lose: after the assistant
-   * message that asks for tools (before any runs), after each tool result, and at turn end.
-   * A crash between two tools leaves a session that says exactly which calls finished.
+   * message that asks for tools (before any runs), after each tool batch / write, and at turn end.
    */
   onSavePoint?: (messages: ChatMessage[]) => void | Promise<void>;
   /** Passed to every tool call (AgentToolContext.runId). */
@@ -109,33 +114,6 @@ function textOf(message: ChatMessage): string {
   return message.content.map((part) => (part.type === "text" ? part.text : "")).join("");
 }
 
-/** Mask everything but image data urls; return the mapping to restore model output. */
-function maskMessages(messages: ChatMessage[]): { messages: ChatMessage[]; mapping: Record<string, string> } {
-  const images: string[] = [];
-  const stripped = messages.map((message) => (Array.isArray(message.content)
-    ? {
-      ...message,
-      content: message.content.map((part) => {
-        if (part.type !== "image_url") return part;
-        images.push(part.image_url.url);
-        return { type: "image_url" as const, image_url: { url: `__IMG_${images.length - 1}__` } };
-      }),
-    }
-    : message));
-  const { text, mapping } = desensitize(JSON.stringify(stripped));
-  const masked = JSON.parse(text) as ChatMessage[];
-  for (const message of masked) {
-    if (!Array.isArray(message.content)) continue;
-    for (const part of message.content) {
-      if (part.type === "image_url") {
-        const match = /^__IMG_(\d+)__$/.exec(part.image_url.url);
-        if (match) part.image_url.url = images[Number(match[1])];
-      }
-    }
-  }
-  return { messages: masked, mapping };
-}
-
 function toChatToolCalls(calls: ParsedToolCall[]): ChatToolCall[] {
   return calls.map((call) => ({ id: call.id, type: "function", function: { name: call.name, arguments: JSON.stringify(call.args) } }));
 }
@@ -162,14 +140,49 @@ function toolMessage(callId: string, name: string, result: AgentToolResult): Cha
   return { role: "tool", tool_call_id: callId, name, content: text };
 }
 
+/** Cache serialized tool specs & token estimates per toolset array / prompt string. */
+const promptTokenCache = new Map<string, number>();
+function cachedPromptTokens(text: string): number {
+  const key = `${text.length}:${text.slice(0, 32)}:${text.slice(-32)}`;
+  let cached = promptTokenCache.get(key);
+  if (cached === undefined) {
+    cached = estimateTokens(text);
+    if (promptTokenCache.size >= 128) promptTokenCache.clear();
+    promptTokenCache.set(key, cached);
+  }
+  return cached;
+}
+
+const toolSpecMemo = new Map<string, { specs: LlmToolSpec[]; tokens: number }>();
+function sharedSpecsAndTokens(tools: readonly AgentTool[]): { specs: LlmToolSpec[]; tokens: number } {
+  if (!tools.length) return { specs: [], tokens: 0 };
+  let key = "";
+  for (let i = 0; i < tools.length; i += 1) {
+    key += `${tools[i].name}:${tools[i].description.length},`;
+  }
+  let hit = toolSpecMemo.get(key);
+  if (!hit) {
+    const specs = tools.map(({ name, description, parameters }) => ({ name, description, parameters }));
+    hit = { specs, tokens: estimateTokens(JSON.stringify(specs)) };
+    if (toolSpecMemo.size >= 32) toolSpecMemo.clear();
+    toolSpecMemo.set(key, hit);
+  }
+  return hit;
+}
+
+function isParallelSafeCall(call: ParsedToolCall): boolean {
+  return call.name !== "request_user_input" && isReadOnlyCall(call.name, call.args);
+}
+
 export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
   const emit = async (event: LoopEvent) => { await options.emit?.(event); };
   const session: ChatMessage[] = [...options.messages];
   const toolsByName = new Map(options.tools.map((tool) => [tool.name, tool]));
-  const specs: LlmToolSpec[] = options.tools.map(({ name, description, parameters }) => ({ name, description, parameters }));
+  const { specs, tokens: specTokens } = sharedSpecsAndTokens(options.tools);
   const mask = options.maskPii !== false;
+  const piiVault = mask ? new PiiSessionVault() : null;
   const compaction = options.compaction === false ? null : options.compaction ?? DEFAULT_COMPACTION;
-  const fixedTokens = estimateTokens(options.systemPrompt) + estimateTokens(JSON.stringify(specs));
+  const fixedTokens = cachedPromptTokens(options.systemPrompt) + specTokens;
   let ledger = "";
   let turns = 0;
   let softInjected = false;
@@ -180,6 +193,20 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
   const finish = async (stopReason: LoopStopReason, error?: string): Promise<LoopResult> => {
     await emit({ type: "agent_end" });
     return { messages: session, stopReason, assistantText: lastText, turns, ...(error ? { error } : {}), ...(lastUsage ? { usage: lastUsage } : {}) };
+  };
+
+  const executeOneCall = async (call: ParsedToolCall): Promise<AgentToolResult> => {
+    const tool = toolsByName.get(call.name);
+    if (!tool) return failed(unknownToolFailure(call.name, [...toolsByName.keys()]));
+    if (options.signal?.aborted) return failed(toolFailure("aborted", "已中止"));
+    if ("_raw" in call.args && Object.keys(call.args).length === 1) {
+      return failed(toolFailure("invalid_args", `工具参数不是合法 JSON：${String(call.args._raw).slice(0, 200)}`, { tool: call.name, suggestedAction: "重新生成一个合法的 JSON 对象作为参数，再调一次。" }));
+    }
+    try {
+      return await tool.execute(call.args, { callId: call.id, signal: options.signal, runId: options.runId });
+    } catch (cause) {
+      return failed(classifyToolError(cause, call.name));
+    }
   };
 
   await emit({ type: "agent_start" });
@@ -212,16 +239,18 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
           await emit({ type: "compaction", before: compacted.before, after: compacted.after, shrunk: compacted.shrunk, aggressive: overflowRetry > 0 });
         }
       }
-      const outgoing = mask ? maskMessages(session) : { messages: session, mapping: {} };
+      // O(1) per-message incremental PII masking with stable per-run nonce (preserves KV cache prefix!)
+      const outgoingMessages = piiVault ? piiVault.maskMessages(session) : session;
       const systemContent = ledger ? `${options.systemPrompt}\n${ledger}` : options.systemPrompt;
-      const promptCacheKey = splitPromptForCache(options.systemPrompt).cacheKey;
+      const promptCacheKey = options.cacheHints?.promptCacheKey ?? splitPromptForCache(options.systemPrompt).cacheKey;
       const request = {
-        messages: [{ role: "system" as const, content: systemContent }, ...outgoing.messages],
+        messages: [{ role: "system" as const, content: systemContent }, ...outgoingMessages],
         tools: specs.length ? specs : undefined,
         model: options.model,
         reasoningEffort: options.reasoningEffort,
         promptCacheKey,
         signal: options.signal,
+        ...(options.cacheHints ? { cacheHints: options.cacheHints } : {}),
       };
       const stream = options.streamGuard === false
         ? streamCompletion(options.client, request)
@@ -233,14 +262,18 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
         else if (event.type === "thinking_delta") await emit({ type: "thinking_delta", text: event.text });
         else if (event.type === "done") {
           const result = event.result;
-          // Restore complete text / arguments locally; streamed deltas stay masked.
-          content = restore(result.content, outgoing.mapping);
-          toolCalls = result.toolCalls.map((call) => {
-            const args = JSON.parse(restore(JSON.stringify(call.args), outgoing.mapping)) as Record<string, unknown>;
-            return { ...call, args, arguments: JSON.stringify(args) };
-          });
+          // Restore complete text / arguments locally; zero work when no PII was encountered.
+          content = piiVault ? piiVault.restoreText(result.content) : result.content;
+          toolCalls = piiVault && Object.keys(piiVault.mapping).length > 0
+            ? result.toolCalls.map((call) => {
+              const restoredJson = piiVault.restoreText(JSON.stringify(call.args));
+              const args = JSON.parse(restoredJson) as Record<string, unknown>;
+              return { ...call, args, arguments: restoredJson };
+            })
+            : result.toolCalls;
           lastFinish = result.finishReason;
           lastUsage = result.usage;
+          globalPromptCache.recordProviderUsage(result.usage);
           error = result.error;
         }
       }
@@ -263,54 +296,36 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
     if (toolCalls.length) {
       await options.onSavePoint?.(session);
       let terminate = false;
-      const executeSingleCall = async (call: ParsedToolCall): Promise<AgentToolResult> => {
-        const tool = toolsByName.get(call.name);
-        if (!tool) return failed(unknownToolFailure(call.name, [...toolsByName.keys()]));
-        if (options.signal?.aborted) return failed(toolFailure("aborted", "已中止"));
-        if ("_raw" in call.args && Object.keys(call.args).length === 1) {
-          return failed(toolFailure("invalid_args", `工具参数不是合法 JSON：${String(call.args._raw).slice(0, 200)}`, { tool: call.name, suggestedAction: "重新生成一个合法的 JSON 对象作为参数，再调一次。" }));
-        }
-        try {
-          return await tool.execute(call.args, { callId: call.id, signal: options.signal, runId: options.runId });
-        } catch (cause) {
-          return failed(classifyToolError(cause, call.name));
-        }
-      };
-      const isParallelSafeRead = (call: ParsedToolCall): boolean =>
-        call.name !== "request_user_input" && isReadOnlyCall(call.name, call.args);
-
       // Read-Parallel / Write-Serial Barrier:
       // Consecutive pure read-only tool calls in one turn run concurrently via Promise.all
       // (preserving exact original order), while any write or terminate call runs strictly serially.
       for (let index = 0; index < toolCalls.length; ) {
-        if (!terminate && !options.signal?.aborted && isParallelSafeRead(toolCalls[index])) {
+        const call = toolCalls[index];
+        if (!terminate && !options.signal?.aborted && isParallelSafeCall(call) && index + 1 < toolCalls.length && isParallelSafeCall(toolCalls[index + 1])) {
           let end = index + 1;
-          while (end < toolCalls.length && isParallelSafeRead(toolCalls[end])) end += 1;
-          if (end - index >= 2) {
-            const batch = toolCalls.slice(index, end);
-            for (const call of batch) {
-              await emit({ type: "tool_execution_start", tool_call_id: call.id, tool_name: call.name, args: call.args });
-            }
-            const results = await Promise.all(batch.map((call) => executeSingleCall(call)));
-            for (let b = 0; b < batch.length; b += 1) {
-              const call = batch[b];
-              const result = results[b];
-              await emit({ type: "tool_execution_end", tool_call_id: call.id, tool_name: call.name, args: call.args, result: resultView(call.id, call.name, result), is_error: result.isError });
-              session.push(toolMessage(call.id, call.name, result));
-              if (result.terminate) terminate = true;
-            }
-            await options.onSavePoint?.(session);
-            index = end;
-            if (options.signal?.aborted && !terminate) break;
-            continue;
+          while (end < toolCalls.length && isParallelSafeCall(toolCalls[end])) end += 1;
+          const batch = toolCalls.slice(index, end);
+          for (const item of batch) {
+            await emit({ type: "tool_execution_start", tool_call_id: item.id, tool_name: item.name, args: item.args });
           }
+          const results = await Promise.all(batch.map((item) => executeOneCall(item)));
+          for (let i = 0; i < batch.length; i += 1) {
+            const item = batch[i];
+            const res = results[i];
+            await emit({ type: "tool_execution_end", tool_call_id: item.id, tool_name: item.name, args: item.args, result: resultView(item.id, item.name, res), is_error: res.isError });
+            session.push(toolMessage(item.id, item.name, res));
+            if (res.terminate) terminate = true;
+          }
+          await options.onSavePoint?.(session);
+          index = end;
+          if (options.signal?.aborted && !terminate) break;
+          continue;
         }
 
-        const call = toolCalls[index];
         await emit({ type: "tool_execution_start", tool_call_id: call.id, tool_name: call.name, args: call.args });
         const result = terminate
           ? failed(toolFailure("aborted", "这一轮已暂停等用户回答，后面的工具没有执行", { suggestedAction: "等用户回答后再调。" }), true)
-          : await executeSingleCall(call);
+          : await executeOneCall(call);
         await emit({ type: "tool_execution_end", tool_call_id: call.id, tool_name: call.name, args: call.args, result: resultView(call.id, call.name, result), is_error: result.isError });
         session.push(toolMessage(call.id, call.name, result));
         await options.onSavePoint?.(session);
