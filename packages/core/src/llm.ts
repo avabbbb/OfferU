@@ -332,30 +332,14 @@ export function createOpenAiLlm(config: OpenAiLlmConfig): ToolLlmClient {
           if (typeof content === "string" && content) yield content;
           return;
         }
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        try {
-          for (;;) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            let newline: number;
-            while ((newline = buffer.indexOf("\n")) >= 0) {
-              const line = buffer.slice(0, newline).trim();
-              buffer = buffer.slice(newline + 1);
-              if (!line.startsWith("data:")) continue;
-              const payload = line.slice(5).trim();
-              if (payload === "[DONE]") return;
-              try {
-                const chunk = JSON.parse(payload) as { choices?: Array<{ delta?: { content?: unknown } }> };
-                const text = chunk.choices?.[0]?.delta?.content;
-                if (typeof text === "string" && text) yield text;
-              } catch { /* keep-alive or partial line */ }
-            }
-          }
-        } finally {
-          reader.releaseLock?.();
+        for await (const item of readSse(response.body.getReader())) {
+          const payload = item.data.trim();
+          if (payload === "[DONE]") return;
+          try {
+            const chunk = JSON.parse(payload) as { choices?: Array<{ delta?: { content?: unknown } }> };
+            const text = chunk.choices?.[0]?.delta?.content;
+            if (typeof text === "string" && text) yield text;
+          } catch { /* keep-alive or partial line */ }
         }
       } catch (cause) {
         const auth = authError(cause, model);

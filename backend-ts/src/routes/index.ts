@@ -5,6 +5,7 @@ import { registerResearch } from "./research";
 import { registerTools } from "./tools";
 import { registerResume } from "./resume";
 import { registerAgent } from "./agent";
+import { registerAgentCanvas } from "./agent-canvas";
 import { registerAgentBoard } from "./agent-board";
 import { registerData } from "./data";
 import { registerConfig } from "./config";
@@ -33,6 +34,7 @@ export function registerRoutes(app: Hono<AppEnv>): void {
   registerTools(app);
   registerResume(app);
   registerAgent(app);
+  registerAgentCanvas(app);
   registerData(app);
   registerAgentBoard(app);
   registerConfig(app);

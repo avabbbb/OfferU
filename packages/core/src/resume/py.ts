@@ -1,6 +1,12 @@
 // Small helpers that reproduce Python string semantics the resume code relies on,
 // so TS output matches backend/app/core byte for byte. Pure, no runtime deps.
 
+import { cut, pyStr, truthy } from "../research/py";
+export { pyStr, truthy };
+
+/** s[:n] by code point, like Python slicing (canonical implementation in research/py.ts). */
+export const head = cut;
+
 /** str.splitlines(): every Python line boundary; no trailing empty line. */
 export function splitlines(text: string): string[] {
   if (!text) return [];
@@ -16,27 +22,6 @@ export const oneLine = (text: string): string => text.split(/\s+/u).filter(Boole
 export function escapeHtml(text: string, quote = true): string {
   const out = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   return quote ? out.replace(/"/g, "&quot;").replace(/'/g, "&#x27;") : out;
-}
-
-/** s[:n] by code point, like Python slicing. */
-export const head = (text: string, n: number): string => {
-  const chars = Array.from(text);
-  return chars.length <= n ? text : chars.slice(0, n).join("");
-};
-
-/** Python truthiness for JSON values. */
-export function truthy(value: unknown): boolean {
-  if (Array.isArray(value)) return value.length > 0;
-  if (value && typeof value === "object") return Object.keys(value).length > 0;
-  return Boolean(value);
-}
-
-/** str(value) for JSON scalars (Python spells booleans/None differently). */
-export function pyStr(value: unknown): string {
-  if (value === null || value === undefined) return "None";
-  if (value === true) return "True";
-  if (value === false) return "False";
-  return String(value);
 }
 
 /** A Unicode decimal digit's value (Python int() accepts any Nd digit). */

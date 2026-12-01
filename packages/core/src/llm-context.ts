@@ -55,7 +55,7 @@ export const KNOWN_CONTEXT_LIMITS: ReadonlyArray<readonly [RegExp, number]> = [
   [/^gemma2(:|$)/, 8_192],
 ];
 
-function bareModel(model: string): string {
+export function bareModel(model: string): string {
   const trimmed = String(model || "").trim().toLowerCase();
   const slash = trimmed.lastIndexOf("/");
   return slash >= 0 ? trimmed.slice(slash + 1) : trimmed;

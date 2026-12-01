@@ -31,25 +31,8 @@ function nonce(): string {
 
 export function desensitize(text: string): { text: string; mapping: PiiMapping } {
   if (!text || !QUICK_PII.test(text)) return { text, mapping: {} };
-  const mapping: PiiMapping = {};
-  const reverse = new Map<string, string>();
-  const counter: Record<string, number> = { phone: 0, email: 0, id: 0, bank: 0 };
-  const tag = nonce();
-  const replace = (prefix: string) => (original: string) => {
-    const existing = reverse.get(original);
-    if (existing) return existing;
-    counter[prefix] += 1;
-    const placeholder = `[__PII_${prefix.toUpperCase()}_${counter[prefix]}_${tag}__]`;
-    reverse.set(original, placeholder);
-    mapping[placeholder] = original;
-    return placeholder;
-  };
-  let result = text.replace(ID_CARD, replace("id"));
-  result = result.replace(EMAIL, replace("email"));
-  result = result.replace(PHONE_INTL, replace("phone"));
-  result = result.replace(PHONE_CN, replace("phone"));
-  result = result.replace(BANK_CARD, replace("bank"));
-  return { text: result, mapping };
+  const vault = new PiiSessionVault();
+  return { text: vault.maskText(text), mapping: vault.mapping };
 }
 
 export function restore(text: string, mapping: PiiMapping): string {

@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 
-import type { ConfigStore, StoredConfig } from "@offeru/core";
+import { ALL_LEGACY_KEY_FIELDS, type ConfigStore, type StoredConfig } from "@offeru/core";
 
 /**
  * Companion ConfigStore: <data>/offeru-ts-config.json, owner-only (0600). Keys
@@ -27,8 +27,6 @@ export function nodeConfigFile(path: string, legacyPythonConfig?: string): Confi
   };
 }
 
-const LEGACY_KEY_FIELDS = ["deepseek_api_key", "openai_api_key", "qwen_api_key", "siliconflow_api_key", "gemini_api_key", "zhipu_api_key", "active_llm_api_key"];
-
 /**
  * First start after the Python desktop build: take the model list from its <data>/config.json.
  * Python kept the keys in the OS keychain (config.json only has credential_ref), which Node
@@ -42,7 +40,7 @@ export function importPythonConfig(file: string): Partial<StoredConfig> | null {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     const configs = Array.isArray(raw.llm_api_configs) ? raw.llm_api_configs : [];
     const out: Record<string, unknown> = { ...raw };
-    for (const field of LEGACY_KEY_FIELDS) out[field] = "";
+    for (const field of ALL_LEGACY_KEY_FIELDS) out[field] = "";
     out.llm_api_configs = configs
       .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item))
       .map(({ credential_ref: _ref, api_key: _key, ...item }) => ({ ...item, api_key: "" }));

@@ -6,7 +6,7 @@
 
 import { CoreError } from "./types";
 import type { LlmClient, LlmTier } from "./llm";
-import { resolveLlmClientConfig, resolveModelForTier, type LlmSettings, type ResolveOptions } from "./llm-config";
+import { activeProviderConfig, resolveLlmClientConfig, resolveModelForTier, type LlmSettings, type ResolveOptions } from "./llm-config";
 
 /** What the next chat call will use; mirrors Python get_llm_runtime_info + is_local. */
 export type LlmRuntimeInfo = {
@@ -63,9 +63,7 @@ export function configureLlm<T extends LlmClient>(
 ): T & ConfiguredLlm {
   const resolveOptions: ResolveOptions = { llmConfigId: options.llmConfigId, env: options.env };
   const resolved = resolveLlmClientConfig(settings, resolveOptions);
-  const configs = Array.isArray(settings.llm_api_configs) ? settings.llm_api_configs : [];
-  const active = configs.find((item) => item && String(item.id || "") === (options.llmConfigId || settings.active_llm_config_id))
-    ?? configs.find((item) => item?.is_active);
+  const active = activeProviderConfig(settings, options.llmConfigId);
   const hasProviderModels = Boolean(active?.models && Object.keys(active.models).length);
   const base = resolved.base_url.replace(/\/+$/, "");
   const configured = Object.assign(client, {

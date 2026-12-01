@@ -20,6 +20,7 @@ import {
   runRoleIntelligence,
   type RoleIntelligenceSpec,
 } from "../agent/role-intelligence";
+import { NO_MODEL_HINT } from "../llm-runtime";
 import { resumeFromMarkdown, type Resume } from "./model";
 import { pyStr, truthy } from "./py";
 import { resumeDocHtml, type FileSource } from "./render";
@@ -34,7 +35,7 @@ export const MAX_ASKS = 3;
 const ASK_KEYS = ["old", "why", "question"] as const;
 const EVAL_SECTIONS = ["逐条匹配", "简历怎么改"];
 const FENCE = "```";
-export const NO_MODEL = "还没有配置模型服务，请先在设置里添加一个。";
+export const NO_MODEL = NO_MODEL_HINT;
 export const DEFAULT_DEADLINE_MS = 180_000; // Python: llm_timeout (60 s) × 3
 
 export type TailorEdit = { old: string; new: string; reason: string; category: (typeof CATEGORIES)[number]; why?: string };

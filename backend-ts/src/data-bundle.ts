@@ -14,6 +14,7 @@
 // call these with their own AppDeps. The folder / zip side is in vault-fs.ts (Node) and the browser.
 
 import {
+  ALL_LEGACY_KEY_FIELDS,
   CoreError,
   exportVault,
   importVault,
@@ -70,8 +71,6 @@ export type BundleSecrets = {
   sync?: { accessKeyId: string; secretAccessKey: string; sessionToken?: string; passphrase: string };
 };
 
-const LEGACY_KEY_FIELDS = ["deepseek_api_key", "openai_api_key", "qwen_api_key", "siliconflow_api_key", "gemini_api_key", "zhipu_api_key", "active_llm_api_key"] as const;
-
 /** Labels for the report (never the values). */
 const SECRET_LABEL = { model: "模型 Key", mail: "邮箱授权码", sync: "同步存储桶密钥和同步口令" } as const;
 
@@ -114,7 +113,7 @@ function splitModel(config: StoredConfig): { plain: StoredConfig; secret: Bundle
       return { ...item, api_key: "", default_headers: {} };
     }),
   } as StoredConfig;
-  for (const field of LEGACY_KEY_FIELDS) {
+  for (const field of ALL_LEGACY_KEY_FIELDS) {
     const value = (config as unknown as Record<string, unknown>)[field];
     if (typeof value === "string" && value) legacy[field] = value;
     (plain as unknown as Record<string, unknown>)[field] = "";
@@ -363,7 +362,7 @@ export async function importBundle(
         return { ...item, api_key: secret?.api_key ?? here?.api_key ?? "", default_headers: secret?.default_headers ?? here?.default_headers ?? item.default_headers ?? {} };
       }),
     } as Record<string, unknown>;
-    for (const field of LEGACY_KEY_FIELDS) merged[field] = secrets?.model?.legacy?.[field] ?? (current as unknown as Record<string, unknown>)[field] ?? "";
+    for (const field of ALL_LEGACY_KEY_FIELDS) merged[field] = secrets?.model?.legacy?.[field] ?? (current as unknown as Record<string, unknown>)[field] ?? "";
     if (model.search_config && typeof model.search_config === "object") {
       const nextSearch: Record<string, unknown> = { ...(model.search_config as unknown as Record<string, unknown>) };
       for (const field of ["bocha_api_key", "tavily_api_key", "serper_api_key", "exa_api_key", "brave_api_key"] as const) {

@@ -112,7 +112,8 @@ export interface ConfigStore {
   save(config: StoredConfig): Promise<void>;
 }
 
-const LEGACY_KEY_FIELDS = ["deepseek_api_key", "openai_api_key", "qwen_api_key", "siliconflow_api_key", "gemini_api_key", "zhipu_api_key"] as const;
+export const LEGACY_KEY_FIELDS = ["deepseek_api_key", "openai_api_key", "qwen_api_key", "siliconflow_api_key", "gemini_api_key", "zhipu_api_key"] as const;
+export const ALL_LEGACY_KEY_FIELDS = [...LEGACY_KEY_FIELDS, "active_llm_api_key"] as const;
 const LEGACY_PROVIDERS = ["deepseek", "openai", "qwen", "siliconflow", "gemini", "zhipu"] as const;
 const DEFAULT_OLLAMA = "http://localhost:11434";
 const PLACEHOLDER_KEYS = new Set([

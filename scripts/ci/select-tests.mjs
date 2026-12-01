@@ -372,7 +372,7 @@ const SUITE_CONFIG = {
         reason: "explicit-owner",
       },
       {
-        match: (f) => f === "backend-ts/src/routes/agent.ts" || f === "packages/core/src/agent/concurrency.ts" || f === "packages/core/src/agent/prompt-cache.ts",
+        match: (f) => f === "backend-ts/src/routes/agent.ts" || f === "backend-ts/src/routes/agent-canvas.ts" || f === "packages/core/src/agent/concurrency.ts" || f === "packages/core/src/agent/prompt-cache.ts",
         tests: ["backend-ts/test/agent.test.ts", "backend-ts/test/agent-canvas-perf.test.ts", "backend-ts/test/agent-concurrency.test.ts", "backend-ts/test/concurrency-and-cache.test.ts"],
         reason: "explicit-owner",
       },

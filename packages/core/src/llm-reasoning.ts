@@ -9,7 +9,7 @@
 // unsupported list (the provider-rejection retry in llm.ts still covers the rest).
 
 import { providerPreset, type LlmApiFormat } from "./llm-presets";
-import { resolveContextWindow } from "./llm-context";
+import { bareModel, resolveContextWindow } from "./llm-context";
 
 export type ReasoningEffort = "" | "minimal" | "low" | "medium" | "high";
 export type ReasoningLevel = Exclude<ReasoningEffort, "">;
@@ -59,12 +59,6 @@ const NON_REASONING_MODELS: RegExp[] = [
   /^glm-4(-flash|-air)?$/i,
   /^gemini-1\.5/i,
 ];
-
-function bareModel(model: string): string {
-  const trimmed = model.trim();
-  const slash = trimmed.lastIndexOf("/");
-  return slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
-}
 
 /** Levels the composer offers for this model; [] means "no thinking control". */
 export function reasoningLevelsFor(target: ReasoningTarget): ReasoningLevel[] {
