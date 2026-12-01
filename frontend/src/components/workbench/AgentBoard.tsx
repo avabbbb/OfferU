@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Button } from "@heroui/react";
 import { AlertCircle, Check, Copy, Eye, EyeOff, Loader2, Pencil, Plus, RefreshCw, Terminal, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui";
 import { agentBoardApi, type AgentBoardRow, type AgentBoardSnapshot, type CustomAgentInput } from "@/lib/api";
 import { OFFERU_AGENT_CONNECT_PROMPT } from "@/lib/agentConnectionPrompt";
 import { connectionTime } from "@/lib/agentConnection";
@@ -63,7 +63,8 @@ export function AgentConnectPrompt({ prompt = OFFERU_AGENT_CONNECT_PROMPT, descr
   return <div className="space-y-2 rounded-[var(--ou-radius-card)] border border-[var(--border)] p-4" data-testid="agent-connect-prompt">
     <p className="text-sm font-semibold">一键复制接入提示词</p>
     <p className="text-xs leading-relaxed text-[var(--foreground-muted)]">{description}</p>
-    <Button size="sm" onPress={() => void copy()} startContent={copyState === "copied" ? <Check size={14} /> : <Copy size={14} />}>
+    <Button size="sm" variant="primary" onClick={() => void copy()}>
+      {copyState === "copied" ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
       {copyState === "copied" ? "已复制，去 Agent 里粘贴" : "复制提示词"}
     </Button>
     {copyState === "failed" && <p role="alert" className="text-xs text-amber-800">自动复制失败，请展开下方原文手动复制。</p>}
@@ -95,8 +96,8 @@ function AgentForm({ initial, editing, busy, onCancel, onSave }: {
       {field("executable", "启动命令名（用于检测和打开对话）", "workbuddy")}
     </div>
     <div className="flex gap-2">
-      <Button size="sm" type="submit" isDisabled={busy}>{editing ? "保存" : "添加"}</Button>
-      <Button size="sm" variant="light" onPress={onCancel} isDisabled={busy}>取消</Button>
+      <Button size="sm" variant="primary" type="submit" disabled={busy}>{editing ? "保存" : "添加"}</Button>
+      <Button size="sm" variant="ghost" onClick={onCancel} disabled={busy}>取消</Button>
     </div>
   </form>;
 }
@@ -187,18 +188,29 @@ export function AgentBoard({ onChange }: { onChange?: (snapshot: AgentBoardSnaps
           {row.error && <p className="break-words text-[11px] text-amber-800">{row.error}</p>}
           {error && errorId === row.id && <p role="alert" className="flex gap-2 text-xs text-amber-800"><AlertCircle size={14} />{error}</p>}
           <div className="flex flex-wrap gap-1.5">
-            <Button size="sm" variant="bordered" isDisabled={Boolean(busyId)} startContent={<Terminal size={12} />}
-              onPress={() => void run(row.id, () => agentBoardApi.launch(row.id))}>打开对话</Button>
-            {row.skill_status !== "INSTALLED" && row.skill_status !== "NOT_SUPPORTED" && <Button size="sm" variant="bordered" isDisabled={Boolean(busyId)}
-              onPress={() => void run(row.id, () => agentBoardApi.connect(row.id, action))}>{CONNECT_LABEL[action]}</Button>}
-            <Button size="sm" variant="light" isDisabled={Boolean(busyId)} startContent={<RefreshCw size={12} />}
-              onPress={() => void run(row.id, () => agentBoardApi.check(row.id))}>检查</Button>
-            {row.custom && <Button size="sm" variant="light" isDisabled={Boolean(busyId)} startContent={<Pencil size={12} />}
-              onPress={() => setForm({ editing: row.id, initial: { id: row.id, display_name: row.display_name, executable: row.executable, skill_root: row.skill_path.replace(/[\\/]offeru$/, "") } })}>编辑</Button>}
-            <Button size="sm" variant="light" isDisabled={Boolean(busyId)} startContent={row.hidden ? <Eye size={12} /> : <EyeOff size={12} />}
-              onPress={() => void run(row.id, () => agentBoardApi.setHidden(row.id, !row.hidden))}>{row.hidden ? "显示" : "隐藏"}</Button>
-            {row.custom && <Button size="sm" variant="light" color="danger" isDisabled={Boolean(busyId)} startContent={<Trash2 size={12} />}
-              onPress={() => { if (window.confirm("从看板移除 " + row.display_name + "？已装进它的 OfferU Skill 不会被删除。")) void run(row.id, () => agentBoardApi.remove(row.id)); }}>移除</Button>}
+            <Button size="sm" variant="secondary" disabled={Boolean(busyId)}
+              onClick={() => void run(row.id, () => agentBoardApi.launch(row.id))}>
+              <Terminal size={12} aria-hidden />打开对话
+            </Button>
+            {row.skill_status !== "INSTALLED" && row.skill_status !== "NOT_SUPPORTED" && <Button size="sm" variant="secondary" disabled={Boolean(busyId)}
+              onClick={() => void run(row.id, () => agentBoardApi.connect(row.id, action))}>{CONNECT_LABEL[action]}</Button>}
+            <Button size="sm" variant="ghost" disabled={Boolean(busyId)}
+              onClick={() => void run(row.id, () => agentBoardApi.check(row.id))}>
+              <RefreshCw size={12} aria-hidden />检查
+            </Button>
+            {row.custom && <Button size="sm" variant="ghost" disabled={Boolean(busyId)}
+              onClick={() => setForm({ editing: row.id, initial: { id: row.id, display_name: row.display_name, executable: row.executable, skill_root: row.skill_path.replace(/[\\/]offeru$/, "") } })}>
+              <Pencil size={12} aria-hidden />编辑
+            </Button>}
+            <Button size="sm" variant="ghost" disabled={Boolean(busyId)}
+              onClick={() => void run(row.id, () => agentBoardApi.setHidden(row.id, !row.hidden))}>
+              {row.hidden ? <Eye size={12} aria-hidden /> : <EyeOff size={12} aria-hidden />}
+              {row.hidden ? "显示" : "隐藏"}
+            </Button>
+            {row.custom && <Button size="sm" variant="ghost" className="text-[var(--ou-tone-red-text)]" disabled={Boolean(busyId)}
+              onClick={() => { if (window.confirm("从看板移除 " + row.display_name + "？已装进它的 OfferU Skill 不会被删除。")) void run(row.id, () => agentBoardApi.remove(row.id)); }}>
+              <Trash2 size={12} aria-hidden />移除
+            </Button>}
           </div>
         </li>;
       })}
@@ -207,9 +219,9 @@ export function AgentBoard({ onChange }: { onChange?: (snapshot: AgentBoardSnaps
     {form ? <AgentForm key={form.editing || "new"} initial={form.initial} editing={Boolean(form.editing)} busy={Boolean(busyId)}
       onCancel={() => setForm(null)} onSave={save} />
       : <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="bordered" startContent={<Plus size={14} />} onPress={() => setForm({ editing: "", initial: EMPTY_FORM })}>添加 Agent</Button>
-        <Button size="sm" variant="light" onPress={() => void load()} isDisabled={Boolean(busyId)} startContent={<RefreshCw size={14} />}>刷新</Button>
-        {hiddenCount > 0 && <Button size="sm" variant="light" onPress={() => setShowHidden((value) => !value)}>
+        <Button size="sm" variant="secondary" onClick={() => setForm({ editing: "", initial: EMPTY_FORM })}><Plus size={14} aria-hidden />添加 Agent</Button>
+        <Button size="sm" variant="ghost" onClick={() => void load()} disabled={Boolean(busyId)}><RefreshCw size={14} aria-hidden />刷新</Button>
+        {hiddenCount > 0 && <Button size="sm" variant="ghost" onClick={() => setShowHidden((value) => !value)}>
           {showHidden ? "收起已隐藏" : "显示已隐藏（" + hiddenCount + "）"}
         </Button>}
       </div>}

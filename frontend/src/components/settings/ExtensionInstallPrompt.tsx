@@ -5,7 +5,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 import { Button } from "@/components/ui";
-import { useConfig } from "@/lib/hooks";
+import { useConfig } from "@/lib/configApi";
 import { LOCAL_WEB } from "@/lib/local/mode";
 import { getExtensionPromptStore } from "@/lib/local/llmTransport";
 import {

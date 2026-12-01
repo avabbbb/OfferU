@@ -1,88 +1,5 @@
-// =============================================
-// SWR 数据请求 Hooks — OfferU 前端配置与面试数据获取层
-// =============================================
-
 import useSWR from "swr";
-import { SHOWCASE, showcaseHandle } from "@/lib/showcase";
-import { bridgeActive, bridgeHeaders } from "@/lib/bridge";
-import { resolveApiBase } from "@/lib/apiBase";
-import { safeClientErrorMessage } from "@/lib/safe-error";
-
-function formatBackendNetworkError(_error?: unknown) {
-  return "无法连接本地后端，请确认 8766 服务已启动。配置 API Key 时浏览器只会请求本地后端，不会直接连接 DeepSeek。";
-}
-
-/**
- * 通用 fetcher：SWR 默认请求函数
- * 自动处理 JSON 解析和错误码
- */
-const fetcher = async (url: string) => {
-  if (SHOWCASE && !bridgeActive()) {
-    const parsed = new URL(url, window.location.href);
-    return showcaseHandle(parsed.pathname + parsed.search);
-  }
-  let res: Response;
-  try {
-    res = await fetch(url, { redirect: "error", headers: bridgeHeaders() });
-  } catch {
-    throw new Error(formatBackendNetworkError());
-  }
-  if (!res.ok) {
-    const errorId = res.headers.get("X-OfferU-Error-Id");
-    throw new Error(errorId ? `API ${res.status}（错误 ID: ${errorId}）` : `API ${res.status}`);
-  }
-  return res.json();
-};
-
-/**
- * 统一后端请求：非展示模式等价 fetch(resolveApiBase() + path)；
- * 展示站（VITE_SHOWCASE）下回放录好的真实响应（见 lib/showcase）。
- */
-async function showcaseFetch(url: string, init?: RequestInit): Promise<Response> {
-  if (!SHOWCASE || bridgeActive()) {
-    const target = /^https?:\/\//i.test(url)
-      ? url
-      : `${resolveApiBase()}${url.startsWith("/") ? url : `/${url}`}`;
-    return fetch(target, { ...init, headers: { ...bridgeHeaders(), ...(init?.headers || {}) }, redirect: "error" });
-  }
-  const data = await showcaseHandle(url, init);
-  return new Response(JSON.stringify(data), {
-    status: 200,
-    headers: { "Content-Type": "application/json" },
-  });
-}
-
-// =============================================
-// 系统配置
-// =============================================
-
-/** 获取系统配置 */
-export function useConfig() {
-  return useSWR(`${resolveApiBase()}/api/config/`, fetcher);
-}
-
-/** 更新系统配置 */
-export async function updateConfig(data: any) {
-  let res: Response;
-  try {
-    res = await showcaseFetch(`/api/config/`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    });
-  } catch (error) {
-    throw new Error(formatBackendNetworkError(error));
-  }
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(safeClientErrorMessage(err.detail, `更新配置失败 (${res.status})`));
-  }
-  return res.json();
-}
-
-// =============================================
-// Interview 面经题库 hooks
-// =============================================
+import { request } from "./api";
 
 export interface InterviewQuestion {
   id: number;
@@ -120,16 +37,16 @@ export function useInterviewQuestions(params?: {
   if (params?.category) searchParams.set("category", params.category);
   const qs = searchParams.toString();
   return useSWR<InterviewQuestion[]>(
-    `${resolveApiBase()}/api/interview/questions${qs ? `?${qs}` : ""}`,
-    fetcher,
+    `/api/interview/questions${qs ? `?${qs}` : ""}`,
+    (path: string) => request<InterviewQuestion[]>(path),
   );
 }
 
 export function useInterviewExperiences(company?: string) {
   const qs = company ? `?company=${encodeURIComponent(company)}` : "";
   return useSWR<InterviewExperience[]>(
-    `${resolveApiBase()}/api/interview/experiences${qs}`,
-    fetcher,
+    `/api/interview/experiences${qs}`,
+    (path: string) => request<InterviewExperience[]>(path),
   );
 }
 
@@ -141,42 +58,24 @@ export async function collectExperience(body: {
   source_platform?: string;
   job_id?: number;
 }) {
-  const res = await showcaseFetch(`/api/interview/collect`, {
+  return request<any>("/api/interview/collect", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(safeClientErrorMessage(err.detail, `提交面经失败 (${res.status})`));
-  }
-  return res.json();
 }
 
 export async function extractQuestions(experienceId: number) {
-  const res = await showcaseFetch(`/api/interview/extract`, {
+  return request<any>("/api/interview/extract", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ experience_id: experienceId }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(safeClientErrorMessage(err.detail, `提炼问题失败 (${res.status})`));
-  }
-  return res.json();
 }
 
 export async function generateAnswer(questionId: number) {
-  const res = await showcaseFetch(`/api/interview/generate-answer`, {
+  return request<any>("/api/interview/generate-answer", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ question_id: questionId }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(safeClientErrorMessage(err.detail, `生成回答失败 (${res.status})`));
-  }
-  return res.json();
 }
 
 // =============================================
@@ -404,12 +303,7 @@ export interface AIInterviewAnswerResult {
 }
 
 export async function getAIInterviewRuntime(): Promise<AIInterviewRuntime> {
-  const res = await showcaseFetch(`/api/interviews/runtime`, { cache: "no-store" });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(safeClientErrorMessage(err.detail, `读取面试模型配置失败 (${res.status})`));
-  }
-  return res.json();
+  return request<AIInterviewRuntime>("/api/interviews/runtime", { cache: "no-store" });
 }
 
 export async function prepareRoleInterviewFocus(
@@ -424,12 +318,7 @@ export async function prepareRoleInterviewFocus(
     question_count: String(questionCount),
   });
   if (runId) params.set("run_id", runId);
-  const res = await showcaseFetch(`/api/interviews/focus-plan?${params}`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(safeClientErrorMessage(err.detail, `读取专项面试计划失败 (${res.status})`));
-  }
-  return res.json();
+  return request<InterviewFocusPlan>(`/api/interviews/focus-plan?${params}`);
 }
 
 export async function createAIInterview(body: {
@@ -450,21 +339,10 @@ export async function createAIInterview(body: {
   data_consent: boolean;
   consented_data_categories: string[];
 }): Promise<AIInterviewSession> {
-  let res: Response;
-  try {
-    res = await showcaseFetch(`/api/interviews/`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-  } catch (error) {
-    throw new Error(formatBackendNetworkError(error));
-  }
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(safeClientErrorMessage(err.detail, `创建模拟面试失败 (${res.status})`));
-  }
-  return res.json();
+  return request<AIInterviewSession>("/api/interviews/", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 }
 
 export async function submitAIInterviewAnswer(
@@ -473,39 +351,25 @@ export async function submitAIInterviewAnswer(
   content: string,
   modelProvider: string,
 ): Promise<AIInterviewAnswerResult> {
-  let res: Response;
-  try {
-    res = await showcaseFetch(`/api/interviews/${interviewId}/messages`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        question_index: questionIndex,
-        content,
-        model_provider: modelProvider,
-      }),
-    });
-  } catch (error) {
-    throw new Error(formatBackendNetworkError(error));
-  }
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(safeClientErrorMessage(err.detail, `提交回答失败 (${res.status})`));
-  }
-  return res.json();
+  return request<AIInterviewAnswerResult>(`/api/interviews/${interviewId}/messages`, {
+    method: "POST",
+    body: JSON.stringify({
+      question_index: questionIndex,
+      content,
+      model_provider: modelProvider,
+    }),
+  });
 }
 
 export async function ingestAIInterviewBehaviorEvents(
   interviewId: number,
   events: AIInterviewBehaviorEvent[],
 ): Promise<{ accepted: number; duplicates: number; summary: Record<string, unknown> }> {
-  const res = await showcaseFetch(`/api/interviews/${interviewId}/behavior-events`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ events }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(safeClientErrorMessage(err.detail, `上传派生表达行为事件失败 (${res.status})`));
-  }
-  return res.json();
+  return request<{ accepted: number; duplicates: number; summary: Record<string, unknown> }>(
+    `/api/interviews/${interviewId}/behavior-events`,
+    {
+      method: "POST",
+      body: JSON.stringify({ events }),
+    },
+  );
 }

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, Globe, Save } from "lucide-react";
 
 import { Button, Field, Input, Pill, Select } from "@/components/ui";
-import { updateConfig, useConfig } from "@/lib/hooks";
+import { updateConfig, useConfig } from "@/lib/configApi";
 
 type SearchProviderChoice = "auto" | "bocha" | "tavily" | "serper" | "exa" | "brave";
 

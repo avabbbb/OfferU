@@ -234,4 +234,16 @@ describe("architecture boundaries & DAG invariants", () => {
     }
     expect(violations).toEqual([]);
   });
+
+  it("forbids retired @heroui packages in frontend source and package.json", () => {
+    const violations: string[] = [];
+    for (const full of walk(join(ROOT, "frontend/src"))) {
+      const rel = toPosix(relative(ROOT, full));
+      const src = readFileSync(full, "utf8");
+      if (/@heroui\//.test(src)) violations.push(rel);
+    }
+    const pkg = readFileSync(join(ROOT, "frontend/package.json"), "utf8");
+    if (/@heroui\//.test(pkg)) violations.push("frontend/package.json");
+    expect(violations).toEqual([]);
+  });
 });

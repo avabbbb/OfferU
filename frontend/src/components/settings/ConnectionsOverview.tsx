@@ -5,7 +5,7 @@ import { Cpu, FolderOpen, Globe, Mail } from "lucide-react";
 
 import { Button, Pill } from "@/components/ui";
 import { SettingsGroup } from "@/components/settings/SettingsLayout";
-import { useConfig } from "@/lib/hooks";
+import { useConfig } from "@/lib/configApi";
 import { useExtensionMail } from "@/lib/local/extensionMail";
 
 /**

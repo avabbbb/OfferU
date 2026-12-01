@@ -4,28 +4,16 @@ import Link from "next/link";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
-import {
-  Input,
-  Modal,
-  ModalBody,
-  ModalContent,
-  ModalFooter,
-  ModalHeader,
-  Spinner,
-  Textarea,
-  useDisclosure,
-} from "@heroui/react";
-import { ArrowRight, Building2, ClipboardList, PersonStanding, Plus, Search, Sparkles, X } from "lucide-react";
+import { ArrowRight, Building2, ClipboardList, Loader2, PersonStanding, Plus, Search, Sparkles, X } from "lucide-react";
 import {
   collectExperience,
   extractQuestions,
   generateAnswer,
   useInterviewExperiences,
   useInterviewQuestions,
-} from "@/lib/hooks";
-import { bauhausFieldClassNames, bauhausModalContentClassName } from "@/lib/bauhaus";
+} from "@/lib/interviewApi";
 import { safeClientErrorMessage } from "@/lib/safe-error";
-import { Pill } from "@/components/ui";
+import { Dialog, Field, Input, Pill, Textarea } from "@/components/ui";
 import { Disclosure, SPRING, Segmented } from "./kit";
 
 const container = {
@@ -67,7 +55,9 @@ export default function InterviewPage() {
     companyFilter || undefined
   );
 
-  const { isOpen: isCollectOpen, onOpen: onCollectOpen, onClose: onCollectClose } = useDisclosure();
+  const [isCollectOpen, setCollectOpen] = useState(false);
+  const onCollectOpen = () => setCollectOpen(true);
+  const onCollectClose = () => setCollectOpen(false);
   const [newCompany, setNewCompany] = useState("");
   const [newRole, setNewRole] = useState("");
   const [newRawText, setNewRawText] = useState("");
@@ -222,7 +212,7 @@ export default function InterviewPage() {
                   <div className="mt-4 space-y-2">
                     {answer && <Disclosure title="推荐回答思路"><p className="whitespace-pre-wrap">{answer}</p></Disclosure>}
                     <button type="button" className="iv-quiet -ml-3" disabled={busy} onClick={() => handleGenerateAnswer(question.id)}>
-                      {busy ? <Spinner size="sm" color="current" /> : <Sparkles size={15} aria-hidden="true" />}
+                      {busy ? <Loader2 size={15} className="motion-safe:animate-spin" aria-hidden="true" /> : <Sparkles size={15} aria-hidden="true" />}
                       {answer ? "重新生成回答" : "生成回答思路"}
                     </button>
                   </div>
@@ -253,7 +243,7 @@ export default function InterviewPage() {
                     </p>
                   </div>
                   <button type="button" className="iv-quiet" disabled={extractingId === experience.id} onClick={() => handleExtract(experience.id)}>
-                    {extractingId === experience.id ? <Spinner size="sm" color="current" /> : <Sparkles size={15} aria-hidden="true" />} 提炼问题
+                    {extractingId === experience.id ? <Loader2 size={15} className="motion-safe:animate-spin" aria-hidden="true" /> : <Sparkles size={15} aria-hidden="true" />} 提炼问题
                   </button>
                 </div>
               </motion.article>
@@ -268,29 +258,13 @@ export default function InterviewPage() {
         </div>
       )}
 
-      <Modal isOpen={isCollectOpen} onClose={onCollectClose} size="2xl" placement="center">
-        <ModalContent className={bauhausModalContentClassName}>
-          <ModalHeader className="px-6 pb-2 pt-6">
-            <span className="iv-h2">粘贴面经原文</span>
-          </ModalHeader>
-          <ModalBody className="space-y-4 px-6 py-4">
-            <div className="grid gap-3 md:grid-cols-2">
-              <Input label="公司" placeholder="如：字节跳动" variant="bordered" value={newCompany} onValueChange={setNewCompany} classNames={bauhausFieldClassNames} />
-              <Input label="岗位" placeholder="如：前端开发" variant="bordered" value={newRole} onValueChange={setNewRole} classNames={bauhausFieldClassNames} />
-            </div>
-            <Textarea
-              label="面经原文"
-              placeholder="将面经原文粘贴到这里，AI 会自动提炼出面试问题..."
-              variant="bordered"
-              minRows={8}
-              maxRows={16}
-              value={newRawText}
-              onValueChange={setNewRawText}
-              classNames={bauhausFieldClassNames}
-            />
-            <p className="iv-meta">提交后 AI 会自动提炼面试问题，通常 10–20 秒。</p>
-          </ModalBody>
-          <ModalFooter className="px-6 pb-6 pt-2">
+      <Dialog
+        open={isCollectOpen}
+        onOpenChange={(open) => { if (!open) onCollectClose(); }}
+        title="粘贴面经原文"
+        className="ou-dialog-wide"
+        footer={
+          <>
             <button type="button" onClick={onCollectClose} className="iv-quiet">取消</button>
             <button
               type="button"
@@ -298,11 +272,33 @@ export default function InterviewPage() {
               onClick={handleCollect}
               className="iv-primary"
             >
-              {submitting && <Spinner size="sm" color="current" />} 提交并提炼
+              {submitting && <Loader2 size={15} className="motion-safe:animate-spin" aria-hidden="true" />} 提交并提炼
             </button>
-          </ModalFooter>
-        </ModalContent>
-      </Modal>
+          </>
+        }
+      >
+        <div className="mt-4 space-y-4">
+          <div className="grid gap-3 md:grid-cols-2">
+            <Field label="公司">
+              {(id) => <Input id={id} placeholder="如：字节跳动" value={newCompany} onChange={(e) => setNewCompany(e.target.value)} />}
+            </Field>
+            <Field label="岗位">
+              {(id) => <Input id={id} placeholder="如：前端开发" value={newRole} onChange={(e) => setNewRole(e.target.value)} />}
+            </Field>
+          </div>
+          <Field label="面经原文" hint="提交后 AI 会自动提炼面试问题，通常 10–20 秒。">
+            {(id) => (
+              <Textarea
+                id={id}
+                rows={8}
+                placeholder="将面经原文粘贴到这里，AI 会自动提炼出面试问题..."
+                value={newRawText}
+                onChange={(e) => setNewRawText(e.target.value)}
+              />
+            )}
+          </Field>
+        </div>
+      </Dialog>
     </motion.div>
   );
 }

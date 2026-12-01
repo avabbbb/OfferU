@@ -247,6 +247,7 @@ button.ou-tag:hover { background: var(--ou-bg-selected); color: var(--ou-text-pr
 .ou-input::placeholder, .ou-select-trigger [data-placeholder] { color: var(--ou-text-placeholder); }
 .ou-input:hover { box-shadow: var(--ou-shadow-field-hover); }
 .ou-input:focus-visible, .ou-input[data-state="open"] { outline: none; box-shadow: var(--ou-ring-focus); }
+.ou-textarea { display: block; min-height: 5.5rem; padding: var(--ou-space-2) var(--ou-space-3); line-height: 1.55; resize: vertical; }
 .ou-select-content { min-width: var(--radix-select-trigger-width); z-index: calc(var(--ou-layer-popover) + 1); }
 .ou-select-wrap { display: flex; min-width: 0; }
 .ou-select-sm { min-height: 1.75rem; padding: 0 var(--ou-space-2) 0 var(--ou-space-3); border-radius: var(--ou-radius-pill); font-size: var(--ou-type-sm); }
@@ -313,6 +314,7 @@ button.ou-tag:hover { background: var(--ou-bg-selected); color: var(--ou-text-pr
   /* 居中用独立的 translate，入场动画只动 transform，两者不互相覆盖。 */
   translate: -50% -50%;
 }
+.ou-dialog-wide { width: min(42rem, calc(100vw - 2 * var(--ou-gutter))); }
 .ou-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: var(--ou-space-3); }
 .ou-dialog-title { font-size: var(--ou-type-section); font-weight: 600; }
 .ou-dialog-description { margin-top: var(--ou-space-1); font-size: var(--ou-type-sm); color: var(--ou-text-secondary); }

@@ -455,39 +455,6 @@ export interface AgentActionDecisionResponse {
   errors?: string[];
 }
 
-export interface HostedExecutorEvent {
-  event_id: string;
-  sequence: number;
-  type: string;
-  provider_event: string;
-  payload: Record<string, any>;
-  created_at: string;
-}
-
-export interface HostedExecutorSession {
-  session_id: string;
-  task_type: string;
-  task_id: string;
-  executor_id: string;
-  protocol: string;
-  external_session_id: string;
-  external_turn_id: string;
-  status: string;
-  capability_grant: Record<string, any>;
-  recovery_cursor: Record<string, any>;
-  error: string;
-  event_sequence: number;
-  created_at: string;
-  updated_at: string;
-  started_at?: string | null;
-  completed_at?: string | null;
-}
-
-export interface HostedExecutorSessionDetail extends HostedExecutorSession {
-  result: Record<string, any>;
-  events: HostedExecutorEvent[];
-}
-
 export interface AgentConnection {
   id: string;
   name: string;
@@ -882,33 +849,6 @@ export const agentActionsApi = {
       `/api/agent/runtime/actions/${encodeURIComponent(actionId)}/undo`,
       { method: "POST" }
     ),
-};
-
-export const hostedExecutorApi = {
-  sessions: (params?: { task_type?: string; task_id?: string; limit?: number }) =>
-    request<{ items: HostedExecutorSession[] }>(
-      `/api/agent/runtime/hosted-sessions?${buildQuery(params)}`
-    ),
-  session: (sessionId: string) =>
-    request<HostedExecutorSessionDetail>(
-      `/api/agent/runtime/hosted-sessions/${encodeURIComponent(sessionId)}`
-    ),
-  cancel: (sessionId: string) =>
-    request<Record<string, any>>(
-      `/api/agent/runtime/hosted-sessions/${encodeURIComponent(sessionId)}/cancel`,
-      {
-        method: "POST",
-        body: JSON.stringify({ confirmed: true }),
-      }
-    ),
-  resume: (sessionId: string) =>
-    request<Record<string, any>>(
-      `/api/agent/runtime/hosted-sessions/${encodeURIComponent(sessionId)}/resume`,
-      {
-        method: "POST",
-        body: JSON.stringify({ confirmed: true }),
-      }
-  ),
 };
 
 /** Skill Hub：技能注册表里的一项（GET /api/agent/skills）。 */

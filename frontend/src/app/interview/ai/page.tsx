@@ -26,7 +26,7 @@ import {
   type AIInterviewRuntime,
   type AIInterviewSession,
   type InterviewFocusPlan,
-} from "@/lib/hooks";
+} from "@/lib/interviewApi";
 import { Pill, SegmentedProgress, StatusIsland } from "@/components/ui";
 import { dataModeLabel } from "@/lib/api";
 import { listReviews } from "@/lib/interviewReviews";

@@ -1,11 +1,10 @@
 import { NaiwaThinking } from "@/components/brand/NaiwaThinking";
 // =============================================
-// HeroUI + SWR Provider 包装 + Onboarding 引导
+// SWR + Motion Provider 包装 + 后端就绪检查
 // =============================================
 
 "use client";
 
-import { HeroUIProvider } from "@heroui/react";
 import { SWRConfig } from "swr";
 import { MotionConfig } from "framer-motion";
 import { useEffect, useState } from "react";
@@ -229,13 +228,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
         dedupingInterval: 5000,
       }}
     >
-      <HeroUIProvider>
-        <BackendReadyGate>
-          {children}
-          <ExtensionInstallPrompt />
-          <ExtensionMailInbox />
-        </BackendReadyGate>
-      </HeroUIProvider>
+      <BackendReadyGate>
+        {children}
+        <ExtensionInstallPrompt />
+        <ExtensionMailInbox />
+      </BackendReadyGate>
     </SWRConfig>
     </MotionConfig>
   );

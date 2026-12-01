@@ -51,7 +51,7 @@ import { getBridgeState, subscribeBridge } from "@/lib/bridge";
 import { useLlmTransportMode } from "@/lib/local/llmTransport";
 import { safeClientErrorMessage } from "@/lib/safe-error";
 import { SHOWCASE } from "@/lib/showcase";
-import { useConfig, updateConfig } from "@/lib/hooks";
+import { useConfig, updateConfig } from "@/lib/configApi";
 import { syncApi } from "@/lib/syncClient";
 import { isMailUnsupported, mailApi } from "@/lib/mailClient";
 import { AgentConnectionPanel } from "@/components/workbench/AgentConnectionPanel";

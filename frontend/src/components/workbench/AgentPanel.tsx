@@ -12,9 +12,7 @@ import { AgentAskPanel } from "./AgentAskPanel";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { applyRuntimeToolEvent, createInitialAgentStreamState, type AgentStreamState } from "@/lib/embeddedAgentStream";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { Button, Textarea } from "@heroui/react";
 import {
-  Activity,
   AlertTriangle,
   Brain,
   Briefcase,
@@ -43,14 +41,13 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { Menu, Pill } from "@/components/ui";
+import { Button, Menu, Pill } from "@/components/ui";
 import { useTool, type Job } from "@/lib/core";
 import { AgentMemoryDialog } from "./AgentMemoryDialog";
 import { AgentOutputPanels } from "./AgentOutputPanels";
 import { ProactiveActionStrip } from "./ProactiveActionStrip";
 import {
   agentSupportApi,
-  hostedExecutorApi,
   agentRuntimeApi,
   type AgentCareerPath,
   type AgentConversationSummary,
@@ -58,9 +55,6 @@ import {
   type AgentResponse,
   type AgentRunRecord,
   type AgentToolCall,
-  type HostedExecutorEvent,
-  type HostedExecutorSession,
-  type HostedExecutorSessionDetail,
   type AgentRunResponse,
 } from "@/lib/api";
 import { AGENT_COMPOSE_EVENT, drainAgentCompose } from "@/lib/agentCompose";
@@ -157,78 +151,6 @@ const RESUMABLE_RUN_STATUSES = new Set([
   "running",
   "interrupted",
 ]);
-
-const HOSTED_STATUS_LABELS: Record<string, string> = {
-  created: "已创建",
-  starting: "启动中",
-  running: "运行中",
-  interrupted: "已中断",
-  completed: "已完成",
-  failed: "失败",
-  cancelled: "已取消",
-};
-
-const HOSTED_ACTIVE_STATUSES = new Set(["created", "starting", "running"]);
-
-const agentComposerFieldClassNames = {
-  inputWrapper: "!min-h-0 !border-0 !bg-transparent !px-1.5 !py-1 !shadow-none",
-  input: "!text-[13px] !leading-[22px] !outline-0 focus-visible:!outline-0 placeholder:!text-[var(--foreground-faint)]",
-};
-
-function executorLabel(executorId: string) {
-  return executorId
-    .replace(/[-_]+/g, " ")
-    .replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
-function hostedEventLabel(event: HostedExecutorEvent) {
-  const payload = event.payload || {};
-  if (event.type === "provider.initialized") {
-    return `运行时就绪 · ${payload.model || event.provider_event || "Provider"}`;
-  }
-  if (event.type === "tool.started") {
-    const names = Array.isArray(payload.tool_names) ? payload.tool_names.join("、") : "";
-    return `调用工具 · ${names || "未命名工具"}`;
-  }
-  if (event.type === "tool.progress") {
-    return `工具运行中 · ${payload.tool_name || ""} ${payload.elapsed_time_seconds || 0}s`;
-  }
-  if (event.type === "tool.completed") {
-    const failed = Array.isArray(payload.results)
-      && payload.results.some((item: any) => item?.is_error);
-    return failed ? "工具返回错误" : "工具调用完成";
-  }
-  const labels: Record<string, string> = {
-    "session.created": "会话已持久化",
-    "session.starting": "正在启动外部执行器",
-    "session.resuming": "正在恢复同一外部会话",
-    "session.bound": "外部会话已绑定",
-    "session.completed": "托管任务已完成",
-    "session.cancelled": "托管任务已取消",
-    "session.failed": "托管任务失败",
-    "recovery.interrupted": "检测到后端中断",
-    "approval.denied": "越权工具请求已拒绝",
-    "provider.retry": "Provider 正在重试",
-    "provider.auth_error": "Provider 认证失败",
-    "provider.rate_limit": "Provider 触发限流",
-    "executor.result": "结构化结果已返回",
-    "assistant.completed": "Agent 完成一轮推理",
-  };
-  return labels[event.type] || event.type;
-}
-
-function shortTime(value?: string | null) {
-  if (!value) return "";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? value
-    : date.toLocaleString("zh-CN", {
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-      });
-}
 
 /** Irreversible steps the Agent queued for the user; the Run itself already finished. */
 function pendingCountOf(run?: AgentRunRecord | null) {
@@ -331,14 +253,6 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
   }, [conversationId]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [conversations, setConversations] = useState<AgentConversationSummary[]>([]);
-  const [hostedOpen, setHostedOpen] = useState(false);
-  const [hostedSessions, setHostedSessions] = useState<HostedExecutorSession[]>([]);
-  const [selectedHostedSessionId, setSelectedHostedSessionId] = useState<string | null>(null);
-  const [hostedDetail, setHostedDetail] = useState<HostedExecutorSessionDetail | null>(null);
-  const [hostedLoading, setHostedLoading] = useState(false);
-  const [hostedAction, setHostedAction] = useState<"cancel" | "resume" | null>(null);
-  const [hostedError, setHostedError] = useState("");
-  const [hostedRefreshKey, setHostedRefreshKey] = useState(0);
   // 输入框附件：拖入、粘贴或点 + 号添加，选中即上传
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
   const composerWidth = useComposerWidth();
@@ -482,10 +396,6 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
       setConversationTitle("新对话");
       setResumeCandidate(null);
       setConversations([]);
-      setHostedSessions([]);
-      setHostedDetail(null);
-      setSelectedHostedSessionId(null);
-      setHostedError("");
       setError("");
     };
     window.addEventListener("offeru-career-reset", cleared);
@@ -500,52 +410,14 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
 
   useEffect(() => {
     refreshConversations();
-    hostedExecutorApi
-      .sessions({ limit: 20 })
-      .then((result) => setHostedSessions(result.items || []))
-      .catch(() => setHostedSessions([]));
   }, []);
 
   useEffect(() => {
-    if (!hostedOpen) return;
-    let stopped = false;
-    let timer: number | undefined;
-    const refresh = async (silent = false) => {
-      if (!silent) setHostedLoading(true);
-      try {
-        const result = await hostedExecutorApi.sessions({ limit: 20 });
-        if (stopped) return;
-        const items = result.items || [];
-        setHostedSessions(items);
-        const selectedId = (
-          selectedHostedSessionId
-          && items.some((item) => item.session_id === selectedHostedSessionId)
-        )
-          ? selectedHostedSessionId
-          : items[0]?.session_id || null;
-        setSelectedHostedSessionId(selectedId);
-        if (selectedId) {
-          const detail = await hostedExecutorApi.session(selectedId);
-          if (!stopped) setHostedDetail(detail);
-        } else {
-          setHostedDetail(null);
-        }
-        setHostedError("");
-        if (!stopped && items.some((item) => HOSTED_ACTIVE_STATUSES.has(item.status))) {
-          timer = window.setTimeout(() => void refresh(true), 3000);
-        }
-      } catch (err: any) {
-        if (!stopped) setHostedError(safeClientErrorMessage(err, "读取托管会话失败"));
-      } finally {
-        if (!stopped && !silent) setHostedLoading(false);
-      }
-    };
-    void refresh();
-    return () => {
-      stopped = true;
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
-  }, [hostedOpen, hostedRefreshKey, selectedHostedSessionId]);
+    const el = composerInputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 66), 144)}px`;
+  }, [input]);
 
   useEffect(() => {
     if (!stickRef.current) return;
@@ -1164,46 +1036,6 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
     }
   };
 
-  const selectHostedSession = async (sessionId: string) => {
-    setSelectedHostedSessionId(sessionId);
-    setHostedLoading(true);
-    setHostedError("");
-    try {
-      setHostedDetail(await hostedExecutorApi.session(sessionId));
-    } catch (err: any) {
-      setHostedError(safeClientErrorMessage(err, "读取托管会话失败"));
-    } finally {
-      setHostedLoading(false);
-    }
-  };
-
-  const runHostedAction = async (action: "cancel" | "resume") => {
-    if (!hostedDetail || hostedAction) return;
-    if (
-      action === "cancel"
-      && !window.confirm("确认取消这个托管研究任务？已取消的外部会话不能恢复。")
-    ) {
-      return;
-    }
-    setHostedAction(action);
-    setHostedError("");
-    try {
-      if (action === "cancel") {
-        await hostedExecutorApi.cancel(hostedDetail.session_id);
-      } else {
-        await hostedExecutorApi.resume(hostedDetail.session_id);
-      }
-      const list = await hostedExecutorApi.sessions({ limit: 20 });
-      setHostedSessions(list.items || []);
-      setHostedDetail(await hostedExecutorApi.session(hostedDetail.session_id));
-    } catch (err: any) {
-      setHostedError(safeClientErrorMessage(err, `${action === "cancel" ? "取消" : "恢复"}托管任务失败`));
-    } finally {
-      setHostedAction(null);
-    }
-  };
-
-
   // 提醒和「接下来可以」每轮都会重算，只跟在最新一条回复下面，旧回复不重复贴。
   const guidanceMessageId = messages.reduce<string | undefined>((last, item) => (item.response ? item.id : last), undefined);
 
@@ -1245,7 +1077,6 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
             { label: "历史对话", icon: <History size={15} />, onSelect: () => { void refreshConversations(); setHistoryOpen(true); } },
             { label: "记忆与偏好", icon: <Brain size={15} />, onSelect: () => setMemoryOpen(true) },
             { label: "Skill Hub · 技能进化", icon: <Library size={15} />, onSelect: () => setSkillHubOpen(true) },
-            ...(hostedSessions.length > 0 ? [{ label: "外部执行器会话", icon: <Activity size={15} />, onSelect: () => setHostedOpen((value) => !value) }] : []),
           ]} trigger={
             <button type="button" className="agent-head-button" aria-label="更多" title="更多">
               <MoreHorizontal size={16} strokeWidth={2} />
@@ -1309,171 +1140,6 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
           </div>
         </div>
       )}
-
-      {hostedOpen && (
-        <section className="agent-notice px-3 py-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <p className="text-[12px] font-semibold text-[var(--foreground)]">外部执行器</p>
-              <p className="mt-0.5 text-[10.5px] text-[var(--foreground-muted)]">
-                一个重任务只绑定一个可审计会话
-              </p>
-            </div>
-            <button
-              type="button"
-              aria-label="刷新托管会话"
-              title="刷新托管会话"
-              disabled={hostedLoading}
-              onClick={() => setHostedRefreshKey((value) => value + 1)}
-              className="rounded p-1 text-[var(--foreground-muted)] hover:bg-[var(--surface)] hover:text-[var(--foreground)] disabled:opacity-50"
-            >
-              <RefreshCw size={12} className={hostedLoading ? "animate-spin" : ""} />
-            </button>
-          </div>
-
-          {hostedSessions.length === 0 && !hostedLoading ? (
-            <div className="mt-2 rounded-md border border-dashed border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-2 text-[11.5px] leading-5 text-[var(--foreground-soft)]">
-              还没有托管任务。确认深度任务后，执行器会话、授权范围和事件会显示在这里。
-            </div>
-          ) : (
-            <>
-              <div className="custom-scrollbar mt-2 flex gap-1.5 overflow-x-auto pb-1">
-                {hostedSessions.map((session) => (
-                  <button
-                    key={session.session_id}
-                    type="button"
-                    onClick={() => void selectHostedSession(session.session_id)}
-                    className={`min-w-[132px] rounded-md border px-2 py-1.5 text-left transition-colors duration-[var(--dur-quick)] ${
-                      session.session_id === selectedHostedSessionId
-                        ? "border-[var(--border-strong)] bg-[var(--surface)]"
-                        : "border-[var(--border)] bg-transparent hover:bg-[var(--surface)]"
-                    }`}
-                  >
-                    <span className="block truncate text-[11.5px] font-semibold text-[var(--foreground)]">
-                      {executorLabel(session.executor_id)} · {HOSTED_STATUS_LABELS[session.status] || session.status}
-                    </span>
-                    <span className="mt-0.5 block truncate text-[10px] text-[var(--foreground-muted)]">
-                      {session.task_type} / {shortTime(session.updated_at)}
-                    </span>
-                  </button>
-                ))}
-              </div>
-
-              {hostedDetail && (
-                <div className="mt-2 rounded-md border border-[var(--border)] bg-[var(--surface)] p-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1">
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                            hostedDetail.status === "completed"
-                              ? "bg-[var(--status-sage)] text-[var(--primary-green)]"
-                              : ["failed", "cancelled"].includes(hostedDetail.status)
-                                ? "bg-[var(--status-blush)] text-[var(--primary-red)]"
-                                : "bg-[var(--surface-muted)] text-[var(--foreground)]"
-                          }`}
-                        >
-                          {HOSTED_STATUS_LABELS[hostedDetail.status] || hostedDetail.status}
-                        </span>
-                        <span className="bauhaus-chip !py-0.5 !text-[10px]">{hostedDetail.executor_id}</span>
-                        <span className="bauhaus-chip !py-0.5 !text-[10px]">
-                          {hostedDetail.capability_grant?.network || "network disabled"}
-                        </span>
-                      </div>
-                      <p className="mt-1 truncate font-mono text-[10px] text-[var(--foreground-muted)]" title={hostedDetail.external_session_id}>
-                        {hostedDetail.external_session_id
-                          ? `外部会话 ${hostedDetail.external_session_id}`
-                          : "尚未绑定外部会话 ID"}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 gap-1">
-                      {hostedDetail.task_type === "job_research"
-                        && ["failed", "interrupted"].includes(hostedDetail.status) && (
-                          <button
-                            type="button"
-                            disabled={Boolean(hostedAction)}
-                            onClick={() => void runHostedAction("resume")}
-                            className="bauhaus-button bauhaus-button-sm"
-                          >
-                            {hostedAction === "resume"
-                              ? <Loader2 size={11} className="animate-spin" />
-                              : <RefreshCw size={11} />}
-                            恢复
-                          </button>
-                        )}
-                      {hostedDetail.task_type === "job_research"
-                        && ["created", "starting", "running", "interrupted"].includes(hostedDetail.status) && (
-                          <button
-                            type="button"
-                            disabled={Boolean(hostedAction)}
-                            onClick={() => void runHostedAction("cancel")}
-                            className="bauhaus-button bauhaus-button-sm"
-                          >
-                            {hostedAction === "cancel"
-                              ? <Loader2 size={11} className="animate-spin" />
-                              : <Square size={10} />}
-                            取消
-                          </button>
-                        )}
-                    </div>
-                  </div>
-
-                  {hostedDetail.error && (
-                    <p className="mt-2 rounded bg-[var(--status-blush)] px-2 py-1.5 text-[10.5px] leading-4 text-[var(--primary-red)]">
-                      {hostedDetail.error}
-                    </p>
-                  )}
-
-                  {HOSTED_ACTIVE_STATUSES.has(hostedDetail.status) && (
-                    <div className="mt-2">
-                      <AgentWorkingOrb
-                        size={20}
-                        label={hostedDetail.events.length > 0
-                          ? hostedEventLabel(hostedDetail.events[hostedDetail.events.length - 1])
-                          : "正在启动外部执行器"}
-                      />
-                    </div>
-                  )}
-
-                  <div className="custom-scrollbar mt-2 max-h-40 space-y-1 overflow-y-auto border-t border-[var(--border)] pt-2">
-                    {hostedDetail.events.length === 0 && (
-                      <p className="text-[10.5px] text-[var(--foreground-muted)]">等待第一个 Provider 事件…</p>
-                    )}
-                    {hostedDetail.events.slice(-12).map((event) => (
-                      <div key={event.event_id} className="flex items-start gap-2 text-[10.5px] leading-4">
-                        <span
-                          className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${
-                            event.type.includes("failed")
-                              || event.type.includes("denied")
-                              || event.type.includes("error")
-                              ? "bg-[var(--primary-red)]"
-                              : event.type.includes("completed")
-                                ? "bg-[var(--primary-green)]"
-                                : "bg-[var(--foreground-muted)]"
-                          }`}
-                        />
-                        <span className="min-w-0 flex-1 text-[var(--foreground-soft)]">
-                          {hostedEventLabel(event)}
-                        </span>
-                        <span className="shrink-0 font-mono text-[9.5px] text-[var(--foreground-muted)]">
-                          #{event.sequence}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
-          {hostedError && (
-            <p className="mt-2 rounded bg-[var(--status-blush)] px-2 py-1.5 text-[10.5px] text-[var(--primary-red)]">
-              {hostedError}
-            </p>
-          )}
-        </section>
-      )}
-
 
       {/* 消息流 */}
       <div className="agent-thread-wrap">
@@ -1540,16 +1206,20 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
           </p>
           <div className="mt-2 flex gap-1.5">
             <Button
-              onPress={resumeInterruptedRun}
-              isDisabled={loading}
-              className="bauhaus-button bauhaus-button-red !min-h-8 !flex-1 !justify-center !py-1 !text-[12px]"
+              variant="primary"
+              size="sm"
+              onClick={resumeInterruptedRun}
+              disabled={loading}
+              className="flex-1 justify-center"
             >
               恢复 Run
             </Button>
             <Button
-              onPress={abortPendingRun}
-              isDisabled={loading}
-              className="bauhaus-button bauhaus-button-outline !min-h-8 !flex-1 !justify-center !py-1 !text-[12px]"
+              variant="secondary"
+              size="sm"
+              onClick={abortPendingRun}
+              disabled={loading}
+              className="flex-1 justify-center"
             >
               取消
             </Button>
@@ -1562,8 +1232,10 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
           <p className="text-[12px] font-semibold text-[var(--foreground)]">有 {pendingActionCount} 步不可撤销的操作等你确认</p>
           <p className="mt-1 text-[11px] leading-4 text-[var(--foreground-soft)]">助手没有停下来等；你确认后才会执行，结果会在下一轮告诉它。</p>
           <Button
-            onPress={() => window.dispatchEvent(new Event("offeru-open-agent-actions"))}
-            className="bauhaus-button bauhaus-button-red mt-2 !min-h-8 !w-full !justify-center !py-1 !text-[11px]"
+            variant="primary"
+            size="sm"
+            onClick={() => window.dispatchEvent(new Event("offeru-open-agent-actions"))}
+            className="mt-2 w-full justify-center"
           >
             打开待确认
           </Button>
@@ -1683,11 +1355,10 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
           <AgentOrb working={working} state={composerOrbState} />
           {quote && <AgentQuoteChip quote={quote} onClear={() => { setQuote(null); composerInputRef.current?.focus(); }} />}
           {!input && !runNeedsUser && !quote && !working && <AnimatedPlaceholder />}
-          <Textarea
+          <textarea
             value={input}
-            onValueChange={setInput}
-            minRows={3}
-            maxRows={6}
+            onChange={(event) => setInput(event.target.value)}
+            rows={3}
             placeholder={
               working
                 ? "Enter 插话，交给正在跑的这一轮 · Tab 排到这一轮之后"
@@ -1696,9 +1367,7 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
                   : ""
             }
             aria-label="问 OfferU"
-            variant="flat"
-            className="w-full"
-            classNames={agentComposerFieldClassNames}
+            className="w-full resize-none bg-transparent px-1.5 py-1 text-[var(--foreground)] placeholder:text-[var(--foreground-faint)] focus-visible:outline-none"
             onPaste={(event) => {
               const files = Array.from(event.clipboardData.files);
               if (files.length === 0) return;

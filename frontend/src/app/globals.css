@@ -2,7 +2,6 @@
 @import "../styles/design-tokens.css";
 @import "../styles/components.css";
 @config "../../tailwind.config.js";
-@source "../../node_modules/@heroui/theme/dist/**/*.{js,ts,jsx,tsx}";
 
 :root {
   /* ── Animation Tokens ── */
@@ -1569,8 +1568,6 @@ body {
   font-weight: 500;
 }
 
-.offeru-agent-panel .agent-composer [data-slot="input-wrapper"],
-.offeru-agent-panel .agent-composer [data-slot="inner-wrapper"],
 .offeru-agent-panel .agent-composer textarea,
 .offeru-agent-panel .agent-composer textarea:focus,
 .offeru-agent-panel .agent-composer textarea:focus-visible {

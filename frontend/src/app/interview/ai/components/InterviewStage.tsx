@@ -1,8 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Spinner } from "@heroui/react";
-import { Camera, CameraOff, ShieldCheck } from "lucide-react";
+import { Camera, CameraOff, Loader2, ShieldCheck } from "lucide-react";
 import type { FaceLandmarkerResult, GestureRecognizerResult } from "@mediapipe/tasks-vision";
 import SkeletonOverlay from "../../pose/components/SkeletonOverlay";
 import {
@@ -23,7 +22,7 @@ import { GESTURE_LABEL, GESTURE_REACTION, type InterviewReaction } from "../reac
 import {
   ingestAIInterviewBehaviorEvents,
   type AIInterviewBehaviorEvent,
-} from "@/lib/hooks";
+} from "@/lib/interviewApi";
 import { safeClientErrorMessage } from "@/lib/safe-error";
 import ReactionAvatar from "./ReactionAvatar";
 
@@ -540,7 +539,7 @@ export default function InterviewStage({ interviewId, questionIndex, onBehaviorS
           <div className="iv-stage-veil">
             {busy ? (
               <>
-                <Spinner color="white" size="sm" />
+                <Loader2 size={18} className="motion-safe:animate-spin" aria-hidden="true" />
                 <p className="mt-3 text-[length:var(--ou-type-body)] font-medium">{cameraState === "requesting" ? "正在请求摄像头权限" : "正在加载姿态、表情和手势模型"}</p>
               </>
             ) : (

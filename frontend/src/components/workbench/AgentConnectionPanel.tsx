@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isTauri } from "@tauri-apps/api/core";
-import { Button, Modal, ModalBody, ModalContent, ModalHeader } from "@heroui/react";
 import { AlertCircle, ArrowRight, Loader2, Plug, RefreshCw } from "lucide-react";
 import { connectionTime, useAgentConnection } from "@/lib/agentConnection";
 import { AgentBoard, AgentConnectPrompt } from "./AgentBoard";
@@ -13,10 +12,10 @@ import { getBridgeState, subscribeBridge } from "@/lib/bridge";
 import { LOCAL_WEB } from "@/lib/local/mode";
 import { safeClientErrorMessage } from "@/lib/safe-error";
 import { SHOWCASE } from "@/lib/showcase";
-import { Pill } from "@/components/ui";
+import { Button, Dialog, Pill } from "@/components/ui";
 import { offeruWebAgentConnectPrompt } from "@/lib/agentConnectionPrompt";
 import { isLiteRuntime } from "@/lib/liteSession";
-import { updateConfig, useConfig } from "@/lib/hooks";
+import { updateConfig, useConfig } from "@/lib/configApi";
 
 const FALLBACK_PROMPTED_KEY = "offeru.llmFallbackPrompted";
 
@@ -187,7 +186,8 @@ export function AgentConnectionPanel({ embedded = false }: { embedded?: boolean 
           <AgentBoard />
         </>}
         {desktop ? <div className="space-y-3">
-          <Button size="sm" onPress={() => void discover()} isDisabled={busy} startContent={busy ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}>
+          <Button size="sm" variant="primary" onClick={() => void discover()} disabled={busy}>
+            {busy ? <Loader2 size={14} className="motion-safe:animate-spin" aria-hidden /> : <RefreshCw size={14} aria-hidden />}
             {connections ? "重新检查本机 Agent" : "发现本机 Agent"}
           </Button>
           {connections && <ul className="divide-y divide-[var(--border)] rounded-[var(--ou-radius-card)] border border-[var(--border)]" aria-label="本机 Agent 清单" data-testid="agent-checklist">
@@ -207,7 +207,7 @@ export function AgentConnectionPanel({ embedded = false }: { embedded?: boolean 
                   <dt>最后验证</dt><dd>{item.checked_at ? connectionTime(item.checked_at) : "从未验证"}</dd>
                 </dl>
                 {item.last_error && <p className="break-words text-[11px] text-amber-800">{item.last_error}</p>}
-                {item.can_install_skill && item.compatible && <Button size="sm" variant="bordered" onPress={() => void connect(item)} isDisabled={busy || verified}>
+                {item.can_install_skill && item.compatible && <Button size="sm" variant="secondary" onClick={() => void connect(item)} disabled={busy || verified}>
                   {verified ? "已验证" : item.skill_status === "INSTALLED" ? "验证连接" : item.skill_status === "OUTDATED" ? "更新并验证" : "连接"}
                 </Button>}
               </li>;
@@ -220,31 +220,38 @@ export function AgentConnectionPanel({ embedded = false }: { embedded?: boolean 
           {connections && !selected && <p role="status" className="text-xs text-[var(--foreground-muted)]">尚未发现可自动接入的本地 Agent。可以继续使用内置 Agent。</p>}
         </div> : null}
         {error && <p role="alert" className="flex gap-2 text-xs text-amber-800"><AlertCircle size={14} />{error}</p>}
-        <Modal isOpen={askFallback} onClose={() => void answerFallback(false)} size="sm">
-          <ModalContent>
-            <ModalHeader className="text-base">同时让 {selected?.name} 代替内置模型？</ModalHeader>
-            <ModalBody className="space-y-3 pb-5 text-sm text-[var(--foreground-muted)]">
-              <p>没配内置模型时，按岗位改写、JD 解析、导入旧简历等会交给 {selected?.name} 完成。简历、邮件等内容会经它的 CLI 发到它自己的云端。之后可在 设置 → 模型服务 里随时关闭。</p>
-              <div className="flex justify-end gap-2">
-                <Button size="sm" variant="light" onPress={() => void answerFallback(false)} isDisabled={fallbackSaving}>暂不</Button>
-                <Button size="sm" onPress={() => void answerFallback(true)} isLoading={fallbackSaving}>开启</Button>
-              </div>
-            </ModalBody>
-          </ModalContent>
-        </Modal>
+        <Dialog
+          open={askFallback}
+          onOpenChange={(nextOpen) => { if (!nextOpen) void answerFallback(false); }}
+          title={`同时让 ${selected?.name} 代替内置模型？`}
+          footer={
+            <>
+              <Button size="sm" variant="ghost" onClick={() => void answerFallback(false)} disabled={fallbackSaving}>暂不</Button>
+              <Button size="sm" variant="primary" onClick={() => void answerFallback(true)} disabled={fallbackSaving}>
+                {fallbackSaving && <Loader2 size={14} className="motion-safe:animate-spin" aria-hidden />}
+                开启
+              </Button>
+            </>
+          }
+        >
+          <p className="mt-3 text-sm leading-relaxed text-[var(--foreground-muted)]">
+            没配内置模型时，按岗位改写、JD 解析、导入旧简历等会交给 {selected?.name} 完成。简历、邮件等内容会经它的 CLI 发到它自己的云端。之后可在 设置 → 模型服务 里随时关闭。
+          </p>
+        </Dialog>
         {state.sync.status === "failed" && <div className="rounded-[var(--ou-radius-card)] border border-[var(--border)] p-4" aria-label="OfferU 当前页面同步状态">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-semibold">当前页面同步</p>
-            <span role="status" className={`text-xs ${state.sync.status === "failed" ? "text-red-700" : "text-[var(--foreground-muted)]"}`}>
+            <span role="status" className="text-xs text-[var(--ou-tone-red-text)]">
               同步失败
             </span>
           </div>
           <p className="mt-2 break-words text-xs text-[var(--foreground-muted)]">
             {state.sync.status === "failed" ? state.sync.error : state.sync.title || "打开一个页面或选中岗位即可同步。"}
           </p>
-          {state.sync.confirmedAt && <p className="mt-1 text-[11px] text-[var(--foreground-muted)]">上次成功 {connectionTime(state.sync.confirmedAt)} · 版本 {state.sync.version}</p>}
-          {state.sync.status === "failed" && <Button size="sm" variant="light" onPress={state.retrySync}
-            startContent={<RefreshCw size={12} />} className="mt-2 text-xs text-[var(--foreground)]">重试同步</Button>}
+          {state.sync.confirmedAt && <p className="mt-1 text-[length:var(--ou-type-xs)] text-[var(--foreground-muted)]">上次成功 {connectionTime(state.sync.confirmedAt)} · 版本 {state.sync.version}</p>}
+          {state.sync.status === "failed" && <Button size="sm" variant="ghost" onClick={state.retrySync} className="mt-2 text-xs text-[var(--foreground)]">
+            <RefreshCw size={12} aria-hidden />重试同步
+          </Button>}
         </div>}
       </div>}
     </section>
@@ -253,11 +260,9 @@ export function AgentConnectionPanel({ embedded = false }: { embedded?: boolean 
 
 export function AgentConnectionDialog() {
   const { open, setOpen } = useAgentConnection();
-  return <Modal isOpen={open} onOpenChange={setOpen} size="2xl" scrollBehavior="inside" placement="center"
-    classNames={{ base: "bg-[var(--background)] text-[var(--foreground)]", closeButton: "mt-2 mr-2" }}>
-    <ModalContent>
-      <ModalHeader className="px-6 pb-3 pt-5 text-sm font-semibold">使用我的 Agent</ModalHeader>
-      <ModalBody className="px-3 pb-4 sm:px-5"><AgentConnectionPanel embedded /></ModalBody>
-    </ModalContent>
-  </Modal>;
+  return (
+    <Dialog open={open} onOpenChange={setOpen} title="使用我的 Agent" className="ou-dialog-wide">
+      <div className="mt-4"><AgentConnectionPanel embedded /></div>
+    </Dialog>
+  );
 }

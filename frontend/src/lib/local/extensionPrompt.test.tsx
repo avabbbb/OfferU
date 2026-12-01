@@ -9,7 +9,7 @@ vi.mock("@/lib/demo/keyVault", () => ({
 }));
 vi.mock("@/lib/local/mode", () => ({ LOCAL_WEB: true, OFFERU_MODE: "local-web" }));
 const configData = { current: {} as Record<string, unknown> };
-vi.mock("@/lib/hooks", () => ({ useConfig: () => ({ data: configData.current }) }));
+vi.mock("@/lib/configApi", () => ({ useConfig: () => ({ data: configData.current }) }));
 
 import { createLlmFetch } from "./backend";
 import {
