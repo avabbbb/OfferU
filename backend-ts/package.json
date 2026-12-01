@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:fast": "node ../scripts/ci/fast-ci.mjs --tasks backend-tests",
+    "test:changed": "node ../scripts/ci/fast-ci.mjs --affected --tasks backend-tests",
     "build:web": "npm --prefix ../frontend run build:web",
     "worker:dev": "wrangler dev",
     "worker:dry-run": "wrangler deploy --dry-run",

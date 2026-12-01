@@ -7,6 +7,8 @@ import { defineConfig, loadEnv, searchForWorkspaceRoot } from "vite";
 
 function resolveGitBuildMeta(): { commit: string; dirty: boolean; timestamp: string } {
   const timestamp = new Date().toISOString();
+  // Avoid spawning two synchronous `git` processes on every Vitest startup.
+  if (process.env.VITEST) return { commit: "test", dirty: false, timestamp };
   try {
     const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: __dirname, encoding: "utf8" }).trim() || "unknown";
     const porcelain = execFileSync("git", ["status", "--porcelain"], { cwd: __dirname, encoding: "utf8" }).trim();
@@ -89,6 +91,47 @@ function schoolLogoAssetsPlugin() {
   };
 }
 
+function classifyFrontendTestLanes(srcRoot: string): {
+  nodeLane: string[];
+  isolatedNodeLane: string[];
+  sharedDomLane: string[];
+  isolatedDomLane: string[];
+} {
+  const nodeLane: string[] = [];
+  const isolatedNodeLane: string[] = [];
+  const sharedDomLane: string[] = [];
+  const isolatedDomLane: string[] = [];
+  const domRe = /\b(?:window|document|localStorage|sessionStorage|HTMLElement|Element|Node|MessageEvent|CustomEvent|EventSource|MutationObserver|ResizeObserver)\b|@testing-library\//;
+  const mockRe = /\bvi\.mock\s*\(/;
+  const stack = [srcRoot];
+  while (stack.length) {
+    const dir = stack.pop()!;
+    if (!fs.existsSync(dir)) continue;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== "node_modules" && entry.name !== "dist") stack.push(full);
+      } else if (/\.test\.tsx?$/.test(entry.name)) {
+        const rel = path.relative(__dirname, full).replace(/\\/g, "/");
+        const content = fs.readFileSync(full, "utf8");
+        const needsDom = entry.name.endsWith(".test.tsx") || domRe.test(content) || content.includes("@vitest-environment jsdom");
+        const needsIsolate = mockRe.test(content) || process.env.OFFERU_VITEST_ISOLATE === "1";
+        if (!needsDom) {
+          if (needsIsolate) isolatedNodeLane.push(rel);
+          else nodeLane.push(rel);
+        } else if (needsIsolate) {
+          isolatedDomLane.push(rel);
+        } else {
+          sharedDomLane.push(rel);
+        }
+      }
+    }
+  }
+  return { nodeLane, isolatedNodeLane, sharedDomLane, isolatedDomLane };
+}
+
+const TEST_LANES = process.env.VITEST ? classifyFrontendTestLanes(path.join(__dirname, "src")) : null;
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, __dirname, "");
   const tauriHost = process.env.TAURI_DEV_HOST;
@@ -146,11 +189,54 @@ export default defineConfig(({ mode }) => {
       target: process.env.TAURI_ENV_PLATFORM === "windows" ? "chrome111" : "safari16.4",
     },
     test: {
-      environment: "jsdom",
       globals: true,
-      setupFiles: ["./src/test/setup.ts"],
-      include: ["src/**/*.test.{ts,tsx}"],
+      pool: "threads",
+      maxWorkers: Number(process.env.VITEST_MAX_WORKERS) || undefined,
       css: false,
+      projects: TEST_LANES
+        ? [
+          ...(TEST_LANES.nodeLane.length ? [{
+            extends: true,
+            test: {
+              name: "unit-node",
+              environment: "node",
+              isolate: false,
+              include: TEST_LANES.nodeLane,
+              setupFiles: [],
+            },
+          }] : []),
+          ...(TEST_LANES.isolatedNodeLane.length ? [{
+            extends: true,
+            test: {
+              name: "isolated-node",
+              environment: "node",
+              isolate: true,
+              include: TEST_LANES.isolatedNodeLane,
+              setupFiles: [],
+            },
+          }] : []),
+          ...(TEST_LANES.sharedDomLane.length ? [{
+            extends: true,
+            test: {
+              name: "ui-shared",
+              environment: "jsdom",
+              isolate: false,
+              include: TEST_LANES.sharedDomLane,
+              setupFiles: ["./src/test/setup.ts"],
+            },
+          }] : []),
+          ...(TEST_LANES.isolatedDomLane.length ? [{
+            extends: true,
+            test: {
+              name: "isolated-dom",
+              environment: "jsdom",
+              isolate: true,
+              include: TEST_LANES.isolatedDomLane,
+              setupFiles: ["./src/test/setup.ts"],
+            },
+          }] : []),
+        ]
+        : undefined,
     },
   };
 });

@@ -10,6 +10,7 @@
     "start": "vite preview --port 7410 --strictPort",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:changed": "node ../scripts/ci/fast-ci.mjs --affected --tasks frontend-tests",
     "test:watch": "vitest",
     "tauri": "tauri",
     "design:audit": "node scripts/design-audit.mjs",

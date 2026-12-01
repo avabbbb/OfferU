@@ -85,15 +85,18 @@
 - 任务完成率 **`97.4%`**、工具调用准确率 **`100%`**、Skill 路由准确率 **`100%`**、记忆与撤销完整性 **`100%`**、安全护栏合规率 **`99.8%`**；
 - 经 5 级商业清洗漏斗（Schema 校验 → PII 深度脱敏与 0 泄露复核 → 语义近重复去重 → 安全与事实接地复核 → 质量评分与分层切分），产出 **459 条**高质量样本（均分 `0.9808`，`157` 条含敏样本全部脱敏并验证 `0` 泄露）。
 
-### 2. 为什么放弃 esbuild 单文件 CLI 打包，转而用进程内零孵化 + 内容寻址 CI？
+### 2. 对标 OpenClaw「CI 提速并降本 95%」：先审基线，再按 6 条高 ROI 杠杆逐一落地
 
-优化测试时我们曾尝试把 CLI 打包成单文件再子进程跑，结果很快踩到两个现实问题：内联后触发了 `server.ts` 的主入口保护导致端口冲突，且 Windows 上并发孵化 20 个 Node 子进程依然慢且吃内存。
+我们没有照搬 OpenClaw 的工具链，而是按其方法论先审全仓基线（`scripts/ci/test-budget.mjs` 实测 OfferU 当前测试+辅助行占比仅 `14.94%`，并非测试膨胀型仓库，因此绝不为了数字删掉独立契约测试），把火力集中在真实测出来的 6 处最大算力黑洞：
 
-最终我们采用更干净的两层方案：
-
-- **冷跑提速（8.74x）**：从 `backend-ts/src/cli.ts` 导出 `runCli(argv, stdinText)`，测试默认走串行进程内执行器（`backend-ts/test/helpers/fast-cli.ts`，保留 `OFFERU_TEST_SUBPROCESS=1` 退回真实子进程），配合 `backend-ts/vitest.config.ts` 的 `pool: "threads"` 与有界 worker；`cli.test.ts` 从 `54.55 s` 降至 **`4.37 s`**，后端全量测试从 **`57.69 s` 降至 `6.60 s`**。
-- **热缓存与增量执行（420x）**：`scripts/ci/fast-ci.mjs` 按每个任务的源码/锁文件/Node 版本依赖闭包计算 SHA-256 指纹写入 `.ci-cache/`，并在 `--affected` 下对接 Vitest v5 `vitest related`；配合 `.github/workflows/build.yml` 的 `concurrency.cancel-in-progress`、`actions/cache@v4` 以及 `VITEST_MAX_WORKERS=2` + `--max-old-space-size=1024` 资源封顶：
-  - 全量 4 任务 CI 热命中仅需 **`331.97 ms`**（`63.4 MB RSS / 5.47 MB Heap`），相较优化前约 `139.4 s` 加速 **420x**（单 `backend-tests` 热命中 **`50.16 ms`**，加速 **1,150x**），CPU·s 与 RAM·s 算力资源占用均低于原基线的 **1/300**。
+1. **进程内零孵化后端 CLI 测试（8.74x 冷提速）**：放弃会撞 `server.ts` 入口保护的 esbuild 单文件打包方案，改为从 `backend-ts/src/cli.ts` 导出 `runCli`，测试默认走串行进程内执行器（`backend-ts/test/helpers/fast-cli.ts`，保留 `OFFERU_TEST_SUBPROCESS=1` 开关），后端 47 文件全量从 `57.69 s` 压至 **`6.60 s`–`10.88 s`**。
+2. **安全 Worker 复用与 4 通道分流（消灭 90% 的 `jsdom` 重建开销）**：基线剖析显示 `extension` 37 个文件 `17.17 s` 里有 **`138.31 CPU-s`（90%）** 耗在重复创建 37 次 `jsdom`，`frontend` 62 个文件 CI 双 Worker `74.76 s` 同样 **90%** 耗在重建 `jsdom` 与 `vite.config.ts` 启动期同步 `git` 子进程。我们在 `frontend/vite.config.ts` 加入 2ms 启动期自动分通道器（`unit-node` 纯逻辑零 jsdom / `isolated-node` / `ui-shared` 共享 jsdom + `afterEach` 清理 DOM/Selection/Storage / `isolated-dom` 严格隔离顶层 `vi.mock()`），并在 `extension/vitest.config.ts` 启用单共享 `jsdom` 池；经 `--sequence.shuffle` 随机乱序验证零跨文件泄漏后，CI 双 Worker 冷跑从 `74.8s → 29.65s`（默认并发 `32.78s → 17.91s`）、插件从 `17.17s → 4.41s`（CI 双 Worker `6.22s`）。
+3. **无聊、确定性、可审计的自适应测试选择器（`scripts/ci/select-tests.mjs` + `select-tests.test.mjs`）**：拒绝用大模型猜测试，改为静态符号级 Barrel 追踪（精确解析 `@offeru/core` / `@offeru/sync` 的具名导出含 `export type` 与 `function*`，并设三大注册枢纽 `app.ts` / `routes/index.ts` / `tools/index.ts` 为反向 BFS 扇出边界防意外扇出）+ 显式非导入 Owner 规则（fixtures / `SKILL.md` / 路由覆盖 / 规则包）+ 固定冒烟集 + 锁文件/配置/枢纽/删除共享模块/`OFFERU_CI_SELECTION=full` 强制全量回退。4 组真实 PR 无缓存回放：**单前端文件 `7.93 s`（`-95.1%`，`2/146` 文件）、单核心文件 `9.87 s`（`-93.9%`，`8/146` 文件）、历史插件提交 `1d8ac6f4` `6.48 s`（`-96.0%`，`2/146` 文件）、纯文档提交 `0.13 ms`（`0/146` 文件）**。
+4. **阶段分层与启动前截断（`.github/workflows/{build,deploy-pages,branch-freshness,macos-package}.yml`）**：
+   - 将精确路径门控覆盖到 `pull_request` 与 `push main`（同时每晚 `schedule`、`workflow_dispatch` 与 `v*` tag 保持 100% 全量发布验证），彻底消除非 Rust 推送触发 `rust-security-audit` 源码编译 `cargo-audit`、非核心推送触发 Playwright 冒烟、非前端推送触发 GitHub Pages 部署的浪费；
+   - 全工作流启用 `filter: blob:none` Blobless 检出、`concurrency.cancel-in-progress`、`actions/cache@v4` 缓存 `cargo-audit` 与 Windows/macOS（10x 单价）的 Cargo/Tauri 构建产物；
+5. **SHA-256 依赖闭包内容寻址缓存（`scripts/ci/fast-ci.mjs`）**：全量 6 任务（后端+前端+插件）热命中仅 **`392.63 ms`**（`54.8 MB RSS / 6.17 MB Heap`），较优化前 `~161.6 s` 提速 **411.6x**（`-99.76%` 耗时，CPU·s/RAM·s 低于 `1/400`）。
+6. **测试行增长预算守卫（`scripts/ci/test-budget.mjs`）**：PR 阶段自动审计测试代码占比与净增测试行预算（默认 `<= 400` 净增行，需整理合并或显式说明），防止后续 Agent 协作导致测试面无序膨胀。
 
 ---
 

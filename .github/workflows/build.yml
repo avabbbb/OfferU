@@ -43,34 +43,59 @@ jobs:
       frontend: ${{ steps.filter.outputs.frontend }}
       extension: ${{ steps.filter.outputs.extension }}
       tauri: ${{ steps.filter.outputs.tauri }}
+      smoke: ${{ steps.filter.outputs.smoke }}
       ci: ${{ steps.filter.outputs.ci }}
+      force_full: ${{ steps.filter.outputs.force_full }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
+          filter: blob:none
       - id: filter
-        name: Classify changed paths
+        name: Classify changed paths (OpenClaw stage & owner gate)
         shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          OFFERU_CI_FULL: ${{ vars.OFFERU_CI_FULL || '' }}
         run: |
           set -euo pipefail
-          base="${BASE_SHA:-}"
-          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
-            base="$(git rev-parse HEAD^ 2>/dev/null || git rev-parse HEAD)"
-          fi
-          git diff --name-only "$base" HEAD > "$RUNNER_TEMP/offeru-changed-files.txt"
-          flag() {
-            if grep -Eq "$1" "$RUNNER_TEMP/offeru-changed-files.txt"; then echo true; else echo false; fi
-          }
-          {
-            echo "ts_backend=$(flag '^(backend-ts/|packages/core/)')"
-            echo "frontend=$(flag '^(frontend/|packages/core/)')"
-            echo "extension=$(flag '^extension/')"
-            echo "tauri=$(flag '^frontend/src-tauri/')"
-            echo "ci=$(flag '^(\.github/workflows/|AGENTS\.md$|scripts/)')"
-          } >> "$GITHUB_OUTPUT"
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const { appendFileSync } = require("node:fs");
+            const ev = process.env.EVENT_NAME || "";
+            const ref = process.env.GITHUB_REF || "";
+            const forceFull = ev === "schedule" || ev === "workflow_dispatch" || ref.startsWith("refs/tags/") || process.env.OFFERU_CI_FULL === "true";
+            let base = process.env.BASE_SHA || "";
+            if (!base || /^0+$/.test(base)) {
+              try { base = execFileSync("git", ["rev-parse", "HEAD^"], { encoding: "utf8" }).trim(); }
+              catch { base = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(); }
+            }
+            let files = [];
+            try {
+              files = execFileSync("git", ["diff", "--name-only", base, "HEAD"], { encoding: "utf8" })
+                .split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+            } catch {
+              files = ["__unknown__"];
+            }
+            const any = (re) => forceFull || files.includes("__unknown__") || files.some(f => re.test(f));
+            const isFrontendWeb = (f) => (f.startsWith("frontend/") && !f.startsWith("frontend/src-tauri/")) || f.startsWith("packages/core/") || f.startsWith("packages/sync/") || f.startsWith("backend-ts/src/");
+            const out = {
+              ts_backend: any(/^(?:backend-ts\/|packages\/(?:core|sync)\/|docs\/(?:DEVELOPMENT|ARCHITECTURE|DESIGN|DEPLOY-CLOUDFLARE)\.md$|README(?:_ZH)?\.md$|AGENTS\.md$|\.agents\/skills\/offeru\/|\.claude\/skills\/offeru\/|\.copilot\/SKILL\.md$|frontend\/src\/lib\/api(?:Base)?\.ts$)/),
+              frontend: forceFull || files.includes("__unknown__") || files.some(isFrontendWeb),
+              extension: any(/^extension\//),
+              tauri: any(/^frontend\/src-tauri\//),
+              smoke: any(/^(?:backend-ts\/src\/|backend-ts\/scripts\/bundle|packages\/(?:core|sync)\/src\/|frontend\/src\/|scripts\/e2e\/smoke\.mjs$)/),
+              ci: any(/^(?:\.github\/workflows\/build\.yml$|scripts\/ci\/)/),
+              force_full: forceFull,
+            };
+            for (const [k, v] of Object.entries(out)) {
+              appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`);
+            }
+            console.log("Changed files:", files.length, out);
+          '
 
   release-audits:
     name: Release audits
@@ -79,6 +104,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          filter: blob:none
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -107,11 +134,14 @@ jobs:
   backend-ts-tests:
     name: TS backend tests
     needs: changes
-    if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.ts_backend == 'true' || needs.changes.outputs.ci == 'true' }}
+    if: ${{ needs.changes.outputs.force_full == 'true' || needs.changes.outputs.ts_backend == 'true' || needs.changes.outputs.ci == 'true' }}
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+          filter: blob:none
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -132,23 +162,37 @@ jobs:
         working-directory: backend-ts
         run: npm ci --prefer-offline --no-audit --no-fund
 
+      - name: Verify adaptive test selector and test-line budget
+        if: ${{ github.event_name == 'pull_request' || needs.changes.outputs.ci == 'true' }}
+        run: |
+          node --test scripts/ci/select-tests.test.mjs
+          node scripts/ci/test-budget.mjs --check-diff --base "${{ github.event.pull_request.base.sha || 'HEAD~1' }}"
+
       - name: Typecheck TS backend
         working-directory: backend-ts
         run: npm run typecheck
 
-      - name: Run TS backend tests
-        run: node scripts/ci/fast-ci.mjs --tasks backend-tests
+      - name: Run TS backend tests (adaptive on PR with safe full fallback; full on main/nightly)
+        env:
+          OFFERU_CI_SELECTION: ${{ vars.OFFERU_CI_SELECTION || '' }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ needs.changes.outputs.force_full }}" != "true" ]; then
+            node scripts/ci/fast-ci.mjs --affected --base "${{ github.event.pull_request.base.sha }}" --tasks backend-tests
+          else
+            node scripts/ci/fast-ci.mjs --tasks backend-tests
+          fi
 
   frontend-quality:
     name: Frontend typecheck and build
     needs: changes
-    if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.ci == 'true' }}
+    if: ${{ needs.changes.outputs.force_full == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.ci == 'true' }}
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0  # Design audit must compare the full PR against its base.
+          fetch-depth: 0  # Design audit & adaptive selector compare PR against base (blobless keeps clone tiny).
+          filter: blob:none
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -176,8 +220,15 @@ jobs:
       - name: Typecheck
         run: node scripts/ci/fast-ci.mjs --tasks frontend-typecheck
 
-      - name: Run frontend tests
-        run: node scripts/ci/fast-ci.mjs --tasks frontend-tests
+      - name: Run frontend tests (adaptive on PR with safe full fallback; full on main/nightly)
+        env:
+          OFFERU_CI_SELECTION: ${{ vars.OFFERU_CI_SELECTION || '' }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ needs.changes.outputs.force_full }}" != "true" ]; then
+            node scripts/ci/fast-ci.mjs --affected --base "${{ github.event.pull_request.base.sha }}" --tasks frontend-tests
+          else
+            node scripts/ci/fast-ci.mjs --tasks frontend-tests
+          fi
 
       - name: Test visual design audit rules
         working-directory: frontend
@@ -194,26 +245,36 @@ jobs:
         run: npm run build
 
       - name: Audit production dependencies
-        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name != 'pull_request' }}
         working-directory: frontend
         run: npm audit --omit=dev --audit-level=high
 
   rust-security-audit:
     name: RustSec dependency audit
     needs: changes
-    if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.tauri == 'true' || needs.changes.outputs.ci == 'true' }}
+    if: ${{ needs.changes.outputs.force_full == 'true' || needs.changes.outputs.tauri == 'true' || needs.changes.outputs.ci == 'true' }}
     continue-on-error: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          filter: blob:none
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
 
+      - name: Cache cargo-audit binary
+        id: cargo-audit-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.22.2-${{ runner.os }}
+
       - name: Install cargo-audit
+        if: steps.cargo-audit-cache.outputs.cache-hit != 'true'
         run: cargo install cargo-audit --locked --version 0.22.2
 
       - name: Enforce RustSec policy and scoped Linux exception
@@ -228,11 +289,14 @@ jobs:
   extension-quality:
     name: Browser extension typecheck, test and build
     needs: changes
-    if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.extension == 'true' || needs.changes.outputs.ci == 'true' }}
+    if: ${{ needs.changes.outputs.force_full == 'true' || needs.changes.outputs.extension == 'true' || needs.changes.outputs.ci == 'true' }}
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+          filter: blob:none
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -241,36 +305,51 @@ jobs:
           cache: npm
           cache-dependency-path: extension/package-lock.json
 
+      - name: Restore content-addressed CI extension cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-cache
+          key: ci-cache-extension-${{ runner.os }}-${{ hashFiles('extension/src/**', 'extension/package-lock.json', 'extension/manifest.json') }}
+          restore-keys: |
+            ci-cache-extension-${{ runner.os }}-
+
       - name: Install extension dependencies
         working-directory: extension
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Typecheck extension
-        working-directory: extension
-        run: npm run typecheck
+        run: node scripts/ci/fast-ci.mjs --tasks extension-typecheck
 
-      - name: Test extension
-        working-directory: extension
-        run: npm test
+      - name: Test extension (adaptive on PR with safe full fallback; full on main/nightly)
+        env:
+          OFFERU_CI_SELECTION: ${{ vars.OFFERU_CI_SELECTION || '' }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ needs.changes.outputs.force_full }}" != "true" ]; then
+            node scripts/ci/fast-ci.mjs --affected --base "${{ github.event.pull_request.base.sha }}" --tasks extension-tests
+          else
+            node scripts/ci/fast-ci.mjs --tasks extension-tests
+          fi
 
       - name: Build extension
         working-directory: extension
         run: npm run build
 
       - name: Audit extension production dependencies
-        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name != 'pull_request' }}
         working-directory: extension
         run: npm audit --omit=dev --audit-level=high
 
   companion-smoke:
     name: TS companion and workbench smoke
     needs: changes
-    if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.ts_backend == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.ci == 'true' }}
+    if: ${{ needs.changes.outputs.force_full == 'true' || needs.changes.outputs.smoke == 'true' || needs.changes.outputs.ci == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          filter: blob:none
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -347,6 +426,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          filter: blob:none
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -363,11 +444,24 @@ jobs:
           toolchain: stable
           targets: x86_64-pc-windows-msvc
 
+      - name: Cache Cargo and Tauri build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            frontend/src-tauri/target/
+          key: tauri-cargo-${{ runner.os }}-${{ hashFiles('frontend/src-tauri/Cargo.lock') }}
+          restore-keys: |
+            tauri-cargo-${{ runner.os }}-
+
       - name: Install build dependencies
         shell: pwsh
         run: |
-          npm --prefix frontend ci
-          npm --prefix backend-ts ci
+          npm --prefix frontend ci --prefer-offline --no-audit --no-fund
+          npm --prefix backend-ts ci --prefer-offline --no-audit --no-fund
 
       - name: Enforce Public Release readiness before packaging
         if: startsWith(github.ref, 'refs/tags/v')

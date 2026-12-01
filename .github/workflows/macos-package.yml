@@ -65,6 +65,8 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: '13.5'
     steps:
       - uses: actions/checkout@v4
+        with:
+          filter: blob:none
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -73,10 +75,21 @@ jobs:
             frontend/package-lock.json
             backend-ts/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo and Tauri build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            frontend/src-tauri/target/
+          key: tauri-cargo-${{ matrix.target }}-${{ hashFiles('frontend/src-tauri/Cargo.lock') }}
+          restore-keys: |
+            tauri-cargo-${{ matrix.target }}-
       - name: Install build dependencies
         run: |
-          npm --prefix frontend ci
-          npm --prefix backend-ts ci
+          npm --prefix frontend ci --prefer-offline --no-audit --no-fund
+          npm --prefix backend-ts ci --prefer-offline --no-audit --no-fund
       - name: Audit release version
         run: node scripts/release/audit_version_consistency.mjs --repo-root .
       - name: Require release readiness and Apple signing for release tags

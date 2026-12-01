@@ -34,10 +34,14 @@ npm --prefix frontend install
 
 ```bash
 cd backend-ts && npm test && npm run typecheck      # 路由、工具、契约、Worker（CLI 用例默认进程内零孵化；设 OFFERU_TEST_SUBPROCESS=1 切回子进程）
-cd backend-ts && npm run test:fast                  # 低内存线程池极速后端回归
-cd frontend   && npm test && npm run typecheck      # 组件、lib、页面内后端
+cd backend-ts && npm run test:changed               # 仅跑本次改动影响的后端测试 + 固定冒烟（不确定时自动回退全量）
+cd backend-ts && npm run test:fast                  # 低内存线程池极速后端回归（带 .ci-cache 内容寻址缓存）
+cd frontend   && npm test && npm run typecheck      # 组件、lib、页面内后端（4 通道安全复用；设 OFFERU_VITEST_ISOLATE=1 强制全隔离）
+cd frontend   && npm run test:changed               # 仅跑本次改动影响的前端测试 + 固定冒烟
 cd frontend   && npm run design:audit               # 只拦新增的视觉违规
-node scripts/ci/fast-ci.mjs --affected              # 内容寻址增量 CI（SHA-256 依赖闭包缓存 + Vitest related + 资源限流）
+cd extension  && npm run test:changed               # 仅跑本次改动影响的插件测试
+node scripts/ci/fast-ci.mjs --affected --all        # 全仓确定性自适应 CI（符号级反向导入图 + SHA-256 闭包缓存 + 资源限流；设 OFFERU_CI_SELECTION=full 强制全量）
+node scripts/ci/test-budget.mjs --check-diff        # 测试面占比统计与净增测试行预算检查
 ```
 
 - **契约测试**：`backend-ts/test/*.contract.test.ts`、`*-parity.test.ts` 用 `backend-ts/test/fixtures/` 里的期望比对 TS 的输出。这些夹具由旧 Python 版生成（`gen_*.py` 只能在 tag `python-backend-final` 上跑），现在是 TS 行为的基线：有意改行为时直接改夹具并在 PR 里说明。
