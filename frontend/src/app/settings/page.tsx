@@ -33,19 +33,20 @@ import {
   TriangleAlert,
   UserRound,
 } from "lucide-react";
+import { isLocalLlm, maskKey, normalizeProviderId } from "@offeru/core";
 import {
   dataSafetyApi,
   diagnosticsApi,
+  testLlmConfig,
   type DataBackupItem,
   type DataIntegrityReport,
   type DataSafetyStatus,
   type PrivacyHygieneStatus,
 } from "@/lib/api";
-import { resolveApiBase } from "@/lib/apiBase";
 import { downloadUserDataExport } from "@/lib/dataExport";
 import { StoragePersistenceCard } from "@/components/settings/StoragePersistenceCard";
 import { DataExportCard } from "@/components/settings/DataExportCard";
-import { LOCAL_WEB } from "@/lib/local/mode";
+import { APP_VERSION, LOCAL_WEB } from "@/lib/local/mode";
 import { getBridgeState, subscribeBridge } from "@/lib/bridge";
 import { useLlmTransportMode } from "@/lib/local/llmTransport";
 import { safeClientErrorMessage } from "@/lib/safe-error";
@@ -254,14 +255,6 @@ function AgentFallbackSetting({ enabled, onSave }: { enabled: boolean; onSave: (
   );
 }
 
-function normalizeProviderId(value: string): string {
-  const normalized = value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return normalized || "custom";
-}
-
 function createConfigId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
@@ -272,22 +265,12 @@ function normalizeBaseUrl(value: string): string {
   return trimmed;
 }
 
-function isLocalEndpoint(value: string): boolean {
-  try {
-    const hostname = new URL(value).hostname.toLowerCase().replace(/[\[\]]/g, "").replace(/\.$/, "");
-    if (hostname === "localhost" || hostname === "::1") return true;
-    const octets = hostname.split(".");
-    return octets.length === 4 && octets.every((octet) => /^\d+$/.test(octet) && Number(octet) >= 0 && Number(octet) <= 255) && Number(octets[0]) === 127;
-  } catch {
-    return false;
-  }
-}
+const isLocalEndpoint = isLocalLlm;
 
 function displayMaskedKey(value: string): string {
   if (!value) return "";
   if (value.includes("*")) return value;
-  if (value.length <= 8) return "*".repeat(value.length);
-  return `${value.slice(0, 4)}${"*".repeat(value.length - 8)}${value.slice(-4)}`;
+  return maskKey(value);
 }
 
 function toLegacyOllamaBaseUrl(value: string): string {
@@ -342,15 +325,7 @@ function TestLlmButton() {
     setTesting(true);
     setResult(null);
     try {
-      const API_BASE = resolveApiBase();
-      const res = await fetch(`${API_BASE}/api/config/test-llm`, {
-        method: "POST",
-        redirect: "error",
-      });
-      // 非 2xx 时后端返回 {detail} 而不是 {success,message}，
-      // 不校验会把失败显示成"模型连接测试完成"。
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+      const data = await testLlmConfig();
       setResult({ success: data.success, message: safeClientErrorMessage(data.message, "模型连接测试完成") });
     } catch (err: any) {
       setResult({ success: false, message: `请求失败: ${safeClientErrorMessage(err, "请稍后重试")}` });
@@ -875,9 +850,9 @@ function LocalFeedbackCard() {
         schema_version: "offeru.internal-beta.feedback.v2",
         created_at: new Date().toISOString(),
         current_page: window.location.hash || "#/",
-        app_version: `frontend@${import.meta.env.VITE_APP_VERSION || "unknown"}`,
+        app_version: `frontend@${APP_VERSION}`,
         build_mode: import.meta.env.MODE || "unknown",
-        runtime_mode: import.meta.env.VITE_SHOWCASE === "true" ? "showcase" : "local",
+        runtime_mode: SHOWCASE ? "showcase" : LOCAL_WEB ? "local-web" : "local",
         user_note: safeNote,
         note_redacted: safeNote !== trimmed,
         diagnostics: {

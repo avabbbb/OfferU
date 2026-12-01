@@ -5,8 +5,7 @@ import Link from "next/link";
 import { ArrowLeft, Cpu, Gauge, Grid2X2, LayoutGrid, Play, RotateCcw, Sparkles, Square, Zap } from "lucide-react";
 
 import { Button, Pill, type Tone } from "@/components/ui";
-import { resolveApiBase } from "@/lib/apiBase";
-import { bridgeHeaders } from "@/lib/bridge";
+import { canvasApi } from "@/lib/api";
 
 interface CanvasTraceItem {
   id: string;
@@ -168,7 +167,7 @@ export default function AgentCanvasPage() {
 
   const stopAll = useCallback(async () => {
     abortRef.current?.abort();
-    await fetch(`${resolveApiBase()}/api/agent/canvas/cancel`, { method: "POST", headers: bridgeHeaders() }).catch(() => undefined);
+    await canvasApi.cancel().catch(() => undefined);
     setRunning(false);
   }, []);
 
@@ -184,31 +183,7 @@ export default function AgentCanvasPage() {
     abortRef.current = ctrl;
 
     try {
-      const response = await fetch(`${resolveApiBase()}/api/agent/canvas/batch`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...bridgeHeaders() },
-        signal: ctrl.signal,
-        body: JSON.stringify({
-          max_concurrency: limit,
-          simulation: true,
-          tasks: initial.map((item) => ({
-            id: item.id,
-            label: item.label,
-            persona: item.persona,
-            category: item.category,
-            priority: item.priority,
-            group: item.category,
-            sandbox: "read_only",
-            max_steps: 4,
-            message: item.message,
-          })),
-        }),
-      });
-      if (!response.ok) {
-        const text = await response.text();
-        throw new Error(text || `HTTP ${response.status}`);
-      }
-      const data = await response.json() as CanvasSummary & {
+      const data = await canvasApi.batch<CanvasSummary & {
         results: Array<{
           id: string;
           status: "completed" | "failed" | "cancelled";
@@ -218,7 +193,21 @@ export default function AgentCanvasPage() {
           assistant_message?: string;
           error?: string;
         }>;
-      };
+      }>({
+        max_concurrency: limit,
+        simulation: true,
+        tasks: initial.map((item) => ({
+          id: item.id,
+          label: item.label,
+          persona: item.persona,
+          category: item.category,
+          priority: item.priority,
+          group: item.category,
+          sandbox: "read_only",
+          max_steps: 4,
+          message: item.message,
+        })),
+      }, ctrl.signal);
       const byId = new Map(data.results.map((r) => [r.id, r]));
       setNodes((prev) => prev.map((node) => {
         const hit = byId.get(node.id);

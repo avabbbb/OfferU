@@ -7,10 +7,11 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { apiUrl, upload, write } from "@/lib/core";
+import { searchSchoolLogos, uploadResumeLogo, useSchoolLogo, type SchoolLogoHit } from "@/lib/resumeExport";
 import type { ResumeStyle } from "@/lib/resumeStyle";
 import { ApiImg } from "@/lib/apiAsset";
 
-type Hit = { school_name: string; file: string; url: string };
+type Hit = SchoolLogoHit;
 type Props = { style: ResumeStyle; onStyle: (next: ResumeStyle) => void; photo?: string; school: string; onPhoto: () => void };
 
 // 学校名里出现在输入中的字加粗，让用户看出为什么匹配上。
@@ -38,10 +39,7 @@ export function BasicsMedia({ style, onStyle, photo, school, onPhoto }: Props) {
     const n = ++seq.current;
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(apiUrl("/api/resume/assets/school-logos?q=" + encodeURIComponent(q)));
-        if (!res.ok) throw new Error(await res.text());
-        const body: unknown = await res.json();
-        const items: Hit[] = body && typeof body === "object" && "items" in body && Array.isArray(body.items) ? body.items : [];
+        const items = await searchSchoolLogos(q);
         if (n !== seq.current) return;
         setFound({ q, items });
         setActive(0);
@@ -72,23 +70,15 @@ export function BasicsMedia({ style, onStyle, photo, school, onPhoto }: Props) {
   });
   // 校徽走专门的接口：后端抠成透明底再存。
   const uploadLogo = (file: File) => run("上传校徽", async () => {
-    const form = new FormData();
-    form.append("file", file);
-    const res = await fetch(apiUrl("/api/resume/logo"), { method: "POST", body: form });
-    if (!res.ok) throw new Error(await res.text());
-    const body: unknown = await res.json();
-    if (!body || typeof body !== "object" || !("name" in body) || typeof body.name !== "string") throw new Error("bad response");
-    set({ logo: body.name });
+    const { name } = await uploadResumeLogo(file);
+    set({ logo: name });
   });
   const pick = (hit: Hit) => {
     setQuery(hit.school_name);
     setOpen(false);
     void run("使用校徽", async () => {
-      const res = await fetch(apiUrl("/api/resume/assets/school-logos/" + hit.file + "/use"), { method: "POST" });
-      if (!res.ok) throw new Error(await res.text());
-      const body: unknown = await res.json();
-      if (!body || typeof body !== "object" || !("name" in body) || typeof body.name !== "string") throw new Error("bad response");
-      set({ logo: body.name });
+      const { name } = await useSchoolLogo(hit.file);
+      set({ logo: name });
     });
   };
 

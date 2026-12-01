@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Bot, KeyRound, Loader2, Send, Settings2, Square, Trash2 } from "lucide-react";
+import { Select } from "@/components/ui";
 import { AgentWorkingOrb } from "./AgentWorkingOrb";
 
 import { AgentMarkdown } from "./AgentMarkdown";
@@ -216,9 +217,13 @@ export function DemoAgentPanel() {
             </p>
             <label className="mt-3 block text-[12px] text-[var(--foreground-muted)]">
               预设
-              <select onChange={(event) => pickPreset(event.target.value)} className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-[13px] text-[var(--foreground)]" defaultValue="deepseek">
-                {PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}
-              </select>
+              <Select
+                aria-label="模型预设"
+                value={PRESETS.find((preset) => preset.baseUrl === baseUrl)?.id || "custom"}
+                onValueChange={pickPreset}
+                options={PRESETS.map((preset) => ({ value: preset.id, label: preset.label }))}
+                className="mt-1 w-full"
+              />
             </label>
             <label className="mt-3 block text-[12px] text-[var(--foreground-muted)]">
               Base URL

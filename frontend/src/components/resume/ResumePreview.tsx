@@ -4,7 +4,7 @@
 // 智能一页在这个 iframe 里量高度：临时改 CSS 变量、读高度、还原，不重新请求。
 import { forwardRef, type ReactNode, useEffect, useImperativeHandle, useRef, useState } from "react";
 
-import { apiUrl } from "@/lib/core";
+import { renderResumeHtml } from "@/lib/resumeExport";
 import { PAGE_PX, SIDES, type ResumeStyle } from "@/lib/resumeStyle";
 import type { Resume } from "@/lib/resumeModel";
 
@@ -58,21 +58,12 @@ export const ResumePreview = forwardRef<PreviewHandle, Props>(function ResumePre
     const id = ++seq.current;
     const timer = window.setTimeout(async () => {
       try {
-        const res = await fetch(apiUrl("/api/resume/render"), {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ resume, style }),
-        });
-        const text = await res.text();
+        const text = await renderResumeHtml({ resume, style });
         if (id !== seq.current) return;
-        if (!res.ok) {
-          let detail = text;
-          try { detail = String(JSON.parse(text).detail ?? text); } catch { /* 不是 JSON 就原样显示 */ }
-          setError("预览失败：" + detail);
-          return;
-        }
         setError(null);
         setHtml(text);
-      } catch {
-        if (id === seq.current) setError("预览加载失败：后端没有响应");
+      } catch (cause) {
+        if (id === seq.current) setError("预览失败：" + (cause instanceof Error ? cause.message : "后端没有响应"));
       }
     }, 250);
     return () => window.clearTimeout(timer);

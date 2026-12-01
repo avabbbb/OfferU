@@ -5,8 +5,8 @@
 import { Check } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { apiUrl } from "@/lib/core";
 import type { Resume } from "@/lib/resumeModel";
+import { renderResumeHtml } from "@/lib/resumeExport";
 import { RESUME_TEMPLATES, type ResumeStyle, type ResumeTemplate, withTemplate } from "@/lib/resumeStyle";
 
 const A4_W = 794;
@@ -37,13 +37,10 @@ function Thumb({ resume, style, label }: { resume: Resume; style: ResumeStyle; l
     let live = true;
     const t = window.setTimeout(async () => {
       try {
-        const res = await fetch(apiUrl("/api/resume/render"), {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ resume, style }),
-        });
+        const rendered = await renderResumeHtml({ resume, style });
         if (!live) return;
-        if (!res.ok) { setFailed(true); return; }
         setFailed(false);
-        setHtml(await res.text());
+        setHtml(rendered);
       } catch {
         if (live) setFailed(true);
       }

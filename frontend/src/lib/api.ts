@@ -32,8 +32,6 @@ export type {
   AgentInputRequestView,
 } from "./agentAsk";
 
-const API_BASE = resolveApiBase();
-
 export function dataModeLabel(mode?: unknown): string {
   switch (String(mode || "").trim().toLowerCase()) {
     case "fixture":
@@ -103,7 +101,7 @@ async function readEventStream<T>(
   signal?: AbortSignal
 ): Promise<T> {
   if (SHOWCASE && !bridgeActive()) throw new Error(SHOWCASE_UNSUPPORTED);
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(`${resolveApiBase()}${path}`, {
     ...options,
     headers: { Accept: "text/event-stream", ...bridgeHeaders(), ...(options?.headers || {}) },
     redirect: "error",
@@ -585,7 +583,7 @@ export const agentRuntimeApi = {
   uploadAttachment: async (file: File): Promise<AgentAttachment> => {
     const formData = new FormData();
     formData.append("file", file);
-    const res = await fetch(API_BASE + "/api/agent/runtime/attachments", {
+    const res = await fetch(resolveApiBase() + "/api/agent/runtime/attachments", {
       method: "POST",
       body: formData,
       headers: bridgeHeaders(),
@@ -603,7 +601,7 @@ export const agentRuntimeApi = {
     if (!attachment) throw new Error("上传结果格式不对");
     return attachment;
   },
-  attachmentUrl: (id: string) => API_BASE + "/api/agent/runtime/attachments/" + encodeURIComponent(id),
+  attachmentUrl: (id: string) => resolveApiBase() + "/api/agent/runtime/attachments/" + encodeURIComponent(id),
   start: async (data: {
     message: string;
     conversation_id?: string | null;
@@ -858,7 +856,7 @@ export const agentBoardApi = {
     if (isTauri()) return invoke<AgentLaunchResult>("launch_agent", { agentId });
     const token = liteToken() || bridgeAuthToken();
     if (!token) throw new Error("请用 offeru start 打开的工作台打开对话");
-    const res = await fetch(API_BASE + agentBoardPath(agentId, "/launch"), { method: "POST", headers: { Authorization: "Bearer " + token, ...bridgeHeaders() }, redirect: "error" });
+    const res = await fetch(resolveApiBase() + agentBoardPath(agentId, "/launch"), { method: "POST", headers: { Authorization: "Bearer " + token, ...bridgeHeaders() }, redirect: "error" });
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(res.status === 403 ? "工作台授权已失效，请重新运行 offeru start" : payload?.detail || "打开对话失败：" + res.status);
     return payload as AgentLaunchResult;
@@ -1805,4 +1803,22 @@ export interface JobSourceConnection {
 export const connectionsApi = {
   list: () =>
     request<{ ok: boolean; connections: JobSourceConnection[] }>("/api/connections/"),
+};
+
+/** Config connection probe (replaces raw fetch in settings page; carries bridgeHeaders + showcase guard). */
+export function testLlmConfig() {
+  return request<{ success: boolean; provider?: string; model?: string; message?: string }>("/api/config/test-llm", {
+    method: "POST",
+  });
+}
+
+/** 100-Agent Canvas batch orchestration endpoints (replaces raw fetch in canvas page). */
+export const canvasApi = {
+  cancel: () => request<{ ok: boolean; cancelled: number }>("/api/agent/canvas/cancel", { method: "POST" }),
+  batch: <T = unknown>(payload: Record<string, unknown>, signal?: AbortSignal) =>
+    request<T>("/api/agent/canvas/batch", {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    }),
 };

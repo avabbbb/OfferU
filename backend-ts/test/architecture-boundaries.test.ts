@@ -208,4 +208,30 @@ describe("architecture boundaries & DAG invariants", () => {
     expect(userActorDefs).toEqual(["packages/core/src/labels.ts"]);
     expect(recordTypeDefs).toEqual(["packages/core/src/labels.ts"]);
   });
+
+  it("forbids raw fetch() calls in frontend UI pages/components outside frontend/src/lib/", () => {
+    const violations: string[] = [];
+    for (const full of walk(join(ROOT, "frontend/src"))) {
+      const rel = toPosix(relative(ROOT, full));
+      if (TEST_FILE.test(rel) || rel.startsWith("frontend/src/lib/")) continue;
+      const src = readFileSync(full, "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/(^|[^:\\])\/\/[^\n]*/g, "$1");
+      if (/\bfetch\s*\(/.test(src)) violations.push(rel);
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it("forbids raw <select> and role=menu controls across frontend/src/", () => {
+    const violations: string[] = [];
+    for (const full of walk(join(ROOT, "frontend/src"))) {
+      const rel = toPosix(relative(ROOT, full));
+      if (TEST_FILE.test(rel) || !/\.(tsx|jsx)$/.test(rel)) continue;
+      const src = readFileSync(full, "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/(^|[^:\\])\/\/[^\n]*/g, "$1");
+      if (/<select\b|role=["']menu["']/.test(src)) violations.push(rel);
+    }
+    expect(violations).toEqual([]);
+  });
 });

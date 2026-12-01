@@ -1,21 +1,23 @@
 "use client";
 
-// 工作台和 Agent 调的是同一套工具（backend/app/core/tools.py）：POST /api/tools/{name}。
+// 工作台和 Agent 调的是同一套工具（packages/core）：POST /api/tools/{name}。
 import useSWR, { mutate as globalMutate } from "swr";
+import {
+  EVENT_KIND,
+  JOB_STATUS,
+  MEMORY_MODE,
+  type EventKind,
+  type JobStatus,
+  type MemoryKind,
+} from "@offeru/core";
 
 import { request } from "@/lib/api";
 import { resolveApiBase } from "@/lib/apiBase";
-import { bridgeActive } from "@/lib/bridge";
+import { bridgeActive, bridgeHeaders } from "@/lib/bridge";
 import { DEMO_TOOL_NAMES, demoTool } from "@/lib/demo/tools";
 import { SHOWCASE } from "@/lib/showcase";
 
-export type JobStatus = "saved" | "applied" | "test" | "interview" | "offer" | "rejected" | "closed";
-export type EventKind = "todo" | "deadline" | "test" | "interview";
-
-export const JOB_STATUS: Record<JobStatus, string> = {
-  saved: "想投", applied: "已投递", test: "笔试 / 测评", interview: "面试中", offer: "offer", rejected: "未通过", closed: "不投了",
-};
-export const EVENT_KIND: Record<EventKind, string> = { todo: "待办", deadline: "截止", test: "笔试 / 测评", interview: "面试" };
+export { EVENT_KIND, JOB_STATUS, MEMORY_MODE, type EventKind, type JobStatus, type MemoryKind };
 
 type Base = { id: number; type: string; job_id: number | null; created_at: string; updated_at: string; label?: string };
 export type Posting = {
@@ -25,13 +27,10 @@ export type Posting = {
 };
 export type Job = Base & { company?: string; title?: string; status: JobStatus; url?: string; city?: string; jd?: string; notes?: string; applied_at?: string; score?: number; reasons?: string[]; greeting?: string; posting?: Posting; tags?: string[]; auto_tags?: string[]; tags_muted?: string[] };
 export type Event = Base & { title: string; kind?: EventKind; at?: string; done?: boolean; notes?: string; url?: string; job_label?: string };
-export type MemoryKind = "experience" | "project" | "education" | "skill" | "award" | "preference" | "note";
 export const MEMORY_KIND: Record<MemoryKind, string> = {
   education: "教育", experience: "实习 / 工作", project: "项目", award: "奖项", skill: "技能", preference: "偏好", note: "其他",
 };
 export type Profile = Partial<Record<"name" | "school" | "major" | "degree" | "grad_year" | "phone" | "email" | "city" | "target" | "about" | "photo", string>> & { id?: number };
-// 经历性质：和后端 tools.MEMORY_MODE 一致
-export const MEMORY_MODE: Partial<Record<MemoryKind, string[]>> = { experience: ["全职", "实习", "兼职"], education: ["全日制", "非全日制"] };
 // source / confirmed 和后端 tools._provenance 一致；老记录没有 confirmed 算确认过
 export type Memory = Base & { kind: MemoryKind; title?: string; body?: string; start?: string; end?: string; mode?: string; source?: "user" | "resume" | "agent"; confirmed?: boolean };
 export type Doc = Base & { kind: string; title?: string; body?: string; resume?: unknown; template?: string; style?: import("@/lib/resumeStyle").StyleInput };
@@ -44,6 +43,22 @@ export type Overview = {
   jobs: Record<JobStatus, number>;
   recent_changes: Change[];
 };
+
+const APP_SWR_PREFIXES = ["career-os-", "agent-proactive", "offeru-byoa-", "agent-memory-", "autonomy-status"] as const;
+
+/** Canonical SWR cache matcher across Core tools, Career OS / Proactive caches, and URL keys. */
+export function isAppSwrKey(key: unknown, apiBase = resolveApiBase()): boolean {
+  if (Array.isArray(key) && typeof key[0] === "string") {
+    const head = key[0];
+    return head === "tool" || APP_SWR_PREFIXES.some((prefix) => head.startsWith(prefix));
+  }
+  if (typeof key === "string") {
+    if (APP_SWR_PREFIXES.some((prefix) => key.startsWith(prefix))) return true;
+    if (key.startsWith("/api/")) return true;
+    return apiBase ? key.startsWith(apiBase) : false;
+  }
+  return false;
+}
 
 export function tool<T = unknown>(name: string, args: Record<string, unknown> = {}): Promise<T> {
   if (SHOWCASE && !bridgeActive() && DEMO_TOOL_NAMES.has(name)) {
@@ -63,10 +78,10 @@ export async function write<T = unknown>(name: string, args: Record<string, unkn
   return result;
 }
 
-// 全局刷新两种缓存键：工具的 ["tool", ...] 和旧接口的 URL 字符串。重置数据、确认 Agent 动作这类绕过 write() 的写入用它。
+// 全局刷新所有应用缓存键：工具 ["tool", ...]、Career OS / Proactive 键和 URL 字符串键。
 export async function refreshAll(): Promise<void> {
   const base = resolveApiBase();
-  await globalMutate((key) => (Array.isArray(key) && key[0] === "tool") || (typeof key === "string" && key.startsWith(base)));
+  await globalMutate((key) => isAppSwrKey(key, base));
 }
 
 export function when(at?: string): string {
@@ -81,7 +96,12 @@ export const apiUrl = (path: string) => `${resolveApiBase()}${path}`;
 export async function upload(file: File): Promise<{ name: string; original: string }> {
   const form = new FormData();
   form.append("file", file);
-  const res = await fetch(apiUrl("/api/files"), { method: "POST", body: form });
+  const res = await fetch(apiUrl("/api/files"), {
+    method: "POST",
+    body: form,
+    headers: bridgeHeaders(),
+    redirect: "error",
+  });
   if (!res.ok) throw new Error("上传失败");
   return res.json();
 }

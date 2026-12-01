@@ -11,19 +11,17 @@ import { MotionConfig } from "framer-motion";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { SHOWCASE } from "@/lib/showcase";
-import { LOCAL_WEB } from "@/lib/local/mode";
+import { APP_VERSION, LOCAL_WEB } from "@/lib/local/mode";
 import { ExtensionInstallPrompt } from "@/components/settings/ExtensionInstallPrompt";
 import { ExtensionMailInbox } from "@/components/workbench/ExtensionMailInbox";
-import { resolveApiBase } from "@/lib/apiBase";
 import {
   getDesktopRuntimeIdentity,
   getDesktopBackendStatus,
   isDesktopRuntime,
   matchesDesktopRuntimeIdentity,
+  probeBackendHealth,
 } from "@/lib/runtimeIdentityApi";
 
-const API_BASE = resolveApiBase();
-const APP_VERSION = import.meta.env.VITE_APP_VERSION || "0.0.0";
 const BACKEND_STARTUP_TIMEOUT_MS = 45_000;
 const BACKEND_STARTUP_SLOW_HINT_MS = 8_000;
 
@@ -65,15 +63,8 @@ export function BackendReadyGate({ children }: { children: React.ReactNode }) {
           return;
         }
       }
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 1200);
       try {
-        const response = await fetch(`${API_BASE}/api/health`, {
-          cache: "no-store",
-          redirect: "error",
-          signal: controller.signal,
-        });
-        const payload = response.ok ? await response.json() : null;
+        const payload = await probeBackendHealth(1200);
         const isDev = import.meta.env.DEV;
         const versionOk = payload?.version === APP_VERSION;
         if (desktopRuntime) {
@@ -82,7 +73,7 @@ export function BackendReadyGate({ children }: { children: React.ReactNode }) {
             if (!cancelled) setReadinessState("native-identity-unavailable");
           } else if (matchesDesktopRuntimeIdentity(expected, payload, isDev ? "source" : "release")) {
             if (!cancelled) {
-              setStartupRecovery(payload.startup_recovery || null);
+              setStartupRecovery(payload?.startup_recovery || null);
               setStartupError(false);
               setReadinessState("waiting");
               setReady(true);
@@ -112,8 +103,6 @@ export function BackendReadyGate({ children }: { children: React.ReactNode }) {
       } catch {
         // Desktop startup is expected to race the Python process once.
         if (!cancelled) setReadinessState("connection");
-      } finally {
-        clearTimeout(timeout);
       }
       if (!cancelled && Date.now() >= deadline) {
         setStartupError(true);

@@ -54,16 +54,71 @@ export function printHtml(html: string, title = "简历"): Promise<void> {
   });
 }
 
-/** 网页版的 PDF：取简历记录，走 POST /api/resume/render（和预览、和伴侣打印的是同一份 HTML），交给浏览器打印。 */
-async function printDoc(docId: number): Promise<void> {
-  const { record: doc } = await tool<{ record: Doc }>("get", { type: "doc", id: docId });
+export interface SchoolLogoHit {
+  school_name: string;
+  file: string;
+  url: string;
+}
+
+/** Shared POST /api/resume/render helper (preview, template thumbnails, and browser print share one path + bridgeHeaders). */
+export async function renderResumeHtml(payload: { resume: unknown; body?: string; style: unknown }): Promise<string> {
   const res = await fetch(apiUrl("/api/resume/render"), {
     method: "POST",
     headers: { "Content-Type": "application/json", ...bridgeHeaders() },
-    body: JSON.stringify({ resume: doc.resume ?? null, body: doc.body ?? "", style: resolveStyle(doc.style, doc.template) }),
+    body: JSON.stringify(payload),
+    redirect: "error",
   });
-  if (!res.ok) throw new Error("渲染失败");
-  await printHtml(await res.text(), (doc.title || "简历").trim() || "简历");
+  const text = await res.text();
+  if (!res.ok) {
+    let detail = text;
+    try { detail = String(JSON.parse(text).detail ?? text); } catch { /* plain text error */ }
+    throw new Error(detail || `渲染失败（${res.status}）`);
+  }
+  return text;
+}
+
+export async function searchSchoolLogos(query: string): Promise<SchoolLogoHit[]> {
+  const res = await fetch(apiUrl("/api/resume/assets/school-logos?q=" + encodeURIComponent(query)), {
+    headers: bridgeHeaders(),
+    redirect: "error",
+  });
+  if (!res.ok) throw new Error(await res.text());
+  const body: unknown = await res.json();
+  return body && typeof body === "object" && "items" in body && Array.isArray(body.items) ? (body.items as SchoolLogoHit[]) : [];
+}
+
+export async function uploadResumeLogo(file: File): Promise<{ name: string }> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(apiUrl("/api/resume/logo"), {
+    method: "POST",
+    body: form,
+    headers: bridgeHeaders(),
+    redirect: "error",
+  });
+  if (!res.ok) throw new Error(await res.text());
+  const body: unknown = await res.json();
+  if (!body || typeof body !== "object" || !("name" in body) || typeof body.name !== "string") throw new Error("bad response");
+  return { name: body.name };
+}
+
+export async function useSchoolLogo(file: string): Promise<{ name: string }> {
+  const res = await fetch(apiUrl("/api/resume/assets/school-logos/" + encodeURIComponent(file) + "/use"), {
+    method: "POST",
+    headers: bridgeHeaders(),
+    redirect: "error",
+  });
+  if (!res.ok) throw new Error(await res.text());
+  const body: unknown = await res.json();
+  if (!body || typeof body !== "object" || !("name" in body) || typeof body.name !== "string") throw new Error("bad response");
+  return { name: body.name };
+}
+
+/** 网页版的 PDF：取简历记录，走 POST /api/resume/render（和预览、和伴侣打印的是同一份 HTML），交给浏览器打印。 */
+async function printDoc(docId: number): Promise<void> {
+  const { record: doc } = await tool<{ record: Doc }>("get", { type: "doc", id: docId });
+  const html = await renderResumeHtml({ resume: doc.resume ?? null, body: doc.body ?? "", style: resolveStyle(doc.style, doc.template) });
+  await printHtml(html, (doc.title || "简历").trim() || "简历");
 }
 
 /**

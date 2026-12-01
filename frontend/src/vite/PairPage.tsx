@@ -2,10 +2,9 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { Button } from "@/components/ui";
-import { resolveApiBase } from "@/lib/apiBase";
 import { LOCAL_BRIDGE_BASE, bridgeActive, pairLocalBridgeWithCode } from "@/lib/bridge";
 import { refreshAll } from "@/lib/core";
-import { liteToken, saveLiteToken } from "@/lib/liteSession";
+import { exchangeLitePairCode, liteToken, saveLiteToken } from "@/lib/liteSession";
 import { LOCAL_WEB } from "@/lib/local/mode";
 
 /** `offeru start` / `offeru start --web` opens #/pair/<code>; trade the one-time code for the token. */
@@ -35,14 +34,10 @@ export default function PairPage() {
       return () => { active = false; };
     }
 
-    fetch(`${resolveApiBase()}/api/ui/pair`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code }),
-    })
-      .then(async (res) => {
-        if (!res.ok) throw new Error();
-        saveLiteToken((await res.json()).token);
+    exchangeLitePairCode(code)
+      .then((token) => {
+        if (!active) return;
+        saveLiteToken(token);
         navigate("/", { replace: true });
       })
       // An already-paired tab reopening an old link just continues.

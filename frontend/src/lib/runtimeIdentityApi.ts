@@ -163,3 +163,19 @@ export function matchesDesktopRuntimeIdentity(
 export function isDesktopRuntime(): boolean {
   return isTauri();
 }
+
+/** Probe GET /api/health with a strict timeout during startup readiness gating. */
+export async function probeBackendHealth(timeoutMs = 1200): Promise<Record<string, any> | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(`${resolveApiBase()}/api/health`, {
+      cache: "no-store",
+      redirect: "error",
+      signal: controller.signal,
+    });
+    return response.ok ? ((await response.json()) as Record<string, any>) : null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}

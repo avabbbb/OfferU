@@ -1,29 +1,11 @@
+import type { InterviewReview, REVIEW_OUTCOMES, ReviewQuestion } from "@offeru/core";
+
 import { request } from "@/lib/api";
 
-export type ReviewOutcome = "pending" | "passed" | "failed";
+export type ReviewOutcome = (typeof REVIEW_OUTCOMES)[number];
+export type { InterviewReview, ReviewQuestion };
 
-export interface ReviewQuestion {
-  question: string;
-  answer: string;
-  reflection: string;
-  reaction: string;
-}
-
-export interface InterviewReview {
-  id: number;
-  job_id: number | null;
-  company: string;
-  role: string;
-  round_label: string;
-  interviewed_on: string | null;
-  outcome: ReviewOutcome;
-  summary: string;
-  transcript: string;
-  questions: ReviewQuestion[];
-  updated_at: string | null;
-}
-
-export type ReviewDraft = Omit<InterviewReview, "id" | "updated_at">;
+export type ReviewDraft = Omit<InterviewReview, "id" | "created_at" | "updated_at">;
 
 const BASE = "/api/interviews/reviews";
 const json = (body: unknown) => ({ body: JSON.stringify(body) });
@@ -42,7 +24,6 @@ const draftOf = (r: InterviewReview): ReviewDraft => ({
 export const emptyQuestion = (): ReviewQuestion => ({ question: "", answer: "", reflection: "", reaction: "" });
 
 export const listReviews = () => request<{ items: InterviewReview[] }>(BASE).then((r) => r.items);
-export const getReview = (id: number) => request<InterviewReview>(`${BASE}/${id}`);
 export const createReview = (draft: Partial<ReviewDraft>) => request<InterviewReview>(BASE, { method: "POST", ...json(draft) });
 export const saveReview = (review: InterviewReview) =>
   request<InterviewReview>(`${BASE}/${review.id}`, { method: "PUT", ...json(draftOf(review)) });
@@ -70,6 +51,3 @@ export interface WeakSpots {
 export const getWeakSpots = () => request<WeakSpots>(`${BASE}/weak-spots`);
 export const groupWeakSpots = () => request<WeakSpots>(`${BASE}/weak-spots`, { method: "POST" });
 export const markApplicationRejected = (id: number) => request<{ workspace_status: string }>(`${BASE}/${id}/mark-rejected`, { method: "POST" });
-
-/** 看板阶段 → 复盘轮次名。 */
-export const ROUND_FOR_STAGE: Record<string, string> = { interview_1: "一面", interview_2: "二面", interview_hr: "HR 面" };
