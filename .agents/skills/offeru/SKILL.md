@@ -12,6 +12,8 @@ version: 2026-11-27
 
 全部走命令行，输出 JSON：
 
+- `<offeru> context [--job <id>] [--query <text>]`：**开场首选（BYOA 一键上下文包）**，单次命令一次性返回求职阶段、待办、档案、长期目标、Top-K 相关记忆、目标岗位与个人专长，省去多次启动进程。
+- `<offeru> batch '[{"tool":"overview"},{"tool":"triage_jobs"}]'`（或 `@batch.json` / `-`）：**单进程批量执行**（连续只读工具自动并发、写工具严格串行），共享内存 L1 缓存。
 - `<offeru> tool`：工具清单，每个一行（`--json` 给机器读的版本）。开场先看一次，不用背。
 - `<offeru> tool <名字> [<名字>…] --help`：完整说明和参数 schema。参数不确定时先查，只查要用的。
 - `<offeru> recipe <id>`：常用流程（调研、证据对照、改简历、面试准备）该按什么顺序调哪些工具。

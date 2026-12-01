@@ -26,6 +26,8 @@ import {
   agentActions,
   buildHybridProactiveSnapshot,
   canonicalAgentRunEvent,
+  getHotCacheMetrics,
+  storeCacheStats,
   agentContextWindow,
   isReasoningEffort,
   listDistilledSkills,
@@ -118,6 +120,8 @@ export interface RunRequest {
   approval_mode: "auto" | "ask";
   sandbox?: "read_only" | "workspace_write";
   attachments: string[];
+  steer_if_busy?: boolean;
+  idempotency_key?: string;
 }
 
 const str = (value: unknown) => (value === undefined || value === null ? "" : String(value));
@@ -162,6 +166,8 @@ export function parseRunRequest(raw: unknown): RunRequest {
     approval_mode: approval as RunRequest["approval_mode"],
     ...(sandbox ? { sandbox: sandbox as NonNullable<RunRequest["sandbox"]> } : {}),
     attachments: attachments.map(String),
+    ...(body.steer_if_busy === true ? { steer_if_busy: true } : {}),
+    ...(typeof body.idempotency_key === "string" && body.idempotency_key.trim() ? { idempotency_key: body.idempotency_key.trim().slice(0, 128) } : {}),
   };
 }
 
@@ -257,6 +263,17 @@ export function registerAgent(app: Hono<AppEnv>): void {
 
   app.get("/api/agent/runtime", (c) => c.json(agentHost(c.get("deps")).status()));
 
+  // Real-time L1 hot-cache, epoch-cache & AIMD concurrency bulkhead observability.
+  app.get("/api/agent/runtime/perf", (c) => {
+    const deps = c.get("deps");
+    return c.json({
+      hot_cache: getHotCacheMetrics(deps.store),
+      epoch_cache: storeCacheStats(deps.store),
+      limiter: deps.modelCalls?.metrics() ?? {},
+      runtime: agentHost(deps).status(),
+    });
+  });
+
   // Skill Hub：内置技能 + 用户沉淀的个人技能（支持验证、启用与回滚）+ 沙箱模式说明。
   app.get("/api/agent/skills", async (c) => {
     const store = c.get("deps").store;
@@ -334,6 +351,8 @@ export function registerAgent(app: Hono<AppEnv>): void {
       run_id: body.run_id,
       attachments: body.attachments,
       options: runOptions(body),
+      steer_if_busy: body.steer_if_busy,
+      idempotency_key: body.idempotency_key,
     });
     return c.json(result);
   });
@@ -356,6 +375,8 @@ export function registerAgent(app: Hono<AppEnv>): void {
         run_id: body.run_id,
         attachments: body.attachments,
         options: runOptions(body),
+        steer_if_busy: body.steer_if_busy,
+        idempotency_key: body.idempotency_key,
         listener: (event) => {
           if (event.run_id) activeRunId = String(event.run_id);
           queue.push(event);
@@ -418,8 +439,9 @@ export function registerAgent(app: Hono<AppEnv>): void {
     const result = await host.steerRun(c.req.param("runId"), message);
     if (result.disposition === "steered") {
       const conversationId = String((result.run as Json | undefined)?.conversation_id || "");
-      const conversation = conversationId ? await host.conversations.get(conversationId) : null;
-      if (conversation) await host.conversations.save(conversationId, [...conversation.messages, { role: "user", content: message }]);
+      if (conversationId) {
+        await host.conversations.append(conversationId, { role: "user", content: message, steered: true });
+      }
     }
     return c.json({ ok: true, disposition: result.disposition || "not_running" });
   });

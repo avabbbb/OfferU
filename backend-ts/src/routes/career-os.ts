@@ -15,6 +15,7 @@ import {
   CoreError,
   MemoryBackgroundTaskStore,
   USER_ACTOR,
+  buildByoaContextPack,
   buildInterviewPrepPlan,
   confirmCandidateFactMemory,
   debriefInterviewAndEvolve,
@@ -22,6 +23,7 @@ import {
   deleteCareerSchedule,
   discoverPublicOpportunities,
   distillPersonalSkill,
+  executeByoaBatch,
   exportSkillMarkdown,
   generateDynamicPanel,
   getActiveCareerGoal,
@@ -74,13 +76,26 @@ import {
 } from "@offeru/core";
 
 import { jsonBody, type AppDeps, type AppEnv } from "../app";
+import { callTool } from "../tools";
+import { toolRuntime } from "./tools";
+
+export interface SuperAgentHealth {
+  calls: number;
+  successes: number;
+  failures: number;
+  avg_latency_ms: number;
+  last_error: string | null;
+  last_ok_at: string | null;
+  circuit_open: boolean;
+}
 
 export interface SuperAgentDescriptor {
-  id: "agy" | "claude" | "codex" | "omp" | "opencode";
+  id: "agy" | "claude" | "codex" | "gemini" | "opencode" | "omp" | "pi";
   name: string;
   executable: string | null;
   available: boolean;
   headless_supported: boolean;
+  health?: SuperAgentHealth;
 }
 
 export interface SuperAgentService {
@@ -706,5 +721,79 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const id = positiveIdParam(c.req.param("id"), "schedule_id");
     const ctx = { actor: c.get("actor") || USER_ACTOR, now: nowIso(), today: todayIso() };
     return c.json(await deleteCareerSchedule(c.get("deps").store, id, ctx));
+  });
+
+  // ---- 13. BYOA (Bring Your Own Agent) Protocol: 1-Shot Context Pack, Parallel Batch, Failover Status & Specialty Sync ----
+
+  app.get("/api/agent/byoa/context", async (c) => {
+    const jobRaw = c.req.query("job_id");
+    const jobId = jobRaw ? positiveIdParam(jobRaw, "job_id") : null;
+    const query = c.req.query("query") ?? null;
+    // External BYOA callers default to AGENT_ACTOR when X-OfferU-Actor is omitted (never silently inherit USER_ACTOR).
+    const actor = c.req.header("x-offeru-actor")?.trim() || AGENT_ACTOR;
+    const ctx = { actor, now: nowIso(), today: todayIso() };
+    return c.json(await buildByoaContextPack(c.get("deps").store, ctx, { jobId, query }));
+  });
+
+  app.post("/api/agent/byoa/batch", async (c) => {
+    const deps = c.get("deps");
+    const body = await jsonBody(c) as Json;
+    // SECURITY: never inherit app.ts default USER_ACTOR ("你") when an external BYOA Agent omits X-OfferU-Actor!
+    const actor = c.req.header("x-offeru-actor")?.trim() || AGENT_ACTOR;
+    const runtime = toolRuntime(deps);
+    return c.json(await executeByoaBatch(body.calls, (tool, args) => callTool(tool, args, runtime, actor)));
+  });
+
+  app.get("/api/agent/byoa/status", async (c) => {
+    const deps = c.get("deps");
+    const executors = deps.superAgent?.listExecutors() ?? [];
+    const failoverChain = executors.filter((e) => e.available && !e.health?.circuit_open).map((e) => e.id);
+    // SECURITY (C2): only user-activated (`active`) specialties are eligible for external Agent sync.
+    const specialties = (await listDistilledSkills(deps.store)).filter((s) => s.spec.status === "active");
+    return c.json({
+      runtime: deps.runtime,
+      companion_available: deps.runtime === "node",
+      super_agents: executors,
+      failover_chain: failoverChain,
+      syncable_specialties: specialties.length,
+      can_sync_specialties: Boolean(deps.agentBoard?.syncSpecialties),
+      quick_commands: {
+        context: "offeru context --pretty",
+        batch: "offeru batch '[{\"tool\":\"overview\"},{\"tool\":\"triage_jobs\"}]'",
+        doctor: "offeru doctor --byoa",
+      },
+    });
+  });
+
+  app.post("/api/agent/byoa/sync-specialties", async (c) => {
+    const deps = c.get("deps");
+    if (!deps.agentBoard?.syncSpecialties) {
+      throw new CoreError("同步个人专长到本机外部 Agent 仅在桌面伴侣运行环境中可用", "unsupported");
+    }
+    // SECURITY (C2): only user-activated (`active`) specialties may be synced into external Agent skill directories.
+    const activeSkills = (await listDistilledSkills(deps.store)).filter((s) => s.spec.status === "active");
+    const payload = activeSkills.map((s) => ({
+      slug: s.spec.skill_id,
+      markdown: exportSkillMarkdown({
+        id: s.spec.skill_id,
+        title: s.title,
+        when: s.spec.when,
+        example: s.spec.example,
+        body: s.body,
+        keywords: s.spec.keywords,
+        source: "distilled",
+        version: s.spec.version,
+        doc_id: s.id,
+        status: s.spec.status,
+        permissions: s.spec.permissions ?? ["read:records"],
+        tools_required: ["get", "search", "save"],
+      }),
+    }));
+    const synced = await deps.agentBoard.syncSpecialties(payload);
+    return c.json({
+      ok: true,
+      specialty_count: payload.length,
+      ...synced,
+    });
   });
 }

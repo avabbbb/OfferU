@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 
 import { recordRow } from "@offeru/core";
@@ -82,11 +82,24 @@ function compareRecordsDesc(a: StoredRecord, b: StoredRecord): number {
   return b.id - a.id;
 }
 
+/** Process-local monotonic write counter per normalized SQLite file path (O(1), ~5ns) so multiple
+ *  SqliteCoreStore handles on the same DB file see each other's writes with 0ms lag and 0 syscalls. */
+const PROCESS_DB_EPOCH = new Map<string, number>();
+const PROCESS_DB_REFS = new Map<string, number>();
+/** Minimum interval between cross-process `PRAGMA data_version` probes (<=5ms cross-process freshness bound
+ *  while keeping hot in-process bursts at 0 SQLite syscalls). */
+const CROSS_PROCESS_PRAGMA_WINDOW_MS = 5;
+
+function canonicalDbKey(path: string): string {
+  const abs = resolve(path);
+  return process.platform === "win32" ? abs.toLowerCase() : abs;
+}
+
 /**
  * High-performance SQLite adapter for OfferU core.
  * - Prepared statement caching (zero repeated SQL compilation).
  * - Coherent epoch-versioned structural-sharing read cache (O(1) get/all/first/nextRecordId).
- * - External-writer coherence via PRAGMA data_version on file-backed DBs.
+ * - Dual-layer external coherence: 0ms in-process multi-connection path epoch + <=5ms cross-process PRAGMA data_version.
  * - Transaction rollback invalidation hook shared with SqliteAgentRunStore.
  */
 export class SqliteCoreStore implements CoreStore {
@@ -97,12 +110,17 @@ export class SqliteCoreStore implements CoreStore {
   /** Set only inside the async context of the running transaction, so a
    * concurrent caller (another Agent run) queues instead of joining it. */
   private readonly txContext = new AsyncLocalStorage<boolean>();
+  private readonly resolvedPath: string;
   private readonly stmts = new Map<string, StatementSync>();
   private readonly rollbackListeners = new Set<() => void>();
 
   // Coherent write-through read caches (structural sharing, invalidated on write/rollback/external edit)
   private _epoch = 1;
   private _lastDataVersion = -1;
+  private lastPragmaCheckAt = 0;
+  private lastSeenPathEpoch = 0;
+  private combinedExtVersion = 1;
+  private closed = false;
   private readonly typeCache = new Map<RecordType, StoredRecord[]>();
   private readonly idCache = new Map<RecordType, Map<number, StoredRecord>>();
   private readonly jobCache = new Map<RecordType, Map<number, StoredRecord[]>>();
@@ -114,7 +132,11 @@ export class SqliteCoreStore implements CoreStore {
 
   constructor(path: string) {
     this.isMemory = path === ":memory:";
-    if (!this.isMemory) mkdirSync(dirname(path), { recursive: true });
+    this.resolvedPath = this.isMemory ? ":memory:" : canonicalDbKey(path);
+    if (!this.isMemory) {
+      mkdirSync(dirname(path), { recursive: true });
+      PROCESS_DB_REFS.set(this.resolvedPath, (PROCESS_DB_REFS.get(this.resolvedPath) ?? 0) + 1);
+    }
     this.db = new DatabaseSync(path);
     // The desktop app and `offeru tool` can open the same file at once: wait for a lock instead of failing with SQLITE_BUSY.
     this.db.exec("PRAGMA busy_timeout=5000;");
@@ -128,7 +150,9 @@ export class SqliteCoreStore implements CoreStore {
     if (!columns.includes("op")) this.db.exec("ALTER TABLE changes ADD COLUMN op TEXT");
     this.dataVersionStmt = this.db.prepare("PRAGMA data_version");
     if (!this.isMemory) {
+      this.lastSeenPathEpoch = PROCESS_DB_EPOCH.get(this.resolvedPath) ?? 0;
       this._lastDataVersion = this.readDataVersion();
+      this.lastPragmaCheckAt = Date.now();
     }
   }
 
@@ -152,12 +176,33 @@ export class SqliteCoreStore implements CoreStore {
     return Number(row?.data_version ?? 0);
   }
 
-  /** Detect writes made by another process (e.g. CLI writing to the same SQLite file). */
+  private bumpPathEpoch(): void {
+    if (this.isMemory) return;
+    const next = (PROCESS_DB_EPOCH.get(this.resolvedPath) ?? 0) + 1;
+    PROCESS_DB_EPOCH.set(this.resolvedPath, next);
+    this.lastSeenPathEpoch = next;
+  }
+
+  /** Detect writes made by another connection in this process (0ms) or another OS process (<=5ms PRAGMA window). */
   private syncExternal(): void {
     if (this.isMemory) return;
-    const dv = this.readDataVersion();
-    if (dv !== this._lastDataVersion) {
-      this._lastDataVersion = dv;
+    let changed = false;
+    const pathEpoch = PROCESS_DB_EPOCH.get(this.resolvedPath) ?? 0;
+    if (pathEpoch !== this.lastSeenPathEpoch) {
+      this.lastSeenPathEpoch = pathEpoch;
+      changed = true;
+    }
+    const now = Date.now();
+    if (now - this.lastPragmaCheckAt >= CROSS_PROCESS_PRAGMA_WINDOW_MS) {
+      this.lastPragmaCheckAt = now;
+      const dv = this.readDataVersion();
+      if (dv !== this._lastDataVersion) {
+        this._lastDataVersion = dv;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.combinedExtVersion += 1;
       this.invalidateAll();
     }
   }
@@ -182,10 +227,17 @@ export class SqliteCoreStore implements CoreStore {
     this.firstCache.delete(type);
   }
 
-  /** Monotonic cache-coherence epoch (O(1) on :memory:, ~1us PRAGMA check on file DB). */
+  /** Monotonic cache-coherence epoch (0ms in-process, <=5ms cross-process PRAGMA check on file DB). */
   version(): number {
     this.syncExternal();
     return this._epoch;
+  }
+
+  /** Cross-connection / cross-process external mutation version for outer L1 caches (HotCachedCoreStore). */
+  externalVersion(): number {
+    if (this.isMemory) return 1;
+    this.syncExternal();
+    return this.combinedExtVersion;
   }
 
   private ensureTypeLoaded(type: RecordType): {
@@ -281,6 +333,7 @@ export class SqliteCoreStore implements CoreStore {
     if (this.nextIdHighWater !== null && id >= this.nextIdHighWater) {
       this.nextIdHighWater = id;
     }
+    this.bumpPathEpoch();
 
     // Build canonical StoredRecord directly without redundant SQLite SELECT + JSON.parse.
     const written: StoredRecord = {
@@ -336,6 +389,7 @@ export class SqliteCoreStore implements CoreStore {
   async remove(type: RecordType, id: number): Promise<void> {
     this.stmt("DELETE FROM records WHERE type=? AND id=?").run(type, id);
     this.invalidateType(type);
+    this.bumpPathEpoch();
   }
 
   async changes(limit: number): Promise<ChangeRow[]> {
@@ -377,6 +431,7 @@ export class SqliteCoreStore implements CoreStore {
     if (this.nextIdHighWater !== null && row.record_id > this.nextIdHighWater) {
       this.nextIdHighWater = row.record_id;
     }
+    this.bumpPathEpoch();
     return id;
   }
 
@@ -391,6 +446,7 @@ export class SqliteCoreStore implements CoreStore {
     this._epoch += 1;
     this.lastChangeCache = { valid: false, row: null };
     this.changeStatsCache.clear();
+    this.bumpPathEpoch();
   }
 
   /**
@@ -407,6 +463,7 @@ export class SqliteCoreStore implements CoreStore {
       try {
         const result = await fn();
         this.db.exec("COMMIT");
+        this.bumpPathEpoch();
         return result;
       } catch (error) {
         this.db.exec("ROLLBACK");
@@ -447,6 +504,7 @@ export class SqliteCoreStore implements CoreStore {
         row.before === null ? null : JSON.stringify(row.before), row.after === null ? null : JSON.stringify(row.after), row.undone_at, row.op ?? null);
     }
     this.invalidateAll();
+    this.bumpPathEpoch();
   }
 
   /** /api/agent/data/safety/integrity: SQLite's own checks (Python check_database_integrity). */
@@ -458,7 +516,18 @@ export class SqliteCoreStore implements CoreStore {
   }
 
   close(): void {
+    if (this.closed) return;
+    this.closed = true;
     this.stmts.clear();
+    if (!this.isMemory) {
+      const remaining = (PROCESS_DB_REFS.get(this.resolvedPath) ?? 1) - 1;
+      if (remaining <= 0) {
+        PROCESS_DB_REFS.delete(this.resolvedPath);
+        PROCESS_DB_EPOCH.delete(this.resolvedPath);
+      } else {
+        PROCESS_DB_REFS.set(this.resolvedPath, remaining);
+      }
+    }
     this.db.close();
   }
 

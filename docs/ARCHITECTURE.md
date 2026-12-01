@@ -14,16 +14,16 @@
 ## 2. 代码在哪
 
 ```text
-packages/core/            纯规则：types / operations（records + changes + 撤销）/ concurrency（RingDeque / Singleflight / StoreEpochCache / AdaptivePriorityBulkhead）/ tools（工具表与 schema）
+packages/core/            纯规则：types / operations（records + changes + 撤销）/ concurrency（RingDeque / LruCache / Singleflight / StoreEpochCache / AdaptivePriorityBulkhead）/ hot-store（L1 HotCachedCoreStore 内存表与二级索引 + 全量双字元倒排 FastSearchIndex）/ byoa（1-Shot Context Pack 与 Read-Parallel/Write-Serial Batch）/ tools（工具表与 WeakMap 记忆化 slimSchema）
                           llm（静态前置 + 3/4 断点 Prompt Cache、PiiSessionVault 跨轮稳定脱敏与 400 回退）/ llm-limit（AIMD 自适应并发隔离舱）/ llm-config / llm-presets / config（/api/config 规则）/ career-vault（Markdown Vault 轻量投影、Epoch 缓存与冲突回写）
-                          research / resume / attachments / data / data-backups / agent（含目标、分层记忆与零分配倒排索引 Top-K 召回、混合上下文压缩、三层 PromptCacheEngine、100-Agent 并发画布调度器 `agent/concurrency.ts`、只读并发写屏障、动态面板 2.0、自然语言定时任务 `schedules`、混合主动推理、邮箱同步、零Token初筛、Role Intelligence、面试自进化、Hark Specialties & RSI、以及 7 大求职复合工作流与 `career_vault` / `career_specialty` / `career_schedule`）/ agent-board
+                          research / resume / attachments / data / data-backups / agent（含目标、分层记忆与零分配倒排索引 Top-K 召回、混合上下文压缩、三层 PromptCacheEngine、100-Agent 并发画布调度器 `agent/concurrency.ts`、只读并发写屏障、运行中插话抢占与幂等/引用溯源、动态面板 2.0、自然语言定时任务 `schedules`、混合主动推理、邮箱同步、零Token初筛、Role Intelligence、面试自进化、Hark Specialties & RSI、以及 7 大求职复合工作流与 `career_vault` / `career_specialty` / `career_schedule`）/ agent-board
                           vault（records ⇄ Markdown 文件、YAML 子集、文件名规则、zip 读写；格式见 vault.md）
-backend-ts/src/app.ts     createApp(deps)：CORS、配对 token、/api/health、错误映射，挂 routes/
-backend-ts/src/routes/    运行时无关的路由模块，每个领域一个文件（含 career-os.ts、data.ts 等）；只解析参数、调 core、回 JSON
+backend-ts/src/app.ts     createApp(deps)：自动包装 L1 `withHotCache(store)`、CORS、配对 token、/api/health、错误映射，挂 routes/
+backend-ts/src/routes/    运行时无关的路由模块，每个领域一个文件（含 career-os.ts 的 BYOA 路由、agent.ts 的 `/api/agent/runtime/perf`、data.ts 等）；只解析参数、调 core、回 JSON
 backend-ts/src/routes/companion/
-                          只在 Node 伴侣上有的适配器和路由（磁盘文件、Playwright、poppler、BOSS CLI、Agent 看板、配置文件、邮箱 IMAP/SMTP、外部 Super Agent 执行器、SQLite 后台任务账本与常驻调度器）
-backend-ts/src/server.ts  Node 伴侣入口（@hono/node-server，127.0.0.1:8767），组装 SQLite + companion 适配器
-backend-ts/src/cli.ts     offeru-ts CLI（doctor / tool / recipe / sync status|now|configure|pair / data export|import / serve / start），外置 Agent 唯一入口
+                          只在 Node 伴侣上有的适配器和路由（磁盘文件、Playwright、poppler、BOSS CLI、Agent 看板与 Specialties 双向同步、配置文件、邮箱 IMAP/SMTP、7 宿主自愈故障转移 BYOA Super Agent 执行器、SQLite 后台任务账本与常驻调度器）
+backend-ts/src/server.ts  Node 伴侣入口（@hono/node-server，127.0.0.1:8767），组装 SQLite（预处理语句 + `PRAGMA data_version` 跨进程版本感知）+ companion 适配器
+backend-ts/src/cli.ts     offeru-ts CLI（doctor [--byoa] / context / batch / tool / recipe / sync status|now|configure|pair / data export|import / serve / start），外置 Agent 唯一入口
 backend-ts/src/data-bundle.ts 「导出全部数据」装什么、怎么恢复（运行时无关：网页版、伴侣、CLI 共用）；密钥文件加密在 packages/sync/src/secrets-box.ts
 backend-ts/src/data-folder.ts 数据文件夹和旁边 zip 的磁盘读写（CLI 和伴侣共用）
 backend-ts/src/worker.ts  Cloudflare Worker 入口：静态资源 + 无状态模型转发，不碰数据

@@ -20,7 +20,7 @@
 import { createApp, type AppDeps } from "@offeru/backend/app";
 import { agentHost } from "@offeru/backend/routes/agent";
 import { ConfigRuntime } from "@offeru/backend/routes/config";
-import { CoreError, extractDocumentText, staticSchoolLogos } from "@offeru/core";
+import { CoreError, extractDocumentText, staticSchoolLogos, withHotCache } from "@offeru/core";
 import { extractBrowserPdfText } from "./pdfJsReader";
 
 import { BrowserDemoStore } from "@/lib/demo/store";
@@ -137,8 +137,9 @@ export function createLocalBackend(
   const config = new ConfigRuntime(indexedDbConfigStore(), llmFetch);
   void config.get().catch(() => undefined);
   const logoBase = new URL("school-logos/", globalThis.location?.href ?? "http://localhost/").toString();
-  const store = new BrowserDemoStore(() => ({ version: 1, nextRecordId: 1, nextChangeId: 1, records: [], changes: [] }), "offeru-local");
-  const ready = store.ready().then(() => undefined);
+  const rawStore = new BrowserDemoStore(() => ({ version: 1, nextRecordId: 1, nextChangeId: 1, records: [], changes: [] }), "offeru-local");
+  const ready = rawStore.ready().then(() => undefined);
+  const store = withHotCache(rawStore);
   // All user data lives in this IndexedDB: ask the browser not to evict it (Settings → 数据 shows the answer).
   void requestPersistentStorage();
   const sync = new BrowserSyncController(store, { fetch: (input, init) => baseFetch(input, init) });

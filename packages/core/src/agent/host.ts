@@ -6,6 +6,7 @@
 //
 // Runtime-agnostic: LLM, tools, prompt and storage are injected.
 
+import { LruCache } from "../concurrency";
 import { CoreError } from "../types";
 import type { ChatContentPart, ChatMessage, LlmClient } from "../llm";
 import { sanitizeLlmError } from "../llm";
@@ -123,7 +124,10 @@ export interface RunResult {
 interface ActiveRun {
   controller: AbortController;
   steering: ChatMessage[];
+  steeredPrompts: string[];
   promptActive: boolean;
+  loopEnded: boolean;
+  conversationId: string;
 }
 
 /** A reserved run slot: taken synchronously before any await, released once (idempotent). */
@@ -219,8 +223,15 @@ export class AgentHost {
   private readonly admitting = new Set<symbol>();
   /** Runs being resumed / continued right now (reserved or active), so one run never runs twice. */
   private readonly resuming = new Set<string>();
-  /** Conversations with a turn in flight: one turn per conversation at a time. */
-  private readonly busyConversations = new Set<string>();
+  /** Conversations with a turn in flight and their exact lifecycle phase (prevents post-loop steer drops). */
+  private readonly conversationPhase = new Map<string, "admitting" | "running" | "finalizing">();
+  /** Maps an active conversationId -> its active runId for seamless Hark-style steer-on-send. */
+  private readonly activeRunByConversation = new Map<string, string>();
+  /** Pre-dispatch coalescing buffer: steers sent during admit/prepare before activeRun registers. */
+  private readonly pendingSteersByConversation = new Map<string, string[]>();
+  /** Hark-style client idempotency key deduplication (5 min TTL, bounded to 256 entries) + in-flight singleflight. */
+  private readonly idempotencyCache = new LruCache<string, RunResult>({ maxEntries: 256, ttlMs: 5 * 60_000 });
+  private readonly idempotencyInFlight = new Map<string, Promise<RunResult>>();
   /** Shared cached tool sets per sandbox mode (avoids duplicating 30 tool schemas across 100 concurrent runs). */
   private readonly cachedSandboxTools = new Map<SandboxMode, { tools: AgentTool[]; describe: Map<string, string>; activeToolNames: readonly string[] }>();
   /** Sub-millisecond Pub/Sub event bus for SSE followers (replaces 250ms polling). */
@@ -298,7 +309,7 @@ export class AgentHost {
       active_runs: this.active.size,
       admitting_runs: this.admitting.size,
       max_concurrent_runs: this.maxConcurrentRuns(),
-      features: { persistent_sessions: true, compaction: true, steer: true, follow_up: false, registry_tools_only: true, prompt_cache: true, canvas_100_agents: true },
+      features: { persistent_sessions: true, compaction: true, steer: true, mid_turn_steer: true, idempotency: true, follow_up: true, registry_tools_only: true, prompt_cache: true, canvas_100_agents: true },
       prompt_cache: globalPromptCache.stats() as unknown as Json,
       canvas_scheduler: this.canvasScheduler.metrics() as unknown as Json,
     };
@@ -317,46 +328,139 @@ export class AgentHost {
     attachments?: string[];
     options?: RunOptions;
     listener?: StreamListener;
+    /** Hark-style: if this conversation already has an active run, seamlessly steer/coalesce instead of 409. */
+    steer_if_busy?: boolean;
+    /** Hark-style client idempotency key: deduplicates accidental double-submits / retries within 5 min. */
+    idempotency_key?: string | null;
   }): Promise<RunResult> {
-    // One turn per conversation: a second request would read the same history and its reply
-    // could land out of order. Checked and claimed synchronously; the UI steers or queues instead.
-    const claimed = input.conversation_id ? String(input.conversation_id) : "";
-    if (claimed && this.busyConversations.has(claimed)) {
-      throw new CoreError("这个对话还有一轮在运行：可以插话引导当前这轮、排队发下一条，或开一个新对话。", "conflict");
+    const idempotencyKey = typeof input.idempotency_key === "string" ? input.idempotency_key.trim().slice(0, 128) : "";
+    if (idempotencyKey) {
+      const hit = this.idempotencyCache.get(idempotencyKey);
+      if (hit) return { ...hit, deduplicated: true };
+      const inflight = this.idempotencyInFlight.get(idempotencyKey);
+      if (inflight) {
+        const res = await inflight;
+        return { ...res, deduplicated: true };
+      }
     }
-    if (claimed) this.busyConversations.add(claimed);
-    let ticket: AdmissionTicket | null = null;
-    let conversationId = claimed;
+
+    const executeTurn = async (): Promise<RunResult> => {
+      // One turn per conversation: a second request would read the same history and its reply
+      // could land out of order. Checked and claimed synchronously; when `steer_if_busy` is enabled
+      // (Hark-style unlocked composer), seamlessly steer/coalesce into the active run instead of 409!
+      const claimed = input.conversation_id ? String(input.conversation_id) : "";
+      const existingPhase = claimed ? this.conversationPhase.get(claimed) : undefined;
+      if (claimed && existingPhase) {
+        if (input.steer_if_busy) {
+          const steerText = String(input.message || "").trim().slice(0, 4000);
+          if (!steerText) throw new CoreError("引导消息不能为空。", "invalid");
+          if (existingPhase === "running") {
+            const activeRunId = this.activeRunByConversation.get(claimed);
+            if (activeRunId) {
+              const steered = await this.steerRun(activeRunId, steerText);
+              if (steered.disposition === "steered") {
+                const updatedConv = await this.conversations.append(claimed, { role: "user", content: steerText, steered: true });
+                const steerResult: RunResult = {
+                  ok: true,
+                  steered: true,
+                  disposition: "steered",
+                  run: steered.run as AgentRun,
+                  assistant_message: "",
+                  pending_actions: [],
+                  conversation_id: updatedConv.id,
+                  conversation_title: updatedConv.title,
+                };
+                if (idempotencyKey) this.idempotencyCache.set(idempotencyKey, steerResult);
+                return steerResult;
+              }
+            }
+          }
+          if (existingPhase === "admitting") {
+            // Pre-dispatch coalescing window (run is still inside admit/prepare): buffer steer so admittedRun absorbs it immediately!
+            const buf = this.pendingSteersByConversation.get(claimed) ?? [];
+            buf.push(steerText);
+            this.pendingSteersByConversation.set(claimed, buf);
+            const updatedConv = await this.conversations.append(claimed, { role: "user", content: steerText, steered: true });
+            const coalescedResult: RunResult = {
+              ok: true,
+              steered: true,
+              disposition: "coalesced",
+              run: { id: "", conversation_id: claimed, status: "executing" } as unknown as AgentRun,
+              assistant_message: "",
+              pending_actions: [],
+              conversation_id: updatedConv.id,
+              conversation_title: updatedConv.title,
+            };
+            if (idempotencyKey) this.idempotencyCache.set(idempotencyKey, coalescedResult);
+            return coalescedResult;
+          }
+          // Phase is "finalizing" or the run already exited its loop: NEVER drop the message silently!
+          return {
+            ok: true,
+            steered: false,
+            disposition: "not_running",
+            run: { id: this.activeRunByConversation.get(claimed) || "", conversation_id: claimed, status: "completed" } as unknown as AgentRun,
+            assistant_message: "",
+            pending_actions: [],
+            conversation_id: claimed,
+          };
+        }
+        throw new CoreError("这个对话还有一轮在运行：可以插话引导当前这轮、排队发下一条，或开一个新对话。", "conflict");
+      }
+      if (claimed) this.conversationPhase.set(claimed, "admitting");
+      let ticket: AdmissionTicket | null = null;
+      let conversationId = claimed;
+      try {
+        // Admit before writing anything, so a refused turn leaves no orphan user message.
+        ticket = await this.admit();
+        const prepared = await this.prepare(input.message, input.attachments || []);
+        const previous = claimed ? await this.conversations.get(claimed) : null;
+        const previousMessages = previous?.messages || [];
+        const conversation = await this.conversations.append(claimed || null, { role: "user", content: prepared.historyMessage, attachments: prepared.attachments });
+        conversationId = conversation.id;
+        if (!claimed) this.conversationPhase.set(conversationId, "admitting");
+        const result = await this.startRun({
+          message: prepared.modelMessage,
+          images: prepared.images,
+          conversationId: conversation.id,
+          taskId: String(input.task_id || ""),
+          contextMessages: previousMessages.map((item) => ({ role: item.role, content: item.content })),
+          requestedRunId: String(input.run_id || ""),
+          options: input.options || {},
+          listener: input.listener,
+          ticket,
+        });
+        let completed = conversation;
+        const assistant = String(result.assistant_message || "").trim();
+        const replyPreview = typeof result.reply_to_preview === "string" && result.reply_to_preview ? result.reply_to_preview : undefined;
+        // Atomic append (read-modify-write inside one transaction), never a whole-list overwrite.
+        if (assistant) {
+          completed = await this.conversations.append(conversation.id, {
+            role: "assistant",
+            content: assistant,
+            ...(replyPreview ? { reply_to_preview: replyPreview } : {}),
+          });
+        }
+        result.conversation_id = completed.id;
+        result.conversation_title = completed.title;
+        if (idempotencyKey && result.ok) this.idempotencyCache.set(idempotencyKey, result);
+        return result;
+      } finally {
+        ticket?.release();
+        if (conversationId) {
+          this.conversationPhase.delete(conversationId);
+          this.pendingSteersByConversation.delete(conversationId);
+        }
+      }
+    };
+
+    if (!idempotencyKey) return executeTurn();
+    const promise = executeTurn();
+    this.idempotencyInFlight.set(idempotencyKey, promise);
     try {
-      // Admit before writing anything, so a refused turn leaves no orphan user message.
-      ticket = await this.admit();
-      const prepared = await this.prepare(input.message, input.attachments || []);
-      const previous = claimed ? await this.conversations.get(claimed) : null;
-      const previousMessages = previous?.messages || [];
-      const conversation = await this.conversations.append(claimed || null, { role: "user", content: prepared.historyMessage, attachments: prepared.attachments });
-      conversationId = conversation.id;
-      if (!claimed) this.busyConversations.add(conversationId);
-      const result = await this.startRun({
-        message: prepared.modelMessage,
-        images: prepared.images,
-        conversationId: conversation.id,
-        taskId: String(input.task_id || ""),
-        contextMessages: previousMessages.map((item) => ({ role: item.role, content: item.content })),
-        requestedRunId: String(input.run_id || ""),
-        options: input.options || {},
-        listener: input.listener,
-        ticket,
-      });
-      let completed = conversation;
-      const assistant = String(result.assistant_message || "").trim();
-      // Atomic append (read-modify-write inside one transaction), never a whole-list overwrite.
-      if (assistant) completed = await this.conversations.append(conversation.id, { role: "assistant", content: assistant });
-      result.conversation_id = completed.id;
-      result.conversation_title = completed.title;
-      return result;
+      return await promise;
     } finally {
-      ticket?.release();
-      if (conversationId) this.busyConversations.delete(conversationId);
+      this.idempotencyInFlight.delete(idempotencyKey);
     }
   }
 
@@ -435,8 +539,22 @@ export class AgentHost {
     }
     const runId = run.id;
     const listener = input.listener;
-    const activeRun: ActiveRun = { controller: new AbortController(), steering: [], promptActive: false };
+    const convId = String(run.conversation_id || input.conversationId || "");
+    const preCoalesced = convId ? (this.pendingSteersByConversation.get(convId) ?? []) : [];
+    if (convId && preCoalesced.length) this.pendingSteersByConversation.delete(convId);
+    const activeRun: ActiveRun = {
+      controller: new AbortController(),
+      steering: [],
+      steeredPrompts: [...preCoalesced],
+      promptActive: false,
+      loopEnded: false,
+      conversationId: convId,
+    };
     this.active.set(runId, activeRun);
+    if (convId) {
+      this.activeRunByConversation.set(convId, runId);
+      this.conversationPhase.set(convId, "running");
+    }
     ticket.activate();
 
     const publish = async (type: string, payload: Json, extra: Partial<AgentRunEvent> & { durable?: boolean } = {}) => {
@@ -577,7 +695,10 @@ export class AgentHost {
         ? `Resume this interrupted OfferU Agent Run from the persisted Agent Session. Do not claim interrupted work completed. Original goal:\n${goal}`
         : input.resumeRunId ? goal : promptWithContext(goal, input.contextMessages);
       const decisions = this.deps.takeDecisions ? await this.deps.takeDecisions(runId, String(run.conversation_id || "")) : "";
-      promptMessage = [decisions, promptMessage].filter(Boolean).join("\n\n");
+      const coalescedNotes = preCoalesced.length
+        ? preCoalesced.map((text) => `[用户补充转向] ${text}`).join("\n")
+        : "";
+      promptMessage = [decisions, promptMessage, coalescedNotes].filter(Boolean).join("\n\n");
       const userContent: string | ChatContentPart[] = input.images?.length
         ? [{ type: "text", text: promptMessage }, ...input.images.map((url) => ({ type: "image_url" as const, image_url: { url } }))]
         : promptMessage;
@@ -602,6 +723,7 @@ export class AgentHost {
         signal: activeRun.controller.signal,
         reasoningEffort: options.reasoning_effort || "",
         takeSteering: () => activeRun.steering.splice(0, activeRun.steering.length),
+        hasPendingSteering: () => activeRun.steering.length > 0,
         streamGuard: this.deps.streamGuard,
         compaction: this.deps.compaction ?? compactionPolicyFor(contextWindow),
         onSavePoint: (messages) => state.store.putSession(runId, messages),
@@ -650,6 +772,8 @@ export class AgentHost {
         },
       });
       activeRun.promptActive = false;
+      activeRun.loopEnded = true;
+      if (convId && this.conversationPhase.has(convId)) this.conversationPhase.set(convId, "finalizing");
       await state.store.putSession(runId, result.messages);
       await flushDeltas();
       if (result.stopReason === "error" || result.stopReason === "aborted") {
@@ -703,12 +827,27 @@ export class AgentHost {
       const reloaded = await state.loadRun(runId) || latest;
       const finished = await state.saveRun({ ...reloaded, final_result: { ...reloaded.final_result, turn_finished: true } });
       this.eventBus.notify(runId);
-      return { ok: true, run: finished, assistant_message: assistant, pending_actions: pendingActions, input_request: inputRequest };
+      const replyToPreview = activeRun.steeredPrompts.length
+        ? `${goal.replace(/\s+/g, " ").trim().slice(0, 48)} → ${activeRun.steeredPrompts[activeRun.steeredPrompts.length - 1].replace(/\s+/g, " ").trim().slice(0, 60)}`
+        : undefined;
+      return {
+        ok: true,
+        run: finished,
+        assistant_message: assistant,
+        pending_actions: pendingActions,
+        input_request: inputRequest,
+        ...(replyToPreview ? { reply_to_preview: replyToPreview } : {}),
+      };
     } catch (cause) {
       activeRun.promptActive = false;
+      activeRun.loopEnded = true;
+      if (convId && this.conversationPhase.has(convId)) this.conversationPhase.set(convId, "finalizing");
       return await failRun(cause);
     } finally {
       this.active.delete(runId);
+      if (convId && this.activeRunByConversation.get(convId) === runId) {
+        this.activeRunByConversation.delete(convId);
+      }
     }
   }
 
@@ -753,9 +892,11 @@ export class AgentHost {
     const run = await this.deps.state.loadRun(runId);
     if (!run) throw new CoreError(`Agent Run ${runId} 不存在。`, "not_found");
     const active = this.active.get(runId);
-    if (!active || !active.promptActive) return { ok: true, disposition: "not_running", run };
-    active.steering.push({ role: "user", content: text.slice(0, 4000) });
-    await this.deps.state.appendEvent(runId, "input.steered", { characters: text.length });
+    if (!active || active.loopEnded) return { ok: true, disposition: "not_running", run };
+    const clipped = text.slice(0, 4000);
+    active.steering.push({ role: "user", content: clipped });
+    active.steeredPrompts.push(clipped);
+    await this.deps.state.appendEvent(runId, "input.steered", { characters: text.length, preview: clipped.slice(0, 120), pre_dispatch: !active.promptActive });
     return { ok: true, disposition: "steered", run };
   }
 

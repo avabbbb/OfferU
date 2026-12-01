@@ -15,6 +15,8 @@ export interface AgentBoardService {
   launch(id: string): Promise<Record<string, unknown>>;
   /** CLI actor (--actor / OFFERU_ACTOR) → board Agent; records the call. "" when none matches. */
   recordClientCall(client: string): Promise<string>;
+  /** BYOA: export active personal Hark Specialties as portable SKILL.md files into connected external Agents. */
+  syncSpecialties?(skills: Array<{ slug: string; markdown: string }>): Promise<{ synced_agents: string[]; files_written: string[] }>;
 }
 
 function board(deps: AppDeps): AgentBoardService {

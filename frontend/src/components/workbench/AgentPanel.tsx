@@ -22,6 +22,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  CornerDownRight,
   ArrowUp,
   Hand,
   Library,
@@ -110,6 +111,8 @@ interface PanelMessage {
   partial?: "cancelled" | "failed";
   /** Run 在跑时用 Enter 插进去的话（服务端也存进了对话）。 */
   steered?: boolean;
+  /** Hark 式引用回复摘要（当本条回答响应较早消息或运行中转向时展示）。 */
+  replyToPreview?: string;
 }
 
 function browserStorage(): Storage | null {
@@ -593,11 +596,11 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
     setInterruptedRunId(null);
   };
 
-  /** Run 在跑时把一句话交给它（Enter / 发送键 / 托盘里的「插话」）。没送到就放回队首，不丢。 */
+  /** Run 在跑时把一句话交给它（Enter / 发送键 / 托盘里的「插话」）。支持发单前合并窗口，没送到就放回队首不丢。 */
   const steerActiveRun = async (content: string) => {
     const runId = activeRunId;
     const conversationAtSteer = conversationId;
-    if (!runId) {
+    if (!runId && !conversationAtSteer) {
       setQueue((current) => enqueueFront(current, content, conversationAtSteer));
       return;
     }
@@ -608,8 +611,28 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
       setQueue((current) => enqueueFront(current, content, conversationAtSteer));
     };
     try {
-      const result = await agentRuntimeApi.steer(runId, content);
-      if (result.disposition !== "steered") putBack();
+      if (runId) {
+        const result = await agentRuntimeApi.steer(runId, content);
+        if (result.disposition !== "steered") putBack();
+      } else if (conversationAtSteer) {
+        const result = await agentRuntimeApi.steerConversation(conversationAtSteer, content, `steer_${Date.now()}_${turnSeqRef.current}`);
+        if (result.steered) {
+          // Coalesced or steered cleanly into the active run; no extra bubble needed.
+        } else if (result.ok && result.assistant_message) {
+          // Edge case: the previous run had just finished so the backend executed a fresh turn directly.
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: "assistant-steer-fallback-" + Date.now() + "-" + ++turnSeqRef.current,
+              role: "assistant",
+              content: result.assistant_message,
+              replyToPreview: result.reply_to_preview || undefined,
+            },
+          ]);
+        } else {
+          putBack();
+        }
+      }
     } catch (err: any) {
       putBack();
       setError(safeClientErrorMessage(err, "插话没送到，已放回队列"));
@@ -801,6 +824,7 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
         role: "assistant",
         content: response.assistant_message,
         response,
+        replyToPreview: runtimeResponse.reply_to_preview || undefined,
         thinking: thinkingText
           ? { text: thinkingText, ms: Math.max(0, (streamed.reasoningEndedAt || Date.now()) - (streamed.reasoningStartedAt || Date.now())) }
           : undefined,
@@ -938,6 +962,8 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
           role: message.role,
           content: message.content,
           attachments: message.role === "user" ? message.attachments : undefined,
+          steered: message.role === "user" ? message.steered : undefined,
+          replyToPreview: message.role === "assistant" ? message.reply_to_preview : undefined,
         }))
       );
       const runResult = await agentRuntimeApi.runs({
@@ -1807,6 +1833,12 @@ function PanelMessageBubble({
           <AgentThinkingBlock text={message.thinking.text} startedAt={0} endedAt={message.thinking.ms} />
         )}
         {isUser && message.steered && <span className="agent-msg-steer-tag" data-testid="agent-steer-tag">插话</span>}
+        {!isUser && message.replyToPreview && (
+          <p className="mb-1 flex items-center gap-1 text-xs text-[var(--ou-text-tertiary)]" data-testid="agent-reply-to">
+            <CornerDownRight size={12} aria-hidden className="shrink-0" />
+            <span className="truncate">回复：{message.replyToPreview}</span>
+          </p>
+        )}
         <div className={isUser ? "agent-msg agent-msg-user" : "agent-msg agent-msg-assistant"} data-partial={message.partial}>
           {isUser && quoted.quote && <blockquote className="agent-msg-quote">{quotePreview(quoted.quote)}</blockquote>}
           {isUser ? quoted.body : <AgentMarkdown text={message.content} />}

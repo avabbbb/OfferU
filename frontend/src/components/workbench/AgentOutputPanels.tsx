@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Briefcase, Calendar, Check, ExternalLink, FileText, RotateCcw } from "lucide-react";
+import { Briefcase, Calendar, Check, ExternalLink, FileText, Pin, RotateCcw } from "lucide-react";
 
 import { Button, Pill, type Tone } from "@/components/ui";
+import { careerOsApi } from "@/lib/api";
 import { EVENT_KIND, JOB_STATUS, write, type EventKind, type JobStatus } from "@/lib/core";
 import type { ToolExecutionState } from "@/lib/embeddedAgentStream";
 import { extractOutputPanels } from "@/lib/agentToolPresentation";
@@ -40,8 +41,29 @@ export function AgentOutputPanels({
   const [doneEvents, setDoneEvents] = useState<Record<number, boolean>>({});
   const [confirmedMemories, setConfirmedMemories] = useState<Record<number, boolean>>({});
   const [undoneChanges, setUndoneChanges] = useState<Record<number, boolean>>({});
+  const [pinnedPanelTitle, setPinnedPanelTitle] = useState("");
   const [busyKey, setBusyKey] = useState("");
   const [error, setError] = useState("");
+
+  const canPinToHome = model.jobs.length > 0 || model.events.length > 0;
+
+  const pinToHomePanel = async () => {
+    setBusyKey("pin-home");
+    setError("");
+    try {
+      const isJobs = model.jobs.length > 0;
+      const title = isJobs ? "对话关注的岗位投递漏斗" : "临近笔面试与待办追踪";
+      const spec = isJobs
+        ? { view_type: "funnel_progress", subtitle: "从对话一键固定 · 实时同步本地岗位库", pinned: true, size: "wide" }
+        : { view_type: "upcoming_timeline", subtitle: "从对话一键固定 · 实时同步本地日程", pinned: true, size: "compact" };
+      await careerOsApi.savePanel({ title, spec });
+      setPinnedPanelTitle(title);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "固定到首页面板失败");
+    } finally {
+      setBusyKey("");
+    }
+  };
 
   const hasContent = model.jobs.length > 0
     || model.events.length > 0
@@ -234,6 +256,25 @@ export function AgentOutputPanels({
               )}
             </span>
           ))}
+        </div>
+      )}
+
+      {canPinToHome && (
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          {pinnedPanelTitle ? (
+            <Pill tone="green">已固定「{pinnedPanelTitle}」到首页数据面板（实时自动更新）</Pill>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busyKey === "pin-home"}
+              onClick={() => void pinToHomePanel()}
+              data-testid="pin-chat-output-panel"
+            >
+              <Pin size={12} aria-hidden />
+              {busyKey === "pin-home" ? "正在固定…" : "固定到首页数据面板"}
+            </Button>
+          )}
         </div>
       )}
 

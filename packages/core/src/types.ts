@@ -118,6 +118,11 @@ export interface CoreStore {
    * Enables O(1) coherent read & prompt caching with zero stale reads.
    */
   version?(): number;
+  /**
+   * Optional: synchronous monotonic cross-process change counter (e.g. SQLite `PRAGMA data_version`).
+   * Lets an in-memory L1 cache detect writes committed by another process (like `offeru tool` CLI) in microseconds.
+   */
+  externalVersion?(): number;
 }
 
 /**

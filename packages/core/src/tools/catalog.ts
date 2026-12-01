@@ -159,14 +159,19 @@ export const CAPABILITIES: Capability[] = [
 ];
 
 const SCHEMA_PROSE_KEYS = new Set(["title", "description", "examples"]);
+const SLIM_SCHEMA_CACHE = new WeakMap<JsonSchema, Map<number, JsonSchema>>();
 
 /**
  * Same validation shape, without prose: drops title / description / examples
  * and `default: null`, keeps types, enums, required, bounds, $defs / $ref.
  * Property descriptions up to `keepDescription` chars stay (they carry units
  * and formats the model needs, e.g. "YYYY-MM-DD").
+ * Memoized by schema object reference so 100+ concurrent agents pay 0 repeat walk cost.
  */
 export function slimSchema(schema: JsonSchema, keepDescription = 24): JsonSchema {
+  let byLen = SLIM_SCHEMA_CACHE.get(schema);
+  const cached = byLen?.get(keepDescription);
+  if (cached) return cached;
   const walk = (node: unknown, isProperty: boolean): unknown => {
     if (Array.isArray(node)) return node.map((item) => walk(item, false));
     if (!node || typeof node !== "object") return node;
@@ -188,7 +193,13 @@ export function slimSchema(schema: JsonSchema, keepDescription = 24): JsonSchema
     }
     return out;
   };
-  return walk(schema, false) as JsonSchema;
+  const result = walk(schema, false) as JsonSchema;
+  if (!byLen) {
+    byLen = new Map();
+    SLIM_SCHEMA_CACHE.set(schema, byLen);
+  }
+  byLen.set(keepDescription, result);
+  return result;
 }
 
 /** The brief the Agent sees each turn (falls back to the first sentence of the full description). */

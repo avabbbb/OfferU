@@ -17,17 +17,18 @@ export function toolGroupSeconds(rows: ToolExecutionState[], now: number): numbe
   return Math.max(0, Math.round((Math.max(...ends) - Math.min(...starts)) / 1000));
 }
 
-// Notion / Hark 式：一组工具折成一行中文进度摘要，点开看逐条可视化步骤与参数详情。
+// Hark 式冷静执行胶囊 + 可审计展开：默认折叠为一行冷静的「工作中 · 当前步骤」，
+// 不刷屏原始工具日志；点开可查看每一步依据与状态，出错时折叠态也立刻暴露错误卡。
 export function toolGroupSummary(rows: ToolExecutionState[], now: number): { title: string; meta: string } {
   const current = rows.find((tool) => tool.status === "running");
   const seconds = toolGroupSeconds(rows, now);
   if (current) {
     const step = formatToolStep(current.toolName, current.args, "running", current.result);
-    return { title: step.title, meta: "第 " + rows.length + " 步" + (seconds > 0 ? " · " + seconds + " 秒" : "") };
+    return { title: "工作中 · " + step.title, meta: "第 " + rows.length + " 步" + (seconds > 0 ? " · " + seconds + " 秒" : "") };
   }
   const failed = rows.filter((tool) => tool.status === "error").length;
   return {
-    title: "已执行 " + rows.length + " 步",
+    title: "已完成 " + rows.length + " 步 · 点击查看依据",
     meta: [seconds > 0 ? "耗时 " + seconds + " 秒" : "", failed > 0 ? failed + " 步出错" : ""].filter(Boolean).join(" · "),
   };
 }
@@ -36,10 +37,10 @@ export function ToolExecutionList({ executions }: { executions: Record<string, T
   const rows = Object.values(executions);
   const running = rows.some((tool) => tool.status === "running");
   const failed = rows.some((tool) => tool.status === "error");
-  // Hark-style Handoff transparency: auto-show live steps while running so users observe real progress,
-  // then fold smoothly into a calm summary when done (or keep open if user manually toggled).
+  // Hark-style calm default: collapse noisy step logs into a single calm working/done pill;
+  // clicking expands full auditable tool provenance (zero black-box trade-off).
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
-  const open = manualOpen ?? running;
+  const open = manualOpen ?? false;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!running) return;
@@ -55,7 +56,7 @@ export function ToolExecutionList({ executions }: { executions: Record<string, T
         type="button"
         className="agent-tool-summary"
         aria-expanded={open}
-        onClick={() => setManualOpen((prev) => !(prev ?? running))}
+        onClick={() => setManualOpen((prev) => !(prev ?? false))}
       >
         {running ? (
           <AgentOrbIcon state="working" />

@@ -104,6 +104,10 @@ export interface ConversationMessage {
   role: "user" | "assistant";
   content: string;
   attachments?: Array<{ id: string; name: string; kind: "image" | "document" }>;
+  /** Hark-style quote-reply snippet when an assistant reply answers an earlier or steered prompt. */
+  reply_to_preview?: string;
+  /** Marks a user message injected as a mid-turn steering instruction. */
+  steered?: boolean;
 }
 
 export interface Conversation {
@@ -617,6 +621,11 @@ export function cleanConversationMessages(messages: unknown): ConversationMessag
     const cleaned: ConversationMessage = { role, content: content.slice(0, 8000) };
     const attachments = role === "user" ? cleanAttachments((message as Json).attachments) : [];
     if (attachments?.length) cleaned.attachments = attachments;
+    if (role === "user" && (message as Json).steered === true) cleaned.steered = true;
+    const replyPreview = role === "assistant" && typeof (message as Json).reply_to_preview === "string"
+      ? String((message as Json).reply_to_preview).replace(/\s+/g, " ").trim().slice(0, 120)
+      : "";
+    if (replyPreview) cleaned.reply_to_preview = replyPreview;
     out.push(cleaned);
   }
   return out.slice(-MAX_MESSAGES_PER_CONVERSATION);

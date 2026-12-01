@@ -4,7 +4,7 @@
 // Agent's CLI in a new terminal. Rules and row shape live in @offeru/core.
 
 import { execFile, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -329,6 +329,60 @@ export class NodeAgentBoard implements AgentBoardService {
     }
     await (this.options.openTerminal ?? ((exe) => openTerminal(exe, this.home)))(executable);
     return { launched: true, executable };
+  }
+
+  /** Export active personal Hark Specialties as portable SKILL.md files into every connected Agent's skill folder. */
+  async syncSpecialties(skills: Array<{ slug: string; markdown: string }>): Promise<{ synced_agents: string[]; files_written: string[] }> {
+    const data = this.load();
+    const syncedAgents: string[] = [];
+    const filesWritten: string[] = [];
+    const safeSkills = skills
+      .map((s) => ({
+        slug: String(s.slug || "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48),
+        markdown: String(s.markdown || ""),
+      }))
+      .filter((s) => s.slug && s.markdown.trim());
+    if (!safeSkills.length) return { synced_agents: [], files_written: [] };
+
+    for (const id of boardIds(data)) {
+      if (data.hidden.includes(id)) continue;
+      let status: SkillInspection;
+      try { status = this.inspect(data, id); } catch { continue; }
+      if (status.skill_status !== "INSTALLED" && status.skill_status !== "OUTDATED") continue;
+      const root = this.skillRoot(data, id);
+      let wroteForAgent = 0;
+      for (const item of safeSkills) {
+        const target = join(root, `offeru-specialty-${item.slug}`, "SKILL.md");
+        const rel = relative(resolve(root), resolve(target));
+        if (rel.startsWith("..") || isAbsolute(rel)) continue;
+        let blocked = false;
+        for (const candidate of [target, dirname(target), root]) {
+          try { if (lstatSync(candidate).isSymbolicLink()) blocked = true; } catch { /* not yet created */ }
+        }
+        if (blocked) continue;
+        mkdirSync(dirname(target), { recursive: true });
+        // Post-mkdir realpath containment check blocks TOCTOU / ancestor symlink escapes
+        try {
+          const realRoot = realpathSync(root);
+          const realDir = realpathSync(dirname(target));
+          const realRel = relative(realRoot, realDir);
+          if (realRel.startsWith("..") || isAbsolute(realRel)) continue;
+        } catch {
+          continue;
+        }
+        const tmp = `${target}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+        try {
+          writeFileSync(tmp, item.markdown, { encoding: "utf8", flag: "wx" });
+          renameSync(tmp, target);
+          filesWritten.push(target);
+          wroteForAgent += 1;
+        } catch {
+          try { unlinkSync(tmp); } catch { /* ignore */ }
+        }
+      }
+      if (wroteForAgent > 0) syncedAgents.push(id);
+    }
+    return { synced_agents: syncedAgents, files_written: filesWritten };
   }
 }
 

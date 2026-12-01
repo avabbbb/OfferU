@@ -4,6 +4,7 @@
 
 | 日期 | 标题 | 核心议题 |
 | --- | --- | --- |
+| 2026-12-01 | [从实测 Hark Pro 到本地微秒级热缓存与下一代 BYOA：我们如何把 Personal Agent 做到既冷静又快](./2026-12-01-hark-architecture-1000x-hot-cache-byoa.md) | 实机拆解 Hark Pro 3 组真实任务（无锁插话与工具批间抢占省 78.7% 时延、弯曲引用溯源、冷静单行工作态与可审计撤销、对话一键固定实时面板）；真实 Profiling 揪出 `PRAGMA data_version` 瓶颈并落地纯 TS L1 热缓存与倒排索引（Context Pack `10,214×`、热检索 `656.1×`、百级 `overview` `630.1×`、同进程 0ms / 跨进程 ≤5ms 一致性）；BYOA 协议升级（`offeru context/batch`、7 宿主 30s 熔断自愈、严格 `active` Specialties 双向同步） |
 | 2026-12-01 | [单画布 100 Agent 并发、22x 堆内存削减与 420x 热缓存 CI：OfferU 运行时性能与质量工程复盘](./2026-12-01-high-concurrency-prompt-cache-fast-ci.md) | 100 并发画布 DRR+Vegas/AIMD 调度、三层 Prompt Cache 与零分配倒排记忆召回、PiiSessionVault 修复跨轮 KV 击穿、Playwright 100-Trace 实机录屏、500 画像商业清洗数据集与 SHA-256 增量 CI |
 | 2026-12-01 | [为什么「100 倍加速」不能靠吹牛：OfferU 的 3 断点前缀 Prompt Cache、纯 TS 百级并发引擎与 Hark Pro++ 完整闭环](./2026-12-01-prompt-cache-100-agent-concurrency-hark-pro-plus.md) | 区分本地延迟与上游 KV-Cache 物理边界、静态前置 + 3 断点滚动 Prompt Cache（`0%→100%` 前缀稳定、`92.94%` 多轮可缓存）、纯 TS 百级并发引擎（`RingDeque`/`Singleflight`/`StoreEpochCache`/`AdaptivePriorityBulkhead`）、只读并发写屏障、Hark Pro++ 10/10 齐平与 `Schedules` |
 | 2026-11-30 | [插件跟上网页版：为什么复制 Token 而不是共享 Token](./2026-11-30-extension-squarer-corners.md) | 插件弹窗 / 填表浮层 / 邮件浮层跟全站改方加深；Shadow DOM 里同名同值的局部 Token、按高度定形状的规则 |

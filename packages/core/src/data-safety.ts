@@ -8,6 +8,7 @@
 //   - demo reset: the records store has no reserved Demo scope;
 //   - fresh reset: a pre_reset backup, then every record and change is removed.
 
+import { bumpStoreEpoch } from "./concurrency";
 import { CoreError, type CoreContext, type CoreStore } from "./types";
 import { RECORD_TYPES, dumpRows } from "./data";
 import { createBackup, listBackups, type BackupFiles } from "./data-backups";
@@ -89,6 +90,7 @@ export async function freshLocalReset(store: CoreStore, files: BackupFiles | nul
   const backup = await createBackup(store, files, "pre_reset", ctx.now);
   const before = await dumpRows(store);
   await store.transaction(() => store.replaceAll!({ records: [], changes: [] }));
+  bumpStoreEpoch(store);
   const deleted: Record<string, number> = {};
   for (const row of before.records) deleted[row.type] = (deleted[row.type] ?? 0) + 1;
   if (before.changes.length) deleted.changes = before.changes.length;

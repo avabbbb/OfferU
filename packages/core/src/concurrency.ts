@@ -152,6 +152,10 @@ export async function epochCached<T>(
   key: string,
   compute: () => Promise<T>,
 ): Promise<T> {
+  // Synchronize external/cross-process store version (e.g. HotCachedCoreStore -> SQLite PRAGMA data_version)
+  // before checking epoch so derived caches (overview / search / vault / BYOA context) NEVER serve stale reads!
+  const syncable = store as { syncEpoch?: () => void };
+  if (typeof syncable.syncEpoch === "function") syncable.syncEpoch();
   const bucket = bucketFor(store);
   const startEpoch = bucket.epoch;
   const hit = bucket.entries.get(key);
@@ -453,5 +457,132 @@ export class AdaptivePriorityBulkhead {
         },
       ]),
     );
+  }
+}
+
+// ---- 5. O(1) Bounded LRU Cache with TTL & Memory Budget Telemetry ----
+
+export interface LruCacheOptions<V> {
+  maxEntries: number;
+  /** Optional entry TTL in milliseconds (0 / omitted = no TTL). */
+  ttlMs?: number;
+  /** Optional byte-size estimator per value for memory budgeting. */
+  estimateBytes?: (value: V) => number;
+  /** Optional max total byte budget (evicts oldest entries until within budget). */
+  maxBytes?: number;
+  now?: () => number;
+}
+
+export interface LruCacheStats {
+  size: number;
+  maxEntries: number;
+  bytes: number;
+  hits: number;
+  misses: number;
+  evictions: number;
+  hitRate: number;
+}
+
+interface LruNode<V> {
+  value: V;
+  expiresAt: number;
+  bytes: number;
+}
+
+/**
+ * O(1) LRU cache built on JS Map insertion order (zero dependencies, zero GC churn).
+ * Supports entry count limits, optional TTL, and optional byte-size memory ceilings.
+ */
+export class LruCache<K, V> {
+  private readonly map = new Map<K, LruNode<V>>();
+  private readonly maxEntries: number;
+  private readonly ttlMs: number;
+  private readonly maxBytes: number;
+  private readonly estimateBytes: (value: V) => number;
+  private readonly now: () => number;
+  private totalBytes = 0;
+  private hits = 0;
+  private misses = 0;
+  private evictions = 0;
+
+  constructor(options: LruCacheOptions<V>) {
+    this.maxEntries = Math.max(1, Math.trunc(options.maxEntries));
+    this.ttlMs = Math.max(0, Math.trunc(options.ttlMs ?? 0));
+    this.maxBytes = Math.max(0, Math.trunc(options.maxBytes ?? 0));
+    this.estimateBytes = options.estimateBytes ?? (() => 64);
+    this.now = options.now ?? (() => Date.now());
+  }
+
+  get size(): number {
+    return this.map.size;
+  }
+
+  get(key: K): V | undefined {
+    const node = this.map.get(key);
+    if (!node) {
+      this.misses += 1;
+      return undefined;
+    }
+    if (node.expiresAt > 0 && this.now() >= node.expiresAt) {
+      this.map.delete(key);
+      this.totalBytes = Math.max(0, this.totalBytes - node.bytes);
+      this.misses += 1;
+      return undefined;
+    }
+    // Promote to most-recently-used in O(1)
+    this.map.delete(key);
+    this.map.set(key, node);
+    this.hits += 1;
+    return node.value;
+  }
+
+  set(key: K, value: V): void {
+    const prev = this.map.get(key);
+    if (prev) {
+      this.map.delete(key);
+      this.totalBytes = Math.max(0, this.totalBytes - prev.bytes);
+    }
+    const bytes = Math.max(8, Math.trunc(this.estimateBytes(value)));
+    const expiresAt = this.ttlMs > 0 ? this.now() + this.ttlMs : 0;
+    this.map.set(key, { value, expiresAt, bytes });
+    this.totalBytes += bytes;
+
+    while (
+      this.map.size > this.maxEntries
+      || (this.maxBytes > 0 && this.totalBytes > this.maxBytes && this.map.size > 1)
+    ) {
+      const oldestKey = this.map.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = this.map.get(oldestKey);
+      this.map.delete(oldestKey);
+      if (oldest) this.totalBytes = Math.max(0, this.totalBytes - oldest.bytes);
+      this.evictions += 1;
+    }
+  }
+
+  delete(key: K): boolean {
+    const prev = this.map.get(key);
+    if (!prev) return false;
+    this.map.delete(key);
+    this.totalBytes = Math.max(0, this.totalBytes - prev.bytes);
+    return true;
+  }
+
+  clear(): void {
+    this.map.clear();
+    this.totalBytes = 0;
+  }
+
+  stats(): LruCacheStats {
+    const total = this.hits + this.misses;
+    return {
+      size: this.map.size,
+      maxEntries: this.maxEntries,
+      bytes: this.totalBytes,
+      hits: this.hits,
+      misses: this.misses,
+      evictions: this.evictions,
+      hitRate: total > 0 ? +(this.hits / total).toFixed(4) : 0,
+    };
   }
 }

@@ -75,6 +75,8 @@ export interface LoopOptions {
   signal?: AbortSignal;
   /** Drained between turns; non-empty means another turn even without tool calls. */
   takeSteering?: () => ChatMessage[];
+  /** Non-destructive peek checked between tool calls/batches for Hark-style mid-turn steering preemption. */
+  hasPendingSteering?: () => boolean;
   /**
    * Called with the full session at every point a resume must not lose: after the assistant
    * message that asks for tools (before any runs), after each tool batch / write, and at turn end.
@@ -296,12 +298,18 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
     if (toolCalls.length) {
       await options.onSavePoint?.(session);
       let terminate = false;
-      // Read-Parallel / Write-Serial Barrier:
+      // Read-Parallel / Write-Serial Barrier + Mid-Turn Steering Preemption:
       // Consecutive pure read-only tool calls in one turn run concurrently via Promise.all
       // (preserving exact original order), while any write or terminate call runs strictly serially.
+      // If the user sent a mid-turn steering message after work started, remaining unexecuted tool
+      // calls short-circuit immediately so the next turn pivots to the user's new scope (Hark-style).
+      let steeredSkip = false;
       for (let index = 0; index < toolCalls.length; ) {
         const call = toolCalls[index];
-        if (!terminate && !options.signal?.aborted && isParallelSafeCall(call) && index + 1 < toolCalls.length && isParallelSafeCall(toolCalls[index + 1])) {
+        if (!terminate && !steeredSkip && options.hasPendingSteering?.()) {
+          steeredSkip = true;
+        }
+        if (!terminate && !steeredSkip && !options.signal?.aborted && isParallelSafeCall(call) && index + 1 < toolCalls.length && isParallelSafeCall(toolCalls[index + 1])) {
           let end = index + 1;
           while (end < toolCalls.length && isParallelSafeCall(toolCalls[end])) end += 1;
           const batch = toolCalls.slice(index, end);
@@ -325,7 +333,9 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
         await emit({ type: "tool_execution_start", tool_call_id: call.id, tool_name: call.name, args: call.args });
         const result = terminate
           ? failed(toolFailure("aborted", "这一轮已暂停等用户回答，后面的工具没有执行", { suggestedAction: "等用户回答后再调。" }), true)
-          : await executeOneCall(call);
+          : steeredSkip
+            ? failed(toolFailure("aborted", "用户发来新转向引导，已跳过剩余未执行工具并立即按新方向继续", { suggestedAction: "立即阅读用户最新转向消息，按调整后的范围继续。" }))
+            : await executeOneCall(call);
         await emit({ type: "tool_execution_end", tool_call_id: call.id, tool_name: call.name, args: call.args, result: resultView(call.id, call.name, result), is_error: result.isError });
         session.push(toolMessage(call.id, call.name, result));
         await options.onSavePoint?.(session);

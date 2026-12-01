@@ -550,6 +550,10 @@ export interface AgentConversationMessage {
   content: string;
   // files the user sent with this message; shown as cards above the bubble
   attachments?: { id: string; name: string; kind: "image" | "document" }[];
+  /** Hark-style quote-reply snippet when answering an earlier or steered prompt. */
+  reply_to_preview?: string;
+  /** Marks a user message sent as mid-turn steering. */
+  steered?: boolean;
 }
 
 export interface AgentToolCall {
@@ -766,6 +770,9 @@ export interface AgentRunResponse {
   errors?: string[];
   conversation_id?: string;
   conversation_title?: string;
+  reply_to_preview?: string;
+  steered?: boolean;
+  deduplicated?: boolean;
 }
 
 export type AgentActionStatus = "done" | "undone" | "pending" | "rejected" | "failed";
@@ -1402,6 +1409,24 @@ export const agentRuntimeApi = {
       `/api/agent/runtime/runs/${encodeURIComponent(runId)}/steer`,
       { method: "POST", body: JSON.stringify({ message }) }
     ),
+  /** Hark 式无锁插话（含发单前合并窗口）：直接按 conversation_id 注入当前进行中的 Run。 */
+  steerConversation: (conversationId: string, message: string, idempotencyKey?: string) =>
+    request<AgentRunResponse>("/api/agent/runtime/runs", {
+      method: "POST",
+      body: JSON.stringify({
+        message,
+        conversation_id: conversationId,
+        steer_if_busy: true,
+        ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+      }),
+    }),
+  perf: () =>
+    request<{
+      hot_cache: Record<string, unknown>;
+      epoch_cache: Record<string, unknown>;
+      limiter: Record<string, unknown>;
+      runtime: Record<string, unknown>;
+    }>("/api/agent/runtime/perf"),
   abort: (runId: string) =>
     request<{ ok: boolean; run: AgentRunRecord }>(
       `/api/agent/runtime/runs/${encodeURIComponent(runId)}/abort`,
@@ -1992,7 +2017,54 @@ export const careerOsApi = {
     ),
   deleteSchedule: (id: number) =>
     request<{ deleted: number; change_id: number }>(`/api/agent/schedules/${id}`, { method: "DELETE" }),
+  byoaStatus: () =>
+    request<ByoaStatusResponse>("/api/agent/byoa/status"),
+  byoaContext: (params?: { job_id?: number; query?: string }) => {
+    const q = buildQuery(params);
+    return request<Record<string, unknown>>(q ? `/api/agent/byoa/context?${q}` : "/api/agent/byoa/context");
+  },
+  byoaBatch: (calls: Array<{ id?: string; tool: string; args?: Record<string, unknown> }>) =>
+    request<{ ok: boolean; count: number; succeeded: number; failed: number; parallel_batches: number; total_ms: number; results: unknown[] }>(
+      "/api/agent/byoa/batch",
+      { method: "POST", body: JSON.stringify({ calls }) },
+    ),
+  byoaSyncSpecialties: () =>
+    request<{ ok: boolean; specialty_count: number; synced_agents: string[]; files_written: string[] }>(
+      "/api/agent/byoa/sync-specialties",
+      { method: "POST" },
+    ),
 };
+
+export interface ByoaSuperAgentView {
+  id: string;
+  name: string;
+  executable: string | null;
+  available: boolean;
+  headless_supported: boolean;
+  health?: {
+    calls: number;
+    successes: number;
+    failures: number;
+    avg_latency_ms: number;
+    last_error: string | null;
+    last_ok_at: string | null;
+    circuit_open: boolean;
+  };
+}
+
+export interface ByoaStatusResponse {
+  runtime: string;
+  companion_available: boolean;
+  super_agents: ByoaSuperAgentView[];
+  failover_chain: string[];
+  syncable_specialties: number;
+  can_sync_specialties: boolean;
+  quick_commands: {
+    context: string;
+    batch: string;
+    doctor: string;
+  };
+}
 
 export interface CareerScheduleView {
   id: number;

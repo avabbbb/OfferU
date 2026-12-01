@@ -45,4 +45,4 @@
   - 内置 BYOK 路线在当前开发机未配置第三方 API Key（`BLOCKED`），真实模型验证走已授权的本机外部 Super Agent（`agy` + `codex` 双宿主）完成；
   - P2 简历跨模型逐案随机 5-Arm 盲评（`agy` 生产流生成 + 独立 OpenAI `gpt-6.1-sol` 盲评，含强基线 `B+`）已在 5 案多样化子集完成 R1→R2 Outer RSI（Arm D 从 `76.4` 升至 `90.2`，`0/5` 事实否决，3/5 胜 `B+`，`D-B=+21.0`，`c05` 仍以 `78 vs 95` 待继续精简追问）；完整 30 案跨模型实跑与**人工招聘官盲评**仍标 `PENDING / AWAITING_HUMAN_BLIND_REVIEW`；
   - P4 多轮重启稳定测试覆盖 5 轮崩溃恢复（实测墙钟时间 < 1s），未做多日连续驻留压测；
-  - 已通过本机 Firefox 161.0 WebDriver BiDi 完成已登录态 Hark (`app.hark.com/chat`) 深度拆解对照与最新网页版（`local-web`）真机渲染验证，并在全新隔离 Chromium Profile（0 EXE + 加载 MV3 插件）跑通 Golden Path E2E 与 Hark+ 5 档视口 Before-vs-After UX 评测（独立视觉评审 `44 → 67 → 87 / 100 PASS`）；5 个 Firefox 容器内 Gmail / QQ / 163 当前均处于未登录页，真实已登录收件箱 DOM 选择器实测留待用户在任意容器登录后复核；UX 评审残留 2 项非阻塞 P2 细节（侧栏底部「使用我的 Agent」窄副标题截断、未配模型时失败消息的发送失败徽标）留待后续微调。
+  - 已通过本机 Firefox 161.0 WebDriver BiDi 完成已登录态 Hark (`app.hark.com/chat`) 深度拆解对照与 3 组实机求职任务实测，并在全新隔离 Chromium Profile（0 EXE + 加载 MV3 插件）跑通 Golden Path E2E 与 Hark+ 5 档视口 Before-vs-After UX 评测（独立视觉评审 `44 → 67 → 87 / 100 PASS`）；5 个 Firefox 容器内 Gmail / QQ / 163 当前均处于未登录页，真实已登录收件箱 DOM 选择器实测留待用户在任意容器登录后复核；UX 评审残留 1 项非阻塞 P2 细节（未配模型时失败消息的发送失败徽标；侧栏「使用我的 Agent」窄副标题截断已于 V4.4 修复）留待后续微调。

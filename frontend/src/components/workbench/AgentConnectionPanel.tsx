@@ -6,6 +6,7 @@ import { Button, Modal, ModalBody, ModalContent, ModalHeader } from "@heroui/rea
 import { AlertCircle, ArrowRight, Loader2, Plug, RefreshCw } from "lucide-react";
 import { connectionTime, useAgentConnection } from "@/lib/agentConnection";
 import { AgentBoard, AgentConnectPrompt } from "./AgentBoard";
+import { ByoaSyncCard } from "./ByoaSyncCard";
 import { LocalBridgeCard } from "./LocalBridgeCard";
 import { agentRuntimeApi, type AgentConnectionsSnapshot } from "@/lib/api";
 import { getBridgeState, subscribeBridge } from "@/lib/bridge";
@@ -32,10 +33,10 @@ export function AgentConnectionStatus({ compact = false }: { compact?: boolean }
         ? "已连接本机 OfferU"
         : "使用我的 Agent";
   const detail = state.sync.status === "failed"
-    ? "点击查看同步问题和 Agent 接入"
+    ? "点击查看同步与接入状态"
     : LOCAL_WEB && bridge.active
-      ? "CLI 与网页版共享本机 offeru.db"
-      : "连接你已有的 Agent，查看任务与审核结果";
+      ? "与本机共享同一档案库"
+      : "接入你常用的外部 Agent";
 
   return (
     <button type="button" onClick={() => state.setOpen(true)} aria-label={`${label}，查看 Agent 接入`}
@@ -168,6 +169,7 @@ export function AgentConnectionPanel({ embedded = false }: { embedded?: boolean 
       {SHOWCASE ? <div role="status" className="space-y-2 p-6 text-sm leading-relaxed text-[var(--foreground-muted)]"><p>展示模式默认使用浏览器里的虚构数据，不会自动连接本机；右上角 OfferU 面板里的内置 Agent 用你自己填的 Key。</p><p>在页面顶部点「连接本机 OfferU」，配对后外置 Agent 通过本机 <code>offeru</code> 命令行读写同一份 <code>offeru.db</code>。</p></div> : <div className="space-y-5 p-5 sm:p-7">
         {LOCAL_WEB ? <>
           <LocalBridgeCard />
+          <ByoaSyncCard />
           <AgentConnectPrompt prompt={offeruWebAgentConnectPrompt(window.location.origin)}
             description="粘贴到 Claude Code、Codex、WorkBuddy 等任意 Agent。它会装好命令行、把你的存储桶接成加密同步，最后发你一条链接；你只需要登录确认和输入口令。" />
           {bridge.active ? <AgentBoard /> : (
@@ -181,6 +183,7 @@ export function AgentConnectionPanel({ embedded = false }: { embedded?: boolean 
           )}
         </> : <>
           <AgentConnectPrompt />
+          <ByoaSyncCard />
           <AgentBoard />
         </>}
         {desktop ? <div className="space-y-3">

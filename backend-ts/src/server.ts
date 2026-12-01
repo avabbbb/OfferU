@@ -23,7 +23,7 @@ import { NodeSuperAgentRuntime } from "./routes/companion/super-agent";
 import { SqliteBackgroundTaskStore } from "./routes/companion/background-store";
 import { CompanionAutonomyScheduler } from "./routes/companion/scheduler";
 import { resolveReasoningEngine } from "./routes/career-os";
-import { defaultAutonomyPolicy, normalizeAutonomyPolicy } from "@offeru/core";
+import { defaultAutonomyPolicy, normalizeAutonomyPolicy, withHotCache } from "@offeru/core";
 import { llmFromEnv } from "./llm-env";
 import { openStore } from "./store";
 import { nodeRuntimeInfo } from "./runtime-identity";
@@ -36,11 +36,14 @@ export interface ServerOptions {
 }
 
 export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDeps> = {}, options: ServerOptions = {}): Server {
+  // Wrap in L1 HotCachedCoreStore BEFORE passing to sync / scheduler / PDF export / tools so
+  // every subsystem shares the exact same cache & invalidation epoch (zero stale reads after sync!).
+  const hotStore = withHotCache(store);
   const config = nodeConfigRuntime();
-  const { search, fetch, companion } = nodeToolRuntime(store, config);
+  const { search, fetch, companion } = nodeToolRuntime(hotStore, config);
   void config.get().catch(() => undefined);
   const deps: AppDeps = {
-    store,
+    store: hotStore,
     pairingToken,
     runtime: "node",
     storage: "sqlite",
@@ -54,7 +57,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
     renderer: "renderer" in overrides ? overrides.renderer : playwrightRenderer(),
     // Reads deps.files / deps.renderer at call time, so test overrides of either apply here too.
     exportFiles: nodeFileStore(exportsDirFor(dbPath())),
-    exportResumePdf: (docId, name) => exportResumePdf({ store, files: deps.files, renderer: deps.renderer }, exportsDirFor(dbPath()), docId, name),
+    exportResumePdf: (docId, name) => exportResumePdf({ store: hotStore, files: deps.files, renderer: deps.renderer }, exportsDirFor(dbPath()), docId, name),
     schoolLogos: "schoolLogos" in overrides ? overrides.schoolLogos : nodeSchoolLogos(),
     bossLogin: nodeBossLogin(),
     attachmentFiles: nodeAttachmentFiles(dbPath()),
@@ -62,7 +65,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
     backups: nodeBackupFiles(dbPath()),
     agentBoard: new NodeAgentBoard({ dataDir: dirname(dbPath()) }),
     agentRuns: new SqliteAgentRunStore(store),
-    sync: new CompanionSync(store, dirname(dbPath())),
+    sync: new CompanionSync(hotStore, dirname(dbPath())),
     consent: nodeConsentFile(join(dirname(dbPath()), "platform-consent.json")),
     mail: nodeMail(mailAccountPath()),
     runtimeInfo: nodeRuntimeInfo(process.env, () => process.env.OFFERU_APPROVAL_TOKEN || pairingToken()),
@@ -73,7 +76,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
   if (!("autonomyScheduler" in overrides)) {
     const taskStore = new SqliteBackgroundTaskStore(store);
     const scheduler = new CompanionAutonomyScheduler({
-      store,
+      store: hotStore,
       taskStore,
       getPolicy: async () => {
         const cfg = await config.get().catch(() => null);

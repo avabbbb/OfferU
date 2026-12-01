@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import { isCoreError, type ConsentStore, type CoreErrorCode, type CoreStore, type HttpFetch, type LlmClient, type LlmChoice, type SearchClient, type FileStore, type AgentRunStore, type BackupFiles, type PageRenderer, type ToolDeps, ModelCallLimiter, limitLlm } from "@offeru/core";
+import { isCoreError, withHotCache, type ConsentStore, type CoreErrorCode, type CoreStore, type HttpFetch, type LlmClient, type LlmChoice, type SearchClient, type FileStore, type AgentRunStore, type BackupFiles, type PageRenderer, type ToolDeps, ModelCallLimiter, limitLlm } from "@offeru/core";
 
 import { registerRoutes } from "./routes";
 import type { AgentBoardService } from "./routes/agent-board";
@@ -158,6 +158,10 @@ function limitModelCalls(deps: AppDeps): void {
 
 export function createApp(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
+  // Transparent L1 hot-memory cache for both SQLite (Node) and IndexedDB (Browser); skipped on stateless Worker.
+  if (deps.storage !== "none" && deps.store) {
+    deps.store = withHotCache(deps.store);
+  }
   limitModelCalls(deps);
 
   app.use("*", async (c, next) => {

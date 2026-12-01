@@ -5,9 +5,10 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { NodeAgentBoard } from "./routes/companion/agent-board";
+import { NodeSuperAgentRuntime } from "./routes/companion/super-agent";
 import { dbPath } from "./paths";
 import { startHttpServer } from "./server";
-import { AGENT_TOOL_SPECS, ALL_TOOL_SPECS, CAPABILITIES, CoreError, isCoreError, nowIso, todayIso, TOOL_GROUPS, TOOL_INSTRUCTIONS, toolBrief, toolManual } from "@offeru/core";
+import { AGENT_TOOL_SPECS, ALL_TOOL_SPECS, CAPABILITIES, CoreError, buildByoaContextPack, executeByoaBatch, isCoreError, nowIso, todayIso, TOOL_GROUPS, TOOL_INSTRUCTIONS, toolBrief, toolManual, withHotCache } from "@offeru/core";
 
 import { nodeConfigRuntime, nodeDataDeps, nodeToolRuntime } from "./node-runtime";
 import { CompanionSync } from "./sync";
@@ -31,6 +32,9 @@ usage:
                                          not_configured (e.g. no search key) | upstream (search provider failed) | internal
       [--answers @answers.json]          no model configured: model calls come back as {"handoff"} for the calling
                                          Agent to answer; rerun with its answers until the tool finishes
+  offeru-ts context [--job <id>] [--query <text>]
+                                         BYOA 1-shot grounded career context pack (profile, overview, goal, memories, job, vault)
+  offeru-ts batch <json_array|@file|->   BYOA parallel read / serial write batch execution in one hot-cached process
   offeru-ts recipe [<id>]                common flows (which tools, in what order, rules)
   offeru-ts sync [status]                end-to-end encrypted S3 / R2 sync: settings, pending changes, last result
   offeru-ts sync now                     pull + push now (same engine and bucket as the workbench, web version included)
@@ -82,7 +86,7 @@ function takeFlag(args: string[], name: string): string | undefined {
   const index = args.indexOf(name);
   if (index < 0) return undefined;
   const value = args[index + 1];
-  args.splice(index, value ? 2 : 1);
+  args.splice(index, index + 1 < args.length ? 2 : 1);
   return value;
 }
 
@@ -174,6 +178,8 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
     return 0;
   }
   if (command === "doctor") {
+    const includeByoa = takeSwitch(args, "--byoa");
+    const superAgents = includeByoa ? new NodeSuperAgentRuntime().listExecutors() : undefined;
     process.stdout.write(JSON.stringify({
       ok: true,
       service: "OfferU TS",
@@ -181,6 +187,14 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
       runtime: "node",
       database: dbPath(),
       tools: TOOL_NAMES,
+      ...(superAgents
+        ? {
+          byoa: {
+            super_agents: superAgents,
+            failover_chain: superAgents.filter((item) => item.available).map((item) => item.id),
+          },
+        }
+        : {}),
     }, null, pretty ? 2 : 0) + "\n");
     return 0;
   }
@@ -211,12 +225,47 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
     return result.ok ? 0 : 1;
   }
 
-  const store = openStore(dbPath());
+  const rawStore = openStore(dbPath());
+  const store = withHotCache(rawStore);
   // The model the workbench saved (设置 → 模型), loaded before the first call; OFFERU_LLM_* env is the fallback.
   const config = nodeConfigRuntime();
   await config.get().catch(() => undefined);
   const runtime = nodeToolRuntime(store, config);
   try {
+    if (command === "context") {
+      try {
+        await new NodeAgentBoard({ dataDir: dirname(dbPath()) }).recordClientCall(actor).catch(() => "");
+        const jobRaw = takeFlag(args, "--job");
+        const query = takeFlag(args, "--query");
+        const jobId = jobRaw ? Number(jobRaw) : null;
+        if (jobRaw && (!Number.isSafeInteger(jobId) || (jobId ?? 0) <= 0)) {
+          throw new CoreError("--job 需要正整数岗位 id", "invalid");
+        }
+        const pack = await buildByoaContextPack(store, { actor, now: nowIso(), today: todayIso() }, { jobId, query });
+        process.stdout.write(JSON.stringify(pack, null, pretty ? 2 : 0) + "\n");
+        return 0;
+      } catch (cause) {
+        const code = isCoreError(cause) ? cause.code : "internal";
+        process.stdout.write(JSON.stringify({ error: cause instanceof Error ? cause.message : String(cause), code }) + "\n");
+        return 1;
+      }
+    }
+
+    if (command === "batch") {
+      try {
+        await new NodeAgentBoard({ dataDir: dirname(dbPath()) }).recordClientCall(actor).catch(() => "");
+        const calls = payloadOf(args[0]);
+        const result = await executeByoaBatch(calls, (tool, toolArgs) => callTool(tool, toolArgs, runtime, actor));
+        process.stdout.write(JSON.stringify(result, null, pretty ? 2 : 0) + "\n");
+        return result.ok ? 0 : 1;
+      } catch (cause) {
+        const code = isCoreError(cause) ? cause.code : cause instanceof SyntaxError ? "invalid" : "internal";
+        const message = cause instanceof SyntaxError ? `参数不是合法 JSON：${cause.message}` : cause instanceof Error ? cause.message : String(cause);
+        process.stdout.write(JSON.stringify({ error: message, code }) + "\n");
+        return 1;
+      }
+    }
+
     if (command === "sync") {
       const sub = args.shift() || "status";
       const sync = new CompanionSync(store, dirname(dbPath()));
@@ -278,7 +327,7 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
         || (withSecrets ? (stdinText !== undefined ? stdinText : readFileSync(0, "utf8")).split(/\r?\n/)[0] : "")
         || undefined;
       try {
-        const deps = nodeDataDeps(store, config);
+        const deps = nodeDataDeps(rawStore, config);
         if (sub === "export") {
           if (withSecrets && !passphrase) throw new CoreError("--secrets 要一个导出口令：放 $OFFERU_EXPORT_PASSPHRASE 或标准输入第一行");
           const result = await exportDataToDir(deps, dir, { now: nowIso(), passphrase: withSecrets ? passphrase : undefined, zip });
@@ -359,7 +408,7 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
       const webDir = process.env.OFFERU_WEB_DIR || [resolve(here, "web"), resolve(here, "../../frontend/dist")].find((dir) => existsSync(join(dir, "index.html")));
       if (!webDir && !webMode) throw new Error("没找到工作台页面（frontend/dist）。先 npm --prefix frontend run build，加 --web 直连网页版，或设置 OFFERU_WEB_DIR");
       const port = Number(process.env.OFFERU_PORT || 8766);
-      const server = startHttpServer(store, port, { webDir: webDir ?? null });
+      const server = startHttpServer(rawStore, port, { webDir: webDir ?? null });
       const info = (server as unknown as { offeruRuntime?: { mintPairCode?: () => string } }).offeruRuntime;
       const localCode = webDir ? info?.mintPairCode?.() : undefined;
       const webCode = info?.mintPairCode?.();
@@ -378,7 +427,7 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
     }
 
     if (command === "serve") {
-      const server = startHttpServer(store);
+      const server = startHttpServer(rawStore);
       await new Promise<void>((resolve) => {
         const close = () => server.close(() => resolve());
         process.on("SIGINT", close);
@@ -390,7 +439,7 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
     process.stderr.write(HELP);
     return 2;
   } finally {
-    if (command !== "serve" && command !== "start") store.close();
+    if (command !== "serve" && command !== "start") rawStore.close();
   }
 }
 
