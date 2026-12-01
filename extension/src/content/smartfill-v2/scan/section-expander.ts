@@ -1,3 +1,4 @@
+import { sleep } from "../../../lib/async.js";
 // Dynamic section expansion — auto-clicks edit/add buttons on collapsed card UIs
 // Safety-first: explicitly excludes upload/file buttons that could trigger native OS file dialogs
 import type { NormalizedProfile } from "../core/types.js";
@@ -570,9 +571,6 @@ function resolveSectionLabel(button: HTMLElement): string {
   return button.textContent?.trim().slice(0, 50) || "";
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 export const __SectionExpanderInternals = {
   findEditButtons,

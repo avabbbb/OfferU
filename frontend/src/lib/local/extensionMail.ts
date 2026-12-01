@@ -128,7 +128,7 @@ export interface ExtensionMail {
   /** 取走用户「交给 OfferU」的邮件。 */
   takeInbox(): Promise<HandoffMessage[]>;
   /** 两阶段只读扫描当前已打开的 Gmail / QQ / 163 邮箱收件箱（求职相关邮件自动取完整正文与链接）。 */
-  scanInbox(options?: { limit?: number; openIfNone?: boolean; openProvider?: WebmailId; fetchFullBody?: boolean }): Promise<ScanInboxResult>;
+  scanInbox(options?: { limit?: number; openIfNone?: boolean; openProvider?: WebmailId; fetchFullBody?: boolean; skipMessageIds?: string[] }): Promise<ScanInboxResult>;
   /** 取走插件在无本地伴侣时直送线上网页版的岗位快照队列。 */
   takeJobInbox(): Promise<QueuedWebJob[]>;
   /** 同步即将到来的未完成日程与后台自动同步设置到扩展 chrome.alarms 持久化账本。 */
@@ -233,6 +233,7 @@ export function createExtensionMail(win: ExtensionMailWindow, options: { helloTi
           open_if_none: Boolean(opts.openIfNone),
           fetch_full_body: opts.fetchFullBody !== false,
           ...(opts.openProvider ? { open_provider: opts.openProvider } : {}),
+          ...(opts.skipMessageIds?.length ? { skip_message_ids: opts.skipMessageIds } : {}),
         },
         requestTimeout,
       );

@@ -1,3 +1,4 @@
+import { sleep } from "../../../lib/async.js";
 // Value writing orchestrator — writer chain + site-specific dispatch
 import type { ScannedField, MatchCandidate, WriteResult, RecoveryStep } from "../core/types.js";
 import type { OptionSelectorConfig } from "../ats/adapters/adapter.interface.js";
@@ -292,9 +293,6 @@ export async function writeBatch(
   return results;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function splitDateRange(value: string): [string, string] {
   const cleaned = value.trim();

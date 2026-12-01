@@ -14,12 +14,26 @@ import {
   normalizeOfferUServerUrl,
 } from "./background/server-url.js";
 import { safeExtensionError } from "./lib/safe-error.js";
+import { escapeHtml } from "./lib/html.js";
+import {
+  DEFAULT_SHORTCUT_SETTINGS,
+  normalizeShortcutString,
+  shortcutFromKeyboardEvent,
+  type ShortcutSettings,
+} from "./lib/shortcut.js";
+import {
+  DEFAULT_UI_THEME,
+  DESKTOP_OPEN_SETTINGS_KEY,
+  SETTINGS_KEY,
+  SHORTCUT_SETTINGS_KEY,
+  UI_SETTINGS_KEY,
+  type UiTheme,
+} from "./lib/storage-keys.js";
 import { initListSelect } from "./popup-list-select.js";
 
 type MessageType = "success" | "error" | "info";
 type TabKey = "cart" | "resumes" | "settings";
 type ResumeSortMode = "updated" | "title";
-type UiTheme = "light" | "dark" | "system";
 type DesktopOpenMode = "docker" | "app";
 type TimeRangeFilter = "all" | "7d" | "30d" | "90d" | "custom";
 
@@ -42,10 +56,6 @@ interface PopupUiSettings {
   theme: UiTheme;
 }
 
-interface ShortcutSettings {
-  settings: string;
-}
-
 interface DesktopOpenSettings {
   mode: DesktopOpenMode;
   dockerPort: string;
@@ -55,19 +65,11 @@ interface DesktopOpenSettings {
 const DEFAULT_SERVER_URL = DEFAULT_OFFERU_SERVER_URL;
 const RESUME_IMAGE_EXPORT_SCALE = 1.2;
 const RESUME_THUMB_PREFETCH_LIMIT = 1;
-const SETTINGS_KEY = "settings";
-const UI_SETTINGS_KEY = "popupUiSettings";
-const SHORTCUT_SETTINGS_KEY = "shortcutSettingsV1";
-const DESKTOP_OPEN_SETTINGS_KEY = "desktopOpenSettingsV1";
 const DEFAULT_DOCKER_PORT = DEFAULT_OFFERU_FRONTEND_PORT;
 
 const DEFAULT_UI_SETTINGS: PopupUiSettings = {
   copyAndDownloadPng: false,
-  theme: "light",
-};
-
-const DEFAULT_SHORTCUT_SETTINGS: ShortcutSettings = {
-  settings: "Alt+O",
+  theme: DEFAULT_UI_THEME,
 };
 
 const DEFAULT_DESKTOP_OPEN_SETTINGS: DesktopOpenSettings = {
@@ -206,42 +208,6 @@ function queryThemeButtons(): HTMLButtonElement[] {
   );
 }
 
-function ensureThemeControls(): void {
-  if (document.getElementById("themeSegment")) {
-    themeButtons = queryThemeButtons();
-    return;
-  }
-
-  const settingsPanel = document.getElementById("panel-settings") as HTMLElement | null;
-  if (!settingsPanel) return;
-
-  const settingsCards = Array.from(settingsPanel.querySelectorAll<HTMLElement>(".settings-card"));
-  const insertAnchor = settingsCards.find((card) => card.classList.contains("stack")) || settingsCards[0] || null;
-
-  const themeCard = document.createElement("section");
-  themeCard.className = "settings-card stack";
-  themeCard.id = "themeSettingsCard";
-  themeCard.innerHTML = [
-    '<div class="settings-row">',
-    '  <span class="settings-label">外观</span>',
-    '  <span class="settings-value">浅色 / 深色 / 系统</span>',
-    '</div>',
-    '<div class="segment-group" id="themeSegment">',
-    '  <button class="segment-btn" data-theme="light" type="button">浅色</button>',
-    '  <button class="segment-btn" data-theme="dark" type="button">深色</button>',
-    '  <button class="segment-btn" data-theme="system" type="button">系统默认</button>',
-    '</div>',
-  ].join("");
-
-  if (insertAnchor?.parentElement === settingsPanel) {
-    insertAnchor.insertAdjacentElement("afterend", themeCard);
-  } else {
-    settingsPanel.prepend(themeCard);
-  }
-
-  themeButtons = queryThemeButtons();
-}
-
 function cleanupResumeThumbCache(validResumeIds: Set<number>): void {
   for (const [resumeId, objectUrl] of resumeThumbUrlCache.entries()) {
     if (validResumeIds.has(resumeId)) continue;
@@ -263,15 +229,6 @@ function sendBackgroundMessage<T>(message: Message): Promise<T> {
       resolve(response);
     });
   });
-}
-
-function escapeHtml(input: string): string {
-  return input
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
 }
 
 function formatDateTime(iso: string): string {
@@ -338,76 +295,6 @@ function compareSemver(a: string, b: string): number {
     if (lv < rv) return -1;
   }
   return 0;
-}
-
-function normalizeShortcutKey(rawKey: string): string {
-  const lowered = rawKey.trim().toLowerCase();
-  if (!lowered) return "";
-  if (lowered === " ") return "Space";
-  if (lowered === "escape") return "Esc";
-  if (lowered === "arrowup") return "Up";
-  if (lowered === "arrowdown") return "Down";
-  if (lowered === "arrowleft") return "Left";
-  if (lowered === "arrowright") return "Right";
-  if (lowered.length === 1) return lowered.toUpperCase();
-  if (/^f\d{1,2}$/.test(lowered)) return lowered.toUpperCase();
-  return rawKey.trim();
-}
-
-function normalizeShortcutString(rawShortcut: string): string {
-  if (!rawShortcut) return "";
-
-  const parts = rawShortcut
-    .split("+")
-    .map((part) => part.trim())
-    .filter(Boolean);
-
-  const modifierSet = new Set<string>();
-  let keyPart = "";
-
-  for (const part of parts) {
-    const lowered = part.toLowerCase();
-    if (lowered === "ctrl" || lowered === "control") {
-      modifierSet.add("Ctrl");
-      continue;
-    }
-    if (lowered === "alt" || lowered === "option") {
-      modifierSet.add("Alt");
-      continue;
-    }
-    if (lowered === "shift") {
-      modifierSet.add("Shift");
-      continue;
-    }
-    if (lowered === "meta" || lowered === "cmd" || lowered === "command") {
-      modifierSet.add("Meta");
-      continue;
-    }
-    keyPart = normalizeShortcutKey(part);
-  }
-
-  if (!keyPart) return "";
-
-  const ordered: string[] = [];
-  if (modifierSet.has("Ctrl")) ordered.push("Ctrl");
-  if (modifierSet.has("Alt")) ordered.push("Alt");
-  if (modifierSet.has("Shift")) ordered.push("Shift");
-  if (modifierSet.has("Meta")) ordered.push("Meta");
-  ordered.push(keyPart);
-  return ordered.join("+");
-}
-
-function shortcutFromKeyboardEvent(event: KeyboardEvent): string {
-  const modifierOnlyKeys = ["Control", "Shift", "Alt", "Meta"];
-  if (modifierOnlyKeys.includes(event.key)) return "";
-
-  const parts: string[] = [];
-  if (event.ctrlKey) parts.push("Ctrl");
-  if (event.altKey) parts.push("Alt");
-  if (event.shiftKey) parts.push("Shift");
-  if (event.metaKey) parts.push("Meta");
-  parts.push(normalizeShortcutKey(event.key));
-  return normalizeShortcutString(parts.join("+"));
 }
 
 function resolveThemeValue(theme: UiTheme): "light" | "dark" {
@@ -1426,6 +1313,7 @@ async function loadSmartFillSettingsFromBackground(): Promise<void> {
 
 async function saveSmartFillSettingsToBackground(): Promise<void> {
   smartFillSettings = {
+    ...smartFillSettings,
     enabled: aiSmartFillToggle.checked,
     provider: aiProviderSelect.value.trim() || DEFAULT_SMART_FILL_SETTINGS.provider,
     baseUrl: aiBaseUrlInput.value.trim(),
@@ -2198,7 +2086,7 @@ async function bootstrap(): Promise<void> {
   bindCartEvents();
   bindResumeEvents();
   bindModalEvents();
-  ensureThemeControls();
+  themeButtons = queryThemeButtons();
   bindSettingsEvents();
   bindGlobalEvents();
 

@@ -13,6 +13,7 @@
 // Keep LLM_RELAY_HOSTS in sync with the Worker (PROVIDER_PRESETS https hosts + Anthropic);
 // llm-relay.test.ts reads packages/core/src/llm-presets.ts and fails when they drift.
 // wxt.config.ts derives host_permissions from this list, so it must stay pure (no chrome.*).
+import { senderOrigin } from "./origin.js";
 
 export const LLM_RELAY_PROTOCOL = 1;
 export const LLM_RELAY_PORT_NAME = "offeru-llm-relay";
@@ -137,15 +138,6 @@ export interface RelayPort {
   disconnect(): void;
   onMessage: { addListener(listener: (message: RelayIn) => void): void };
   onDisconnect: { addListener(listener: () => void): void };
-}
-
-function senderOrigin(sender: RelayPort["sender"]): string {
-  if (sender?.origin) return sender.origin;
-  try {
-    return sender?.url ? new URL(sender.url).origin : "";
-  } catch {
-    return "";
-  }
 }
 
 /** Short, key-free description of a network failure. */

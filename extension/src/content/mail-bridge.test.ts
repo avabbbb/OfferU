@@ -71,10 +71,10 @@ describe("mail bridge contract", () => {
       OFFERU_MAIL_SCAN_INBOX: { ok: true, scanned_tabs: 1, messages: [] },
       OFFERU_JOB_INBOX_TAKE: { ok: true, jobs: [] },
     });
-    h.fromPage({ type: "mail-scan-inbox", id: "5", limit: 20, open_if_none: true, open_provider: "gmail" });
+    h.fromPage({ type: "mail-scan-inbox", id: "5", limit: 20, open_if_none: true, open_provider: "gmail", skip_message_ids: ["gmail:msg:abc"] });
     h.fromPage({ type: "job-inbox-take", id: "6" });
     expect(h.sent).toEqual([
-      { type: "OFFERU_MAIL_SCAN_INBOX", limit: 20, open_if_none: true, open_provider: "gmail", fetch_full_body: undefined },
+      { type: "OFFERU_MAIL_SCAN_INBOX", limit: 20, open_if_none: true, open_provider: "gmail", fetch_full_body: undefined, skip_message_ids: ["gmail:msg:abc"] },
       { type: "OFFERU_JOB_INBOX_TAKE" },
     ]);
     expect(h.push({ type: "OFFERU_MAIL_INCOMING" })).toBe(true);

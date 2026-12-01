@@ -1,3 +1,4 @@
+import { sleep } from "../../../../lib/async.js";
 // Beisen Phoenix specialized writer
 import type { ScannedField } from "../../core/types.js";
 import { simulateClick, simulateFocus, simulateInput, setNativeValue } from "../event-simulator.js";
@@ -131,9 +132,6 @@ function isBeisenPage(): boolean {
   } catch { return false; }
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 export const __BeisenPhoenixWriterInternals = {
   PHOENIX_OPTION_CONTAINER,

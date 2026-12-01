@@ -20,7 +20,6 @@ extension/.wxt/
 extension/chunks/
 extension/assets/
 extension/content-scripts/
-extension/entrypoints/
 extension/offscreen/
 extension/background.js
 extension/manifest.json

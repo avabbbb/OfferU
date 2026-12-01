@@ -12,9 +12,10 @@ const SYNC_TARGETS = [
   "content-scripts",
   "assets",
   "chunks",
+  "offscreen",
 ];
 
-const STATIC_SYNC_TARGETS = ["offscreen", "popup.css"];
+const STATIC_SYNC_TARGETS = ["popup.css"];
 const REQUIRED_OUTPUTS = ["manifest.json", "background.js", "popup.html", "content-scripts", "chunks"];
 
 if (!existsSync(WXT_OUTPUT)) {

@@ -1,3 +1,4 @@
+import { sleep } from "../../../../lib/async.js";
 // Feishu UD (Unified Design) / Throne Biz specialized writer
 import type { ScannedField } from "../../core/types.js";
 import { simulateClick, simulateFocus, simulateInput, setNativeValue } from "../event-simulator.js";
@@ -153,9 +154,6 @@ async function requestOptionMatchForTree(
   return null;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 export const __FeishuUDWriterInternals = {
   FEISHU_SELECT_ANCESTOR,

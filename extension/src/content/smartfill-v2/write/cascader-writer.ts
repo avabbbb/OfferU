@@ -1,3 +1,4 @@
+import { sleep } from "../../../lib/async.js";
 // Cascading select interaction (province/city/district, department/team)
 import type { FrameworkHint } from "../core/types.js";
 import { simulateClick, simulateMouseEvent, simulateFocus } from "./event-simulator.js";
@@ -224,9 +225,6 @@ function findOptionInMenu(menu: HTMLElement, text: string): HTMLElement | null {
   return options[0].element;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 export const __CascaderWriterInternals = {
   parseSegments, findCascaderTrigger, findMenuColumn, findOptionInMenu, clickConfirmIfPresent,

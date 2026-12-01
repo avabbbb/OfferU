@@ -9,9 +9,7 @@
     "zip": "wxt zip",
     "test": "vitest run",
     "test:changed": "node ../scripts/ci/fast-ci.mjs --affected --tasks extension-tests",
-    "typecheck": "tsc --noEmit",
-    "build:legacy": "tsc && node scripts/copy-static.mjs",
-    "watch:legacy": "tsc --watch"
+    "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@types/chrome": "^0.0.270",

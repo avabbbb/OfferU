@@ -17,7 +17,7 @@ const ROUTES: Record<string, { runtime: string; ack: string; payload: (data: Rec
   "mail-set-provider": { runtime: "OFFERU_MAIL_SET_PROVIDER", ack: "mail-set-provider-ack", payload: (data) => ({ provider: data.provider }) },
   "mail-compose": { runtime: "OFFERU_MAIL_COMPOSE", ack: "mail-compose-ack", payload: (data) => ({ compose: data.compose }) },
   "mail-inbox-take": { runtime: "OFFERU_MAIL_INBOX_TAKE", ack: "mail-inbox-ack", payload: () => ({}) },
-  "mail-scan-inbox": { runtime: "OFFERU_MAIL_SCAN_INBOX", ack: "mail-scan-inbox-ack", payload: (data) => ({ limit: data.limit, open_if_none: data.open_if_none, open_provider: data.open_provider, fetch_full_body: data.fetch_full_body }) },
+  "mail-scan-inbox": { runtime: "OFFERU_MAIL_SCAN_INBOX", ack: "mail-scan-inbox-ack", payload: (data) => ({ limit: data.limit, open_if_none: data.open_if_none, open_provider: data.open_provider, fetch_full_body: data.fetch_full_body, ...(Array.isArray(data.skip_message_ids) ? { skip_message_ids: data.skip_message_ids } : {}) }) },
   "job-inbox-take": { runtime: "OFFERU_JOB_INBOX_TAKE", ack: "job-inbox-ack", payload: () => ({}) },
   "reminders-sync": {
     runtime: "OFFERU_REMINDERS_SYNC",

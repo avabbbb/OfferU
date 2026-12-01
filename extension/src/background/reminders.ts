@@ -21,6 +21,7 @@ import {
 import { adapterForHost } from "../mail/providers/index.js";
 import { isOfferUOrigin, OFFERU_WEB_ORIGINS } from "./llm-relay.js";
 import { AUTO_INBOX_QUEUE_KEY, WEB_ORIGIN_KEY, type KeyValueStore, type MailSender } from "./mail.js";
+import { senderOrigin as originOf } from "./origin.js";
 
 export const REMINDER_MESSAGE_TYPES = [
   "OFFERU_REMINDERS_SYNC",
@@ -121,11 +122,6 @@ const DEFAULT_STATE: StoredRemindersState = {
 export function isReminderMessage(message: unknown): message is { type: ReminderMessageType } & Record<string, unknown> {
   const type = (message as { type?: unknown } | null)?.type;
   return typeof type === "string" && (REMINDER_MESSAGE_TYPES as readonly string[]).includes(type);
-}
-
-function originOf(sender: MailSender): string {
-  if (sender.origin) return sender.origin;
-  try { return sender.url ? new URL(sender.url).origin : ""; } catch { return ""; }
 }
 
 function sanitizeEvent(raw: unknown): ReminderEventItem | null {

@@ -20,7 +20,8 @@ import { normalizeProfile, buildFlatFieldEntries, buildProfileSignature } from "
 import { buildProfileCatalog } from "./core/catalog.js";
 import { matchFieldsWithRules, mergeAiCandidates } from "./core/match-engine.js";
 import { writeBatch } from "./write/writer.js";
-import { logPipelineStage, flushRunLogs, logRunEntry } from "./shared/logger.js";
+import { logPipelineStage, logRunEntry } from "./shared/logger.js";
+import { sleep } from "../../lib/async.js";
 import { MATCH, AI as AiConst } from "./shared/constants.js";
 import { atsRegistry } from "./ats/registry.js";
 import { buildCriticalSmartFillPlan, candidatesFromCriticalPlan } from "./core/critical-plan.js";
@@ -535,9 +536,6 @@ function mergeScannedFields(target: ScannedField[], incoming: ScannedField[]): v
   }
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function evaluateOutcome(
   fields: ScannedField[],

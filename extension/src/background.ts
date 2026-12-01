@@ -5,7 +5,6 @@
 // =============================================
 
 import type {
-  ClipboardCopyResponse,
   ExtensionSettings,
   SmartFillAiMapping,
   SmartFillAiSettings,
@@ -16,6 +15,9 @@ import type {
   SmartFillRunLogEntry,
   Message,
 } from "./types.js";
+import { copyImageToClipboardViaOffscreen, resolveOffscreenClipboardResult } from "./background/offscreen-clipboard.js";
+import { senderOrigin } from "./background/origin.js";
+import { SETTINGS_KEY } from "./lib/storage-keys.js";
 import { savePageAsJob, showToast, type PageSnapshot, type SavePageResult } from "./background/save-page-job.js";
 import { saveListJobs } from "./background/list-jobs.js";
 import {
@@ -56,12 +58,9 @@ const DEFAULT_SETTINGS: ExtensionSettings = {
   serverUrl: DEFAULT_OFFERU_SERVER_URL,
 };
 
-const SETTINGS_KEY = "settings";
 const SMART_FILL_SETTINGS_KEY = "smartFillSettingsV1";
 const SMART_FILL_RUNTIME_KEY = "smartFillRuntimeV1";
 const SMART_FILL_MAP_CACHE_KEY = "smartFillAiMapCacheV1";
-const OFFSCREEN_CLIPBOARD_DOCUMENT = "offscreen/clipboard.html";
-const OFFSCREEN_WRITE_TIMEOUT_MS = 12000;
 const SMART_FILL_REQUEST_TIMEOUT_MS = 90000;
 const SMART_FILL_MAP_CACHE_TTL_MS = 5 * 60 * 1000;
 const SMART_FILL_MAP_CACHE_MAX_ENTRIES = 24;
@@ -95,8 +94,6 @@ interface SmartFillMapCacheStore {
   entries: Record<string, SmartFillMapCacheEntry>;
 }
 
-let creatingOffscreenDocument: Promise<void> | null = null;
-const pendingClipboardRequests = new Map<string, (result: ClipboardCopyResponse) => void>();
 let smartFillDebugEnabledCache = false;
 let smartFillDebugCacheAt = 0;
 
@@ -115,112 +112,6 @@ if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
     if (SMART_FILL_MAP_CACHE_KEY in changes) smartFillMapStoreMemoryCache = null;
     if (SMART_FILL_DEBUG_FLAG_KEY in changes) smartFillDebugCacheAt = 0;
   });
-}
-
-function buildOffscreenRequestId(): string {
-  return `copy-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function getOffscreenApi(): {
-  createDocument: (options: {
-    url: string;
-    reasons: string[];
-    justification: string;
-  }) => Promise<void>;
-} | null {
-  return (chrome as typeof chrome & {
-    offscreen?: {
-      createDocument: (options: {
-        url: string;
-        reasons: string[];
-        justification: string;
-      }) => Promise<void>;
-    };
-  }).offscreen || null;
-}
-
-async function hasOffscreenDocument(documentUrl: string): Promise<boolean> {
-  const runtimeWithContexts = chrome.runtime as typeof chrome.runtime & {
-    getContexts?: (options: {
-      contextTypes?: string[];
-      documentUrls?: string[];
-    }) => Promise<Array<{ contextType?: string; documentUrl?: string }>>;
-  };
-
-  if (!runtimeWithContexts.getContexts) {
-    return false;
-  }
-
-  const contexts = await runtimeWithContexts.getContexts({
-    contextTypes: ["OFFSCREEN_DOCUMENT"],
-    documentUrls: [documentUrl],
-  });
-
-  return contexts.length > 0;
-}
-
-async function ensureOffscreenClipboardDocument(): Promise<void> {
-  const offscreenApi = getOffscreenApi();
-  if (!offscreenApi) {
-    throw new Error("当前浏览器不支持 offscreen 剪贴板能力");
-  }
-
-  const documentUrl = chrome.runtime.getURL(OFFSCREEN_CLIPBOARD_DOCUMENT);
-  if (await hasOffscreenDocument(documentUrl)) {
-    return;
-  }
-
-  if (!creatingOffscreenDocument) {
-    creatingOffscreenDocument = offscreenApi
-      .createDocument({
-        url: OFFSCREEN_CLIPBOARD_DOCUMENT,
-        reasons: ["CLIPBOARD"],
-        justification: "Write exported resume image to clipboard from extension context",
-      })
-      .finally(() => {
-        creatingOffscreenDocument = null;
-      });
-  }
-
-  await creatingOffscreenDocument;
-}
-
-function waitForOffscreenResult(requestId: string): Promise<ClipboardCopyResponse> {
-  return new Promise<ClipboardCopyResponse>((resolve) => {
-    const timer = setTimeout(() => {
-      pendingClipboardRequests.delete(requestId);
-      resolve({ ok: false, error: "离屏复制超时" });
-    }, OFFSCREEN_WRITE_TIMEOUT_MS);
-
-    pendingClipboardRequests.set(requestId, (result) => {
-      clearTimeout(timer);
-      pendingClipboardRequests.delete(requestId);
-      resolve(result);
-    });
-  });
-}
-
-async function copyImageToClipboardViaOffscreen(imageUrl: string): Promise<ClipboardCopyResponse> {
-  if (!imageUrl) {
-    return { ok: false, error: "缺少图片地址" };
-  }
-
-  try {
-    await ensureOffscreenClipboardDocument();
-
-    const requestId = buildOffscreenRequestId();
-    const waitResult = waitForOffscreenResult(requestId);
-
-    chrome.runtime.sendMessage({
-      type: "OFFSCREEN_WRITE_IMAGE",
-      requestId,
-      imageUrl,
-    } as Message);
-
-    return await waitResult;
-  } catch (error: unknown) {
-    return { ok: false, error: safeExtensionError(error, "离屏复制失败") };
-  }
 }
 
 async function getSettings(): Promise<ExtensionSettings> {
@@ -589,27 +480,6 @@ async function fetchJsonWithTimeout<T>(
   }
 }
 
-function flattenStringValues(input: unknown, output: Set<string>): void {
-  if (typeof input === "string") {
-    const value = input.trim();
-    if (value) output.add(value);
-    return;
-  }
-
-  if (Array.isArray(input)) {
-    for (const item of input) flattenStringValues(item, output);
-    return;
-  }
-
-  if (!input || typeof input !== "object") {
-    return;
-  }
-
-  for (const value of Object.values(input as Record<string, unknown>)) {
-    flattenStringValues(value, output);
-  }
-}
-
 async function fetchSmartFillProfilePayload(): Promise<SmartFillProfileNormalized> {
   const settings = await getSettings();
   const base = settings.serverUrl.replace(/\/+$/, "");
@@ -669,35 +539,6 @@ async function ensureHostPermissionForUrl(url: string): Promise<void> {
   const hasPermission = await chromeWithPermissions.permissions.contains({ origins: [originPattern] });
   if (!hasPermission) {
     throw new Error("未授予目标 AI 服务地址权限，请在插件设置中点击“检查连接”重新授权");
-  }
-}
-
-async function requestHostPermissionForUrl(url: string): Promise<void> {
-  const baseUrl = normalizeBaseUrl(url);
-  if (!baseUrl) return;
-
-  let parsed: URL;
-  try {
-    parsed = new URL(baseUrl);
-  } catch {
-    throw new Error("AI 服务地址格式不正确");
-  }
-
-  const originPattern = `${parsed.protocol}//${parsed.host}/*`;
-  const chromeWithPermissions = chrome as typeof chrome & {
-    permissions?: {
-      contains: (permissions: { origins?: string[] }) => Promise<boolean>;
-      request: (permissions: { origins?: string[] }) => Promise<boolean>;
-    };
-  };
-
-  if (!chromeWithPermissions.permissions) return;
-  const hasPermission = await chromeWithPermissions.permissions.contains({ origins: [originPattern] });
-  if (hasPermission) return;
-
-  const granted = await chromeWithPermissions.permissions.request({ origins: [originPattern] });
-  if (!granted) {
-    throw new Error("用户未授予目标 AI 服务地址权限");
   }
 }
 
@@ -1136,17 +977,6 @@ chrome.runtime.onMessage.addListener(
         });
         return true;
 
-      case "REQUEST_SMART_FILL_HOST_PERMISSION":
-        requestHostPermissionForUrl(message.baseUrl).then(
-          () => sendResponse({ ok: true }),
-          (error: unknown) =>
-            sendResponse({
-              ok: false,
-              error: safeExtensionError(error, "权限申请失败"),
-            }),
-        );
-        return true;
-
       case "CHECK_SMART_FILL_AI_CONNECTION":
         getSmartFillSettings().then(async (settings) => {
           const hasDirectConfig = Boolean(
@@ -1433,19 +1263,6 @@ chrome.runtime.onMessage.addListener(
         })();
         return true;
 
-      case "SMART_FILL_RUN_LOG":
-        backendRunLog({
-          runId: message.runId,
-          logs: message.logs,
-        }).then(
-          () => sendResponse({ ok: true }),
-          (error: unknown) => sendResponse({
-            ok: false,
-            error: safeExtensionError(error, "智能填充日志失败"),
-          }),
-        );
-        return true;
-
       case "COPY_IMAGE_TO_CLIPBOARD":
         copyImageToClipboardViaOffscreen(message.imageUrl).then((result) => {
           sendResponse(result);
@@ -1453,10 +1270,7 @@ chrome.runtime.onMessage.addListener(
         return true;
 
       case "OFFSCREEN_WRITE_IMAGE_RESULT": {
-        const resolver = pendingClipboardRequests.get(message.requestId);
-        if (resolver) {
-          resolver({ ok: message.ok, error: message.error });
-        }
+        resolveOffscreenClipboardResult(message.requestId, { ok: message.ok, error: message.error });
         return false;
       }
 
@@ -1533,7 +1347,7 @@ chrome.runtime.onConnect.addListener((port) => {
 
 chrome.runtime.onMessage.addListener((message: { type?: string } | null, sender, sendResponse) => {
   if (message?.type !== "OFFERU_LLM_HELLO") return undefined;
-  const origin = sender.origin || (sender.url ? new URL(sender.url).origin : "");
+  const origin = senderOrigin(sender);
   if (sender.id !== chrome.runtime.id || !isOfferUOrigin(origin)) {
     sendResponse({ ok: false });
     return undefined;

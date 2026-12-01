@@ -17,6 +17,19 @@ import { writeBatch } from "./content/smartfill-v2/write/writer.js";
 import { setDebugEnabled, logDebug as logSmartFillDebug } from "./content/smartfill-v2/shared/logger.js";
 import type { CriticalSmartFillPlan, ScannedField } from "./content/smartfill-v2/core/types.js";
 import { safeExtensionError } from "./lib/safe-error.js";
+import { escapeHtml } from "./lib/html.js";
+import {
+  DEFAULT_SHORTCUT_SETTINGS,
+  normalizeShortcutString,
+  shortcutFromKeyboardEvent as eventToShortcut,
+  type ShortcutSettings,
+} from "./lib/shortcut.js";
+import {
+  DEFAULT_UI_THEME,
+  SHORTCUT_SETTINGS_KEY,
+  UI_SETTINGS_KEY as POPUP_UI_SETTINGS_KEY,
+  type UiTheme,
+} from "./lib/storage-keys.js";
 import {
   showToast as showSaveToast,
   snapshotPage,
@@ -31,8 +44,6 @@ const OFFERU_TOAST_ID = "offeru-ext-toast";
 const FLOATING_DOCK_ID = "offeru-ext-floating-dock";
 const FLOATING_DOCK_STORAGE_KEY = "offeru-ext-floating-dock-state-v1";
 const PAGE_DRAWER_HOST_ID = "offeru-ext-page-drawer";
-const POPUP_UI_SETTINGS_KEY = "popupUiSettings";
-const SHORTCUT_SETTINGS_KEY = "shortcutSettingsV1";
 const DRAWER_CLOSE_REASON_BUTTON = "close-button";
 
 type DockSide = "left" | "right" | "top" | "bottom";
@@ -53,19 +64,9 @@ interface FloatingDockState {
   left?: number;
 }
 
-type UiTheme = "light" | "dark" | "system";
-
 interface PopupUiSettings {
   theme?: UiTheme;
 }
-
-interface ShortcutSettings {
-  settings: string;
-}
-
-const DEFAULT_SHORTCUT_SETTINGS: ShortcutSettings = {
-  settings: "Alt+O",
-};
 
 const DOCK_COMPACT_WIDTH = 200;
 const DOCK_COMPACT_HEIGHT = 44;
@@ -358,9 +359,18 @@ function ensurePageDrawer(): DrawerController {
 
   const isDrawerOpen = (): boolean => isOpen;
 
+  const drawerOrigin = (() => {
+    try {
+      return new URL(chrome.runtime.getURL("")).origin;
+    } catch {
+      return "";
+    }
+  })();
+
   window.addEventListener("message", (event) => {
     if (!isOpen) return;
     if (event.source !== iframe.contentWindow) return;
+    if (drawerOrigin && event.origin !== drawerOrigin) return;
     const data = event.data as {
       type?: string;
       clientX?: number;
@@ -391,7 +401,7 @@ function ensurePageDrawer(): DrawerController {
           type: "offeru:drawer-focus-ack",
           requestId: data.requestId,
         },
-        "*",
+        drawerOrigin || "*",
       );
       return;
     }
@@ -401,7 +411,7 @@ function ensurePageDrawer(): DrawerController {
       const requestId = data.requestId;
       const reply = (result: SavePageResult): void => {
         showSaveToast(result.message);
-        iframe.contentWindow?.postMessage({ type: "offeru:save-page-result", requestId, ...result }, "*");
+        iframe.contentWindow?.postMessage({ type: "offeru:save-page-result", requestId, ...result }, drawerOrigin || "*");
       };
       let page: PageSnapshot;
       try {
@@ -492,75 +502,6 @@ function toggleDrawer(tab: DrawerTab = "cart"): void {
 
 function openSettingsPage(): void {
   openDrawer("settings");
-}
-
-function normalizeShortcutKey(key: string): string {
-  const lowered = key.trim().toLowerCase();
-  if (lowered === " ") return "Space";
-  if (lowered === "escape") return "Esc";
-  if (lowered === "arrowup") return "Up";
-  if (lowered === "arrowdown") return "Down";
-  if (lowered === "arrowleft") return "Left";
-  if (lowered === "arrowright") return "Right";
-  if (lowered.length === 1) return lowered.toUpperCase();
-  if (/^f\d{1,2}$/.test(lowered)) return lowered.toUpperCase();
-  return key.trim();
-}
-
-function normalizeShortcutString(raw: string): string {
-  if (!raw) return "";
-  const parts = raw
-    .split("+")
-    .map((part) => part.trim())
-    .filter(Boolean);
-
-  const modifierSet = new Set<string>();
-  let keyPart = "";
-
-  for (const part of parts) {
-    const lowered = part.toLowerCase();
-    if (lowered === "ctrl" || lowered === "control") {
-      modifierSet.add("Ctrl");
-      continue;
-    }
-    if (lowered === "alt" || lowered === "option") {
-      modifierSet.add("Alt");
-      continue;
-    }
-    if (lowered === "shift") {
-      modifierSet.add("Shift");
-      continue;
-    }
-    if (lowered === "meta" || lowered === "cmd" || lowered === "command") {
-      modifierSet.add("Meta");
-      continue;
-    }
-    keyPart = normalizeShortcutKey(part);
-  }
-
-  if (!keyPart) return "";
-
-  const ordered: string[] = [];
-  if (modifierSet.has("Ctrl")) ordered.push("Ctrl");
-  if (modifierSet.has("Alt")) ordered.push("Alt");
-  if (modifierSet.has("Shift")) ordered.push("Shift");
-  if (modifierSet.has("Meta")) ordered.push("Meta");
-  ordered.push(keyPart);
-  return ordered.join("+");
-}
-
-function eventToShortcut(event: KeyboardEvent): string {
-  const modifierOnlyKeys = ["Control", "Shift", "Alt", "Meta"];
-  if (modifierOnlyKeys.includes(event.key)) return "";
-
-  const parts: string[] = [];
-  if (event.ctrlKey) parts.push("Ctrl");
-  if (event.altKey) parts.push("Alt");
-  if (event.shiftKey) parts.push("Shift");
-  if (event.metaKey) parts.push("Meta");
-
-  parts.push(normalizeShortcutKey(event.key));
-  return normalizeShortcutString(parts.join("+"));
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -1132,7 +1073,7 @@ function createFloatingDock(): void {
   let edgeDocked = false;
   let side: DockSide = "right";
   let hovering = false;
-  let themePreference: UiTheme = "system";
+  let themePreference: UiTheme = DEFAULT_UI_THEME;
   let shortcutSettings: ShortcutSettings = { ...DEFAULT_SHORTCUT_SETTINGS };
 
   const darkMedia = window.matchMedia("(prefers-color-scheme: dark)");
@@ -1300,16 +1241,11 @@ function createFloatingDock(): void {
 
     smartFillChecklistEl.innerHTML = smartFillChecklistData
       .map((item, index) => {
-        const safeTitle = item.title
-          .replace(/&/g, "&amp;")
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;");
-        const safeReason = item.reason
-          .replace(/&/g, "&amp;")
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;");
+        const safeTitle = escapeHtml(item.title);
+        const safeReason = escapeHtml(item.reason);
+        const safeFieldId = escapeHtml(item.fieldId);
         const unresolvedTag = item.resolved ? "" : `<span class="tag">待定位</span>`;
-        return `<button class="smart-fill-checklist-item" data-action="smart-fill-focus-item" data-field-id="${item.fieldId}" data-resolved="${item.resolved ? "true" : "false"}">#${index + 1} ${safeTitle}${unresolvedTag}<br/>${safeReason}</button>`;
+        return `<button class="smart-fill-checklist-item" data-action="smart-fill-focus-item" data-field-id="${safeFieldId}" data-resolved="${item.resolved ? "true" : "false"}">#${index + 1} ${safeTitle}${unresolvedTag}<br/>${safeReason}</button>`;
       })
       .join("");
   }
@@ -1990,7 +1926,7 @@ function createFloatingDock(): void {
       if (nextTheme === "light" || nextTheme === "dark" || nextTheme === "system") {
         themePreference = nextTheme;
       } else {
-        themePreference = "system";
+        themePreference = DEFAULT_UI_THEME;
       }
       applyDockTheme();
     });
@@ -2040,7 +1976,7 @@ function createFloatingDock(): void {
       if (nextTheme === "light" || nextTheme === "dark" || nextTheme === "system") {
         themePreference = nextTheme;
       } else {
-        themePreference = "system";
+        themePreference = DEFAULT_UI_THEME;
       }
       applyDockTheme();
     }

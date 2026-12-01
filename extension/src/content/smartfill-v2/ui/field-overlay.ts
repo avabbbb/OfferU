@@ -2,6 +2,7 @@
 // 只挂一个 Shadow DOM 宿主，不往表单 DOM 插节点；字段位置用 getBoundingClientRect 跟随。
 import type { CriticalPlanItem, CriticalSmartFillPlan, ScannedField } from "../core/types.js";
 import { readCurrentFieldValue } from "../core/critical-plan.js";
+import { setNativeValue as applyNativeElementValue } from "../write/event-simulator.js";
 
 export type FieldFillResult = { ok: boolean; message?: string };
 
@@ -32,10 +33,7 @@ const HOST_ID = "offeru-ext-field-overlay";
 const CHIP_WIDTH = 264;
 
 function setNativeValue(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string): void {
-  const prototype = Object.getPrototypeOf(element);
-  const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
-  if (setter) setter.call(element, value);
-  else element.value = value;
+  applyNativeElementValue(element, value);
   element.dispatchEvent(new Event("input", { bubbles: true }));
   element.dispatchEvent(new Event("change", { bubbles: true }));
 }

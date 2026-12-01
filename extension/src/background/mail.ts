@@ -9,6 +9,7 @@ import {
 } from "../mail/contract.js";
 import { adapterFor, adapterForHost } from "../mail/providers/index.js";
 import { isOfferUOrigin, OFFERU_WEB_ORIGINS } from "./llm-relay.js";
+import { senderOrigin as originOf } from "./origin.js";
 
 export const MAIL_MESSAGE_TYPES = [
   "OFFERU_MAIL_HELLO",
@@ -73,11 +74,6 @@ export interface MailBackgroundDeps {
 interface PendingCompose {
   request: ComposeRequest;
   at: number;
-}
-
-function originOf(sender: MailSender): string {
-  if (sender.origin) return sender.origin;
-  try { return sender.url ? new URL(sender.url).origin : ""; } catch { return ""; }
 }
 
 async function provider(deps: MailBackgroundDeps): Promise<WebmailId | null> {
@@ -278,6 +274,9 @@ export async function handleMailMessage(message: unknown, sender: MailSender, de
         text: raw.text,
         links: Array.isArray(raw.links) ? raw.links.map(String) : [],
         url: sender.url!,
+        ...(raw.messageId ? { messageId: String(raw.messageId) } : {}),
+        ...(raw.threadId ? { threadId: String(raw.threadId) } : {}),
+        ...(raw.bodyScope === "full" || raw.bodyScope === "snippet" ? { bodyScope: raw.bodyScope } : {}),
       });
       if (!item.text && !item.subject) return { ok: false, error: "这封邮件是空的" };
       const inbox = ((await deps.session.get(INBOX_KEY)) as HandoffMessage[] | undefined) ?? [];

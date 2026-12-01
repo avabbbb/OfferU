@@ -1,3 +1,4 @@
+import { sleep } from "../../../lib/async.js";
 // Date and date-range picker interaction
 import type { FrameworkHint } from "../core/types.js";
 import { setNativeValue, simulateClick, simulateInput, simulateChange } from "./event-simulator.js";
@@ -411,9 +412,6 @@ function resolveDateInput(host: HTMLElement): HTMLInputElement | HTMLTextAreaEle
   return null;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 export const __DatePickerWriterInternals = {
   parseDate, normalizeDateString, prefersMonthPrecision,

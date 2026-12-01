@@ -1,3 +1,4 @@
+import { sleep } from "../../../lib/async.js";
 // Multi-stage write recovery strategies
 import type { ScannedField, RecoveryStep, WriteResult } from "../core/types.js";
 import { simulateClick } from "./event-simulator.js";
@@ -155,9 +156,6 @@ function findNearbyLabel(element: HTMLElement): string | null {
   return null;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 export const __RecoveryInternals = {
   refindFieldByMetadata,

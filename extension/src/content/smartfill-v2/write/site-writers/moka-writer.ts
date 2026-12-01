@@ -1,3 +1,4 @@
+import { sleep } from "../../../../lib/async.js";
 import type { ScannedField } from "../../core/types.js";
 import { simulateClick, simulateFocus, simulateBlur, simulateInput, simulateChange, setNativeValue } from "../event-simulator.js";
 import {
@@ -247,9 +248,6 @@ function readElementValue(el: HTMLElement): string {
   return el.textContent || "";
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 export const __MokaWriterInternals = {
   MOKA_OPTION_CONTAINER,

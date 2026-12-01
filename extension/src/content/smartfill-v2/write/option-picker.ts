@@ -1,3 +1,4 @@
+import { sleep } from "../../../lib/async.js";
 // Configuration-driven dropdown option collector
 // Layer 1: resolveOptionConfig — framework-aware selector config resolver
 // Layer 2: collectDropdownOptions — framework-branching option collector with MutationObserver
@@ -512,9 +513,6 @@ function safeClosest(element: HTMLElement, selector: string): HTMLElement | null
   }
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 export const __OptionPickerInternals = {
   resolveOptionConfig,

@@ -161,13 +161,11 @@ export type Message =
   | { type: "GET_SMART_FILL_PROFILE"; scope?: "full" | "critical" }
   | { type: "GET_SMART_FILL_SETTINGS" }
   | { type: "SAVE_SMART_FILL_SETTINGS"; settings: SmartFillAiSettings }
-  | { type: "REQUEST_SMART_FILL_HOST_PERMISSION"; baseUrl: string }
   | { type: "CHECK_SMART_FILL_AI_CONNECTION" }
   | { type: "SMART_FILL_AI_MAP"; fields: SmartFillFieldCandidate[]; pageUrl?: string; catalog?: SmartFillCatalogItem[]; profileValues?: unknown[]; adapterHint?: string }
   | { type: "SMART_FILL_OPTION_MATCH"; candidates: string[]; resumeValue: string; level1Title: string; level2Title: string }
   | { type: "SMART_FILL_FIELD_MAP"; fragments: Array<{ module_name: string; field_label: string; item_index: number }> }
   | { type: "SMART_FILL_MODULE_COUNT" }
-  | { type: "SMART_FILL_RUN_LOG"; runId: string; logs: SmartFillRunLogEntry[] }
   | { type: "COPY_IMAGE_TO_CLIPBOARD"; imageUrl: string }
   | { type: "OFFSCREEN_WRITE_IMAGE"; requestId: string; imageUrl: string }
   | { type: "OFFSCREEN_WRITE_IMAGE_RESULT"; requestId: string; ok: boolean; error?: string }

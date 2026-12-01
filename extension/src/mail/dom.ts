@@ -1,4 +1,5 @@
 // 邮箱网页上的小工具：找字段、写值、贴附件。只写不提交，永远不点「发送」。
+import { escapeHtml } from "../lib/html.js";
 
 /** 页面本身 + 能读到的同源 iframe（QQ 旧版的 mainFrame、163 的编辑器 iframe）。 */
 export function reachableDocuments(doc: Document, depth = 2): Document[] {
@@ -78,8 +79,6 @@ export function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, val
   input.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
   return input.value === value;
 }
-
-const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** 富文本正文：一行一个 <div>，空行用 <br>；写完回读文字。 */
 export function setEditableText(editable: HTMLElement, text: string): boolean {

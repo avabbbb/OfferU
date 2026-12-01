@@ -170,10 +170,15 @@ function fnv1aHex(input: string, seed = 0x811c9dc5): string {
   return hash.toString(16).padStart(8, "0");
 }
 
-/** 不依赖收件箱行号的稳定邮件 ID：优先使用服务商真实 messageId，否则基于归一化内容指纹生成。 */
+/** 不依赖收件箱行号的稳定邮件 ID：优先使用服务商真实 messageId，否则基于归一化内容指纹生成（幂等，不重复加前缀）。 */
 export function stableMessageId(msg: Pick<HandoffMessage, "provider" | "from" | "subject" | "date" | "messageId" | "threadId">): string {
   const rawId = String(msg.messageId ?? "").trim();
-  if (rawId) return `${msg.provider}:msg:${rawId.slice(0, 96)}`;
+  if (rawId) {
+    if (rawId.startsWith(`${msg.provider}:msg:`) || rawId.startsWith(`${msg.provider}:fp:`)) {
+      return rawId.slice(0, 120);
+    }
+    return `${msg.provider}:msg:${rawId.slice(0, 96)}`;
+  }
   const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
   const threadPart = String(msg.threadId ?? "").trim();
   const base = `${msg.provider}|${threadPart}|${norm(msg.from)}|${norm(msg.subject)}|${norm(msg.date)}`;

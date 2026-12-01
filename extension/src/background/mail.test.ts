@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { COMPOSE_TTL_MS, composeKey, enqueueWebJob, handleMailMessage, INBOX_KEY, JOB_INBOX_KEY, PROVIDER_KEY, type MailBackgroundDeps, type MailSender } from "./mail.js";
+import { normalizeHandoff, stableMessageId } from "../mail/contract.js";
 
 function memory() {
   const data = new Map<string, unknown>();
@@ -122,5 +123,29 @@ describe("mail background", () => {
     expect(taken.jobs[0].data.title).toBe("AI Agent 产品");
     expect(taken.jobs[0].deadline).toBe("2026-12-30");
     expect(session.data.has(JOB_INBOX_KEY)).toBe(false);
+  });
+
+  it("keeps stableMessageId idempotent across repeated normalizeHandoff and inbox take", async () => {
+    const raw = {
+      provider: "gmail" as const,
+      from: "HR <hr@example.com>",
+      subject: "面试邀请",
+      date: "今天",
+      text: "请参加一面",
+      links: [],
+      url: "https://mail.google.com/mail/u/0/#inbox/msg123",
+      messageId: "msg123",
+    };
+    const once = normalizeHandoff(raw);
+    const twice = normalizeHandoff(once);
+    expect(once.messageId).toBe("gmail:msg:msg123");
+    expect(twice.messageId).toBe("gmail:msg:msg123");
+    expect(stableMessageId(twice)).toBe("gmail:msg:msg123");
+
+    const { deps } = setup({ offeruTabs: [{ id: 5, url: "http://localhost:7410/" }] });
+    await handleMailMessage({ type: "OFFERU_MAIL_HELLO" }, page, deps);
+    await handleMailMessage({ type: "OFFERU_MAIL_HANDOFF", message: raw }, gmailTab(9), deps);
+    const inbox = await handleMailMessage({ type: "OFFERU_MAIL_INBOX_TAKE" }, page, deps) as { messages: Array<{ messageId?: string }> };
+    expect(inbox.messages[0]?.messageId).toBe("gmail:msg:msg123");
   });
 });

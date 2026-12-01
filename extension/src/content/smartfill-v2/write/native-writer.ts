@@ -1,3 +1,4 @@
+import { sleep } from "../../../lib/async.js";
 // Native input/textarea/select writing
 import type { ScannedField, FieldOption } from "../core/types.js";
 import { setNativeValue, simulateInput, simulateChange, simulateFocus, simulateBlur } from "./event-simulator.js";
@@ -123,9 +124,6 @@ function fuzzyMatch(actual: string, expected: string): boolean {
   return a.replace(/[-/\s]/g, "") === e.replace(/[-/\s]/g, "");
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 export const __NativeWriterInternals = {
   readInputValue,

@@ -13,6 +13,7 @@ export interface LogEntry {
   payload: Record<string, unknown>;
 }
 
+const MAX_RUN_LOGS = 200;
 const runLogs: LogEntry[] = [];
 
 export function logDebug(tag: string, payload: unknown): void {
@@ -27,6 +28,9 @@ export function logDebug(tag: string, payload: unknown): void {
 }
 
 export function logRunEntry(entry: LogEntry): void {
+  if (runLogs.length >= MAX_RUN_LOGS) {
+    runLogs.shift();
+  }
   runLogs.push(entry);
 }
 

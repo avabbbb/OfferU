@@ -1,3 +1,4 @@
+import { sleep } from "../../../lib/async.js";
 // Searchable combobox/select writing — uses option-picker for dropdown discovery
 import type { FrameworkHint } from "../core/types.js";
 import { simulateClick, simulateFocus, simulateInput, simulateKeydown, setNativeValue } from "./event-simulator.js";
@@ -383,9 +384,6 @@ function findVisibleOptionsFallback(
   });
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 export const __ComboboxWriterInternals = {
   pickBestSearchOption,

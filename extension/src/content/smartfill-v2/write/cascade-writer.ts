@@ -1,3 +1,4 @@
+import { sleep } from "../../../lib/async.js";
 import type { CascaderConfig } from "../ats/adapters/adapter.interface.js";
 import { normalizeText } from "../shared/text-utils.js";
 import { safeExtensionError } from "../../../lib/safe-error.js";
@@ -11,9 +12,6 @@ export interface CascadeWriteResult {
   error?: string;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function waitForElement(
   parent: Element | Document,
