@@ -3,8 +3,8 @@
 // names in the Skill are real tools, and the Skill copies agents load are identical.
 // Runs with the backend tests, so a stale doc fails CI instead of a user's first run.
 
-import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -101,5 +101,36 @@ describe("install docs and Skill match the TS runtime", () => {
     const unknown = [...new Set([...prose.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)].map((match) => match[0]))]
       .filter((word) => !tools.has(word) && !fields.has(word));
     expect(unknown).toEqual([]);
+  });
+
+  it("every relative markdown link in active docs resolves to an existing file", () => {
+    const collectMd = (dirRel: string): string[] => {
+      const full = join(ROOT, dirRel);
+      if (!existsSync(full)) return [];
+      return readdirSync(full).filter((f) => f.endsWith(".md")).map((f) => `${dirRel}/${f}`);
+    };
+    const activeDocs = [
+      "README.md",
+      "README_ZH.md",
+      "AGENTS.md",
+      ...collectMd("docs"),
+      ...collectMd("docs/design"),
+      ...collectMd("docs/eval"),
+      ...collectMd("docs/blog"),
+    ];
+    const broken: Array<{ file: string; link: string }> = [];
+    for (const rel of activeDocs) {
+      const full = join(ROOT, rel);
+      if (!existsSync(full)) continue;
+      const text = readFileSync(full, "utf8");
+      for (const m of text.matchAll(/\[[^\]]+\]\(([^)#\s]+)(?:#[^)]*)?\)/g)) {
+        const target = m[1];
+        if (/^(https?:|mailto:|file:|#)/.test(target)) continue;
+        if (!existsSync(resolve(dirname(full), target))) {
+          broken.push({ file: rel, link: target });
+        }
+      }
+    }
+    expect(broken).toEqual([]);
   });
 });
