@@ -1,0 +1,346 @@
+// Pure host-side high-risk classification and DB-authoritative approval preview.
+// No node:*, React, or DOM imports: runs identically in Node companion and browser local-web.
+
+import { DOC_KIND, EVENT_KIND, JOB_STATUS, MEMORY_KIND, TYPE_LABEL, isRecordType, label } from "../labels";
+import type { CoreStore, DocKind, EventKind, JobStatus, MemoryKind, RecordType, StoredRecord } from "../types";
+
+export type HighRiskRule = "delete" | "job_status" | "main_resume";
+
+export interface HighRiskClassification {
+  highRisk: boolean;
+  rule?: HighRiskRule;
+  target?: StoredRecord | null;
+}
+
+export interface ApprovalPreview {
+  tool: string;
+  rule: HighRiskRule | null;
+  action_label: string;
+  preview_lines: string[];
+  record_updated_at: string | null;
+  reason?: string;
+}
+
+const DELETE_PREFIX: Record<RecordType, string> = {
+  profile: "删除个人档案",
+  memory: "删除记忆",
+  job: "删除岗位",
+  event: "删除事项",
+  doc: "删除文档",
+};
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const hasNumericId = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+const trimReason = (args: Record<string, unknown>): string | undefined => {
+  if (typeof args.reason !== "string") return undefined;
+  const trimmed = args.reason.trim();
+  return trimmed ? trimmed : undefined;
+};
+
+const compactText = (value: unknown, maxLen = 100): string => {
+  const singleLine = String(value ?? "").replace(/\s+/g, " ").trim();
+  if (!singleLine) return "";
+  const chars = [...singleLine];
+  return chars.length > maxLen ? `${chars.slice(0, maxLen).join("")}…` : singleLine;
+};
+
+function formatValueSummary(value: unknown, maxLen = 80): string {
+  if (value === null) return "null（清空）";
+  if (typeof value === "string") return compactText(value, maxLen) || "（空字符串）";
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  try {
+    return compactText(JSON.stringify(value), maxLen);
+  } catch {
+    return String(value);
+  }
+}
+
+function formatJobStatusLabel(status: unknown): string {
+  if (status === null) return "清空";
+  if (typeof status !== "string" || !status) return "未设置";
+  return JOB_STATUS[status as JobStatus] ?? status;
+}
+
+function formatJobStatusWithCode(status: unknown): string {
+  if (status === null) return "已清空(null)";
+  if (typeof status !== "string" || !status) return "未设置";
+  const zh = JOB_STATUS[status as JobStatus];
+  return zh ? `${zh}(${status})` : status;
+}
+
+function isMasterResume(record: StoredRecord | null): record is StoredRecord {
+  return Boolean(record && record.kind === "resume" && (record.job_id === null || record.job_id === undefined));
+}
+
+async function lookupTarget(store: CoreStore, type: unknown, id: unknown): Promise<StoredRecord | null> {
+  if (!isRecordType(type)) return null;
+  if (hasNumericId(id)) return store.get(type, id);
+  if (type === "profile") return store.first("profile");
+  return null;
+}
+
+/**
+ * Determine whether a tool call requires explicit user approval in `edit` mode.
+ * Only three host rules trigger confirmation:
+ * 1. `delete` on any record type.
+ * 2. `save` updating an existing `job` where `data.status` is explicitly provided and differs from the stored status.
+ * 3. `save` overwriting an existing master resume (`doc` with `kind === "resume"` and no `job_id`, `id` provided).
+ */
+export async function classifyHighRisk(
+  store: CoreStore,
+  toolName: string,
+  rawArgs: Record<string, unknown>,
+): Promise<HighRiskClassification> {
+  const args = isPlainObject(rawArgs) ? rawArgs : {};
+
+  if (toolName === "delete") {
+    const target = await lookupTarget(store, args.type, args.id);
+    return { highRisk: true, rule: "delete", target };
+  }
+
+  if (toolName !== "save") {
+    return { highRisk: false };
+  }
+
+  const data = isPlainObject(args.data) ? args.data : {};
+  const id = hasNumericId(args.id) ? args.id : undefined;
+
+  if (args.type === "job") {
+    if (id === undefined || !("status" in data) || data.status === undefined) {
+      return { highRisk: false };
+    }
+    const target = await store.get("job", id);
+    if (!target || data.status === target.status) {
+      return { highRisk: false };
+    }
+    return { highRisk: true, rule: "job_status", target };
+  }
+
+  if (args.type === "doc") {
+    if (id === undefined) {
+      return { highRisk: false };
+    }
+    const target = await store.get("doc", id);
+    if (!isMasterResume(target)) {
+      return { highRisk: false };
+    }
+    return { highRisk: true, rule: "main_resume", target };
+  }
+
+  return { highRisk: false };
+}
+
+function recordSummaryLines(record: StoredRecord): string[] {
+  const lines: string[] = [];
+  if (record.type === "job") {
+    lines.push(`岗位：${label(record)}`);
+    if (record.status !== undefined) lines.push(`状态：${formatJobStatusWithCode(record.status)}`);
+    if (typeof record.city === "string" && record.city.trim()) lines.push(`城市：${record.city.trim()}`);
+    if (typeof record.url === "string" && record.url.trim()) lines.push(`链接：${compactText(record.url, 90)}`);
+  } else if (record.type === "memory") {
+    const kind = MEMORY_KIND[record.kind as MemoryKind] ?? (typeof record.kind === "string" ? record.kind : "记忆");
+    lines.push(`类别：${kind}`);
+    if (typeof record.title === "string" && record.title.trim()) lines.push(`标题：${compactText(record.title, 80)}`);
+    if (typeof record.body === "string" && record.body.trim()) lines.push(`内容：${compactText(record.body, 100)}`);
+    lines.push(`状态：${record.confirmed === false ? "待确认" : "已确认"}`);
+  } else if (record.type === "doc") {
+    const kind = DOC_KIND[record.kind as DocKind] ?? (typeof record.kind === "string" ? record.kind : "文档");
+    lines.push(`类型：${kind}`);
+    if (typeof record.title === "string" && record.title.trim()) lines.push(`标题：${compactText(record.title, 80)}`);
+    lines.push(`归属：${record.job_id != null ? `岗位 #${record.job_id}` : "独立 / 主文档"}`);
+    if (typeof record.body === "string" && record.body.trim()) lines.push(`正文摘要：${compactText(record.body, 100)}`);
+  } else if (record.type === "event") {
+    const kind = EVENT_KIND[record.kind as EventKind] ?? (typeof record.kind === "string" ? record.kind : "事项");
+    lines.push(`类型：${kind}`);
+    if (typeof record.title === "string" && record.title.trim()) lines.push(`标题：${compactText(record.title, 80)}`);
+    if (typeof record.at === "string" && record.at.trim()) lines.push(`时间：${record.at.trim()}`);
+    lines.push(`状态：${record.done ? "已完成" : "未完成"}`);
+    if (record.job_id != null) lines.push(`关联岗位：#${record.job_id}`);
+  } else if (record.type === "profile") {
+    if (typeof record.name === "string" && record.name.trim()) lines.push(`姓名：${record.name.trim()}`);
+    const edu = [record.school, record.major, record.degree].filter((v) => typeof v === "string" && v.trim()).join(" · ");
+    if (edu) lines.push(`教育：${edu}`);
+    if (typeof record.target === "string" && record.target.trim()) lines.push(`求职方向：${record.target.trim()}`);
+    if (typeof record.city === "string" && record.city.trim()) lines.push(`城市：${record.city.trim()}`);
+  }
+  if (!lines.length) {
+    lines.push(`记录：${TYPE_LABEL[record.type]} #${record.id}`);
+  }
+  return lines;
+}
+
+function buildDeletePreview(target: StoredRecord | null | undefined, args: Record<string, unknown>): { action_label: string; preview_lines: string[] } {
+  const type = isRecordType(args.type) ? args.type : null;
+  const id = hasNumericId(args.id) ? args.id : null;
+
+  if (!target) {
+    const typeText = type ? TYPE_LABEL[type] : String(args.type || "记录");
+    const idSuffix = id !== null ? ` #${id}` : "";
+    return {
+      action_label: `删除${typeText}${id !== null ? `（#${id}）` : ""}`,
+      preview_lines: [`目标记录不存在或已被移除（${typeText}${idSuffix}）`],
+    };
+  }
+
+  const prefix = DELETE_PREFIX[target.type];
+  if (target.type === "profile") {
+    return {
+      action_label: prefix,
+      preview_lines: recordSummaryLines(target),
+    };
+  }
+
+  const displayName = label(target);
+  const fallbackName = target.type === "job" ? `岗位 #${target.id}` : `${TYPE_LABEL[target.type]} #${target.id}`;
+  const actionLabel = displayName === fallbackName
+    ? `${prefix}：#${target.id}`
+    : `${prefix}：${displayName}（#${target.id}）`;
+
+  return {
+    action_label: actionLabel,
+    preview_lines: recordSummaryLines(target),
+  };
+}
+
+function buildJobStatusPreview(target: StoredRecord, data: Record<string, unknown>): { action_label: string; preview_lines: string[] } {
+  const nameParts = [target.company, target.title]
+    .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+    .map((v) => v.trim());
+  const jobDisplay = nameParts.length ? `${nameParts.join(" · ")}（#${target.id}）` : `岗位（#${target.id}）`;
+
+  const actionLabel = `把 ${jobDisplay} 的状态从 ${formatJobStatusLabel(target.status)} 改成 ${formatJobStatusLabel(data.status)}`;
+  const lines = [`状态：${formatJobStatusWithCode(target.status)} → ${formatJobStatusWithCode(data.status)}`];
+
+  const extraFields = Object.keys(data).filter((key) => key !== "status" && data[key] !== undefined);
+  if (extraFields.length) {
+    lines.push(`同时变更字段：${extraFields.join("、")}`);
+  }
+  return { action_label: actionLabel, preview_lines: lines };
+}
+
+function summarizeResumePatch(key: string, value: unknown): string {
+  if (value === null) return `清空字段 ${key}（传入 null）`;
+  if (key === "body" && typeof value === "string") {
+    const chars = [...value].length;
+    const snippet = compactText(value, 60) || "（空内容）";
+    return `修改字段 body：${snippet}（共 ${chars} 字）`;
+  }
+  if (key === "resume" && isPlainObject(value)) {
+    const sections = Array.isArray(value.sections) ? value.sections.length : null;
+    return sections !== null
+      ? `修改字段 resume（包含 ${sections} 个章节）`
+      : `修改字段 resume：${formatValueSummary(value, 80)}`;
+  }
+  return `修改字段 ${key}：${formatValueSummary(value, 80)}`;
+}
+
+function buildMainResumePreview(target: StoredRecord, data: Record<string, unknown>): { action_label: string; preview_lines: string[] } {
+  const title = typeof target.title === "string" && target.title.trim() ? target.title.trim() : DOC_KIND.resume;
+  const actionLabel = `覆盖主简历：${title}（#${target.id}）`;
+  const lines = Object.entries(data)
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value]) => summarizeResumePatch(key, value));
+
+  if (!lines.length) {
+    lines.push("未传入待修改字段（data 为空）");
+  }
+  return { action_label: actionLabel, preview_lines: lines };
+}
+
+function buildFallbackPreview(toolName: string, args: Record<string, unknown>): { action_label: string; preview_lines: string[] } {
+  const safeName = toolName.trim() || "unknown";
+  const entries = Object.entries(args).filter(([key, value]) => key !== "reason" && value !== undefined);
+  const lines = entries.length
+    ? entries.map(([key, value]) => `参数 ${key}：${formatValueSummary(value, 80)}`)
+    : ["参数：（无）"];
+  return {
+    action_label: `执行工具：${safeName}`,
+    preview_lines: lines,
+  };
+}
+
+/**
+ * Build a DB-authoritative preview for an approval card.
+ * Record names, titles, and prior states are read exclusively from `store` so model arguments
+ * or `reason` cannot spoof the host action label.
+ */
+export async function buildApprovalPreview(
+  store: CoreStore,
+  toolName: string,
+  rawArgs: Record<string, unknown>,
+): Promise<ApprovalPreview> {
+  const args = isPlainObject(rawArgs) ? rawArgs : {};
+  const data = isPlainObject(args.data) ? args.data : {};
+  const reason = trimReason(args);
+  const classified = await classifyHighRisk(store, toolName, args);
+
+  let target: StoredRecord | null = classified.target ?? null;
+  let content: { action_label: string; preview_lines: string[] };
+
+  if (classified.rule === "delete") {
+    content = buildDeletePreview(target, args);
+  } else if (classified.rule === "job_status" && target) {
+    content = buildJobStatusPreview(target, data);
+  } else if (classified.rule === "main_resume" && target) {
+    content = buildMainResumePreview(target, data);
+  } else {
+    if (!target && (toolName === "save" || toolName === "get")) {
+      target = await lookupTarget(store, args.type, args.id);
+    }
+    content = buildFallbackPreview(toolName, args);
+  }
+
+  return {
+    tool: toolName,
+    rule: classified.rule ?? null,
+    action_label: content.action_label,
+    preview_lines: content.preview_lines,
+    record_updated_at: typeof target?.updated_at === "string" ? target.updated_at : null,
+    ...(reason !== undefined ? { reason } : {}),
+  };
+}
+
+/**
+ * Optimistic concurrency guard checked immediately before executing an approved high-risk call.
+ * Reads the live record from `store` and rejects if it changed, was deleted, or appeared since card creation.
+ */
+export async function checkApprovalFreshness(
+  store: CoreStore,
+  _toolName: string,
+  rawArgs: Record<string, unknown>,
+  expectedUpdatedAt: string | null,
+): Promise<{ fresh: true } | { fresh: false; currentUpdatedAt: string | null; reason: string }> {
+  const args = isPlainObject(rawArgs) ? rawArgs : {};
+  const current = await lookupTarget(store, args.type, args.id);
+
+  if (expectedUpdatedAt !== null) {
+    if (!current) {
+      return {
+        fresh: false,
+        currentUpdatedAt: null,
+        reason: "目标记录在确认期间已被删除或不存在，请重新核对当前数据。",
+      };
+    }
+    if (current.updated_at !== expectedUpdatedAt) {
+      return {
+        fresh: false,
+        currentUpdatedAt: current.updated_at,
+        reason: `目标记录在确认期间已被修改（版本由 ${expectedUpdatedAt} 变为 ${current.updated_at}），请重新读取最新记录后再决定。`,
+      };
+    }
+    return { fresh: true };
+  }
+
+  if (current) {
+    return {
+      fresh: false,
+      currentUpdatedAt: current.updated_at,
+      reason: `目标记录在确认期间已被创建或恢复（当前版本 ${current.updated_at}），请重新读取最新记录后再决定。`,
+    };
+  }
+  return { fresh: true };
+}

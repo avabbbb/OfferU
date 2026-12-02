@@ -7,7 +7,7 @@
 //     IndexedDB snapshot write instead of 1,000 full-database deep clones (>100x lower churn).
 
 import localforage from "localforage";
-import { CoreError, type AgentRunStore } from "@offeru/core";
+import { CoreError, nowUtc, randomHex, type AgentRunStore } from "@offeru/core";
 
 type Store = AgentRunStore;
 type Run = NonNullable<Awaited<ReturnType<Store["getRun"]>>>;
@@ -15,6 +15,8 @@ type Event = Awaited<ReturnType<Store["listEvents"]>>[number];
 type Request = NonNullable<Awaited<ReturnType<Store["getInputRequest"]>>>;
 type Session = NonNullable<Awaited<ReturnType<Store["getSession"]>>>;
 type Conversation = NonNullable<Awaited<ReturnType<Store["getConversation"]>>>;
+type Entry = Awaited<ReturnType<Store["listConversationEntries"]>>[number];
+type EntryInput = Parameters<Store["appendConversationEntry"]>[1];
 
 interface State {
   runs: Record<string, Run>;
@@ -22,10 +24,11 @@ interface State {
   requests: Record<string, Request>;
   sessions: Record<string, Session>;
   conversations: Record<string, Conversation>;
+  entries: Record<string, Entry[]>;
 }
 
 const KEY = "agent-runs:v1";
-const empty = (): State => ({ runs: {}, events: {}, requests: {}, sessions: {}, conversations: {} });
+const empty = (): State => ({ runs: {}, events: {}, requests: {}, sessions: {}, conversations: {}, entries: {} });
 
 const cloneRun = (run: Run): Run => ({
   ...run,
@@ -50,7 +53,11 @@ export class IndexedDbAgentRunStore implements AgentRunStore {
 
   private async s(): Promise<State> {
     if (this.state) return this.state;
-    this.loading ??= this.db.getItem<State>(KEY).then((saved) => (this.state = saved && typeof saved === "object" ? { ...empty(), ...saved } : empty()));
+    this.loading ??= this.db.getItem<State>(KEY).then((saved) => {
+      const merged = saved && typeof saved === "object" ? { ...empty(), ...saved } : empty();
+      if (!merged.entries) merged.entries = {};
+      return (this.state = merged);
+    });
     return this.loading;
   }
 
@@ -147,8 +154,50 @@ export class IndexedDbAgentRunStore implements AgentRunStore {
     const state = await this.s();
     if (!(id in state.conversations)) return false;
     delete state.conversations[id];
+    delete state.entries[id];
     this.persist();
     return true;
+  }
+
+  private appendEntryInternal(conversationId: string, entry: EntryInput): Entry {
+    const state = this.state;
+    if (!state) throw new CoreError("Agent store 尚未加载", "conflict");
+    const list = state.entries[conversationId] ?? [];
+    const id = entry.id || `entry_${randomHex(24)}`;
+    if (Object.values(state.entries).some((items) => items.some((item) => item.id === id))) {
+      throw new CoreError(`对话条目 ${id} 已存在`, "conflict");
+    }
+    const maxSeq = list.reduce((max, item) => (item.seq > max ? item.seq : max), 0);
+    const record: Entry = {
+      id,
+      conversation_id: conversationId,
+      seq: maxSeq + 1,
+      kind: entry.kind,
+      created_at: entry.created_at || nowUtc(),
+      data: JSON.parse(JSON.stringify(entry.data ?? {})) as Entry["data"],
+    };
+    list.push(record);
+    state.entries[conversationId] = list;
+    this.persist();
+    return JSON.parse(JSON.stringify(record)) as Entry;
+  }
+
+  async appendConversationEntry(conversationId: string, entry: EntryInput): Promise<Entry> {
+    await this.s();
+    return this.appendEntryInternal(conversationId, entry);
+  }
+
+  async listConversationEntries(conversationId: string): Promise<Entry[]> {
+    return [...((await this.s()).entries[conversationId] ?? [])]
+      .sort((a, b) => a.seq - b.seq)
+      .map((item) => JSON.parse(JSON.stringify(item)) as Entry);
+  }
+
+  async deleteConversationEntries(conversationId: string): Promise<void> {
+    const state = await this.s();
+    if (!(conversationId in state.entries)) return;
+    delete state.entries[conversationId];
+    this.persist();
   }
 
   /** Serialized, never nested. No rollback (same contract as MemoryAgentRunStore). */

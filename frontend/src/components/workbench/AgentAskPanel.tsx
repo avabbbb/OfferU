@@ -7,15 +7,17 @@
 // （不是授权，不走桌面审批 token），随后同一 Run 继续。
 // =============================================
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, HelpCircle, Loader2, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, HelpCircle, Loader2, RefreshCw, ShieldAlert } from "lucide-react";
 import { agentRuntimeApi } from "@/lib/api";
 import {
   normalizeInputRequest,
+  type AgentInputAnswerBody,
   type AgentInputAnswerResult,
   type AgentInputRequestView,
 } from "@/lib/agentAsk";
 import { safeClientErrorMessage } from "@/lib/safe-error";
+import { isComposingEvent } from "@/lib/useListboxKeyboard";
 
 const REFRESH_INTERVAL_MS = 4000;
 
@@ -32,32 +34,71 @@ export function AgentAskCard({
   request,
   runId,
   onAnswered,
+  onSubmittingChange,
 }: {
   request: AgentInputRequestView;
   runId: string;
   /** 提交成功后调用；参数为后端回答响应（可能含 continuation）。 */
   onAnswered?: (result: AgentInputAnswerResult) => void;
+  /** 提交状态变化通知，用于暂停父级定时轮询避免误清提交中的卡片。 */
+  onSubmittingChange?: (active: boolean) => void;
 }) {
-  const [selected, setSelected] = useState<string[]>(() => initialSelection(request));
+  const isApproval = request.kind === "approval";
+  const [selected, setSelected] = useState<string[]>(() => (isApproval ? [] : initialSelection(request)));
+  const [decisions, setDecisions] = useState<Record<string, "allow" | "deny">>({});
   const [freeText, setFreeText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [answered, setAnswered] = useState(false);
   const [error, setError] = useState("");
-  // 每个请求固定一个 answer_id，重试与重复提交保持幂等。
-  const answerId = useMemo(() => crypto.randomUUID(), [request.request_id]);
+  const freeTextRef = useRef<HTMLTextAreaElement | null>(null);
+  const attemptRef = useRef<{ signature: string; answerId: string } | null>(null);
+  const failedAttemptRef = useRef(false);
+  const onSubmittingChangeRef = useRef(onSubmittingChange);
+  onSubmittingChangeRef.current = onSubmittingChange;
+  const submittingActiveRef = useRef(false);
+
+  useEffect(() => () => {
+    if (submittingActiveRef.current) {
+      submittingActiveRef.current = false;
+      onSubmittingChangeRef.current?.(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    attemptRef.current = null;
+    failedAttemptRef.current = false;
+  }, [request.request_id]);
+
+  useEffect(() => {
+    if (isApproval && !answered) {
+      freeTextRef.current?.focus();
+    }
+  }, [isApproval, answered, request.request_id]);
+
+  const markDirtyIfFailed = () => {
+    if (failedAttemptRef.current) {
+      attemptRef.current = null;
+      failedAttemptRef.current = false;
+    }
+  };
 
   const options = request.options || [];
+  const approvalItems = request.approval || [];
   const isSingle = request.selection_mode !== "multiple";
   const maxSelections = isSingle ? 1 : request.max_selections || 0;
   const minSelections = Math.max(request.min_selections || 0, 1);
-  const hasFreeText = request.allow_free_text && freeText.trim().length > 0;
+  const trimmedFreeText = freeText.trim();
+  const hasFreeText = (isApproval || request.allow_free_text) && trimmedFreeText.length > 0;
+  const allDecided = approvalItems.length > 0
+    && approvalItems.every((item) => decisions[item.tool_call_id] === "allow" || decisions[item.tool_call_id] === "deny");
   const canSubmit =
     !submitting
     && !answered
-    && (selected.length >= minSelections || hasFreeText);
+    && (isApproval ? (hasFreeText || allDecided) : (selected.length >= minSelections || hasFreeText));
   const atMax = !isSingle && maxSelections > 0 && selected.length >= maxSelections;
 
   const chooseOption = (optionId: string) => {
+    markDirtyIfFailed();
     setSelected((current) => {
       if (isSingle) return [optionId];
       if (current.includes(optionId)) return current.filter((id) => id !== optionId);
@@ -66,26 +107,71 @@ export function AgentAskCard({
     });
   };
 
+  const chooseDecision = (toolCallId: string, decision: "allow" | "deny") => {
+    markDirtyIfFailed();
+    setDecisions((current) => ({ ...current, [toolCallId]: decision }));
+  };
+
+  const handleFreeTextChange = (value: string) => {
+    markDirtyIfFailed();
+    setFreeText(value);
+  };
+
+  const buildPayloadContent = (skip: boolean): Omit<AgentInputAnswerBody, "answer_id"> => {
+    if (isApproval) {
+      if (hasFreeText) {
+        return { selected_option_ids: [], free_text: trimmedFreeText };
+      }
+      return {
+        selected_option_ids: [],
+        free_text: "",
+        decisions: { ...decisions },
+      };
+    }
+    return {
+      selected_option_ids: skip ? [] : selected,
+      free_text: skip ? "" : trimmedFreeText,
+      ...(skip ? { skipped: true } : {}),
+    };
+  };
+
+  const resolveAnswerId = (payloadContent: Omit<AgentInputAnswerBody, "answer_id">): string => {
+    const signature = JSON.stringify(payloadContent);
+    if (attemptRef.current && attemptRef.current.signature === signature) {
+      return attemptRef.current.answerId;
+    }
+    const nextId = crypto.randomUUID();
+    attemptRef.current = { signature, answerId: nextId };
+    return nextId;
+  };
+
   const submit = async (skip = false) => {
-    if (skip ? submitting || answered || !request.allow_skip : !canSubmit) return;
+    if (skip ? submitting || answered || isApproval || !request.allow_skip : !canSubmit) return;
+    const content = buildPayloadContent(skip);
+    const answerId = resolveAnswerId(content);
+    submittingActiveRef.current = true;
     setSubmitting(true);
+    onSubmittingChangeRef.current?.(true);
     setError("");
     try {
       const result = await agentRuntimeApi.answerInputRequest(runId, request.request_id, {
         answer_id: answerId,
-        selected_option_ids: skip ? [] : selected,
-        free_text: skip ? "" : freeText.trim(),
-        ...(skip ? { skipped: true } : {}),
+        ...content,
       });
       if (result.ok === false || result.errors?.length) {
         throw new Error(result.errors?.join("；") || "回答未能保存");
       }
+      failedAttemptRef.current = false;
+      submittingActiveRef.current = false;
       setAnswered(true);
       onAnswered?.(result);
     } catch (err) {
+      failedAttemptRef.current = true;
       setError(safeClientErrorMessage(err, "提交回答失败"));
     } finally {
+      submittingActiveRef.current = false;
       setSubmitting(false);
+      onSubmittingChangeRef.current?.(false);
     }
   };
 
@@ -95,31 +181,115 @@ export function AgentAskCard({
         aria-label={`已回答：${request.question}`}
         className="agent-card px-3 py-2 text-[length:var(--agent-fs-sm)] text-[var(--foreground-soft)]"
       >
-        已提交回答；OfferU 正在继续当前任务。
+        {isApproval ? "已提交确认；OfferU 正在继续当前任务。" : "已提交回答；OfferU 正在继续当前任务。"}
       </section>
     );
   }
 
   return (
     <section
-      aria-label={`助手提问：${request.question}`}
-      className="agent-ask space-y-2 px-3 py-2.5"
+      aria-label={isApproval ? `确认操作：${request.question || "这一步需要你确认"}` : `助手提问：${request.question}`}
+      className="agent-ask space-y-2.5 px-3 py-2.5"
     >
-      <div className="flex items-start gap-1.5">
-        <HelpCircle size={14} className="mt-0.5 shrink-0 text-[var(--foreground)]" />
-        <div className="min-w-0">
-          <p className="text-[length:var(--agent-fs)] font-semibold leading-snug text-[var(--foreground)]">
-            {request.question}
-          </p>
-          {request.reason && (
-            <p className="mt-0.5 text-[length:var(--agent-fs-xs)] leading-normal text-[var(--foreground-muted)]">
-              {request.reason}
+      {isApproval ? (
+        <div className="flex items-start gap-1.5">
+          <ShieldAlert size={14} className="mt-0.5 shrink-0 text-[var(--ou-tone-red-text)]" />
+          <div className="min-w-0">
+            <p className="text-[length:var(--agent-fs-xs)] leading-normal text-[var(--foreground-soft)]">
+              请逐条确认以下操作；也可以在下方输入其他指示让助手调整方案。
             </p>
-          )}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="flex items-start gap-1.5">
+          <HelpCircle size={14} className="mt-0.5 shrink-0 text-[var(--foreground)]" />
+          <div className="min-w-0">
+            <p className="text-[length:var(--agent-fs)] font-semibold leading-snug text-[var(--foreground)]">
+              {request.question}
+            </p>
+            {request.reason && (
+              <p className="mt-0.5 text-[length:var(--agent-fs-xs)] leading-normal text-[var(--foreground-muted)]">
+                {request.reason}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
 
-      {options.length > 0 && (
+      {isApproval && (
+        <ul className="space-y-2" aria-label="待确认操作">
+          {approvalItems.map((item) => {
+            const currentDecision = decisions[item.tool_call_id];
+            const isAllow = currentDecision === "allow";
+            const isDeny = currentDecision === "deny";
+            return (
+              <li
+                key={item.tool_call_id}
+                data-testid={`approval-item-${item.tool_call_id}`}
+                className="space-y-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-2"
+              >
+                <p className="text-[length:var(--agent-fs-sm)] font-semibold leading-snug text-[var(--foreground)]">
+                  {item.action_label}
+                </p>
+                {item.preview_lines.length > 0 && (
+                  <ul className="space-y-0.5 text-[length:var(--agent-fs-xs)] leading-normal text-[var(--foreground-soft)]">
+                    {item.preview_lines.map((line, idx) => (
+                      <li key={`${item.tool_call_id}-line-${idx}`}>{line}</li>
+                    ))}
+                  </ul>
+                )}
+                {item.reason && (
+                  <p className="text-[length:var(--agent-fs-xs)] leading-normal text-[var(--foreground-muted)]">
+                    {item.reason}
+                  </p>
+                )}
+                <div
+                  role="radiogroup"
+                  aria-label={`决定：${item.action_label}`}
+                  className="flex items-center gap-2 pt-0.5"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={isAllow}
+                    aria-pressed={isAllow}
+                    data-testid={`approval-allow-${item.tool_call_id}`}
+                    disabled={submitting}
+                    onClick={() => chooseDecision(item.tool_call_id, "allow")}
+                    className={
+                      "inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[length:var(--agent-fs-xs)] font-medium transition-colors " +
+                      (isAllow
+                        ? "border-[var(--foreground)] bg-[var(--foreground)] text-[var(--surface)]"
+                        : "border-[var(--border)] bg-[var(--surface)] text-[var(--foreground-soft)] hover:bg-[var(--surface-muted)]")
+                    }
+                  >
+                    允许
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={isDeny}
+                    aria-pressed={isDeny}
+                    data-testid={`approval-deny-${item.tool_call_id}`}
+                    disabled={submitting}
+                    onClick={() => chooseDecision(item.tool_call_id, "deny")}
+                    className={
+                      "inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[length:var(--agent-fs-xs)] font-medium transition-colors " +
+                      (isDeny
+                        ? "border-[var(--ou-tone-red-border)] bg-[var(--ou-tone-red-bg)] text-[var(--ou-tone-red-text)]"
+                        : "border-[var(--border)] bg-[var(--surface)] text-[var(--foreground-soft)] hover:bg-[var(--surface-muted)]")
+                    }
+                  >
+                    拒绝
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {!isApproval && options.length > 0 && (
         <fieldset className="space-y-0.5">
           <legend className="sr-only">
             {isSingle
@@ -149,7 +319,7 @@ export function AgentAskCard({
                 <input
                   type={isSingle ? "radio" : "checkbox"}
                   name={isSingle ? `ask-${request.request_id}` : undefined}
-                  className="mt-[5px] accent-[var(--foreground)]"
+                  className="mt-1 accent-[var(--foreground)]"
                   checked={checked}
                   disabled={disabled}
                   onChange={() => chooseOption(option.option_id)}
@@ -169,20 +339,37 @@ export function AgentAskCard({
                     </span>
                   )}
                 </span>
-                <span className="mt-[2px] shrink-0 rounded border border-[var(--border)] px-1 text-[length:var(--agent-fs-xs)] tabular-nums leading-tight text-[var(--foreground-muted)]">{index + 1}</span>
+                <span className="mt-0.5 shrink-0 rounded border border-[var(--border)] px-1 text-[length:var(--agent-fs-xs)] tabular-nums leading-tight text-[var(--foreground-muted)]">{index + 1}</span>
               </label>
             );
           })}
         </fieldset>
       )}
 
-      {request.allow_free_text && (
+      {(isApproval || request.allow_free_text) && (
         <textarea
-          aria-label={`自由回答：${request.question}`}
+          ref={freeTextRef}
+          data-testid={isApproval ? "approval-free-text" : undefined}
+          aria-label={isApproval ? "其他 / 补充指示" : `自由回答：${request.question}`}
           value={freeText}
-          onChange={(event) => setFreeText(event.target.value)}
+          onChange={(event) => handleFreeTextChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (!isApproval) return;
+            if (event.key === "Enter" && !event.shiftKey && !isComposingEvent(event)) {
+              event.preventDefault();
+              if (hasFreeText && !submitting && !answered) {
+                void submit();
+              }
+            }
+          }}
           rows={2}
-          placeholder={options.length > 0 ? "其他 / 补充说明（可选）" : "输入你的回答…"}
+          placeholder={
+            isApproval
+              ? "其他 / 补充指示（按 Enter 直接交回助手，将不执行上述操作）"
+              : options.length > 0
+                ? "其他 / 补充说明（可选）"
+                : "输入你的回答…"
+          }
           className="w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-[length:var(--agent-fs-sm)] leading-normal text-[var(--foreground)] focus:outline-none focus:ring-1 focus:ring-[var(--foreground)]"
         />
       )}
@@ -194,7 +381,7 @@ export function AgentAskCard({
       )}
 
       <div className="flex items-center justify-end gap-2">
-        {request.allow_skip && (
+        {!isApproval && request.allow_skip && (
           <button
             type="button"
             aria-label={`跳过：${request.question}`}
@@ -207,13 +394,14 @@ export function AgentAskCard({
         )}
         <button
           type="button"
-          aria-label={`提交回答：${request.question}`}
+          data-testid={isApproval ? "approval-submit" : undefined}
+          aria-label={isApproval ? `提交确认：${request.question || "这一步需要你确认"}` : `提交回答：${request.question}`}
           disabled={!canSubmit}
           onClick={() => void submit()}
           className="inline-flex items-center gap-1 rounded-md bg-[var(--foreground)] px-2.5 py-1 text-[length:var(--agent-fs-xs)] font-medium text-[var(--surface)] disabled:opacity-40"
         >
           {submitting ? <Loader2 size={12} className="animate-spin" /> : null}
-          提交回答
+          {isApproval ? (hasFreeText ? "发送其他指示" : "提交确认") : "提交回答"}
         </button>
       </div>
     </section>
@@ -221,48 +409,78 @@ export function AgentAskCard({
 }
 
 /**
- * 轮询某个 Run 的待答 Ask 请求并渲染回答卡片；
- * 回答成功后通过 onChanged 让父级继续跟踪同一个 Run。
+ * 轮询某个 Run 的待答 Ask / 确认卡请求并渲染回答卡片；
+ * 回答成功后通过 onAnswered 让父级继续跟踪同一个 Run。
  */
 export function AgentAskPanel({
   runId,
   onAnswered,
   onPendingChange,
+  onPendingStateChange,
 }: {
   runId: string;
   onAnswered?: (result: AgentInputAnswerResult) => void;
-  /** 待答数量变化时通知父级，用于呈现任务状态；普通对话仍保持可用。 */
+  /** 待答数量变化时通知父级，用于接管底部输入栏。 */
   onPendingChange?: (pending: number) => void;
+  /** 携带 runId、权威确认与提交中标记的待答状态回调，防止切轮/切对话/续跑轮询时产生竞态或误覆盖。 */
+  onPendingStateChange?: (state: { pending: number; runId: string; authoritative: boolean; submitting: boolean }) => void;
 }) {
   const [requests, setRequests] = useState<AgentInputRequestView[]>([]);
   const [error, setError] = useState("");
   // Notion 式：多个待答问题一次只显示一个，用 1/N 翻页。
   const [page, setPage] = useState(0);
   const loadingRef = useRef(false);
+  const reloadQueuedRef = useRef(false);
+  const loadSeqRef = useRef(0);
+  const answeredIdsRef = useRef<Set<string>>(new Set());
+  const submittingIdsRef = useRef<Set<string>>(new Set());
   const mountedRef = useRef(false);
+  const requestsRef = useRef(requests);
+  requestsRef.current = requests;
   const onPendingChangeRef = useRef(onPendingChange);
   onPendingChangeRef.current = onPendingChange;
+  const onPendingStateChangeRef = useRef(onPendingStateChange);
+  onPendingStateChangeRef.current = onPendingStateChange;
 
-  const setPending = useCallback((items: AgentInputRequestView[]) => {
+  const setPending = useCallback((items: AgentInputRequestView[], authoritative: boolean) => {
     setRequests(items);
     onPendingChangeRef.current?.(items.length);
-  }, []);
+    onPendingStateChangeRef.current?.({
+      pending: items.length,
+      runId,
+      authoritative,
+      submitting: submittingIdsRef.current.size > 0,
+    });
+  }, [runId]);
 
   const load = useCallback(async (quiet = true) => {
-    if (loadingRef.current) return;
+    if (!mountedRef.current) return;
+    if (submittingIdsRef.current.size > 0) return;
+    if (loadingRef.current) {
+      reloadQueuedRef.current = true;
+      return;
+    }
     loadingRef.current = true;
+    const seq = ++loadSeqRef.current;
     try {
       const result = await agentRuntimeApi.inputRequestsPending(runId);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || seq !== loadSeqRef.current || submittingIdsRef.current.size > 0) return;
       const items = (result.requests || [])
         .map(normalizeInputRequest)
-        .filter((item) => item.status === "pending");
-      setPending(items);
+        .filter((item) => item.status === "pending" && !answeredIdsRef.current.has(item.request_id));
+      const authoritative = items.length > 0 || !reloadQueuedRef.current;
+      setPending(items, authoritative);
       setError("");
     } catch (err) {
-      if (mountedRef.current) setError(safeClientErrorMessage(err, "待回答问题暂时无法读取"));
+      if (mountedRef.current && seq === loadSeqRef.current && submittingIdsRef.current.size === 0) {
+        setError(safeClientErrorMessage(err, "待回答问题暂时无法读取"));
+      }
     } finally {
       loadingRef.current = false;
+      if (reloadQueuedRef.current && mountedRef.current && submittingIdsRef.current.size === 0) {
+        reloadQueuedRef.current = false;
+        void load(true);
+      }
     }
     void quiet;
   }, [runId, setPending]);
@@ -273,27 +491,78 @@ export function AgentAskPanel({
     const refresh = () => {
       if (document.visibilityState !== "hidden") void load();
     };
+    const onRefreshSignal = () => {
+      void load(false);
+    };
     const timer = window.setInterval(refresh, REFRESH_INTERVAL_MS);
     document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("offeru-ask-refresh", onRefreshSignal);
     return () => {
       mountedRef.current = false;
+      submittingIdsRef.current.clear();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("offeru-ask-refresh", onRefreshSignal);
       onPendingChangeRef.current?.(0);
+      onPendingStateChangeRef.current?.({ pending: 0, runId, authoritative: false, submitting: false });
     };
-  }, [load]);
+  }, [load, runId]);
+
+  const handleCardSubmittingChange = useCallback((requestId: string, active: boolean) => {
+    if (active) {
+      if (submittingIdsRef.current.has(requestId)) return;
+      submittingIdsRef.current.add(requestId);
+      loadSeqRef.current += 1;
+      reloadQueuedRef.current = false;
+      onPendingStateChangeRef.current?.({
+        pending: requestsRef.current.length,
+        runId,
+        authoritative: false,
+        submitting: true,
+      });
+      return;
+    }
+    if (!submittingIdsRef.current.delete(requestId)) return;
+    onPendingStateChangeRef.current?.({
+      pending: requestsRef.current.length,
+      runId,
+      authoritative: false,
+      submitting: submittingIdsRef.current.size > 0,
+    });
+  }, [runId]);
+
+  const handleCardAnswered = useCallback((requestId: string, result: AgentInputAnswerResult) => {
+    // 卡片已在提交期间被切走/卸载：不要再把旧 Run 的续跑结果回调给父级，
+    // 否则会覆盖当前对话的 activeRun / 消息 / 错误提示。
+    if (!mountedRef.current) return;
+    submittingIdsRef.current.delete(requestId);
+    answeredIdsRef.current.add(requestId);
+    loadSeqRef.current += 1;
+    const next = requestsRef.current.filter((item) => item.request_id !== requestId);
+    setRequests(next);
+    onPendingChangeRef.current?.(next.length);
+    onPendingStateChangeRef.current?.({
+      pending: next.length,
+      runId,
+      authoritative: false,
+      submitting: submittingIdsRef.current.size > 0,
+    });
+    onAnswered?.(result);
+    void load(false);
+  }, [load, onAnswered, runId]);
 
   if (requests.length === 0 && !error) return null;
 
   const index = Math.min(page, Math.max(requests.length - 1, 0));
   const current = requests[index];
+  const headerTitle = current?.kind === "approval" ? "这一步需要你确认" : "助手需要你确认偏好后继续";
   const pagerButton = "rounded-md p-1 text-[var(--foreground-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--foreground)] disabled:opacity-40 disabled:hover:bg-transparent";
 
   return (
     <div className="agent-bar space-y-1.5 border-t border-[var(--border)] px-3.5 py-2.5">
       <div className="flex items-center justify-between gap-2">
         <p className="text-[length:var(--agent-fs-xs)] font-semibold text-[var(--foreground)]">
-          助手需要你确认偏好后继续
+          {headerTitle}
         </p>
         <div className="flex shrink-0 items-center gap-0.5">
           {requests.length > 1 && (
@@ -337,7 +606,13 @@ export function AgentAskPanel({
         </p>
       )}
       {current && (
-        <AgentAskCard key={current.request_id} request={current} runId={runId} onAnswered={onAnswered} />
+        <AgentAskCard
+          key={current.request_id}
+          request={current}
+          runId={runId}
+          onAnswered={(result) => handleCardAnswered(current.request_id, result)}
+          onSubmittingChange={(active) => handleCardSubmittingChange(current.request_id, active)}
+        />
       )}
     </div>
   );

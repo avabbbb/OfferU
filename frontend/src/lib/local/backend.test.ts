@@ -8,10 +8,26 @@ vi.mock("@/lib/demo/keyVault", () => ({
   decryptSecret: async (secret?: { data: string }) => (secret?.data ? atob(secret.data) : ""),
 }));
 
-import { prepareAttachmentMessage, saveAttachment, zipEntries, zipRead, zipStore } from "@offeru/core";
+import { createApp } from "@offeru/backend/app";
+import { ConfigRuntime } from "@offeru/backend/routes/config";
+import {
+  AgentConversations,
+  prepareAttachmentMessage,
+  saveAttachment,
+  zipEntries,
+  zipRead,
+  zipStore,
+  type ChatRequest,
+  type LlmClient,
+  type LlmStreamEvent,
+  type ParsedToolCall,
+} from "@offeru/core";
 
 import { createLlmFetch, createLocalBackend, forwardToLocalBridge, isLocalApiRequest } from "./backend";
 import { connectLocalBridge, disconnectLocalBridge } from "@/lib/bridge";
+import { BrowserDemoStore } from "@/lib/demo/store";
+import { IndexedDbAgentRunStore } from "./agentRuns";
+import { indexedDbConfigStore } from "./config";
 
 const KEY = "sk-abcdefghijklmnop1234";
 const json = async (res: Response) => res.json() as Promise<Record<string, any>>;
@@ -213,5 +229,292 @@ describe("model fetch from the page", () => {
     const base = vi.fn(async () => { throw new TypeError("refused"); });
     await expect(createLlmFetch(base as never)("http://localhost:11434/v1/chat/completions")).rejects.toThrow("refused");
     expect(base).toHaveBeenCalledTimes(1);
+  });
+});
+describe("IndexedDbAgentRunStore conversation entries", () => {
+  it("appends monotonically under concurrency, persists across reload, and deletes with conversation", async () => {
+    const dbName = `offeru-test-entries-${Date.now()}-${Math.random()}`;
+    const store = new IndexedDbAgentRunStore(dbName);
+    const conversations = new AgentConversations(store);
+    const conv = await conversations.append(null, { role: "user", content: "第一条" });
+
+    const appended = await Promise.all([
+      store.appendConversationEntry(conv.id, { kind: "permission_mode", data: { mode: "edit" } }),
+      store.appendConversationEntry(conv.id, { kind: "message", data: { role: "user", content: "第一条" } }),
+      store.appendConversationEntry(conv.id, { kind: "message", data: { role: "assistant", content: "收到" } }),
+    ]);
+    expect(appended.map((item) => item.seq)).toEqual([1, 2, 3]);
+    await store.flush();
+
+    const reloaded = new IndexedDbAgentRunStore(dbName);
+    const listed = await reloaded.listConversationEntries(conv.id);
+    expect(listed.map((item) => [item.seq, item.kind])).toEqual([
+      [1, "permission_mode"],
+      [2, "message"],
+      [3, "message"],
+    ]);
+
+    expect(await conversations.delete(conv.id)).toBe(true);
+    await store.flush();
+    const afterDelete = new IndexedDbAgentRunStore(dbName);
+    expect(await afterDelete.listConversationEntries(conv.id)).toEqual([]);
+  });
+});
+
+interface BrowserScriptTurn {
+  text?: string;
+  calls?: Array<{ id: string; name: string; args: Record<string, unknown> }>;
+  waitGate?: { promise: Promise<void>; markEntered: () => void };
+}
+
+function createBrowserScriptedLlm(turns: BrowserScriptTurn[]) {
+  const queue = [...turns];
+  const seenMessages: unknown[][] = [];
+  const llm: LlmClient = {
+    provider: "browser-test",
+    model: "browser-model",
+    async chat() {
+      return queue.shift()?.text ?? null;
+    },
+    async *completeStream(request: ChatRequest): AsyncIterable<LlmStreamEvent> {
+      seenMessages.push(JSON.parse(JSON.stringify(request.messages)) as unknown[]);
+      const turn = queue.shift() ?? { text: "完成" };
+      if (turn.waitGate) {
+        turn.waitGate.markEntered();
+        if (!request.signal?.aborted) {
+          await new Promise<void>((resolve) => {
+            const onAbort = () => resolve();
+            request.signal?.addEventListener("abort", onAbort, { once: true });
+            void turn.waitGate!.promise.then(() => {
+              request.signal?.removeEventListener("abort", onAbort);
+              resolve();
+            });
+          });
+        }
+        if (request.signal?.aborted) {
+          yield {
+            type: "done",
+            result: {
+              provider: "browser-test",
+              model: "browser-model",
+              content: "",
+              reasoning: "",
+              toolCalls: [],
+              finishReason: "aborted",
+              usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0, estimated: false },
+            },
+          };
+          return;
+        }
+      }
+      const text = turn.text ?? "";
+      if (text) yield { type: "text_delta", text };
+      const toolCalls: ParsedToolCall[] = (turn.calls ?? []).map((call) => ({
+        id: call.id,
+        name: call.name,
+        arguments: JSON.stringify(call.args),
+        args: call.args,
+      }));
+      for (let i = 0; i < toolCalls.length; i += 1) {
+        const call = toolCalls[i];
+        yield { type: "tool_call_delta", index: i, id: call.id, name: call.name, arguments: call.arguments };
+      }
+      yield {
+        type: "done",
+        result: {
+          provider: "browser-test",
+          model: "browser-model",
+          content: text,
+          reasoning: "",
+          toolCalls,
+          finishReason: toolCalls.length ? "tool_calls" : "stop",
+          usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, estimated: false },
+        },
+      };
+    },
+  };
+  return {
+    llm,
+    seenMessages,
+    pushTurns: (...next: BrowserScriptTurn[]) => queue.push(...next),
+  };
+}
+
+async function createInPageApp(prefix: string, llm: LlmClient) {
+  const store = new BrowserDemoStore(
+    () => ({ version: 1, nextRecordId: 1, nextChangeId: 1, records: [], changes: [] }),
+    `${prefix}-records`,
+  );
+  await store.ready();
+  const agentRuns = new IndexedDbAgentRunStore(`${prefix}-runs`);
+  const config = new ConfigRuntime(
+    indexedDbConfigStore(`${prefix}-config`),
+    vi.fn(async () => new Response("{}", { status: 500 })) as never,
+  );
+  await config.get();
+  const app = createApp({
+    store,
+    runtime: "browser",
+    storage: "indexeddb",
+    config,
+    llm: () => llm,
+    fetch: vi.fn(async () => new Response("{}", { status: 500 })) as never,
+    agentRuns,
+    renderer: null,
+    mail: null,
+    superAgent: null,
+    autonomyScheduler: null,
+  });
+  return {
+    store,
+    agentRuns,
+    call: async (method: string, path: string, body?: unknown) => {
+      const res = await app.fetch(
+        new Request(`http://localhost${path}`, {
+          method,
+          headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        }),
+      );
+      const text = await res.text();
+      return { status: res.status, body: text ? JSON.parse(text) as Record<string, any> : {} };
+    },
+  };
+}
+
+describe("in-page local-web Agent permissions, approval loop, and abort contracts", () => {
+  it("persists /api/config/ default permission mode and conversation permission-mode across re-instantiation", async () => {
+    const prefix = `offeru-web-perm-${Date.now()}-${Math.random()}`;
+    const scripted1 = createBrowserScriptedLlm([{ text: "首次回复" }]);
+    const instance1 = await createInPageApp(prefix, scripted1.llm);
+
+    const initialCfg = await instance1.call("GET", "/api/config/");
+    expect(initialCfg.status).toBe(200);
+    expect(initialCfg.body.agent_default_permission_mode).toBe("edit");
+
+    expect((await instance1.call("PUT", "/api/config/", { agent_default_permission_mode: "invalid" })).status).toBe(400);
+    const putCfg = await instance1.call("PUT", "/api/config/", { agent_default_permission_mode: "full" });
+    expect(putCfg.status).toBe(200);
+    expect(putCfg.body.config.agent_default_permission_mode).toBe("full");
+
+    const started = await instance1.call("POST", "/api/agent/runtime/runs", { message: "用默认 full 开新对话" });
+    expect(started.status).toBe(200);
+    expect(started.body.run.llm_runtime.permission_mode).toBe("full");
+    const convId = started.body.conversation_id as string;
+
+    const switched = await instance1.call("PUT", `/api/agent/conversations/${convId}/permission-mode`, {
+      permission_mode: "read_only",
+    });
+    expect(switched.status).toBe(200);
+    expect(switched.body).toMatchObject({ ok: true, permission_mode: "read_only", persisted: true });
+    await instance1.agentRuns.flush();
+    await instance1.store.flush();
+
+    // Re-instantiate fresh in-page backend over the same IndexedDB namespaces
+    const scripted2 = createBrowserScriptedLlm([{ text: "重载后按 read_only 运行" }]);
+    const instance2 = await createInPageApp(prefix, scripted2.llm);
+
+    const cfgReloaded = await instance2.call("GET", "/api/config/");
+    expect(cfgReloaded.status).toBe(200);
+    expect(cfgReloaded.body.agent_default_permission_mode).toBe("full");
+
+    const permReloaded = await instance2.call("GET", `/api/agent/conversations/${convId}/permission-mode`);
+    expect(permReloaded.status).toBe(200);
+    expect(permReloaded.body).toEqual({
+      conversation_id: convId,
+      permission_mode: "read_only",
+      persisted: true,
+    });
+
+    const continued = await instance2.call("POST", "/api/agent/runtime/runs", {
+      message: "继续聊",
+      conversation_id: convId,
+    });
+    expect(continued.status).toBe(200);
+    expect(continued.body.run.llm_runtime.permission_mode).toBe("read_only");
+  });
+
+  it("closes the edit approval card allow/deny loop and supports conversation abort in local-web", async () => {
+    const prefix = `offeru-web-loop-${Date.now()}-${Math.random()}`;
+    const scripted = createBrowserScriptedLlm([]);
+    const backend = await createInPageApp(prefix, scripted.llm);
+
+    const jobRes = await backend.call("POST", "/api/tools/save", {
+      type: "job",
+      data: { company: "米哈游", title: "游戏客户端", status: "applied" },
+    });
+    const memRes = await backend.call("POST", "/api/tools/save", {
+      type: "memory",
+      data: { kind: "note", title: "保留面经", body: "不要删除" },
+    });
+    const jobId = jobRes.body.record.id as number;
+    const memId = memRes.body.record.id as number;
+
+    scripted.pushTurns(
+      {
+        calls: [
+          { id: "web_allow_job", name: "save", args: { type: "job", id: jobId, data: { status: "interview" } } },
+          { id: "web_deny_mem", name: "delete", args: { type: "memory", id: memId } },
+        ],
+      },
+      { text: "已更新米哈游为面试并保留了面经。" },
+    );
+
+    const first = await backend.call("POST", "/api/agent/runtime/runs", {
+      message: "更新岗位并清理面经",
+      initial_permission_mode: "edit",
+    });
+    expect(first.status).toBe(200);
+    expect(first.body.input_request).toMatchObject({
+      kind: "approval",
+      approval: [
+        expect.objectContaining({ tool_call_id: "web_allow_job", tool: "save" }),
+        expect.objectContaining({ tool_call_id: "web_deny_mem", tool: "delete" }),
+      ],
+    });
+    const runId = first.body.run.id as string;
+    const reqId = first.body.input_request.request_id as string;
+    const convId = first.body.conversation_id as string;
+
+    const answered = await backend.call("POST", `/api/agent/runtime/runs/${runId}/input-requests/${reqId}/answer`, {
+      answer_id: "ans_web_1",
+      decisions: { web_allow_job: "allow", web_deny_mem: "deny" },
+    });
+    expect(answered.status).toBe(200);
+    expect(answered.body).toMatchObject({
+      ok: true,
+      continuation: { ok: true, assistant_message: "已更新米哈游为面试并保留了面经。" },
+    });
+    expect((await backend.store.get("job", jobId))?.status).toBe("interview");
+    expect(await backend.store.get("memory", memId)).not.toBeNull();
+
+    // Abort an active turn waiting at LLM gate via POST /api/agent/runtime/conversations/:id/abort
+    let openGate!: () => void;
+    let markEntered!: () => void;
+    const gatePromise = new Promise<void>((resolve) => { openGate = resolve; });
+    const enteredPromise = new Promise<void>((resolve) => { markEntered = resolve; });
+    scripted.pushTurns(
+      { waitGate: { promise: gatePromise, markEntered }, text: "不会返回" },
+      { text: "中止后马上开始的新一轮成功。" },
+    );
+
+    const inflight = backend.call("POST", "/api/agent/runtime/runs", {
+      message: "阻塞一轮",
+      conversation_id: convId,
+    });
+    await enteredPromise;
+
+    const aborted = await backend.call("POST", `/api/agent/runtime/conversations/${convId}/abort`);
+    expect(aborted.status).toBe(200);
+    expect(aborted.body).toMatchObject({ ok: true, aborted: true, run: { status: "cancelled" } });
+    openGate();
+    await inflight;
+
+    const restarted = await backend.call("POST", "/api/agent/runtime/runs", {
+      message: "立即重试",
+      conversation_id: convId,
+    });
+    expect(restarted.status).toBe(200);
+    expect(restarted.body.assistant_message).toBe("中止后马上开始的新一轮成功。");
   });
 });

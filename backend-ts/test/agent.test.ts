@@ -365,12 +365,12 @@ describe("SSE", () => {
     const replies = seen[1].messages.filter((message) => message.role === "tool").map((message) => JSON.parse(String(message.content)));
     expect(replies[0]).toMatchObject({ ok: false, error: { code: "read_only", retryable: false } });
     expect(replies[0].error.message).toContain("save");
-    expect(replies[0].error.suggestedAction).toContain("可写");
+    expect(replies[0].error.suggestedAction).toContain("可修改");
     expect(replies[1].ok).not.toBe(false); // overview 照常
     expect(await store.all("memory")).toHaveLength(0);
-    // 写类工具的描述里标了只读
-    expect(seen[0].tools?.find((tool) => tool.name === "save")?.description).toMatch(/^【只读模式下不可用/);
-    expect(seen[0].tools?.find((tool) => tool.name === "search")?.description).not.toMatch(/只读模式/);
+    // 只读档对模型隐藏纯写工具，保留读工具
+    expect(seen[0].tools?.some((tool) => tool.name === "save")).toBe(false);
+    expect(seen[0].tools?.some((tool) => tool.name === "search")).toBe(true);
     expect((await call("POST", "/api/agent/runtime/runs", { message: "x", sandbox: "yolo" })).status).toBe(400);
   });
 
@@ -420,6 +420,6 @@ describe("runtime + browser-shaped store", () => {
     expect(events.at(-1)).toMatchObject({ type: "recovery.interrupted", payload: { resume_available: true } });
     // records/changes untouched by the new tables
     const tables = store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map((row: any) => row.name);
-    expect(tables).toEqual(["agent_conversations", "agent_input_requests", "agent_run_events", "agent_runs", "agent_sessions", "changes", "records"]);
+    expect(tables).toEqual(["agent_conversation_entries", "agent_conversations", "agent_input_requests", "agent_run_events", "agent_runs", "agent_sessions", "changes", "records"]);
   });
 });

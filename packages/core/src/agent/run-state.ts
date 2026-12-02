@@ -7,6 +7,8 @@
 
 import { CoreError, type Json } from "../types";
 import type { ChatMessage } from "../llm";
+import type { HighRiskRule } from "./approval";
+import { isPermissionMode, type PermissionMode } from "./permission-mode";
 
 
 export const RUN_SCHEMA_VERSION = "offeru.agent_runs.v2";
@@ -85,6 +87,7 @@ export interface AgentInputRequest {
   request_id: string;
   run_id: string;
   status: "pending" | "answered" | "expired";
+  kind?: "ask" | "approval";
   question: string;
   reason: string;
   options: Json[];
@@ -93,6 +96,8 @@ export interface AgentInputRequest {
   min_selections: number;
   max_selections: number;
   allow_skip: boolean;
+  approval?: ApprovalCardItem[];
+  approval_batch?: ApprovalBatchCall[];
   answer: Json | null;
   answer_digest: string;
   created_at: string;
@@ -121,6 +126,26 @@ export interface SharedByoaToolStep {
   record_id?: number | null;
 }
 
+export interface ApprovalCardItem {
+  tool_call_id: string;
+  tool: string;
+  args: Json;
+  rule: HighRiskRule | null;
+  action_label: string;
+  preview_lines: string[];
+  record_updated_at: string | null;
+  reason?: string;
+}
+
+export interface ApprovalBatchCall {
+  tool_call_id: string;
+  tool: string;
+  args: Json;
+  high_risk: boolean;
+  rule?: HighRiskRule | null;
+  record_updated_at?: string | null;
+}
+
 export interface ConversationMessage {
   role: "user" | "assistant";
   content: string;
@@ -137,6 +162,35 @@ export interface ConversationMessage {
   media_assets?: SharedByoaMediaAsset[];
   /** True when this message was synced via share_byoa_turn. */
   shared_byoa?: boolean;
+}
+
+export type ConversationEntryKind = "message" | "permission_mode" | "interrupted" | "approval_exec_start";
+
+export interface ConversationEntry {
+  id: string;
+  conversation_id: string;
+  seq: number;
+  kind: ConversationEntryKind;
+  created_at: string;
+  data: Json;
+}
+
+export interface ConversationEntryInput {
+  id?: string;
+  kind: ConversationEntryKind;
+  created_at?: string;
+  data: Json;
+}
+
+/** Return the latest valid permission_mode recorded in a conversation's entry stream, or null if absent. */
+export function latestConversationPermissionMode(entries: ConversationEntry[]): PermissionMode | null {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (entry?.kind !== "permission_mode" || !entry.data || typeof entry.data !== "object" || Array.isArray(entry.data)) continue;
+    const mode = (entry.data as Record<string, unknown>).mode;
+    if (isPermissionMode(mode)) return mode;
+  }
+  return null;
 }
 
 export interface Conversation {
@@ -184,6 +238,9 @@ export interface AgentRunStore {
   getConversation(id: string): Promise<Conversation | null>;
   putConversation(conversation: Conversation): Promise<void>;
   deleteConversation(id: string): Promise<boolean>;
+  appendConversationEntry(conversationId: string, entry: ConversationEntryInput): Promise<ConversationEntry>;
+  listConversationEntries(conversationId: string): Promise<ConversationEntry[]>;
+  deleteConversationEntries(conversationId: string): Promise<void>;
   /** All-or-nothing and serialized (sequence allocation relies on it). Never nested. */
   transaction<T>(fn: () => Promise<T>): Promise<T>;
 }
@@ -462,8 +519,10 @@ export class AgentRunState {
 
   // ---- structured Ask ----
 
+
   async createInputRequest(runId: string, input: {
-    question: string;
+    kind?: "ask" | "approval";
+    question?: string;
     reason?: string;
     options?: Json[];
     allow_free_text?: boolean;
@@ -471,22 +530,35 @@ export class AgentRunState {
     min_selections?: unknown;
     max_selections?: unknown;
     allow_skip?: boolean;
+    approval?: ApprovalCardItem[];
+    approval_batch?: ApprovalBatchCall[];
   }): Promise<AgentInputRequest> {
-    const question = String(input.question || "").trim();
-    if (!question) throw new CoreError("request_user_input 需要非空 question。", "invalid");
+    const kind: "ask" | "approval" = input.kind === "approval" ? "approval" : "ask";
+    let question = String(input.question || "").trim();
+    if (kind === "approval") {
+      if (!Array.isArray(input.approval) || input.approval.length === 0) {
+        throw new CoreError("确认卡需要至少一条待确认操作。", "invalid");
+      }
+      question = question || "这一步需要你确认";
+    } else if (!question) {
+      throw new CoreError("request_user_input 需要非空 question。", "invalid");
+    }
+
     const seen = new Set<string>();
     const options: Json[] = [];
-    for (const item of input.options || []) {
-      const optionId = String(item?.option_id || "").trim();
-      if (!optionId || seen.has(optionId)) continue;
-      seen.add(optionId);
-      const clean: Json = {};
-      for (const key of ["option_id", "label", "description"]) if (key in item) clean[key] = item[key];
-      if (item.recommended === true) clean.recommended = true;
-      options.push(clean);
+    if (kind !== "approval") {
+      for (const item of input.options || []) {
+        const optionId = String(item?.option_id || "").trim();
+        if (!optionId || seen.has(optionId)) continue;
+        seen.add(optionId);
+        const clean: Json = {};
+        for (const key of ["option_id", "label", "description"]) if (key in item) clean[key] = item[key];
+        if (item.recommended === true) clean.recommended = true;
+        options.push(clean);
+      }
     }
-    const mode = selectionMode(input.selection_mode);
-    if (mode === "single") {
+    const mode = kind === "approval" ? "single" : selectionMode(input.selection_mode);
+    if (mode === "single" && kind !== "approval") {
       let first = true;
       for (const option of options) {
         if (!option.recommended) continue;
@@ -494,29 +566,43 @@ export class AgentRunState {
         first = false;
       }
     }
-    const [min, max] = selectionBounds(mode, input.min_selections, input.max_selections, options.length);
-    const signature = await canonicalJsonDigest({ question, options });
+    const [min, max] = kind === "approval"
+      ? [0, 0]
+      : selectionBounds(mode, input.min_selections, input.max_selections, options.length);
+    const cleanApproval = kind === "approval" ? redactSecrets(input.approval!) : undefined;
+    const cleanBatch = kind === "approval" && Array.isArray(input.approval_batch)
+      ? redactSecrets(input.approval_batch)
+      : undefined;
+    const signature = kind === "approval"
+      ? await canonicalJsonDigest({ kind: "approval", approval: cleanApproval })
+      : await canonicalJsonDigest({ question, options });
     return this.store.transaction(async () => {
       const run = await this.store.getRun(runId);
       if (!run) throw new CoreError(`Agent Run ${runId} 不存在。`, "not_found");
       if (TERMINAL_STATUSES.has(run.status)) throw new CoreError(`Agent Run ${runId} 已结束（status=${run.status}），不能再提问`, "conflict");
       const pending = (await this.store.listInputRequests(runId)).filter((item) => item.status === "pending");
       for (const item of pending) {
-        if (await canonicalJsonDigest({ question: item.question, options: item.options }) === signature) return item;
+        const itemSig = item.kind === "approval"
+          ? await canonicalJsonDigest({ kind: "approval", approval: item.approval ?? [] })
+          : await canonicalJsonDigest({ question: item.question, options: item.options });
+        if (itemSig === signature) return item;
       }
       if (pending.length) throw new CoreError("该 Agent Run 已有一个待回答的提问；请先回答它再提问。", "conflict");
       const request: AgentInputRequest = {
         request_id: `input_${randomHex(32)}`,
         run_id: runId,
         status: "pending",
+        kind,
         question: question.slice(0, 4000),
         reason: String(input.reason || "").slice(0, 2000),
         options: redactSecrets(options),
-        allow_free_text: input.allow_free_text !== false,
+        allow_free_text: kind === "approval" ? true : input.allow_free_text !== false,
         selection_mode: mode,
         min_selections: min,
         max_selections: max,
-        allow_skip: input.allow_skip !== false,
+        allow_skip: kind === "approval" ? false : input.allow_skip !== false,
+        ...(cleanApproval ? { approval: cleanApproval } : {}),
+        ...(cleanBatch ? { approval_batch: cleanBatch } : {}),
         answer: null,
         answer_digest: "",
         created_at: this.now(),
@@ -596,7 +682,44 @@ export function selectionBounds(mode: string, minRaw: unknown, maxRaw: unknown, 
   return [lower, upper];
 }
 
+const isPlainInputObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
 export function validateInputAnswer(request: AgentInputRequest, answer: Json): string[] {
+  if (request.kind === "approval") {
+    const errors: string[] = [];
+    if (Boolean(answer.skipped)) {
+      errors.push("确认卡不能跳过。");
+      return errors;
+    }
+    const freeText = String(answer.free_text || "").trim();
+    const decisions = answer.decisions;
+    if (freeText) {
+      if (decisions !== undefined && decisions !== null) {
+        if (!isPlainInputObject(decisions) || Object.keys(decisions).length > 0) {
+          errors.push("填写补充指令时不能同时提交逐条决定。");
+        }
+      }
+      return errors;
+    }
+    if (!isPlainInputObject(decisions)) {
+      errors.push("请为每一项待确认操作选择允许或拒绝，或输入其他指示。");
+      return errors;
+    }
+    const expectedIds = (request.approval ?? []).map((item) => item.tool_call_id);
+    const expectedSet = new Set(expectedIds);
+    const missing = expectedIds.filter((id) => !Object.prototype.hasOwnProperty.call(decisions, id));
+    if (missing.length) errors.push(`缺少待确认项的决定：${missing.join("、")}。`);
+    const unknown = Object.keys(decisions).filter((id) => !expectedSet.has(id));
+    if (unknown.length) errors.push(`包含未知的待确认项：${unknown.join("、")}。`);
+    for (const [id, value] of Object.entries(decisions)) {
+      if (expectedSet.has(id) && value !== "allow" && value !== "deny") {
+        errors.push(`待确认项 ${id} 的决定只能是 allow 或 deny。`);
+      }
+    }
+    return errors;
+  }
+
   const selected = Array.isArray(answer.selected_option_ids) ? answer.selected_option_ids.map(String) : [];
   const freeText = String(answer.free_text || "").trim();
   const skipped = Boolean(answer.skipped);
@@ -866,6 +989,8 @@ export class MemoryAgentRunStore implements AgentRunStore {
   private requests = new Map<string, AgentInputRequest>();
   private sessions = new Map<string, ChatMessage[]>();
   private conversations = new Map<string, Conversation>();
+  private entries = new Map<string, ConversationEntry[]>();
+  private entryIds = new Set<string>();
   private queue: Promise<unknown> = Promise.resolve();
 
   async getRun(id: string) {
@@ -953,6 +1078,43 @@ export class MemoryAgentRunStore implements AgentRunStore {
     this.conversations.set(conversation.id, shallowCloneConversation(conversation));
   }
   async deleteConversation(id: string) { return this.conversations.delete(id); }
+
+  private appendEntrySync(conversationId: string, entry: ConversationEntryInput): ConversationEntry {
+    const list = this.entries.get(conversationId) ?? [];
+    const id = entry.id || `entry_${randomHex(24)}`;
+    if (this.entryIds.has(id)) throw new CoreError(`对话条目 ${id} 已存在`, "conflict");
+    const maxSeq = list.reduce((max, item) => (item.seq > max ? item.seq : max), 0);
+    const record: ConversationEntry = {
+      id,
+      conversation_id: conversationId,
+      seq: maxSeq + 1,
+      kind: entry.kind,
+      created_at: entry.created_at || nowUtc(),
+      data: JSON.parse(JSON.stringify(entry.data ?? {})) as Json,
+    };
+    list.push(record);
+    this.entries.set(conversationId, list);
+    this.entryIds.add(id);
+    return JSON.parse(JSON.stringify(record)) as ConversationEntry;
+  }
+
+  async appendConversationEntry(conversationId: string, entry: ConversationEntryInput): Promise<ConversationEntry> {
+    return this.appendEntrySync(conversationId, entry);
+  }
+
+  async listConversationEntries(conversationId: string): Promise<ConversationEntry[]> {
+    return [...(this.entries.get(conversationId) ?? [])]
+      .sort((a, b) => a.seq - b.seq)
+      .map((item) => JSON.parse(JSON.stringify(item)) as ConversationEntry);
+  }
+
+  async deleteConversationEntries(conversationId: string): Promise<void> {
+    const list = this.entries.get(conversationId);
+    if (list) {
+      for (const item of list) this.entryIds.delete(item.id);
+      this.entries.delete(conversationId);
+    }
+  }
 
   /** Serializes transactions (they must not nest). No rollback: memory only. */
   transaction<T>(fn: () => Promise<T>): Promise<T> {

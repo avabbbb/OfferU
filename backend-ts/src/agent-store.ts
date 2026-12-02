@@ -17,8 +17,12 @@ import type {
   AgentRunStore,
   ChatMessage,
   Conversation,
+  ConversationEntry,
+  ConversationEntryInput,
+  ConversationEntryKind,
+  Json,
 } from "@offeru/core";
-import { CoreError } from "@offeru/core";
+import { CoreError, nowUtc, randomHex } from "@offeru/core";
 
 import type { SqliteCoreStore } from "./store";
 
@@ -40,6 +44,10 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
 CREATE TABLE IF NOT EXISTS agent_conversations (
   id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, messages TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS agent_conversations_updated ON agent_conversations(updated_at);
+CREATE TABLE IF NOT EXISTS agent_conversation_entries (
+  id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL,
+  created_at TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(conversation_id, seq));
+CREATE INDEX IF NOT EXISTS agent_conversation_entries_conv ON agent_conversation_entries(conversation_id, seq);
 `;
 
 type DataRow = { data: string };
@@ -195,6 +203,55 @@ export class SqliteAgentRunStore implements AgentRunStore {
   async deleteConversation(id: string): Promise<boolean> {
     this.convCache.delete(id);
     return Number(this.stmt("DELETE FROM agent_conversations WHERE id=?").run(id).changes) > 0;
+  }
+
+  private appendConversationEntrySync(conversationId: string, entry: ConversationEntryInput): ConversationEntry {
+    const row = this.stmt(
+      "SELECT COALESCE(MAX(seq), 0) AS max_seq FROM agent_conversation_entries WHERE conversation_id=?",
+    ).get(conversationId) as { max_seq: number };
+    const seq = Number(row.max_seq || 0) + 1;
+    const record: ConversationEntry = {
+      id: entry.id || `entry_${randomHex(24)}`,
+      conversation_id: conversationId,
+      seq,
+      kind: entry.kind,
+      created_at: entry.created_at || nowUtc(),
+      data: entry.data ?? {},
+    };
+    try {
+      this.stmt(
+        "INSERT INTO agent_conversation_entries(id, conversation_id, seq, kind, created_at, data) VALUES (?,?,?,?,?,?)",
+      ).run(record.id, record.conversation_id, record.seq, record.kind, record.created_at, JSON.stringify(record.data));
+    } catch (cause) {
+      if (String((cause as Error)?.message || "").includes("UNIQUE")) {
+        throw new CoreError(`对话条目冲突（id=${record.id}, seq=${record.seq}）`, "conflict");
+      }
+      throw cause;
+    }
+    return JSON.parse(JSON.stringify(record)) as ConversationEntry;
+  }
+
+  async appendConversationEntry(conversationId: string, entry: ConversationEntryInput): Promise<ConversationEntry> {
+    if (this.core.inTransaction()) return this.appendConversationEntrySync(conversationId, entry);
+    return this.transaction(async () => this.appendConversationEntrySync(conversationId, entry));
+  }
+
+  async listConversationEntries(conversationId: string): Promise<ConversationEntry[]> {
+    const rows = this.stmt(
+      "SELECT id, conversation_id, seq, kind, created_at, data FROM agent_conversation_entries WHERE conversation_id=? ORDER BY seq ASC",
+    ).all(conversationId) as Array<{ id: string; conversation_id: string; seq: number; kind: ConversationEntryKind; created_at: string; data: string }>;
+    return rows.map((row) => ({
+      id: row.id,
+      conversation_id: row.conversation_id,
+      seq: Number(row.seq),
+      kind: row.kind,
+      created_at: row.created_at,
+      data: JSON.parse(row.data) as Json,
+    }));
+  }
+
+  async deleteConversationEntries(conversationId: string): Promise<void> {
+    this.stmt("DELETE FROM agent_conversation_entries WHERE conversation_id=?").run(conversationId);
   }
 
   /** Same queue as record writes: one connection, one writer at a time. */

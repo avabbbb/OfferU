@@ -13,7 +13,7 @@ import { decideAgentActionInDesktop } from "./desktop-proposal-decision";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { liteToken } from "./liteSession";
 import { parseAgentAttachment, type AgentAttachment } from "./agentAttachments";
-import type { AgentInputAnswerBody, AgentInputAnswerResult } from "./agentAsk";
+import type { AgentInputAnswerBody, AgentInputAnswerResult, AgentPermissionMode } from "./agentAsk";
 export interface AgentContextRequest {
   scope: string;
   route: string;
@@ -30,6 +30,7 @@ export type {
   AgentInputAnswerResult,
   AgentInputOption,
   AgentInputRequestView,
+  AgentPermissionMode,
 } from "./agentAsk";
 
 export function dataModeLabel(mode?: unknown): string {
@@ -578,6 +579,8 @@ export const agentRuntimeApi = {
     model?: string;
     reasoning_effort?: "" | "minimal" | "low" | "medium" | "high";
     approval_mode?: "auto" | "ask";
+    /** 三档权限：read_only / edit / full。 */
+    initial_permission_mode?: AgentPermissionMode;
     /** read_only：只读沙箱，Agent 的写类工具一律被拦下。 */
     sandbox?: "read_only" | "workspace_write";
     attachments?: string[];
@@ -728,6 +731,21 @@ export const agentRuntimeApi = {
     request<{ ok: boolean; run: AgentRunRecord }>(
       `/api/agent/runtime/runs/${encodeURIComponent(runId)}/abort`,
       { method: "POST" }
+    ),
+  /** 按对话立即中止当前运行（包含尚未生成 run_id 的准备窗口）并等待槽位释放完成。 */
+  abortConversation: (conversationId: string) =>
+    request<{ ok: boolean; aborted: boolean; expired_input_requests?: number; run?: AgentRunRecord }>(
+      `/api/agent/runtime/conversations/${encodeURIComponent(conversationId)}/abort`,
+      { method: "POST" }
+    ),
+  getConversationPermissionMode: (conversationId: string) =>
+    request<{ conversation_id: string; permission_mode: AgentPermissionMode; persisted: boolean }>(
+      `/api/agent/conversations/${encodeURIComponent(conversationId)}/permission-mode`
+    ),
+  setConversationPermissionMode: (conversationId: string, permission_mode: AgentPermissionMode) =>
+    request<{ ok: boolean; conversation_id: string; permission_mode: AgentPermissionMode; persisted: boolean }>(
+      `/api/agent/conversations/${encodeURIComponent(conversationId)}/permission-mode`,
+      { method: "PUT", body: JSON.stringify({ permission_mode }) }
     ),
   run: (runId: string) =>
     request<{ run: AgentRunRecord }>(`/api/agent/runs/${encodeURIComponent(runId)}`),

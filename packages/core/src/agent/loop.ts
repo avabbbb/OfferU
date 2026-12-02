@@ -75,6 +75,12 @@ export interface LoopOptions {
   takeSteering?: () => ChatMessage[];
   /** Non-destructive peek checked between tool calls/batches for Hark-style mid-turn steering preemption. */
   hasPendingSteering?: () => boolean;
+  /** Synchronously called when the loop decides it will never sample the model again. */
+  closeSteer?: () => void;
+  /** Called immediately when a durable user (steering), assistant, or tool message is appended. */
+  onMessageAppend?: (message: ChatMessage) => void | Promise<void>;
+  /** Optional host hook run before each remaining unexecuted tool call in a batch. */
+  beforeToolBatch?: (remainingCalls: Array<{ id: string; name: string; args: Record<string, unknown> }>) => Promise<{ suspend: true; placeholderText?: string } | { suspend: false } | null | undefined>;
   /**
    * Called with the full session at every point a resume must not lose: after the assistant
    * message that asks for tools (before any runs), after each tool batch / write, and at turn end.
@@ -102,6 +108,8 @@ export interface LoopResult {
   assistantText: string;
   /** Assistant turns used. */
   turns: number;
+  /** True when the loop ended because a tool asked to terminate (Ask / approval card). */
+  terminated: boolean;
   error?: string;
   usage?: LlmUsage;
 }
@@ -173,7 +181,8 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
   const emit = async (event: LoopEvent) => { await options.emit?.(event); };
   const session: ChatMessage[] = [...options.messages];
   const toolsByName = new Map(options.tools.map((tool) => [tool.name, tool]));
-  const { specs, tokens: specTokens } = sharedSpecsAndTokens(options.tools);
+  const visibleTools = options.tools.filter((tool) => !tool.hiddenFromModel);
+  const { specs, tokens: specTokens } = sharedSpecsAndTokens(visibleTools);
   const mask = options.maskPii !== false;
   const piiVault = mask ? new PiiSessionVault() : null;
   const compaction = options.compaction === false ? null : options.compaction ?? DEFAULT_COMPACTION;
@@ -184,10 +193,19 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
   let lastText = "";
   let lastUsage: LlmUsage | undefined;
   let lastFinish: LoopStopReason = "stop";
+  let terminated = false;
+  let steerClosed = false;
+
+  const closeSteer = () => {
+    if (steerClosed) return;
+    steerClosed = true;
+    options.closeSteer?.();
+  };
 
   const finish = async (stopReason: LoopStopReason, error?: string): Promise<LoopResult> => {
+    closeSteer();
     await emit({ type: "agent_end" });
-    return { messages: session, stopReason, assistantText: lastText, turns, ...(error ? { error } : {}), ...(lastUsage ? { usage: lastUsage } : {}) };
+    return { messages: session, stopReason, assistantText: lastText, turns, terminated, ...(error ? { error } : {}), ...(lastUsage ? { usage: lastUsage } : {}) };
   };
 
   const executeOneCall = async (call: ParsedToolCall): Promise<AgentToolResult> => {
@@ -214,7 +232,10 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
       pending = [{ role: "user", content: SOFT_LIMIT_REMINDER }, ...pending];
       softInjected = true;
     }
-    session.push(...pending);
+    for (const msg of pending) {
+      session.push(msg);
+      await options.onMessageAppend?.(msg);
+    }
     pending = [];
 
     if (options.signal?.aborted) {
@@ -297,6 +318,9 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
     if (toolCalls.length) assistant.tool_calls = toChatToolCalls(toolCalls);
     session.push(assistant);
     lastText = content;
+    if (content || toolCalls.length) {
+      await options.onMessageAppend?.(assistant);
+    }
 
     if (lastFinish === "error" || lastFinish === "aborted") {
       await emit({ type: "turn_end", usage: lastUsage ?? { input_tokens: 0, output_tokens: 0, total_tokens: 0, estimated: true }, messages: session });
@@ -313,12 +337,14 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
       // If the user sent a mid-turn steering message after work started, remaining unexecuted tool
       // calls short-circuit immediately so the next turn pivots to the user's new scope (Hark-style).
       let steeredSkip = false;
+      let suspended = false;
+      let placeholderText = "等待用户确认，结果会在后续消息中给出。";
       for (let index = 0; index < toolCalls.length; ) {
         const call = toolCalls[index];
-        if (!terminate && !steeredSkip && options.hasPendingSteering?.()) {
+        if (!terminate && !steeredSkip && options.hasPendingSteering?.() && !toolCalls.some((item) => item.name === "request_user_input")) {
           steeredSkip = true;
         }
-        if (!terminate && !steeredSkip && !options.signal?.aborted && isParallelSafeCall(call) && index + 1 < toolCalls.length && isParallelSafeCall(toolCalls[index + 1])) {
+        if (!terminate && !suspended && !steeredSkip && !options.signal?.aborted && isParallelSafeCall(call) && index + 1 < toolCalls.length && isParallelSafeCall(toolCalls[index + 1])) {
           let end = index + 1;
           while (end < toolCalls.length && isParallelSafeCall(toolCalls[end])) end += 1;
           const batch = toolCalls.slice(index, end);
@@ -330,8 +356,14 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
             const item = batch[i];
             const res = results[i];
             await emit({ type: "tool_execution_end", tool_call_id: item.id, tool_name: item.name, args: item.args, result: resultView(item.id, item.name, res), is_error: res.isError });
-            session.push(toolMessage(item.id, item.name, res));
-            if (res.terminate) terminate = true;
+            const msg = toolMessage(item.id, item.name, res);
+            session.push(msg);
+            await options.onMessageAppend?.(msg);
+            if (res.terminate) {
+              terminate = true;
+              terminated = true;
+              closeSteer();
+            }
           }
           await options.onSavePoint?.(session);
           index = end;
@@ -339,16 +371,40 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
           continue;
         }
 
+        if (!terminate && !suspended && !steeredSkip) {
+          const hook = options.beforeToolBatch
+            ? await options.beforeToolBatch(toolCalls.slice(index).map((item) => ({ id: item.id, name: item.name, args: item.args })))
+            : null;
+          if (hook?.suspend) {
+            suspended = true;
+            terminate = true;
+            terminated = true;
+            closeSteer();
+            if (hook.placeholderText) placeholderText = hook.placeholderText;
+          }
+        }
+
         await emit({ type: "tool_execution_start", tool_call_id: call.id, tool_name: call.name, args: call.args });
-        const result = terminate
-          ? failureResult(toolFailure("aborted", "这一轮已暂停等用户回答，后面的工具没有执行", { suggestedAction: "等用户回答后再调。" }), true)
-          : steeredSkip
-            ? failureResult(toolFailure("aborted", "用户发来新转向引导，已跳过剩余未执行工具并立即按新方向继续", { suggestedAction: "立即阅读用户最新转向消息，按调整后的范围继续。" }))
-            : await executeOneCall(call);
+        const result = suspended
+          ? {
+            text: JSON.stringify({ ok: true, pending_approval: true, message: placeholderText }),
+            isError: false,
+          }
+          : terminate
+            ? failureResult(toolFailure("aborted", "这一轮已暂停等用户回答，后面的工具没有执行", { suggestedAction: "等用户回答后再调。" }), true)
+            : steeredSkip
+              ? failureResult(toolFailure("aborted", "用户发来新转向引导，已跳过剩余未执行工具并立即按新方向继续", { suggestedAction: "立即阅读用户最新转向消息，按调整后的范围继续。" }))
+              : await executeOneCall(call);
         await emit({ type: "tool_execution_end", tool_call_id: call.id, tool_name: call.name, args: call.args, result: resultView(call.id, call.name, result), is_error: result.isError });
-        session.push(toolMessage(call.id, call.name, result));
+        const msg = toolMessage(call.id, call.name, result);
+        session.push(msg);
+        await options.onMessageAppend?.(msg);
         await options.onSavePoint?.(session);
-        if (result.terminate) terminate = true;
+        if (result.terminate) {
+          terminate = true;
+          terminated = true;
+          closeSteer();
+        }
         index += 1;
         if (options.signal?.aborted && !terminate) break;
       }
@@ -357,8 +413,13 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
     await emit({ type: "turn_end", usage: lastUsage ?? { input_tokens: 0, output_tokens: 0, total_tokens: 0, estimated: true }, messages: session });
     await options.onSavePoint?.(session);
     if (options.signal?.aborted) return finish("aborted");
+    if (terminated) return finish(lastFinish);
     pending = options.takeSteering?.() ?? [];
+    if (!moreToolCalls && !pending.length) {
+      closeSteer();
+    }
   }
+  closeSteer();
   return finish(lastFinish);
 }
 

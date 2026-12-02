@@ -1,21 +1,24 @@
 "use client";
 
-// 输入框底栏：模型胶囊（服务 › 模型 › 思考强度 三级级联）+ 模式胶囊。
+// 输入框底栏：模型胶囊（服务 › 模型 › 思考强度 三级级联）+ 统一三档权限胶囊（只读 / 可修改 / 完全权限）。
 // 级联与强度判定移植自 avabbbb/Flovart@28c79bf:components/agent/AgentModelPicker.tsx（MIT）的
 // ThinkingSubmenu / supportedThinkingLevels；OfferU 里强度档位由后端
 // GET /api/agent/runtime/models 按服务 / 模型给出（packages/core/src/llm-reasoning.ts），这里不写死。
-// 外观沿用 OfferU 的 Menu（浅色玻璃、Radix 键盘：↑↓ 移动、→/Enter 展开、←/Esc 收回）。
+// 外观沿用 OfferU 的 Menu 与 Dialog（浅色玻璃、Radix 键盘：↑↓ 移动、→/Enter 展开、←/Esc 收回）。
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronDown, Hand, Lock, PencilLine, Settings, Sparkles, Zap } from "lucide-react";
-import { Menu, type MenuItem } from "@/components/ui";
-import { agentRuntimeApi, type AgentModelService } from "@/lib/api";
+import { ChevronDown, Lock, PencilLine, Settings, ShieldAlert, Sparkles } from "lucide-react";
+import { Button, Dialog, Menu, type MenuItem } from "@/components/ui";
+import { cx } from "@/components/ui/cx";
+import { agentRuntimeApi, type AgentModelService, type AgentPermissionMode } from "@/lib/api";
 import { MODEL_SETTINGS_ROUTE } from "@/lib/agentRecovery";
 
 export type ReasoningEffort = "" | "minimal" | "low" | "medium" | "high";
+export type PermissionMode = AgentPermissionMode;
+
+/** 仅兼容历史 localStorage 解析，不再作为独立 UI 控件。 */
 export type ApprovalMode = "auto" | "ask";
-/** 沙箱：workspace_write 可写（默认）/ read_only 只读——只读时 Agent 的写类工具一律被拦下。 */
 export type SandboxMode = "workspace_write" | "read_only";
 
 export interface ComposerOptions {
@@ -23,40 +26,135 @@ export interface ComposerOptions {
   /** Model id inside the chosen service; "" = the service's configured model. */
   model: string;
   reasoningEffort: ReasoningEffort;
-  approvalMode: ApprovalMode;
+  permissionMode?: PermissionMode;
+  /** @deprecated 仅兼容历史 localStorage 迁移 */
+  approvalMode?: ApprovalMode;
+  /** @deprecated 仅兼容历史 localStorage 迁移 */
   sandbox?: SandboxMode;
 }
 
 const STORAGE_KEY = "offeru.agent.composer";
-const DEFAULT_OPTIONS: ComposerOptions = { llmConfigId: "", model: "", reasoningEffort: "", approvalMode: "auto", sandbox: "workspace_write" };
+const DEFAULT_OPTIONS: ComposerOptions = {
+  llmConfigId: "",
+  model: "",
+  reasoningEffort: "",
+  permissionMode: "edit",
+};
 
-const MODES: Array<{ id: ApprovalMode; label: string; hint: string }> = [
-  { id: "ask", label: "询问", hint: "每一步写入都先问你" },
-  { id: "auto", label: "自动", hint: "可撤销的直接做，不可撤销的才问你" },
-];
+export const PERMISSION_MODE_META: Record<PermissionMode, { label: string; shortHint: string; hint: string }> = {
+  read_only: {
+    label: "只读",
+    shortHint: "只查、只给建议；任何修改数据的操作都会被拦下",
+    hint: "只查、只给建议；任何修改数据的操作都会被拦下",
+  },
+  edit: {
+    label: "可修改",
+    shortHint: "常规写入直接生效并可撤销；高风险操作会先弹卡确认",
+    hint: "常规写入直接生效并可撤销；删除、改投递状态与覆盖主简历会先弹卡确认",
+  },
+  full: {
+    label: "完全权限",
+    shortHint: "所有操作直接执行，不再弹出确认卡",
+    hint: "所有操作直接执行，删除记录、改投递状态与覆盖主简历不再确认",
+  },
+};
 
-const SANDBOXES: Array<{ id: SandboxMode; label: string; hint: string }> = [
-  { id: "workspace_write", label: "可写", hint: "Agent 可以改档案、岗位和文档（都能撤销）" },
-  { id: "read_only", label: "只读", hint: "只查、只给建议；任何写入都会被拦下" },
-];
+const PERMISSION_ORDER: PermissionMode[] = ["read_only", "edit", "full"];
 
-/** 「模式」菜单：写入确认（询问 / 自动）+ 沙箱（可写 / 只读）。 */
-export function modeMenuItems(options: ComposerOptions, onChange: (patch: Partial<ComposerOptions>) => void): MenuItem[] {
-  const mode = MODES.find((item) => item.id === options.approvalMode) || MODES[1];
-  const sandbox = options.sandbox === "read_only" ? "read_only" : "workspace_write";
+export function isPermissionMode(value: unknown): value is PermissionMode {
+  return value === "read_only" || value === "edit" || value === "full";
+}
+
+/** 归一化持久化选项，将历史 approvalMode + sandbox 安全迁移为三档权限。 */
+export function normalizeComposerOptions(raw: unknown): ComposerOptions {
+  const obj = raw && typeof raw === "object" && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : {};
+  let permissionMode: PermissionMode = "edit";
+  if (isPermissionMode(obj.permissionMode)) {
+    permissionMode = obj.permissionMode;
+  } else if (obj.sandbox === "read_only") {
+    permissionMode = "read_only";
+  }
+  const effort = obj.reasoningEffort;
+  const reasoningEffort: ReasoningEffort =
+    effort === "minimal" || effort === "low" || effort === "medium" || effort === "high" ? effort : "";
+  return {
+    llmConfigId: typeof obj.llmConfigId === "string" ? obj.llmConfigId : "",
+    model: typeof obj.model === "string" ? obj.model : "",
+    reasoningEffort,
+    permissionMode,
+  };
+}
+
+/** 统一「权限」菜单：只读 / 可修改 / 完全权限。 */
+export function modeMenuItems(
+  current: ComposerOptions | PermissionMode,
+  onSelectMode: (mode: PermissionMode) => void,
+): MenuItem[] {
+  const activeMode: PermissionMode = typeof current === "string"
+    ? (isPermissionMode(current) ? current : "edit")
+    : (normalizeComposerOptions(current).permissionMode ?? "edit");
   return [
-    { heading: "写入确认" },
-    ...MODES.map((item): MenuItem => {
-      const Icon = item.id === "ask" ? Hand : Zap;
-      return { label: item.label, description: item.hint, icon: <Icon size={16} strokeWidth={1.75} />, checked: item.id === mode.id, onSelect: () => onChange({ approvalMode: item.id }) };
-    }),
-    "separator",
-    { heading: "沙箱" },
-    ...SANDBOXES.map((item): MenuItem => {
-      const Icon = item.id === "read_only" ? Lock : PencilLine;
-      return { label: item.label, description: item.hint, icon: <Icon size={16} strokeWidth={1.75} />, checked: item.id === sandbox, onSelect: () => onChange({ sandbox: item.id }) };
+    { heading: "权限" },
+    ...PERMISSION_ORDER.map((id): MenuItem => {
+      const meta = PERMISSION_MODE_META[id];
+      const Icon = id === "read_only" ? Lock : id === "full" ? ShieldAlert : PencilLine;
+      return {
+        label: meta.label,
+        description: meta.hint,
+        icon: <Icon size={16} strokeWidth={1.75} />,
+        checked: id === activeMode,
+        danger: id === "full",
+        onSelect: () => onSelectMode(id),
+      };
     }),
   ];
+}
+
+/** 每次从其他档位切换到「完全权限」时的强警告确认弹窗（不提供“不再提醒”）。 */
+export function FullPermissionConfirmDialog({
+  open,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onCancel();
+      }}
+      title="开启完全权限？"
+      description="当前对话切换到完全权限后，Agent 将直接执行所有写入与删除操作，不再弹出确认卡。"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onCancel}>
+            取消
+          </Button>
+          <Button
+            variant="primary"
+            onClick={onConfirm}
+            className="bg-[var(--ou-color-danger)] text-[var(--ou-on-action-primary)] hover:opacity-90"
+          >
+            继续，开启完全权限
+          </Button>
+        </>
+      }
+    >
+      <div className="mt-3 space-y-2 rounded-lg border border-[var(--ou-tone-red-border)] bg-[var(--ou-tone-red-bg)] px-3 py-2.5 text-sm text-[var(--ou-tone-red-text)]">
+        <p className="font-semibold">以下高风险操作将直接执行且不可撤回：</p>
+        <ul className="list-disc space-y-1 pl-5 text-xs">
+          <li>删除记录（个人档案、记忆、岗位、事项、文档）</li>
+          <li>修改岗位投递状态</li>
+          <li>覆盖主简历内容</li>
+        </ul>
+      </div>
+    </Dialog>
+  );
 }
 
 /** The composer's model / effort / mode choice, kept across reloads. */
@@ -65,14 +163,14 @@ export function useComposerOptions() {
   useEffect(() => {
     try {
       const stored = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "null");
-      if (stored) setOptions({ ...DEFAULT_OPTIONS, ...stored });
+      if (stored) setOptions(normalizeComposerOptions(stored));
     } catch {
       // 读不到就用默认值。
     }
   }, []);
   const update = (patch: Partial<ComposerOptions>) => {
     setOptions((current) => {
-      const next = { ...current, ...patch };
+      const next = normalizeComposerOptions({ ...current, ...patch });
       try {
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       } catch {
@@ -164,45 +262,97 @@ export function modelMenuItems(
 export function AgentComposerControls({
   options,
   onChange,
+  permissionMode: permissionModeProp,
+  onPermissionModeChange,
   services,
   modelOpen,
   onModelOpenChange,
 }: {
   options: ComposerOptions;
   onChange: (patch: Partial<ComposerOptions>) => void;
+  permissionMode?: PermissionMode;
+  onPermissionModeChange?: (mode: PermissionMode) => void | Promise<void>;
   services: AgentModelService[] | null;
   modelOpen: boolean;
   onModelOpenChange: (open: boolean) => void;
 }) {
-  // 模型 / 模式两个胶囊都是 components/ui 的 Menu（浅色玻璃、键盘、Esc、焦点归还交给 Radix），在输入框上方弹出。
+  // 模型 / 权限两个胶囊都是 components/ui 的 Menu（浅色玻璃、键盘、Esc、焦点归还交给 Radix），在输入框上方弹出。
   const router = useRouter();
   const toSettings = () => router.push(MODEL_SETTINGS_ROUTE);
   const current = resolveComposerChoice(services, options);
-  const mode = MODES.find((item) => item.id === options.approvalMode) || MODES[1];
-  const ModeIcon = mode.id === "ask" ? Hand : Zap;
-  const readOnly = options.sandbox === "read_only";
-  const modeItems = modeMenuItems(options, onChange);
+  const activeMode: PermissionMode = permissionModeProp ?? normalizeComposerOptions(options).permissionMode ?? "edit";
+  const [confirmFullOpen, setConfirmFullOpen] = useState(false);
+
+  const commitPermissionMode = (nextMode: PermissionMode) => {
+    if (onPermissionModeChange) {
+      void onPermissionModeChange(nextMode);
+    } else {
+      onChange({ permissionMode: nextMode });
+    }
+  };
+
+  const handleSelectMode = (nextMode: PermissionMode) => {
+    if (nextMode === activeMode) return;
+    if (nextMode === "full") {
+      setConfirmFullOpen(true);
+      return;
+    }
+    commitPermissionMode(nextMode);
+  };
+
+  const meta = PERMISSION_MODE_META[activeMode];
+  const ModeIcon = activeMode === "read_only" ? Lock : activeMode === "full" ? ShieldAlert : PencilLine;
+  const isFull = activeMode === "full";
+  const modeItems = modeMenuItems(activeMode, handleSelectMode);
 
   return (
     <div className="agent-composer-tools">
-      <Menu label="服务、模型和思考强度" side="top" align="start" open={modelOpen} onOpenChange={onModelOpenChange}
-        items={modelMenuItems(services || [], options, onChange, toSettings)} trigger={
+      <Menu
+        label="服务、模型和思考强度"
+        side="top"
+        align="start"
+        open={modelOpen}
+        onOpenChange={onModelOpenChange}
+        items={modelMenuItems(services || [], options, onChange, toSettings)}
+        trigger={
           <button type="button" className="agent-composer-tool" title="服务、模型和思考强度" data-testid="agent-model-trigger">
             <Sparkles size={15} strokeWidth={1.75} />
             <span className="truncate">{current.model?.name || current.modelId || "模型"}</span>
             {current.effort && <span className="agent-composer-tool-sub">{current.effort.label}</span>}
             <ChevronDown size={12} strokeWidth={2} />
           </button>
-        } />
-      <Menu label="模式与沙箱" side="top" align="start" items={modeItems} trigger={
-        <button type="button" className="agent-composer-tool" title={readOnly ? `${mode.hint} · 只读：任何写入都会被拦下` : mode.hint}
-          data-testid="agent-mode-trigger" data-sandbox={readOnly ? "read_only" : undefined}>
-          {readOnly ? <Lock size={15} strokeWidth={1.75} /> : <ModeIcon size={15} strokeWidth={1.75} />}
-          <span>{mode.label}</span>
-          {readOnly && <span className="agent-composer-tool-sub">只读</span>}
-          <ChevronDown size={12} strokeWidth={2} />
-        </button>
-      } />
+        }
+      />
+      <Menu
+        label="权限"
+        side="top"
+        align="start"
+        items={modeItems}
+        trigger={
+          <button
+            type="button"
+            className={cx(
+              "agent-composer-tool",
+              isFull && "border-[var(--ou-tone-red-border)] bg-[var(--ou-tone-red-bg)] text-[var(--ou-tone-red-text)]",
+            )}
+            title={meta.hint}
+            data-testid="agent-mode-trigger"
+            data-permission-mode={activeMode}
+          >
+            <ModeIcon size={15} strokeWidth={1.75} />
+            <span>{meta.label}</span>
+            <ChevronDown size={12} strokeWidth={2} />
+          </button>
+        }
+      />
+      <FullPermissionConfirmDialog
+        open={confirmFullOpen}
+        onCancel={() => setConfirmFullOpen(false)}
+        onConfirm={() => {
+          setConfirmFullOpen(false);
+          commitPermissionMode("full");
+        }}
+      />
     </div>
   );
 }

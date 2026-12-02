@@ -12,6 +12,7 @@ import type { HttpFetch } from "./tools/net";
 import { normalizeContextWindow } from "./llm-context";
 import { MAX_STEPS, normalizeMaxSteps } from "./agent/limits";
 import { defaultAutonomyPolicy, normalizeAutonomyPolicy, type AutonomyPolicy } from "./agent/autonomy";
+import { DEFAULT_PERMISSION_MODE, isPermissionMode, type PermissionMode } from "./agent/sandbox";
 
 export type SearchProviderChoice = "auto" | "bocha" | "tavily" | "serper" | "exa" | "brave";
 
@@ -78,6 +79,8 @@ export interface StoredConfig extends LlmSettings {
   agent_context_window: number;
   /** Built-in Agent tool-step budget per Run (1–40, default 12). */
   agent_max_steps: number;
+  /** 内置 Agent 新对话默认权限：read_only / edit / full。 */
+  agent_default_permission_mode: PermissionMode;
   llm_fallback_to_agent: boolean;
   /** Hark+ Autonomy Governance policy (L0–L3, daily token/run budgets, executor preference). */
   autonomy_policy: AutonomyPolicy;
@@ -159,7 +162,7 @@ export function defaultConfig(): StoredConfig {
     ollama_base_url: DEFAULT_OLLAMA,
     llm_api_configs: [], active_llm_config_id: "", active_llm_base_url: "", active_llm_api_key: "",
     tier_model_map: {}, disabled_llm_providers: [],
-    ssl_verify: true, llm_timeout: 60, max_concurrent_agent_runs: 3, agent_context_window: 0, agent_max_steps: MAX_STEPS, llm_fallback_to_agent: false,
+    ssl_verify: true, llm_timeout: 60, max_concurrent_agent_runs: 3, agent_context_window: 0, agent_max_steps: MAX_STEPS, agent_default_permission_mode: DEFAULT_PERMISSION_MODE, llm_fallback_to_agent: false,
     autonomy_policy: defaultAutonomyPolicy(),
     search_config: defaultSearchConfig(),
   };
@@ -220,6 +223,7 @@ export function normalizeConfig(raw: Partial<StoredConfig> | null | undefined): 
   cfg.max_concurrent_agent_runs = Math.min(128, Math.max(1, Math.trunc(Number(cfg.max_concurrent_agent_runs) || 3)));
   cfg.agent_context_window = normalizeContextWindow(cfg.agent_context_window);
   cfg.agent_max_steps = normalizeMaxSteps(cfg.agent_max_steps);
+  cfg.agent_default_permission_mode = isPermissionMode(cfg.agent_default_permission_mode) ? cfg.agent_default_permission_mode : DEFAULT_PERMISSION_MODE;
   cfg.llm_fallback_to_agent = Boolean(cfg.llm_fallback_to_agent);
   cfg.autonomy_policy = normalizeAutonomyPolicy(cfg.autonomy_policy);
   cfg.search_config = normalizeSearchConfig(cfg.search_config);
@@ -258,6 +262,9 @@ export function applyConfigUpdate(current: StoredConfig, patch: Record<string, u
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new CoreError("配置必须是对象", "invalid");
   const fields = new Set(Object.keys(patch));
   const next = { ...JSON.parse(JSON.stringify(current)), ...JSON.parse(JSON.stringify(patch)) } as StoredConfig;
+  if (fields.has("agent_default_permission_mode") && !isPermissionMode(next.agent_default_permission_mode)) {
+    throw new CoreError("agent_default_permission_mode 只能是 read_only / edit / full", "invalid");
+  }
 
   for (const field of [...LEGACY_KEY_FIELDS, "active_llm_api_key"] as const) {
     if (fields.has(field) && str(next[field]).includes("*")) (next as Record<string, unknown>)[field] = current[field];

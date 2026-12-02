@@ -9,10 +9,19 @@
 import { failureResult, type AgentTool } from "./tools";
 import type { ToolFailure } from "../tools/preflight";
 import { MAIL_READ_ACTIONS } from "../mail/tool";
+import {
+  DEFAULT_PERMISSION_MODE,
+  isPermissionMode,
+  PERMISSION_MODES,
+  type PermissionMode,
+} from "./permission-mode";
 
 export type SandboxMode = "read_only" | "workspace_write";
 export const SANDBOX_MODES: readonly SandboxMode[] = ["read_only", "workspace_write"];
 export const DEFAULT_SANDBOX: SandboxMode = "workspace_write";
+
+// 三档权限的定义放在 permission-mode.ts（叶子模块），这里只为既有导入方 re-export。
+export { DEFAULT_PERMISSION_MODE, isPermissionMode, PERMISSION_MODES, type PermissionMode } from "./permission-mode";
 
 /** 只读模式下放行的工具：只读数据、查网页、读方法，不改任何东西。 */
 export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
@@ -43,6 +52,11 @@ export function isReadOnlyCall(name: string, args: Record<string, unknown> = {})
   return READ_ONLY_TOOLS.has(name) || Boolean(READ_ONLY_ACTIONS[name]?.has(String(args.action)));
 }
 
+/** 在只读模式下是否应向模型暴露此工具（纯写工具隐藏，保留只读工具、混合工具及只读子代理）。 */
+export function isModelVisibleInReadOnly(name: string): boolean {
+  return READ_ONLY_TOOLS.has(name) || Object.prototype.hasOwnProperty.call(READ_ONLY_ACTIONS, name) || name === "delegate_research";
+}
+
 export function readOnlyFailure(name: string): ToolFailure {
   return {
     ok: false,
@@ -50,7 +64,7 @@ export function readOnlyFailure(name: string): ToolFailure {
       code: "read_only",
       message: `只读模式：不能执行 ${name}（会改动数据）`,
       retryable: false,
-      suggestedAction: "不要换别的写入工具绕过。用读类工具给出结果或草拟内容放在回复里，并告诉用户：要真正写入，请在输入框把沙箱切到「可写」再说一次。",
+      suggestedAction: "不要换别的写入工具绕过。用读类工具给出结果或草拟内容放在回复里，并告诉用户：要真正写入，请在输入框把权限切到「可修改」再说一次。",
     },
   };
 }
@@ -60,6 +74,36 @@ export function resolveSandbox(explicit: unknown, stored: unknown): SandboxMode 
   if (isSandboxMode(explicit)) return explicit;
   if (isSandboxMode(stored)) return stored;
   return DEFAULT_SANDBOX;
+}
+
+/** 显式给的权限档位优先，其次是已记录档位，都没有就默认 edit（可修改）。 */
+export function resolvePermissionMode(explicit: unknown, stored: unknown): PermissionMode {
+  if (isPermissionMode(explicit)) return explicit;
+  if (isPermissionMode(stored)) return stored;
+  return DEFAULT_PERMISSION_MODE;
+}
+
+/** 综合 Run 初始化/续跑状态与旧 sandbox 字段定档；续跑固定沿用 Run 已冻结档位。 */
+export function resolveRunPermissionMode(input: {
+  explicitMode?: unknown;
+  storedMode?: unknown;
+  explicitSandbox?: unknown;
+  storedSandbox?: unknown;
+  isResume?: boolean;
+}): PermissionMode {
+  if (input.isResume) {
+    if (isPermissionMode(input.storedMode)) return input.storedMode;
+    return input.storedSandbox === "read_only" ? "read_only" : DEFAULT_PERMISSION_MODE;
+  }
+  if (isPermissionMode(input.explicitMode)) return input.explicitMode;
+  if (input.explicitSandbox === "read_only") return "read_only";
+  if (isPermissionMode(input.storedMode)) return input.storedMode;
+  if (input.storedSandbox === "read_only") return "read_only";
+  return DEFAULT_PERMISSION_MODE;
+}
+
+export function sandboxFromPermissionMode(mode: PermissionMode): SandboxMode {
+  return mode === "read_only" ? "read_only" : "workspace_write";
 }
 
 /** 只读模式：写类工具换成直接回 read_only 错误的版本（描述里也标出来，模型少走弯路）。 */
@@ -79,10 +123,16 @@ export function applySandbox(tools: AgentTool[], mode: SandboxMode): AgentTool[]
     }
     return {
       ...tool,
+      hiddenFromModel: true,
       description: `【只读模式下不可用】${tool.description}`,
       async execute() {
         return failureResult(readOnlyFailure(tool.name));
       },
     };
   });
+}
+
+/** 三档权限统一入口：edit / full 共用可写沙箱，read_only 复用双层只读防线。 */
+export function applyPermissionMode(tools: AgentTool[], mode: PermissionMode): AgentTool[] {
+  return applySandbox(tools, sandboxFromPermissionMode(mode));
 }

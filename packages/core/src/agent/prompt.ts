@@ -17,6 +17,7 @@ import { formatMemorySupplementBlock, hierarchicalMemoryIndex, selectMemorySuppl
 import { CORE_RULES, loadAllSkills, matchSkills, skillPrompt } from "./skills";
 import { MAX_STEPS } from "./limits";
 import { fnv1aHex, globalPromptCache, type CompiledPrompt, type PromptCacheEngine } from "./prompt-cache";
+import { DEFAULT_PERMISSION_MODE, isModelVisibleInReadOnly, type PermissionMode } from "./sandbox";
 
 export { MAX_STEPS } from "./limits";
 export { PROMPT_CACHE_BOUNDARY, promptCacheKeyFor, splitPromptForCache } from "../llm";
@@ -90,6 +91,26 @@ export interface PromptOptions {
   activeJobId?: number | null;
   /** Optional custom PromptCacheEngine (defaults to globalPromptCache). */
   cache?: PromptCacheEngine;
+  /** Current Run's frozen permission mode (read_only / edit / full). */
+  permissionMode?: PermissionMode;
+}
+
+const READ_ONLY_CORE_RULES = "规则：\n"
+  + "- 只用工具查到的记录和用户说的话，不编造经历、数字、公司、技能。\n"
+  + "- 当前为只读模式：禁止调用任何写入或修改数据的工具，也不要声称已创建、修改或删除任何记录；仅使用只读工具（以及混合工具的只读查询动作）查证事实，并将分析结论、修改建议或草拟内容直接放在回复里。\n"
+  + "- 对外的事（发邮件、回复 HR、提交网申）不替用户发出，只读模式下也不写入草稿；如需给用户参考文案，直接写在回复正文里。\n"
+  + "- 问值不值得投、怎么准备或核对笔试面试邮件时，先用只读工具（如 get / search / list / mail(action=list / read)）核查现有岗位、评估文档和记忆细节，不要凭标题猜内容。\n"
+  + "- 引用档案里的证据（经历、数字）给出建议时，在回复里点名用了哪几条记录，关键数字原样写出来；待确认的记忆不要当成已确认事实。\n"
+  + "- 做不完（工具报错、缺只有用户能定的信息、步数用完）就说清哪步没做、为什么。\n";
+
+export function permissionRules(mode: PermissionMode): string {
+  if (mode === "read_only") {
+    return "- 当前权限档位：只读模式（read_only）。只允许读取与查证，不提供写工具；可结合 request_user_input 澄清问题，并把分析或建议文本直接放在回复里，等用户切到可修改权限后再执行写入。\n";
+  }
+  if (mode === "full") {
+    return "- 当前权限档位：完全权限（full）。普通写入与高风险操作（包括删除记录、修改岗位投递状态、覆盖主简历）均可直接生效，用户可在「最近改动」里撤销，无需等待确认卡；做完告诉用户改了什么。但仍须遵守用户个人偏好规则（记忆待确认等）与对外发信门禁（不替用户直接对外发送邮件或提交网申）。\n";
+  }
+  return "- 当前权限档位：可修改（edit）。普通写入会直接生效，用户可在「最近改动」里撤销，做完告诉用户改了什么；高风险操作（删除记录、修改岗位投递状态、覆盖主简历）会弹出确认卡等待用户批准后才执行。\n";
 }
 
 async function projectContextBlock(store: CoreStore, jobId: number | null | undefined): Promise<string> {
@@ -124,17 +145,26 @@ const MAX_STATIC_PREFIX_CACHE = 64;
  * Memoized in O(1) across turns and across 100+ concurrent agents so upstream LLM KV prompt caches
  * (Anthropic cache_control / OpenAI prompt_cache_key / DeepSeek / Qwen prefix cache) achieve maximal hit rate.
  */
-export function buildStaticPromptPrefix(tools?: readonly string[], maxSteps?: number): string {
+export function buildStaticPromptPrefix(tools?: readonly string[], maxSteps?: number, permissionMode: PermissionMode = DEFAULT_PERMISSION_MODE): string {
   const steps = maxSteps || MAX_STEPS;
-  const toolKey = tools?.length ? tools.join(",") : "";
-  const cacheKey = `${steps}|${toolKey}`;
+  const mode: PermissionMode = permissionMode ?? DEFAULT_PERMISSION_MODE;
+  const visibleTools = mode === "read_only"
+    ? (tools ?? []).filter((name) => isModelVisibleInReadOnly(name))
+    : tools;
+  const toolKey = visibleTools?.length ? visibleTools.join(",") : "";
+  const cacheKey = `${steps}|${mode}|${toolKey}`;
   const hit = STATIC_PREFIX_CACHE.get(cacheKey);
   if (hit !== undefined) return hit;
 
+  const rules = mode === "read_only" ? READ_ONLY_CORE_RULES : CORE_RULES;
+  const stepRule = mode === "read_only"
+    ? `- 最多调用 ${steps} 轮工具，先用 overview / search / get 查清楚再回答。\n`
+    : `- 最多调用 ${steps} 轮工具，先用 overview / search / get 查清楚再写。\n`;
   const prefix = "你是 OfferU 里的求职助手。\n"
-    + CORE_RULES
-    + `- 最多调用 ${steps} 轮工具，先用 overview / search / get 查清楚再写。\n`
-    + (tools?.length ? capabilityIndex(tools) : "");
+    + (visibleTools?.length ? capabilityIndex(visibleTools) : "")
+    + rules
+    + permissionRules(mode)
+    + stepRule;
 
   if (STATIC_PREFIX_CACHE.size >= MAX_STATIC_PREFIX_CACHE) {
     const oldest = STATIC_PREFIX_CACHE.keys().next().value;
@@ -158,11 +188,12 @@ export async function agentSystemPromptCompiled(
   const version = typeof store.version === "function" ? store.version() : null;
   const maxSteps = options.maxSteps || MAX_STEPS;
   const arm = options.memoryArm ?? "index";
+  const permissionMode: PermissionMode = options.permissionMode ?? DEFAULT_PERMISSION_MODE;
   const toolList = options.tools?.length ? options.tools : [];
-  const staticKey = `${maxSteps}|${toolList.join(",")}`;
+  const staticKey = `${maxSteps}|${permissionMode}|${toolList.join(",")}`;
 
   // Tier 0 (L1): Immutable Static Prefix — 100% byte-identical across turns, days, queries, and 100 canvas agents.
-  const staticBlock = cache.getOrBuildStatic(staticKey, () => buildStaticPromptPrefix(toolList, maxSteps));
+  const staticBlock = cache.getOrBuildStatic(staticKey, () => buildStaticPromptPrefix(toolList, maxSteps, permissionMode));
 
   // Tier 1 (L2): Epoch-versioned Shared Workspace Context (coalesced via SingleFlight).
   const sharedKey = `${ctx.today}|${arm}`;
@@ -231,7 +262,7 @@ export async function agentSystemPromptCompiled(
   });
 
   // Match skills in-memory (pure RegExp test over small skill list — ~5us) to derive exact L3 key.
-  const matched = matchSkills(options.skillTexts ?? [], shared.allSkills);
+  const matched = permissionMode === "read_only" ? [] : matchSkills(options.skillTexts ?? [], shared.allSkills);
   const matchedIds = matched.map((s) => s.id).join(",");
   const jobId = options.activeJobId ?? null;
   const queryTexts = options.skillTexts?.filter(Boolean) ?? [];

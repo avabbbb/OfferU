@@ -239,6 +239,19 @@ export const TOOL_SPECS: ToolSpec[] = [
           "default": null,
           "description": "不传就新建；profile 不用传",
           "title": "Id"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "可选：说明为什么执行这一步，仅展示在确认卡上",
+          "title": "Reason"
         }
       },
       "required": [
@@ -269,6 +282,19 @@ export const TOOL_SPECS: ToolSpec[] = [
         "id": {
           "title": "Id",
           "type": "integer"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "可选：说明为什么执行这一步，仅展示在确认卡上",
+          "title": "Reason"
         }
       },
       "required": [

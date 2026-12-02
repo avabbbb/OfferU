@@ -23,12 +23,16 @@ export const QUEUE_TEXT_MAX = 4000;
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-export type ComposerKeyIntent = "send" | "steer" | "queue" | null;
+export type ComposerKeyIntent = "send" | "steer" | "queue" | "interrupt_send" | null;
 
 /** 输入框按键的意图。busy = 有 Run 在跑。 */
 export function composerKeyIntent(event: { key: string; shiftKey?: boolean; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; isComposing?: boolean }, state: { busy: boolean; hasText: boolean }): ComposerKeyIntent {
   if (event.isComposing) return null;
-  if (event.key === "Enter" && !event.shiftKey) return state.busy ? "steer" : "send";
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key === "Enter") {
+    if (!state.hasText) return null;
+    return state.busy ? "interrupt_send" : "send";
+  }
+  if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) return state.busy ? "steer" : "send";
   if (event.key === "Tab" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && state.busy && state.hasText) return "queue";
   return null;
 }

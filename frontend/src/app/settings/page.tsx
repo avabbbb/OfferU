@@ -62,6 +62,7 @@ import { DemoBridgeDialog } from "@/components/workbench/DemoBridgeDialog";
 import { DemoDataDialog } from "@/components/workbench/DemoDataDialog";
 import { JobSourceConnectionsCard } from "@/components/settings/JobSourceConnectionsCard";
 import { ConnectionsOverview } from "@/components/settings/ConnectionsOverview";
+import { AgentDefaultPermissionSetting } from "@/components/settings/AgentDefaultPermissionSetting";
 import { SearchSettingsCard } from "@/components/settings/SearchSettingsCard";
 import { PlatformConsentCard } from "@/components/settings/PlatformConsentCard";
 import { BossLoginCard } from "@/components/boss-login";
@@ -167,6 +168,7 @@ interface SettingsConfigPayload {
   active_llm_config_id?: string;
   disabled_llm_providers?: string[];
   max_concurrent_agent_runs?: number;
+  agent_default_permission_mode?: "read_only" | "edit" | "full";
   llm_fallback_to_agent?: boolean;
   provider_presets?: ProviderPreset[];
 
@@ -1366,6 +1368,13 @@ export default function SettingsPage() {
           value={config?.max_concurrent_agent_runs ?? 3}
           onSave={async (next) => {
             await updateConfig({ max_concurrent_agent_runs: next });
+            await mutate();
+          }}
+        />
+        <AgentDefaultPermissionSetting
+          value={config?.agent_default_permission_mode ?? "edit"}
+          onSave={async (next) => {
+            await updateConfig({ agent_default_permission_mode: next });
             await mutate();
           }}
         />
