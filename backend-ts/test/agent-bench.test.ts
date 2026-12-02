@@ -158,12 +158,14 @@ describe("agent regression bench (DOGFOOD replays)", () => {
     await second.state.recoverInterrupted();
     const resumed = await second.startRun({ message: "", resumeRunId: runId });
     const system = String(seen2[0]?.messages[0].content ?? "");
+    const nonSystem = JSON.stringify(seen2[0]?.messages.slice(1) ?? []);
     record("long-research-resume", "2026-11-06 evaluate 152s / long runs", {
       routing: String(seen1[0].messages[0].content).includes("技能 role-research"),
       call: okCalls(seen2.at(-1)),
       output: (await store.all("doc", jobId)).some((doc) => doc.kind === "research")
         && !JSON.stringify(seen2[0].messages).includes("岗位要求很长".repeat(100))
-        && system.includes(`岗位 #${jobId}`),
+        && system === String(seen1[0]?.messages[0].content ?? "")
+        && (system.includes(`岗位 #${jobId}`) || nonSystem.includes(`岗位 #${jobId}`)),
       reply: resumed.ok && resumed.assistant_message.includes(`#${jobId}`),
     });
   });

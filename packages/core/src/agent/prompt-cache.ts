@@ -50,6 +50,11 @@ export interface PromptCacheStats {
   providerCachedTokens: number;
   providerCacheCreationTokens: number;
   providerCacheHitRate: number;
+  prefixPreservedTurns: number;
+  cacheAwareClears: number;
+  windowCompactions: number;
+  tokensSavedByClearing: number;
+  systemPrefixImmutable: boolean;
 }
 
 /** Fast deterministic dual FNV-1a 64-bit hex hash (pure TS, zero crypto await). */
@@ -98,6 +103,10 @@ export class PromptCacheEngine {
   private providerInputTokens = 0;
   private providerCachedTokens = 0;
   private providerCacheCreationTokens = 0;
+  private prefixPreservedTurns = 0;
+  private cacheAwareClears = 0;
+  private windowCompactions = 0;
+  private tokensSavedByClearing = 0;
 
   private bucket(store: CoreStore, version: number): StoreCacheBucket {
     let b = this.byStore.get(store);
@@ -220,6 +229,18 @@ export class PromptCacheEngine {
     if (created > 0) this.providerCacheCreationTokens += created;
   }
 
+  /** Record a compaction/prefix-preservation decision from the Agent loop. */
+  recordCompactionDecision(decision: { mode: string; prefixPreserved: boolean; savedTokensPerTurn?: number }): void {
+    if (decision.prefixPreserved) this.prefixPreservedTurns += 1;
+    if (decision.mode === "cache_aware_tool_clear") {
+      this.cacheAwareClears += 1;
+      this.tokensSavedByClearing += Math.max(0, Math.trunc(decision.savedTokensPerTurn ?? 0));
+    } else if (decision.mode === "window_compaction" || decision.mode === "aggressive_overflow") {
+      this.windowCompactions += 1;
+      this.tokensSavedByClearing += Math.max(0, Math.trunc(decision.savedTokensPerTurn ?? 0));
+    }
+  }
+
   stats(): PromptCacheStats {
     const total = this.l3Hits + this.misses;
     const avgHitUs = this.hitSamples > 0 ? this.hitTotalUs / this.hitSamples : 0;
@@ -242,6 +263,11 @@ export class PromptCacheEngine {
       providerCacheHitRate: this.providerInputTokens > 0
         ? Number((this.providerCachedTokens / this.providerInputTokens).toFixed(4))
         : 0,
+      prefixPreservedTurns: this.prefixPreservedTurns,
+      cacheAwareClears: this.cacheAwareClears,
+      windowCompactions: this.windowCompactions,
+      tokensSavedByClearing: this.tokensSavedByClearing,
+      systemPrefixImmutable: true,
     };
   }
 
@@ -258,6 +284,10 @@ export class PromptCacheEngine {
     this.providerInputTokens = 0;
     this.providerCachedTokens = 0;
     this.providerCacheCreationTokens = 0;
+    this.prefixPreservedTurns = 0;
+    this.cacheAwareClears = 0;
+    this.windowCompactions = 0;
+    this.tokensSavedByClearing = 0;
   }
 }
 

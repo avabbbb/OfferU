@@ -26,6 +26,7 @@ import { resolveReasoningEngine } from "./routes/career-os";
 import { defaultAutonomyPolicy, normalizeAutonomyPolicy, withHotCache } from "@offeru/core";
 import { llmFromEnv } from "./llm-env";
 import { openStore } from "./store";
+import { createMcpHttpHandler } from "./mcpHttp";
 import { nodeRuntimeInfo } from "./runtime-identity";
 import { CompanionSync } from "./sync";
 import type { SqliteCoreStore } from "./store";
@@ -103,10 +104,36 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
   }
   // Runs that were executing when the last process died become resumable.
   void agentHost(deps).state.recoverInterrupted().catch((cause) => console.error("agent recovery failed", cause));
+  const mcp = createMcpHttpHandler({
+    store: hotStore,
+    llm: deps.llm,
+    search: deps.search,
+    fetch: deps.fetch,
+    companion: deps.companion,
+    files: deps.files,
+    exportResumePdf: deps.exportResumePdf,
+    mail: () => deps.mail?.client() ?? null,
+  });
   const server = createAdaptorServer({ fetch: app.fetch }) as Server & { offeruRuntime?: AppDeps["runtimeInfo"] };
+  const honoListeners = server.listeners("request").slice();
+  server.removeAllListeners("request");
+  server.on("request", (req, res) => {
+    void mcp.handle(req, res).then((handled) => {
+      if (handled) return;
+      for (const listener of honoListeners) {
+        (listener as (r: typeof req, s: typeof res) => void)(req, res);
+      }
+    }).catch((cause) => {
+      if (!res.headersSent && !res.writableEnded) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: cause instanceof Error ? cause.message : "MCP error" }));
+      }
+    });
+  });
   server.offeruRuntime = deps.runtimeInfo;
   server.on("close", () => {
     deps.autonomyScheduler?.stop();
+    void mcp.close();
   });
   return server;
 }

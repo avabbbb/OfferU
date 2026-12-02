@@ -179,8 +179,11 @@ describe("context compaction", () => {
     expect(compactions.map((payload) => payload.aggressive)).toEqual([false, true]);
     expect(Number(compactions[0].after_tokens)).toBeLessThan(Number(compactions[0].before_tokens) / 2);
     expect(JSON.stringify(seen[1].messages)).not.toContain("岗位要求很长".repeat(100));
-    expect(String(seen[1].messages[0].content)).toContain("岗位 #1");
-    expect(String(seen.at(-1)?.messages[0].content)).toContain("较早的工具结果已压缩");
+    expect(JSON.stringify(seen[1].messages)).toContain("岗位 #1");
+    // KV-Cache prefix invariant: static system prompt at messages[0] stays byte-for-byte immutable,
+    // while the compaction ledger is injected into the conversation stream without busting KV cache.
+    expect(seen.at(-1)?.messages[0].content).toBe(seen[0].messages[0].content);
+    expect(JSON.stringify(seen.at(-1)?.messages.slice(1))).toContain("较早的工具结果已压缩");
     expect(agent.status()).toMatchObject({ features: { compaction: true } });
   });
 });

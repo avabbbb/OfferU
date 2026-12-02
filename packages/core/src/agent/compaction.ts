@@ -180,6 +180,156 @@ export interface CompactionResult {
   ledger: string;
 }
 
+export type ProviderCacheFamily = "deepseek" | "anthropic" | "openai" | "generic";
+
+export interface ProviderCacheProfile {
+  family: ProviderCacheFamily;
+  /** Relative input cost for newly written cache tokens (e.g. Anthropic 1.25x, DeepSeek 1.0x free implicit write). */
+  writeMultiplier: number;
+  /** Relative input cost for KV cache hits (e.g. Anthropic/DeepSeek 0.10x, OpenAI 0.25x). */
+  readMultiplier: number;
+  /** Minimum prefix tokens required before provider activates KV caching. */
+  minCacheableTokens: number;
+  /** Anthropic-style `clear_at_least` threshold before triggering proactive tool-result clearing. */
+  clearAtLeastTokens: number;
+}
+
+export const PROVIDER_CACHE_PROFILES: Record<ProviderCacheFamily, ProviderCacheProfile> = {
+  deepseek: {
+    family: "deepseek",
+    writeMultiplier: 1.0,
+    readMultiplier: 0.1,
+    minCacheableTokens: 64,
+    clearAtLeastTokens: 1_200,
+  },
+  anthropic: {
+    family: "anthropic",
+    writeMultiplier: 1.25,
+    readMultiplier: 0.1,
+    minCacheableTokens: 1_024,
+    clearAtLeastTokens: 2_800,
+  },
+  openai: {
+    family: "openai",
+    writeMultiplier: 1.25,
+    readMultiplier: 0.25,
+    minCacheableTokens: 1_024,
+    clearAtLeastTokens: 2_400,
+  },
+  generic: {
+    family: "generic",
+    writeMultiplier: 1.0,
+    readMultiplier: 0.5,
+    minCacheableTokens: 1_024,
+    clearAtLeastTokens: 2_000,
+  },
+};
+
+export function resolveProviderCacheProfile(modelOrProvider?: string | null): ProviderCacheProfile {
+  const clean = String(modelOrProvider ?? "").trim().toLowerCase();
+  if (!clean) return PROVIDER_CACHE_PROFILES.generic;
+  if (/deepseek|\br1\b|deepseek-v/.test(clean)) return PROVIDER_CACHE_PROFILES.deepseek;
+  if (/claude|anthropic|sonnet|opus|haiku/.test(clean)) return PROVIDER_CACHE_PROFILES.anthropic;
+  if (/openai|\bgpt-|\bo1\b|\bo3\b|\bo4\b/.test(clean)) return PROVIDER_CACHE_PROFILES.openai;
+  return PROVIDER_CACHE_PROFILES.generic;
+}
+
+export type CacheCompactionMode =
+  | "none"
+  | "cache_preserved_hold"
+  | "cache_aware_tool_clear"
+  | "window_compaction"
+  | "aggressive_overflow";
+
+export interface CacheAwareCompactionOptions {
+  policy?: CompactionPolicy;
+  aggressive?: boolean;
+  /** Model id or provider name used to select KV cache write/read economics. */
+  modelOrProvider?: string | null;
+  /** Expected remaining turns in the current agent run (used for break-even calculation). */
+  remainingTurns?: number;
+  /** Override `clear_at_least` minimum clearable tokens threshold. */
+  clearAtLeastTokens?: number;
+  /** Context-rot token threshold above which stale raw tool payloads incur extra urgency. */
+  contextRotThresholdTokens?: number;
+}
+
+export interface CacheAwareCompactionResult extends CompactionResult {
+  mode: CacheCompactionMode;
+  providerFamily: ProviderCacheFamily;
+  /** True when the byte-for-byte conversation prefix remained untouched for KV cache reuse. */
+  prefixPreserved: boolean;
+  /** Always true: ledger is never appended onto systemPrompt (keeps static system KV prefix hot). */
+  systemPrefixImmutable: true;
+  /** Earliest message index modified, or -1 if prefix was preserved verbatim. */
+  firstModifiedIndex: number;
+  /** Tokens freed per subsequent turn by clearing stale payloads. */
+  savedTokensPerTurn: number;
+  /** Suffix tokens invalidated by rewriting from `firstModifiedIndex` onward. */
+  invalidatedSuffixTokens: number;
+  /** Positive means proactive clearing beats KV cache write surcharge over remaining turns. */
+  estimatedNetCostDeltaTokens: number;
+  reason: string;
+}
+
+export interface ToolRetentionScore {
+  /** 1.0 = protected (confirmed evidence / errors / pending asks); < 0.5 = safe to evict raw body. */
+  utility: number;
+  origTokens: number;
+  compactedTokens: number;
+  clearableTokens: number;
+  compacted: string;
+  protectedEvidence: boolean;
+}
+
+function containsProtectedEvidence(value: unknown, depth = 0): boolean {
+  if (depth > 5 || !value) return false;
+  if (Array.isArray(value)) return value.some((item) => containsProtectedEvidence(item, depth + 1));
+  if (typeof value !== "object") return false;
+  const node = value as Record<string, unknown>;
+  if (isConfirmedEvidence(node)) return true;
+  if (node.ok === false || node.error || node.requires_input === true) return true;
+  if (Array.isArray(node.asks) && node.asks.length > 0) return true;
+  if (typeof node.remaining === "number" && node.remaining > 0) return true;
+  for (const [key, item] of Object.entries(node)) {
+    if (key === "memory" || key === "memories" || key === "evidence" || key === "record") {
+      if (containsProtectedEvidence(item, depth + 1)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Rate-Distortion utility scoring for an older tool message (arXiv 2026 Rate-Distortion Memory Compaction):
+ * Protects confirmed career evidence, errors, and open asks (utility = 1.0), while flagging
+ * large re-fetchable raw payloads (HTML pages, search snippets, long JDs) for low-loss eviction.
+ */
+export function scoreToolResultUtility(content: string, limit = 160): ToolRetentionScore {
+  const origTokens = estimateTokens(content);
+  const trimmed = content.trim();
+  let protectedEvidence = false;
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      protectedEvidence = containsProtectedEvidence(JSON.parse(trimmed));
+    } catch {
+      protectedEvidence = false;
+    }
+  }
+  const compacted = compactToolResult(content, limit);
+  const compactedTokens = estimateTokens(compacted);
+  const clearableTokens = Math.max(0, origTokens - compactedTokens);
+  if (protectedEvidence) {
+    return { utility: 1.0, origTokens, compactedTokens, clearableTokens: 0, compacted: content, protectedEvidence: true };
+  }
+  if (clearableTokens < 300) {
+    return { utility: 0.85, origTokens, compactedTokens, clearableTokens, compacted, protectedEvidence: false };
+  }
+  // Compression ratio drives rate-distortion priority: high compression ratio = mostly raw re-fetchable bulk.
+  const ratio = compactedTokens / Math.max(1, origTokens);
+  const utility = Number(Math.max(0.1, Math.min(0.6, ratio * 0.85)).toFixed(3));
+  return { utility, origTokens, compactedTokens, clearableTokens, compacted, protectedEvidence: false };
+}
+
 const DECISION_OR_PREF_RE = /决定|优先|不要|避免|禁止|目标|改投|选择|以后|统一|确定|偏好|要求|不写|突出|强调/;
 const RECORD_REF_RE = /#\d+/g;
 const METRIC_RE = /\d+(?:\.\d+)?%|\d+(?:\.\d+)?\s*(?:万|千|倍|个|天|周|月|年|人|ms|qps|k\b|w\b)/gi;
@@ -337,7 +487,441 @@ export async function compactSessionHybrid(
   return result;
 }
 
+/**
+ * Prefix-Preserving Cache-Aware Compaction (Anthropic Prompt Caching + Tool Result Clearing
+ * + arXiv 2026 Rate-Distortion Memory Compaction):
+ *  - Never mutates systemPrompt (immutable KV prefix from token 0).
+ *  - Below window budget, evaluates whether proactively clearing heavy re-fetchable tool results
+ *    yields positive net token-cost savings after paying the provider's KV cache rewrite surcharge.
+ *  - When rewrite surcharge exceeds future savings, intentionally HOLDS the byte-for-byte prefix
+ *    (`cache_preserved_hold`) to protect 90%+ provider KV cache hit rates.
+ */
+export function compactSessionCacheAware(
+  messages: readonly ChatMessage[],
+  fixedTokens: number,
+  options: CacheAwareCompactionOptions = {},
+): CacheAwareCompactionResult {
+  const policy = options.policy ?? DEFAULT_COMPACTION;
+  const aggressive = Boolean(options.aggressive);
+  const profile = resolveProviderCacheProfile(options.modelOrProvider);
+  const remainingTurns = Math.max(1, Math.min(10, Math.trunc(options.remainingTurns ?? 4)));
+  const clearAtLeast = Math.max(400, Math.trunc(options.clearAtLeastTokens ?? profile.clearAtLeastTokens));
+  const rotThreshold = Math.max(8_000, Math.trunc(options.contextRotThresholdTokens ?? Math.min(36_000, Math.round(policy.windowTokens * 0.35))));
+
+  const before = fixedTokens + estimateMessages(messages);
+  const budget = policy.windowTokens - policy.reserveTokens;
+
+  // Hard overflow / window pressure path: delegate to deterministic full compaction.
+  if (aggressive || before > budget) {
+    const base = compactSession(messages, fixedTokens, policy, aggressive);
+    let firstModified = -1;
+    const minLen = Math.min(messages.length, base.messages.length);
+    for (let i = 0; i < minLen; i += 1) {
+      if (messages[i] !== base.messages[i]) {
+        firstModified = i;
+        break;
+      }
+    }
+    if (firstModified === -1 && messages.length !== base.messages.length) firstModified = minLen;
+    const invalidatedSuffix = firstModified >= 0 ? estimateMessages(messages.slice(firstModified)) : 0;
+    const saved = Math.max(0, base.before - base.after);
+    const writePenalty = invalidatedSuffix * Math.max(0, profile.writeMultiplier - profile.readMultiplier);
+    const netDelta = Math.round(saved * remainingTurns * profile.readMultiplier - writePenalty);
+    return {
+      ...base,
+      mode: aggressive ? "aggressive_overflow" : "window_compaction",
+      providerFamily: profile.family,
+      prefixPreserved: !base.compacted,
+      systemPrefixImmutable: true,
+      firstModifiedIndex: firstModified,
+      savedTokensPerTurn: saved,
+      invalidatedSuffixTokens: invalidatedSuffix,
+      estimatedNetCostDeltaTokens: netDelta,
+      reason: aggressive ? "provider_overflow_retry" : "window_budget_exceeded",
+    };
+  }
+
+  // Proactive Rate-Distortion Tool Clearing check (while staying strictly prefix-aware).
+  // Protect the newest ~2 turns / recent reasoning (~3.2k tokens), while evaluating older raw payloads
+  // (stale HTML scrapes, long search dumps) through the provider KV break-even gate.
+  let boundary = messages.length;
+  let recent = 0;
+  const recentProtect = Math.min(policy.keepRecentTokens, 3_200);
+  while (boundary > 1) {
+    const cost = estimateMessages([messages[boundary - 1]]);
+    if ((recent + cost > recentProtect && messages.length - boundary >= 2) || messages.length - boundary >= 4) break;
+    recent += cost;
+    boundary -= 1;
+  }
+  while (boundary < messages.length && messages[boundary].role === "tool") boundary += 1;
+
+  const candidates: Array<{ index: number; score: ToolRetentionScore }> = [];
+  for (let i = 1; i < boundary; i += 1) {
+    const msg = messages[i];
+    if (msg.role !== "tool" || typeof msg.content !== "string") continue;
+    const score = scoreToolResultUtility(msg.content, 160);
+    if (!score.protectedEvidence && score.utility < 0.5 && score.clearableTokens >= 400) {
+      candidates.push({ index: i, score });
+    }
+  }
+
+  if (!candidates.length) {
+    return {
+      messages: [...messages],
+      compacted: false,
+      before,
+      after: before,
+      shrunk: 0,
+      foldedProse: 0,
+      ledger: "",
+      mode: "none",
+      providerFamily: profile.family,
+      prefixPreserved: true,
+      systemPrefixImmutable: true,
+      firstModifiedIndex: -1,
+      savedTokensPerTurn: 0,
+      invalidatedSuffixTokens: 0,
+      estimatedNetCostDeltaTokens: 0,
+      reason: "no_stale_bulk_tool_results",
+    };
+  }
+
+  // Evaluate clearing the lowest-utility stale tool outputs in batch.
+  const firstModifiedIndex = candidates[0].index;
+  const totalSaved = candidates.reduce((sum, item) => sum + item.score.clearableTokens, 0);
+  const invalidatedSuffixTokens = estimateMessages(messages.slice(firstModifiedIndex));
+  const futureReadSavings = totalSaved * remainingTurns * profile.readMultiplier;
+  // Extra value when context crosses the rot threshold (stale HTML drags recall quality).
+  const rotBonus = before > rotThreshold ? totalSaved * 0.25 : 0;
+  // Rewriting the suffix costs (writeMultiplier) once on the remaining un-evicted suffix tokens vs readMultiplier if kept.
+  const survivingSuffixTokens = Math.max(0, invalidatedSuffixTokens - totalSaved);
+  const rewritePenalty = survivingSuffixTokens * Math.max(0, profile.writeMultiplier - profile.readMultiplier);
+  const estimatedNetCostDeltaTokens = Math.round(futureReadSavings + rotBonus - rewritePenalty);
+
+  const meetsClearAtLeast = totalSaved >= clearAtLeast;
+  const economicallyPositive = estimatedNetCostDeltaTokens > 0 || before > rotThreshold * 1.4;
+
+  if (!meetsClearAtLeast || !economicallyPositive) {
+    return {
+      messages: [...messages],
+      compacted: false,
+      before,
+      after: before,
+      shrunk: 0,
+      foldedProse: 0,
+      ledger: "",
+      mode: "cache_preserved_hold",
+      providerFamily: profile.family,
+      prefixPreserved: true,
+      systemPrefixImmutable: true,
+      firstModifiedIndex: -1,
+      savedTokensPerTurn: totalSaved,
+      invalidatedSuffixTokens,
+      estimatedNetCostDeltaTokens,
+      reason: !meetsClearAtLeast
+        ? `below_clear_at_least(${totalSaved}<${clearAtLeast})`
+        : `kv_write_penalty_exceeds_savings(${estimatedNetCostDeltaTokens}<=0)`,
+    };
+  }
+
+  const byIndex = new Map(candidates.map((c) => [c.index, c.score.compacted]));
+  const next = messages.map((msg, idx) => (byIndex.has(idx) ? { ...msg, content: byIndex.get(idx)! } : msg));
+  const after = fixedTokens + estimateMessages(next);
+  const ledger = referenceLedger(messages);
+
+  return {
+    messages: next,
+    compacted: true,
+    before,
+    after,
+    shrunk: candidates.length,
+    foldedProse: 0,
+    ledger,
+    mode: "cache_aware_tool_clear",
+    providerFamily: profile.family,
+    prefixPreserved: false,
+    systemPrefixImmutable: true,
+    firstModifiedIndex,
+    savedTokensPerTurn: Math.max(0, before - after),
+    invalidatedSuffixTokens,
+    estimatedNetCostDeltaTokens,
+    reason: `rate_distortion_clear_net_positive(+${estimatedNetCostDeltaTokens}tok_eq)`,
+  };
+}
+
+/** Inject a compaction ledger into the message list WITHOUT mutating the static systemPrompt prefix. */
+export function attachLedgerWithoutMutatingSystem(messages: readonly ChatMessage[], ledger: string): ChatMessage[] {
+  const clean = ledger.trim();
+  if (!clean) return [...messages];
+  const note = `[OfferU 工作记忆台账 · 静态系统前缀保持不变以命中 KV Cache]\n${clean}`;
+  // Place right after index 0 (initial user goal) if safe, or prepend as a non-system user context note
+  // only when needed, preserving role alternation and tool_calls pairing.
+  const out = [...messages];
+  // Find the earliest safe insertion index >= 1 that is NOT right before a tool result.
+  let insertAt = 1;
+  while (insertAt < out.length && out[insertAt].role === "tool") insertAt += 1;
+  // Avoid duplicating an already-injected ledger note on consecutive turns.
+  const existingIdx = out.findIndex(
+    (m) => m.role === "user" && typeof m.content === "string" && m.content.startsWith("[OfferU 工作记忆台账"),
+  );
+  if (existingIdx >= 0) {
+    out[existingIdx] = { role: "user", content: note };
+    return out;
+  }
+  if (insertAt < out.length && out[insertAt].role === "user" && typeof out[insertAt].content === "string") {
+    out[insertAt] = { ...out[insertAt], content: `${note}\n\n${out[insertAt].content}` };
+    return out;
+  }
+  out.splice(Math.min(insertAt, out.length), 0, { role: "user", content: note });
+  return out;
+}
+
 /** Provider said the request is too long for the model. */
 export function isContextOverflow(error: string | undefined): boolean {
   return Boolean(error) && /context[_ ]length|maximum context|context window|too many tokens|prompt is too long|token limit|reduce the length|超出.{0,6}(长度|上下文)|上下文.{0,4}(过长|超)/i.test(String(error));
+}
+
+// ---------------------------------------------------------------------------
+// ReCAP Persistent Context Dependency Graph (arXiv:2609.40118) +
+// Rate-Distortion Reversible Compaction Telemetry (arXiv:2607.08032).
+// Pure deterministic TypeScript — zero extra model calls.
+// ---------------------------------------------------------------------------
+
+export interface ContextGraphNode {
+  id: string;
+  kind: "turn" | "entity" | "evidence" | "handle";
+  label: string;
+  tokens: number;
+  compactedTokens: number;
+  shielded: boolean;
+  importance: number;
+  turnIndex: number;
+  restorableRef?: string;
+}
+
+export interface ContextGraphEdge {
+  from: string;
+  to: string;
+  relation: "cites" | "depends_on" | "evicted_handle";
+}
+
+export interface ReCapRestorableHandle {
+  turnIndex: number;
+  refSummary: string;
+  originalTokens: number;
+  compactedTokens: number;
+  savedTokens: number;
+  importance: number;
+}
+
+export interface ReCapContextGraph {
+  nodes: ContextGraphNode[];
+  edges: ContextGraphEdge[];
+  totalTokens: number;
+  retainedTokens: number;
+  effectiveBilledTokens: number;
+  shieldedEvidenceCount: number;
+  reversibleHandlesCount: number;
+  compressionRatio: number;
+  estimatedSavingsPct: number;
+  queryTokensMatched: number;
+  restorableHandles: ReCapRestorableHandle[];
+}
+
+function tokenizeQueryHint(hint: string): string[] {
+  return [...new Set(
+    hint
+      .toLowerCase()
+      .split(/[\s,，。、/|()（）[\]【】:：;；!?！？]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 2),
+  )];
+}
+
+/**
+ * Build a lightweight ReCAP-style Context Dependency Graph over an agent session.
+ * Links turns to referenced OfferU entities (jobs/docs/memories/changes), places an
+ * inviolable retention shield (importance = 1.0) on confirmed career evidence & errors,
+ * and quantifies reversible rate-distortion savings without calling an LLM.
+ */
+export function buildReCapContextGraph(
+  messages: readonly ChatMessage[],
+  options: {
+    queryHint?: string;
+    modelOrProvider?: string | null;
+    prefixHitRate?: number;
+  } = {},
+): ReCapContextGraph {
+  const profile = resolveProviderCacheProfile(options.modelOrProvider);
+  const queryTerms = tokenizeQueryHint(options.queryHint ?? "");
+  const prefixHitRate = Math.max(0, Math.min(0.98, options.prefixHitRate ?? 0.88));
+
+  const nodes: ContextGraphNode[] = [];
+  const edges: ContextGraphEdge[] = [];
+  const entityMap = new Map<string, ContextGraphNode>();
+  const restorableHandles: ReCapRestorableHandle[] = [];
+
+  let totalTokens = 0;
+  let retainedTokens = 0;
+  let shieldedEvidenceCount = 0;
+  let queryTokensMatched = 0;
+
+  const ensureEntity = (id: string, label: string, shielded: boolean, turnIndex: number): ContextGraphNode => {
+    const existing = entityMap.get(id);
+    if (existing) {
+      if (shielded && !existing.shielded) {
+        existing.shielded = true;
+        existing.kind = "evidence";
+        existing.importance = 1;
+        shieldedEvidenceCount += 1;
+      }
+      return existing;
+    }
+    const node: ContextGraphNode = {
+      id,
+      kind: shielded ? "evidence" : "entity",
+      label,
+      tokens: 24,
+      compactedTokens: 24,
+      shielded,
+      importance: shielded ? 1 : 0.72,
+      turnIndex,
+    };
+    if (shielded) shieldedEvidenceCount += 1;
+    entityMap.set(id, node);
+    nodes.push(node);
+    return node;
+  };
+
+  for (let i = 0; i < messages.length; i += 1) {
+    const msg = messages[i];
+    const rawText = messageText(msg);
+    const origTok = Math.max(1, estimateTokens(rawText) + 4);
+    totalTokens += origTok;
+
+    const lower = rawText.toLowerCase();
+    let matchedHere = 0;
+    for (const term of queryTerms) {
+      if (lower.includes(term)) matchedHere += 1;
+    }
+    queryTokensMatched += matchedHere;
+
+    const turnId = `turn:${i}`;
+    const isRecent = i >= Math.max(1, messages.length - 3);
+
+    if (msg.role === "tool" && typeof msg.content === "string") {
+      const score = scoreToolResultUtility(msg.content, 160);
+      const isFoldable = !isRecent && !score.protectedEvidence && score.utility < 0.55 && score.clearableTokens >= 120;
+      const effTokens = isFoldable ? score.compactedTokens : origTok;
+      retainedTokens += effTokens;
+
+      const importance = score.protectedEvidence
+        ? 1.0
+        : Math.min(0.98, Number((score.utility + (isRecent ? 0.35 : 0) + Math.min(0.25, matchedHere * 0.08)).toFixed(2)));
+
+      const turnNode: ContextGraphNode = {
+        id: turnId,
+        kind: isFoldable ? "handle" : score.protectedEvidence ? "evidence" : "turn",
+        label: isFoldable ? `可逆折叠工具结果 #${i}` : `工具结果 #${i}`,
+        tokens: origTok,
+        compactedTokens: effTokens,
+        shielded: score.protectedEvidence,
+        importance,
+        turnIndex: i,
+        restorableRef: isFoldable ? "re-fetch via get / fetch_page" : undefined,
+      };
+      nodes.push(turnNode);
+
+      if (isFoldable) {
+        restorableHandles.push({
+          turnIndex: i,
+          refSummary: short(score.compacted, 110),
+          originalTokens: origTok,
+          compactedTokens: effTokens,
+          savedTokens: Math.max(0, origTok - effTokens),
+          importance,
+        });
+      }
+
+      try {
+        const parsed = JSON.parse(msg.content) as unknown;
+        const linkEntities = (val: unknown, parentType?: string, depth = 0): void => {
+          if (depth > 4 || !val) return;
+          if (Array.isArray(val)) {
+            val.slice(0, 15).forEach((item) => linkEntities(item, parentType, depth + 1));
+            return;
+          }
+          if (typeof val !== "object") return;
+          const obj = val as Record<string, unknown>;
+          const type = typeof obj.type === "string" ? obj.type : parentType;
+          const shielded = isConfirmedEvidence(obj);
+          if (typeof obj.id === "number" && (type === "job" || type === "doc" || type === "memory")) {
+            const eid = `${type}:${obj.id}`;
+            const elabel = typeof obj.title === "string" && obj.title
+              ? `${type}#${obj.id} ${short(obj.title, 28)}`
+              : `${type}#${obj.id}`;
+            ensureEntity(eid, elabel, shielded, i);
+            edges.push({ from: turnId, to: eid, relation: isFoldable ? "evicted_handle" : "cites" });
+          }
+          if (typeof obj.job_id === "number") {
+            const eid = `job:${obj.job_id}`;
+            ensureEntity(eid, `job#${obj.job_id}`, false, i);
+            edges.push({ from: turnId, to: eid, relation: "depends_on" });
+          }
+          if (typeof obj.doc_id === "number") {
+            const eid = `doc:${obj.doc_id}`;
+            ensureEntity(eid, `doc#${obj.doc_id}`, false, i);
+            edges.push({ from: turnId, to: eid, relation: "depends_on" });
+          }
+          for (const [k, v] of Object.entries(obj)) {
+            if (k === "jobs" || k === "job") linkEntities(v, "job", depth + 1);
+            else if (k === "docs" || k === "doc") linkEntities(v, "doc", depth + 1);
+            else if (k === "memories" || k === "memory") linkEntities(v, "memory", depth + 1);
+            else if (v && typeof v === "object") linkEntities(v, type, depth + 1);
+          }
+        };
+        linkEntities(parsed);
+      } catch {
+        // non-JSON tool result: already captured as turn/handle node
+      }
+      continue;
+    }
+
+    retainedTokens += origTok;
+    nodes.push({
+      id: turnId,
+      kind: "turn",
+      label: `${msg.role}#${i}`,
+      tokens: origTok,
+      compactedTokens: origTok,
+      shielded: i === 0 || isRecent,
+      importance: i === 0 ? 1 : isRecent ? 0.92 : Math.min(0.85, 0.45 + matchedHere * 0.12),
+      turnIndex: i,
+    });
+  }
+
+  // Account for KV prefix cache reuse (cached prefix pays readMultiplier, uncached tail pays 1.0x).
+  const cachedPortion = retainedTokens * prefixHitRate;
+  const uncachedPortion = Math.max(0, retainedTokens - cachedPortion);
+  const effectiveBilledTokens = Math.max(
+    1,
+    Math.round(cachedPortion * profile.readMultiplier + uncachedPortion),
+  );
+  const safeTotal = Math.max(1, totalTokens);
+  const compressionRatio = Number((safeTotal / effectiveBilledTokens).toFixed(2));
+  const estimatedSavingsPct = Math.max(0, Math.min(96, Math.round((1 - effectiveBilledTokens / safeTotal) * 100)));
+
+  return {
+    nodes,
+    edges,
+    totalTokens,
+    retainedTokens,
+    effectiveBilledTokens,
+    shieldedEvidenceCount,
+    reversibleHandlesCount: restorableHandles.length,
+    compressionRatio,
+    estimatedSavingsPct,
+    queryTokensMatched,
+    restorableHandles,
+  };
 }

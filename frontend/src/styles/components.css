@@ -1435,9 +1435,259 @@ button.ou-tag:hover { background: var(--ou-bg-selected); color: var(--ou-text-pr
 }
 .ou-nb-tape-butter { background: var(--ou-nb-butter-bg); color: var(--ou-nb-butter-text); }
 .ou-nb-tape-lavender { background: var(--ou-tone-purple-bg); color: var(--ou-tone-purple-text); }
+.ou-nb-tape-mint { background: var(--ou-tone-green-bg); color: var(--ou-tone-green-text); }
+.ou-nb-tape-sky { background: var(--ou-tone-blue-bg); color: var(--ou-tone-blue-text); }
+.ou-nb-tape-coral { background: var(--ou-tone-orange-bg); color: var(--ou-tone-orange-text); }
 .ou-nb-card-foot { border-top: var(--ou-border-dashed); padding-top: var(--ou-space-3); }
 
+/* ── Golden 3 Seconds Living Hero & Apple Control Layer HUD (v4.5) ── */
+.ou-hud-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ou-space-2);
+  min-height: 2.125rem;
+  padding: 0 var(--ou-space-3);
+  border: var(--ou-border-ink);
+  border-radius: var(--ou-radius-pill);
+  background: var(--ou-bg-floating);
+  -webkit-backdrop-filter: saturate(var(--ou-glass-saturate)) blur(var(--ou-glass-blur));
+  backdrop-filter: saturate(var(--ou-glass-saturate)) blur(var(--ou-glass-blur));
+  box-shadow: var(--ou-shadow-ink-sm);
+  color: var(--ou-text-primary);
+  font-size: var(--ou-type-xs);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: transform var(--ou-motion-fast) var(--ou-ease-standard), background-color var(--ou-motion-fast) var(--ou-ease-standard);
+}
+.ou-hud-pill:hover { background: var(--ou-nb-butter-bg); transform: translateY(-1px); }
+.ou-hud-pill:active { transform: scale(0.98); }
+.ou-hud-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  flex: none;
+  border-radius: var(--ou-radius-pill);
+  background: var(--ou-tone-green-dot);
+  border: 2px solid var(--ou-tone-green-border);
+}
+
+.ou-g3s-step-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--ou-space-2);
+}
+@media (max-width: 64rem) {
+  .ou-g3s-step-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 36rem) {
+  .ou-g3s-step-grid {
+    display: flex;
+    overflow-x: auto;
+    padding-bottom: var(--ou-space-1);
+    scroll-snap-type: x proximity;
+  }
+  .ou-g3s-step {
+    flex: 0 0 11.5rem;
+    scroll-snap-align: start;
+  }
+}
+.ou-g3s-step {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ou-space-1);
+  padding: var(--ou-space-3);
+  border: var(--ou-border-soft);
+  border-radius: var(--ou-radius-card);
+  background: var(--ou-bg-surface-solid);
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--ou-motion-fast) var(--ou-ease-standard), background-color var(--ou-motion-fast) var(--ou-ease-standard), border-color var(--ou-motion-fast) var(--ou-ease-standard), box-shadow var(--ou-motion-fast) var(--ou-ease-standard);
+}
+.ou-g3s-step:hover {
+  border-color: var(--ou-line-ink);
+  transform: translateY(-1px);
+}
+.ou-g3s-step[data-active="true"] {
+  border: var(--ou-border-ink);
+  background: var(--ou-nb-butter-bg);
+  box-shadow: var(--ou-shadow-ink-sm);
+}
+
+.ou-g3s-console {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: var(--ou-space-4);
+  align-items: stretch;
+}
+@media (max-width: 64rem) {
+  .ou-g3s-console {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ou-g3s-sample-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ou-space-3);
+  padding: var(--ou-space-3) var(--ou-space-4);
+  border: var(--ou-border-ink);
+  border-radius: var(--ou-radius-card);
+  background: var(--ou-nb-butter-bg);
+  box-shadow: var(--ou-shadow-ink-sm);
+}
+
+.ou-g3s-score-stamp {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 3.5rem;
+  min-height: 3.5rem;
+  padding: var(--ou-space-1);
+  border: var(--ou-border-ink);
+  border-radius: var(--ou-radius-pill);
+  background: var(--ou-nb-butter-bg);
+  box-shadow: var(--ou-shadow-ink-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.ou-diff-del {
+  padding: var(--ou-space-1) var(--ou-space-2);
+  border-radius: var(--ou-radius-1);
+  background: var(--ou-tone-red-bg);
+  color: var(--ou-tone-red-text);
+  font-size: var(--ou-type-xs);
+  text-decoration: line-through;
+}
+.ou-diff-add {
+  padding: var(--ou-space-2);
+  border-radius: var(--ou-radius-1);
+  background: var(--ou-tone-green-bg);
+  color: var(--ou-tone-green-text);
+  font-size: var(--ou-type-xs);
+  font-weight: 600;
+}
+
+.ou-agui-step-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ou-space-2);
+  padding: var(--ou-space-1) var(--ou-space-2);
+  border-radius: var(--ou-radius-1);
+  background: var(--ou-bg-surface-solid);
+  border: var(--ou-border-soft);
+  font-size: var(--ou-type-xs);
+}
+
+.ou-tier-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ou-space-4);
+}
+@media (max-width: 56rem) {
+  .ou-tier-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ou-tier-highlight {
+  background: var(--ou-nb-note-bg);
+}
+
+/* ── Round 3: Cursor-Style Grounded Resume Diff & +1 Role Intel Studio ── */
+.ou-diff-meter-track {
+  height: 0.5rem;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--ou-radius-pill);
+  background: var(--ou-bg-control);
+  border: var(--ou-border-soft);
+}
+.ou-diff-meter-fill {
+  height: 100%;
+  border-radius: var(--ou-radius-pill);
+  background: var(--ou-nb-butter-border);
+  transition: width var(--ou-motion-slow) var(--ou-ease-spring);
+}
+.ou-diff-intel-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ou-space-1);
+}
+.ou-diff-intel-tab {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--ou-space-1) var(--ou-space-2);
+  border-radius: var(--ou-radius-pill);
+  border: var(--ou-border-soft);
+  background: var(--ou-bg-surface-solid);
+  color: var(--ou-text-secondary);
+  font-size: var(--ou-type-xs);
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color var(--ou-motion-fast) var(--ou-ease-standard), border-color var(--ou-motion-fast) var(--ou-ease-standard);
+}
+.ou-diff-intel-tab:hover {
+  background: var(--ou-bg-hover);
+  color: var(--ou-text-primary);
+}
+.ou-diff-intel-tab[data-active="true"] {
+  border: var(--ou-border-ink);
+  background: var(--ou-nb-butter-bg);
+  color: var(--ou-text-primary);
+  box-shadow: var(--ou-shadow-ink-sm);
+}
+.ou-diff-hunk {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ou-space-2);
+  padding: var(--ou-space-3);
+  border: var(--ou-border-soft);
+  border-radius: var(--ou-radius-card);
+  background: var(--ou-bg-surface-solid);
+  transition: border-color var(--ou-motion-fast) var(--ou-ease-standard), opacity var(--ou-motion-fast) var(--ou-ease-standard);
+}
+.ou-diff-hunk[data-state="accepted"] {
+  border-color: var(--ou-tone-green-border);
+  background: var(--ou-nb-paper-tint);
+}
+.ou-diff-hunk[data-state="rejected"] {
+  opacity: 0.62;
+}
+.ou-cite-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ou-space-1);
+  padding: 0.1875rem var(--ou-space-2);
+  border-radius: var(--ou-radius-1);
+  border: var(--ou-border-soft);
+  background: var(--ou-nb-butter-bg);
+  color: var(--ou-nb-butter-text);
+  font-size: var(--ou-type-xs);
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform var(--ou-motion-fast) var(--ou-ease-standard);
+}
+.ou-cite-chip:hover {
+  transform: translateY(-1px);
+}
+.ou-cite-quote {
+  padding: var(--ou-space-2) var(--ou-space-3);
+  border-radius: var(--ou-radius-1);
+  border: var(--ou-border-dashed);
+  background: var(--ou-nb-cream);
+  color: var(--ou-text-secondary);
+  font-size: var(--ou-type-xs);
+  line-height: 1.55;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .ou-canvas-dot, .ou-canvas-node, .ou-canvas-node-compact, .ou-canvas-kv-fill { transition: none; }
+  .ou-canvas-dot, .ou-canvas-node, .ou-canvas-node-compact, .ou-canvas-kv-fill, .ou-hud-pill, .ou-g3s-step, .ou-diff-meter-fill, .ou-diff-intel-tab, .ou-cite-chip { transition: none; }
   .ou-canvas-dot[data-status="running"], .ou-canvas-status-dot[data-status="running"] { animation: none; }
 }

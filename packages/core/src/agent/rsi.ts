@@ -7,9 +7,44 @@ import { USER_ACTOR } from "../labels";
 import { saveRecord } from "../operations";
 import { CoreError, type CoreContext, type CoreStore, type StoredRecord } from "../types";
 import { extractJsonPayload, type ReasoningEngine } from "./autonomy";
-import { getActiveCareerGoal } from "./goals";
+import { CAREER_LIFECYCLE_LABELS, getActiveCareerGoal, type CareerLifecyclePhase } from "./goals";
 
 export type DistilledSkillStatus = "draft" | "verified" | "active" | "rolled_back";
+
+/** GEPA (ICLR 2026 Oral) 4-dimensional career rubric vector (0..100 per dimension). */
+export interface GepaRubricVector {
+  /** 事实零编造忠实度（只引用真实档案/记忆，不捏造数字） */
+  factuality: number;
+  /** 目标 JD 与同级/+1 岗位要点命中度 */
+  jd_alignment: number;
+  /** 面试官三连深挖与反问抗压度 */
+  probe_resilience: number;
+  /** 表达精炼度与结构清晰度 */
+  conciseness: number;
+}
+
+export interface ParetoSkillCandidate {
+  version: number;
+  evaluated_at: string;
+  body_preview: string;
+  overall_score: number;
+  rubric_vector: GepaRubricVector;
+  delta_vs_baseline: number;
+}
+
+export interface CuratedFeedbackItem {
+  entry: RsiFeedbackEntry;
+  admitted: boolean;
+  fidelity: number;
+  reason: string;
+}
+
+export interface CuratedFeedbackReport {
+  total: number;
+  admitted: RsiFeedbackEntry[];
+  filtered: CuratedFeedbackItem[];
+  noise_rejection_rate: number;
+}
 
 export interface SkillEvalReport {
   evaluated_at: string;
@@ -24,6 +59,9 @@ export interface SkillEvalReport {
   baseline_preview: string;
   candidate_preview: string;
   passed: boolean;
+  /** GEPA 4D rubric scores & Pareto promotion signal. */
+  rubric_vector?: GepaRubricVector;
+  pareto_promoted?: boolean;
 }
 
 export interface DistilledSkillSpec {
@@ -37,6 +75,8 @@ export interface DistilledSkillSpec {
   failure_attributions: string[];
   feedback_quotes: string[];
   eval_report?: SkillEvalReport | null;
+  /** Non-dominated GEPA Pareto frontier archive of personal skill versions. */
+  pareto_frontier?: ParetoSkillCandidate[];
   previous_body?: string | null;
   activated_at?: string | null;
   rolled_back_at?: string | null;
@@ -62,6 +102,207 @@ export interface RsiFeedbackEntry {
   expected_behavior: string;
   job_id: number | null;
   created_at: string;
+}
+
+export interface RsiCompoundingLedger {
+  lifecycle_phase: CareerLifecyclePhase;
+  lifecycle_label: string;
+  next_phase_suggestion: CareerLifecyclePhase | null;
+  active_skills_count: number;
+  verified_skills_count: number;
+  total_skill_versions: number;
+  pareto_frontier_count: number;
+  avg_eval_lift_pct: number;
+  curated_feedback_count: number;
+  filtered_noise_count: number;
+  noise_rejection_rate: number;
+  confirmed_career_assets: number;
+  offers_landed: number;
+  interviews_completed: number;
+  tailored_resumes_count: number;
+  reviews_logged: number;
+  estimated_hours_saved: number;
+  estimated_agency_equivalent_cny: number;
+  agency_benchmark_range_cny: [number, number];
+  pricing_anchor: {
+    byok_free_cny: number;
+    sprint_monthly_cny: number;
+    season_pass_cny: number;
+    lifetime_yearly_cny: number;
+  };
+}
+
+function clampRubricScore(raw: unknown, fallback: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
+function normalizeParetoFrontier(raw: unknown): ParetoSkillCandidate[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ParetoSkillCandidate[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Partial<ParetoSkillCandidate>;
+    const vec = obj.rubric_vector;
+    if (!vec || typeof vec !== "object") continue;
+    out.push({
+      version: Math.max(1, Math.trunc(Number(obj.version) || 1)),
+      evaluated_at: String(obj.evaluated_at ?? ""),
+      body_preview: String(obj.body_preview ?? "").slice(0, 240),
+      overall_score: clampRubricScore(obj.overall_score, 0),
+      rubric_vector: {
+        factuality: clampRubricScore(vec.factuality, 0),
+        jd_alignment: clampRubricScore(vec.jd_alignment, 0),
+        probe_resilience: clampRubricScore(vec.probe_resilience, 0),
+        conciseness: clampRubricScore(vec.conciseness, 0),
+      },
+      delta_vs_baseline: Number.isFinite(Number(obj.delta_vs_baseline)) ? Math.round(Number(obj.delta_vs_baseline)) : 0,
+    });
+  }
+  return out.slice(0, 8);
+}
+
+/**
+ * GEPA-Curator (arXiv:2610.37651):
+ * Filters transient infrastructure failures (network/timeout/429/503) and non-actionable venting
+ * before distilling long-lived personal career Skills, preventing noisy feedback from poisoning prompts.
+ */
+const TRANSIENT_INFRA_NOISE_RE = /\b(429|502|503|504|timeout|timed out|econnreset|etimedout|rate[- ]?limit|quota|api[- ]?key|network error)\b|网络(?:报错|波动|异常|中断)|超时|限流|连接失败|接口报错|卡死了|断网|服务异常/i;
+const NON_ACTIONABLE_VENT_RE = /^(不行|不好|太差|太烂|错了|重来|不对|垃圾|没用|差评|再改改|重写|烦死了|烂透了|什么玩意|bad|wrong|retry|nope|trash|terrible)+$/i;
+const ACTIONABLE_CONSTRAINT_RE = /必须|不要|严禁|先|再|对比|引用|证据|STAR|量化|追问|反问|结构|精简|控制|避免|禁止|优先|拆分|附上|核对|保留|输出|按|表格|要点|always|never|must|cite|compare|ground/i;
+
+export function curateRsiFeedback(entries: readonly RsiFeedbackEntry[]): CuratedFeedbackReport {
+  const admitted: RsiFeedbackEntry[] = [];
+  const filtered: CuratedFeedbackItem[] = [];
+
+  for (const entry of entries) {
+    const quote = String(entry.feedback_quote ?? "").trim();
+    const attribution = String(entry.failure_attribution ?? "").trim();
+    const expected = String(entry.expected_behavior ?? "").trim();
+    const combined = `${quote} ${attribution} ${expected}`;
+    const hasActionableCue = ACTIONABLE_CONSTRAINT_RE.test(combined);
+
+    if (TRANSIENT_INFRA_NOISE_RE.test(`${quote} ${attribution}`) && !hasActionableCue) {
+      filtered.push({ entry, admitted: false, fidelity: 0.1, reason: "transient_infra_noise" });
+      continue;
+    }
+
+    const strippedQuote = quote.replace(/[\s，。！？!?,.;；：:~—\-]+/g, "");
+    const strippedExpected = expected.replace(/[\s，。！？!?,.;；：:~—\-]+/g, "");
+    if (
+      (strippedQuote.length < 6 && strippedExpected.length < 6)
+      || (NON_ACTIONABLE_VENT_RE.test(strippedQuote) && (!strippedExpected || NON_ACTIONABLE_VENT_RE.test(strippedExpected) || strippedExpected === strippedQuote))
+    ) {
+      filtered.push({ entry, admitted: false, fidelity: 0.15, reason: "non_actionable_venting" });
+      continue;
+    }
+
+    let fidelity = 0.45;
+    if (hasActionableCue) fidelity += 0.25;
+    if (expected.length >= 10 && expected !== quote) fidelity += 0.15;
+    if (attribution.length >= 8 && attribution !== "输出未满足用户的特定方法或证据要求") fidelity += 0.1;
+    if (quote.length >= 14) fidelity += 0.1;
+    fidelity = Math.min(1, Number(fidelity.toFixed(2)));
+
+    if (fidelity < 0.55) {
+      filtered.push({ entry, admitted: false, fidelity, reason: "low_specificity" });
+      continue;
+    }
+
+    admitted.push(entry);
+    filtered.push({ entry, admitted: true, fidelity, reason: "admitted" });
+  }
+
+  const total = entries.length;
+  const noise_rejection_rate = total > 0 ? Number(((total - admitted.length) / total).toFixed(4)) : 0;
+  return { total, admitted, filtered, noise_rejection_rate };
+}
+
+/**
+ * Deterministic GEPA 4D career rubric evaluator (0..100 per dimension):
+ * - factuality: grounded evidence usage & zero-fabrication guard
+ * - jd_alignment: rubric hit rate + role/level alignment cues
+ * - probe_resilience: interview follow-up / trade-off / STAR depth
+ * - conciseness: structured density within readable target length
+ */
+export function scoreGepaRubricDeterministic(
+  text: string,
+  criteria: readonly string[],
+  hitsCount?: number,
+): GepaRubricVector {
+  const clean = String(text ?? "").trim();
+  const len = clean.length;
+
+  // 1. Factuality (zero-fabrication & evidence grounding)
+  let factuality = 66;
+  const groundingHits = (clean.match(/档案|记忆|真实|已确认|原经历|证据|不编造|核对|来源|项目|数据|指标|evidence|grounded|memory/gi) ?? []).length;
+  factuality += Math.min(24, groundingHits * 6);
+  if (/\d+(?:\.\d+)?%|\d+\s*(?:ms|s|万|千|倍|qps|tps)/i.test(clean) && groundingHits > 0) factuality += 6;
+  if (/自行编造|假设你做过|可以虚构|随便写个|凭空|编一个|提升\s*1000%/i.test(clean)) factuality -= 38;
+
+  // 2. JD alignment (hit rate + role-level criteria signals)
+  const denom = Math.max(1, criteria.length);
+  const hitRatio = typeof hitsCount === "number"
+    ? Math.max(0, Math.min(1, hitsCount / denom))
+    : criteria.filter((c) => {
+      const tokens = c.split(/[\s，。、；：,.;:()（）]+/).filter((t) => t.length >= 2);
+      return tokens.some((tok) => clean.includes(tok));
+    }).length / denom;
+  const roleCues = (clean.match(/JD|岗位|同级|\+1|对齐|匹配|缺口|核心要求|业务场景|职责|role|requirement/gi) ?? []).length;
+  const jd_alignment = Math.round(hitRatio * 75 + Math.min(25, roleCues * 5));
+
+  // 3. Probe resilience (3-level follow-up / trade-off / STAR rigor)
+  const probeCues = (clean.match(/追问|深挖|反问|边界|权衡|trade-?off|原理|复盘|压测|失败|痛点|STAR|为什么|怎么验证|取舍|瓶颈|兜底/gi) ?? []).length;
+  const probe_resilience = 35 + Math.min(65, probeCues * 11);
+
+  // 4. Conciseness (structured bullets + tight length envelope)
+  const bulletLines = (clean.match(/(?:^|\n)\s*(?:[-*•]|\d+[.)、])\s+/g) ?? []).length;
+  let conciseness = 55;
+  if (len >= 80 && len <= 900) conciseness += 25;
+  else if (len > 900 && len <= 1400) conciseness += 10;
+  else if (len < 40 || len > 1800) conciseness -= 20;
+  if (bulletLines >= 2) conciseness += Math.min(20, bulletLines * 5);
+
+  return {
+    factuality: clampRubricScore(factuality, 66),
+    jd_alignment: clampRubricScore(jd_alignment, 50),
+    probe_resilience: clampRubricScore(probe_resilience, 45),
+    conciseness: clampRubricScore(conciseness, 55),
+  };
+}
+
+/** Pareto dominance across the 4D GEPA career rubric: >= in every dimension and > in at least one. */
+export function dominatesPareto(a: GepaRubricVector, b: GepaRubricVector): boolean {
+  const dims: Array<keyof GepaRubricVector> = ["factuality", "jd_alignment", "probe_resilience", "conciseness"];
+  let strictlyBetter = false;
+  for (const d of dims) {
+    if (a[d] < b[d]) return false;
+    if (a[d] > b[d]) strictlyBetter = true;
+  }
+  return strictlyBetter;
+}
+
+/** Update a non-dominated Pareto frontier archive of personal Skill candidates (GEPA). */
+export function updateParetoFrontier(
+  existing: readonly ParetoSkillCandidate[],
+  candidate: ParetoSkillCandidate,
+  maxSize = 6,
+): { frontier: ParetoSkillCandidate[]; promoted: boolean } {
+  const others = existing.filter((item) => item.version !== candidate.version);
+  for (const item of others) {
+    if (dominatesPareto(item.rubric_vector, candidate.rubric_vector)) {
+      return {
+        frontier: [...existing].sort((a, b) => b.overall_score - a.overall_score || b.version - a.version).slice(0, maxSize),
+        promoted: false,
+      };
+    }
+  }
+  const surviving = others.filter((item) => !dominatesPareto(candidate.rubric_vector, item.rubric_vector));
+  const next = [...surviving, candidate]
+    .sort((a, b) => b.overall_score - a.overall_score || b.version - a.version)
+    .slice(0, maxSize);
+  return { frontier: next, promoted: true };
 }
 
 export function normalizeSkillId(raw: string): string {
@@ -96,6 +337,7 @@ export function distilledSkillFromRecord(doc: StoredRecord): DistilledSkillView 
       failure_attributions: Array.isArray(raw.failure_attributions) ? raw.failure_attributions.map(String).filter(Boolean) : [],
       feedback_quotes: Array.isArray(raw.feedback_quotes) ? raw.feedback_quotes.map(String).filter(Boolean) : [],
       eval_report: raw.eval_report ?? null,
+      pareto_frontier: normalizeParetoFrontier(raw.pareto_frontier),
       previous_body: raw.previous_body ?? null,
       activated_at: raw.activated_at ?? null,
       rolled_back_at: raw.rolled_back_at ?? null,
@@ -209,7 +451,12 @@ export async function distillPersonalSkill(
   input: { task_type?: string; focus?: string; existing_doc_id?: number | null },
   engine: ReasoningEngine | null,
   ctx: CoreContext,
-): Promise<{ skill: DistilledSkillView; change_id: number | null; reasoning: { executor: string; origin: string; duration_ms: number; tokens_used: number } }> {
+): Promise<{
+  skill: DistilledSkillView;
+  change_id: number | null;
+  reasoning: { executor: string; origin: string; duration_ms: number; tokens_used: number };
+  curated: { total: number; admitted_count: number; filtered_count: number; noise_rejection_rate: number };
+}> {
   if (!engine) {
     throw new CoreError("未检测到可用大模型或本机外部 Agent，无法提炼个人技能。", "not_configured");
   }
@@ -221,6 +468,16 @@ export async function distillPersonalSkill(
   if (!feedbacks.length && !input.focus) {
     throw new CoreError("还没有积累足够的用户纠正记录或复盘反馈，请先记录至少一条纠正反馈或指定提炼主题。", "invalid");
   }
+
+  // GEPA-Curator noise gate: reject transient infra errors & non-actionable venting before distilling prompts.
+  const curated = curateRsiFeedback(feedbacks);
+  if (feedbacks.length > 0 && curated.admitted.length === 0 && !input.focus) {
+    throw new CoreError(
+      "现有反馈均为瞬态故障或非可执行吐槽（已被 GEPA-Curator 过滤），请补充具体可执行的改进偏好或指定提炼主题。",
+      "invalid",
+    );
+  }
+  const effectiveFeedbacks = curated.admitted.length ? curated.admitted : feedbacks;
 
   let existing: DistilledSkillView | null = null;
   if (typeof input.existing_doc_id === "number") {
@@ -244,8 +501,8 @@ export async function distillPersonalSkill(
     `长期职业目标：${activeGoal ? activeGoal.title : "未设定"}`,
     ...(existing ? [`已有旧版技能（v${existing.spec.version}）：\n${existing.body}`] : []),
     "",
-    "=== 用户真实纠正与失败归因 ===",
-    ...feedbacks.map((f) => `- [反馈 #${f.id}] 任务:${f.task_type} | 原话：「${f.feedback_quote}」 | 归因：${f.failure_attribution} | 期望：${f.expected_behavior}`),
+    "=== 用户真实纠正与失败归因（已通过 GEPA-Curator 噪声过滤） ===",
+    ...effectiveFeedbacks.map((f) => `- [反馈 #${f.id}] 任务:${f.task_type} | 原话：「${f.feedback_quote}」 | 归因：${f.failure_attribution} | 期望：${f.expected_behavior}`),
     ...(reviews.length ? ["", "=== 最近面试复盘参考 ===", ...reviews.map((r) => `- [复盘 #${r.id}] ${String(r.title ?? "")}: ${String(r.body ?? "").slice(0, 160)}`)] : []),
   ].join("\n");
 
@@ -275,10 +532,11 @@ export async function distillPersonalSkill(
     example: String(parsed.example ?? `按我的专属方法帮我做一次${parsed.title}`).trim().slice(0, 160),
     version: existing ? existing.spec.version + 1 : 1,
     status: "draft",
-    source_feedback_ids: feedbacks.map((f) => f.id),
-    failure_attributions: [...new Set(feedbacks.map((f) => f.failure_attribution).filter(Boolean))].slice(0, 8),
-    feedback_quotes: feedbacks.map((f) => f.feedback_quote).slice(0, 8),
+    source_feedback_ids: effectiveFeedbacks.map((f) => f.id),
+    failure_attributions: [...new Set(effectiveFeedbacks.map((f) => f.failure_attribution).filter(Boolean))].slice(0, 8),
+    feedback_quotes: effectiveFeedbacks.map((f) => f.feedback_quote).slice(0, 8),
     eval_report: null,
+    pareto_frontier: existing?.spec.pareto_frontier ?? [],
     previous_body: existing ? existing.body : null,
     activated_at: null,
     rolled_back_at: null,
@@ -303,6 +561,12 @@ export async function distillPersonalSkill(
       origin: res.origin,
       duration_ms: res.duration_ms,
       tokens_used: res.tokens_used,
+    },
+    curated: {
+      total: curated.total,
+      admitted_count: curated.admitted.length,
+      filtered_count: curated.total - curated.admitted.length,
+      noise_rejection_rate: curated.noise_rejection_rate,
     },
   };
 }
@@ -355,7 +619,11 @@ export async function verifyDistilledSkillAB(
   ].join("\n");
 
   const judgeRes = await engine.complete({ systemPrompt: judgeSystem, userPrompt: judgeUser, expectJson: true, maxTokens: 600 });
-  const judged = extractJsonPayload<{ baseline_hits?: string[]; candidate_hits?: string[] }>(judgeRes.text);
+  const judged = extractJsonPayload<{
+    baseline_hits?: string[];
+    candidate_hits?: string[];
+    rubric_vector?: Partial<GepaRubricVector>;
+  }>(judgeRes.text);
 
   const baselineHits = Array.isArray(judged?.baseline_hits) ? judged!.baseline_hits.map(String) : [];
   const candidateHits = Array.isArray(judged?.candidate_hits) ? judged!.candidate_hits.map(String) : [];
@@ -363,6 +631,27 @@ export async function verifyDistilledSkillAB(
   const baselineScore = Math.round((Math.min(denom, baselineHits.length) / denom) * 100);
   const candidateScore = Math.round((Math.min(denom, candidateHits.length) / denom) * 100);
   const delta = candidateScore - baselineScore;
+
+  // GEPA 4D rubric scoring (deterministic baseline optionally refined by structured judge vector) + Pareto frontier update
+  const detVec = scoreGepaRubricDeterministic(candRes.text, criteria, candidateHits.length);
+  const judgeVec = judged?.rubric_vector;
+  const rubricVector: GepaRubricVector = judgeVec && typeof judgeVec === "object"
+    ? {
+        factuality: clampRubricScore(judgeVec.factuality, detVec.factuality),
+        jd_alignment: clampRubricScore(judgeVec.jd_alignment, detVec.jd_alignment),
+        probe_resilience: clampRubricScore(judgeVec.probe_resilience, detVec.probe_resilience),
+        conciseness: clampRubricScore(judgeVec.conciseness, detVec.conciseness),
+      }
+    : detVec;
+
+  const paretoUpdate = updateParetoFrontier(current.spec.pareto_frontier ?? [], {
+    version: current.spec.version,
+    evaluated_at: ctx.now,
+    body_preview: current.body.slice(0, 220),
+    overall_score: candidateScore,
+    rubric_vector: rubricVector,
+    delta_vs_baseline: delta,
+  });
 
   const report: SkillEvalReport = {
     evaluated_at: ctx.now,
@@ -377,12 +666,15 @@ export async function verifyDistilledSkillAB(
     baseline_preview: baseRes.text.slice(0, 320),
     candidate_preview: candRes.text.slice(0, 320),
     passed: candidateScore >= baselineScore && candidateScore >= 60,
+    rubric_vector: rubricVector,
+    pareto_promoted: paretoUpdate.promoted,
   };
 
   const nextSpec: DistilledSkillSpec = {
     ...current.spec,
     status: report.passed ? "verified" : "draft",
     eval_report: report,
+    pareto_frontier: paretoUpdate.frontier,
   };
 
   const saved = await saveRecord(store, {
@@ -554,6 +846,7 @@ export async function upsertPersonalSpecialty(
     failure_attributions: existing?.spec.failure_attributions ?? [],
     feedback_quotes: [...new Set([...(existing?.spec.feedback_quotes ?? []), ...(instruction ? [instruction] : [])])].slice(0, 8),
     eval_report: null,
+    pareto_frontier: existing?.spec.pareto_frontier ?? [],
     previous_body: existing ? existing.body : null,
     activated_at: null,
     rolled_back_at: null,
@@ -572,4 +865,100 @@ export async function upsertPersonalSpecialty(
   }, ctx);
 
   return { skill: distilledSkillFromRecord(saved.record)!, change_id: saved.change_id, mode };
+}
+
+const LIFECYCLE_NEXT_PHASE: Record<CareerLifecyclePhase, CareerLifecyclePhase | null> = {
+  daily_intern: "summer_intern",
+  summer_intern: "return_offer_defense",
+  return_offer_defense: "campus_recruit",
+  campus_recruit: "career_growth",
+  career_growth: null,
+};
+
+/**
+ * Computes the transparent Lifetime RSI Compounding Ledger from real local Career Vault records.
+ * Powers the "anti-terminal-churn" post-offer career loop and benchmarks real value saved
+ * against ¥20,000–¥50,000 domestic coaching/packaging agencies.
+ */
+export async function buildRsiCompoundingLedger(store: CoreStore): Promise<RsiCompoundingLedger> {
+  const [skills, feedbacks, activeGoal, docs, memories, jobs, events] = await Promise.all([
+    listDistilledSkills(store),
+    listRsiFeedback(store),
+    getActiveCareerGoal(store),
+    store.all("doc"),
+    store.all("memory"),
+    store.all("job"),
+    store.all("event"),
+  ]);
+
+  const curated = curateRsiFeedback(feedbacks);
+  const activeSkills = skills.filter((s) => s.spec.status === "active");
+  const verifiedSkills = skills.filter((s) => s.spec.status === "verified" || s.spec.status === "active");
+  const totalVersions = skills.reduce((sum, s) => sum + s.spec.version, 0);
+  const paretoCount = skills.reduce((sum, s) => sum + (s.spec.pareto_frontier?.length ?? 0), 0);
+
+  const deltas = skills
+    .map((s) => s.spec.eval_report?.delta)
+    .filter((d): d is number => typeof d === "number" && Number.isFinite(d));
+  const avgLift = deltas.length
+    ? Math.round((deltas.reduce((a, b) => a + b, 0) / deltas.length) * 10) / 10
+    : 0;
+
+  const confirmedAssets = memories.filter((m) => String(m.confidence ?? "confirmed") !== "candidate").length;
+  const offersLanded = jobs.filter((j) => String(j.status ?? "") === "offer").length;
+  const reviewsLogged = docs.filter((d) => d.kind === "review").length;
+  const interviewEvents = events.filter((e) => String(e.kind ?? "").toLowerCase() === "interview").length;
+  const interviewsCompleted = Math.max(reviewsLogged, interviewEvents);
+  const tailoredResumesCount = docs.filter((d) => d.kind === "resume").length;
+
+  const lifecyclePhase: CareerLifecyclePhase = activeGoal?.spec.lifecycle_phase
+    ?? (offersLanded > 0 ? "return_offer_defense" : "campus_recruit");
+  const nextPhaseSuggestion: CareerLifecyclePhase | null =
+    offersLanded > 0 && (lifecyclePhase === "daily_intern" || lifecyclePhase === "summer_intern")
+      ? "return_offer_defense"
+      : LIFECYCLE_NEXT_PHASE[lifecyclePhase];
+
+  // Transparent deterministic hours saved & conservative agency-equivalent value calculation
+  const estimatedHoursSaved = Math.round((
+    tailoredResumesCount * 2.5
+    + reviewsLogged * 1.5
+    + activeSkills.length * 3.0
+    + confirmedAssets * 0.5
+    + jobs.length * 0.4
+  ) * 10) / 10;
+
+  const estimatedAgencyEquivalentCny =
+    tailoredResumesCount * 1200
+    + reviewsLogged * 800
+    + activeSkills.length * 1500
+    + confirmedAssets * 300
+    + offersLanded * 5000;
+
+  return {
+    lifecycle_phase: lifecyclePhase,
+    lifecycle_label: CAREER_LIFECYCLE_LABELS[lifecyclePhase],
+    next_phase_suggestion: nextPhaseSuggestion,
+    active_skills_count: activeSkills.length,
+    verified_skills_count: verifiedSkills.length,
+    total_skill_versions: totalVersions,
+    pareto_frontier_count: paretoCount,
+    avg_eval_lift_pct: avgLift,
+    curated_feedback_count: curated.admitted.length,
+    filtered_noise_count: curated.total - curated.admitted.length,
+    noise_rejection_rate: curated.noise_rejection_rate,
+    confirmed_career_assets: confirmedAssets,
+    offers_landed: offersLanded,
+    interviews_completed: interviewsCompleted,
+    tailored_resumes_count: tailoredResumesCount,
+    reviews_logged: reviewsLogged,
+    estimated_hours_saved: estimatedHoursSaved,
+    estimated_agency_equivalent_cny: estimatedAgencyEquivalentCny,
+    agency_benchmark_range_cny: [20000, 50000],
+    pricing_anchor: {
+      byok_free_cny: 0,
+      sprint_monthly_cny: 99,
+      season_pass_cny: 249,
+      lifetime_yearly_cny: 599,
+    },
+  };
 }

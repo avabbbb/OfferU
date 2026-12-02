@@ -12,11 +12,18 @@ import type { Hono } from "hono";
 import {
   AGENT_ACTOR,
   BackgroundTaskLedger,
+  CAREER_LIFECYCLE_LABELS,
   CoreError,
   MemoryBackgroundTaskStore,
+  applyGroundedResumeDiff,
   buildByoaContextPack,
+  buildGroundedResumeDiff,
+  buildInfraTelemetrySnapshot,
   buildInterviewPrepPlan,
+  buildRsiCompoundingLedger,
+  clearSampleCareerWorkspace,
   confirmCandidateFactMemory,
+  curateRsiFeedback,
   debriefInterviewAndEvolve,
   defaultAutonomyPolicy,
   deleteCareerSchedule,
@@ -27,6 +34,7 @@ import {
   generateDynamicPanel,
   getActiveCareerGoal,
   getPerceptibleInboxFeed,
+  globalPromptCache,
   ingestJobEmails,
   listCareerGoals,
   listCareerSchedules,
@@ -46,11 +54,13 @@ import {
   restorePanelVersion,
   runCareerScheduleNow,
   runGroundedResumeWorkflow,
+  runInstantZeroTokenTriage,
   runProactiveReasoningLoop,
   runRoleIntelligence,
   runZeroTokenJobTriage,
   saveDynamicPanel,
   saveRecord,
+  seedSampleCareerWorkspace,
   updatePanelLayout,
   setDistilledSkillActivation,
   setInsightStatus,
@@ -59,6 +69,7 @@ import {
   syncConnectedMailbox,
   todayIso,
   toggleCareerSchedule,
+  transitionCareerLifecycle,
   updateGoalItemStatus,
   upsertCareerGoal,
   upsertCareerSchedule,
@@ -66,6 +77,7 @@ import {
   verifyDistilledSkillAB,
   type AutonomyPolicy,
   type BackgroundTaskKind,
+  type CareerLifecyclePhase,
   type GoalItemStatus,
   type InsightStatus,
   type Json,
@@ -141,6 +153,28 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const result = await upsertCareerGoal(c.get("deps").store, body as unknown as Parameters<typeof upsertCareerGoal>[1], ctx);
     c.get("deps").autonomyScheduler?.notifyRecordChange("goal_updated");
     return c.json(result);
+  });
+
+  app.post("/api/agent/goals/lifecycle", async (c) => {
+    const body = await jsonBody(c) as Json;
+    const phase = String(body.phase ?? "").trim() as CareerLifecyclePhase;
+    const allowed: CareerLifecyclePhase[] = [
+      "daily_intern",
+      "summer_intern",
+      "return_offer_defense",
+      "campus_recruit",
+      "career_growth",
+    ];
+    if (!allowed.includes(phase)) {
+      throw new CoreError(`不支持的职业周期阶段 ${phase}（支持 ${allowed.join(" / ")}）`, "invalid");
+    }
+    const ctx = requestContext(c);
+    const result = await transitionCareerLifecycle(c.get("deps").store, phase, ctx, {
+      offerLabel: typeof body.offer_label === "string" ? body.offer_label : undefined,
+      strategyNote: typeof body.strategy_note === "string" ? body.strategy_note : undefined,
+    });
+    c.get("deps").autonomyScheduler?.notifyRecordChange("goal_lifecycle_transition");
+    return c.json({ ...result, phase_label: CAREER_LIFECYCLE_LABELS[phase] });
   });
 
   app.post("/api/agent/goals/:id/items/:bucket/:itemId", async (c) => {
@@ -299,8 +333,27 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
 
   app.get("/api/agent/rsi/overview", async (c) => {
     const store = c.get("deps").store;
-    const [skills, feedbacks] = await Promise.all([listDistilledSkills(store), listRsiFeedback(store)]);
-    return c.json({ skills, feedbacks });
+    const [skills, feedbacks, compounding_ledger] = await Promise.all([
+      listDistilledSkills(store),
+      listRsiFeedback(store),
+      buildRsiCompoundingLedger(store),
+    ]);
+    const curated = curateRsiFeedback(feedbacks);
+    return c.json({
+      skills,
+      feedbacks,
+      compounding_ledger,
+      curator_summary: {
+        total: curated.total,
+        admitted_count: curated.admitted.length,
+        filtered_count: curated.total - curated.admitted.length,
+        noise_rejection_rate: curated.noise_rejection_rate,
+      },
+    });
+  });
+
+  app.get("/api/agent/rsi/ledger", async (c) => {
+    return c.json(await buildRsiCompoundingLedger(c.get("deps").store));
   });
 
   app.post("/api/agent/rsi/feedback", async (c) => {
@@ -757,5 +810,113 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
       specialty_count: payload.length,
       ...synced,
     });
+  });
+
+  // ---- Golden 3 Seconds · AG-UI / A2UI · ReCAP & KV Infra Telemetry ----
+
+  app.get("/api/agent/infra/telemetry", async (c) => {
+    const deps = c.get("deps");
+    const cfg = deps.config ? await deps.config.get().catch(() => null) : null;
+    const active = (cfg?.active ?? {}) as Record<string, unknown>;
+    const modelConfigured = Boolean(
+      active.api_key
+      || active.base_url
+      || deps.llm?.()
+      || (deps.superAgent?.listExecutors() ?? []).some((e) => e.available),
+    );
+    const snapshot = await buildInfraTelemetrySnapshot(deps.store, globalPromptCache.stats(), {
+      runtime: deps.runtime,
+      storage: deps.storage,
+      mcpHttpReady: deps.runtime === "node",
+      modelConfigured,
+    });
+    return c.json(snapshot);
+  });
+
+  app.post("/api/agent/triage/instant", async (c) => {
+    const deps = c.get("deps");
+    const body = await jsonBody(c) as Json;
+    const text = String(body.text ?? "").trim();
+    const url = typeof body.url === "string" ? body.url.trim() : "";
+    if (!text && !url) throw new CoreError("请粘贴一段岗位 JD 或招聘链接", "invalid");
+    const save = body.save === true;
+    const result = await runInstantZeroTokenTriage(
+      deps.store,
+      { text: text || url, url, save },
+      save ? requestContext(c) : undefined,
+    );
+    return c.json(result);
+  });
+
+  app.post("/api/agent/ag-ui/stream", async (c) => {
+    const deps = c.get("deps");
+    const body = await jsonBody(c) as Json;
+    const text = String(body.text ?? "").trim();
+    const url = typeof body.url === "string" ? body.url.trim() : "";
+    if (!text && !url) throw new CoreError("请提供待流式分析的岗位文本或链接", "invalid");
+    const save = body.save === true;
+    const result = await runInstantZeroTokenTriage(
+      deps.store,
+      { text: text || url, url, save },
+      save ? requestContext(c) : undefined,
+    );
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const ev of result.ag_ui_events) {
+          controller.enqueue(encoder.encode(`event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`));
+        }
+        controller.enqueue(encoder.encode(`event: DONE\ndata: ${JSON.stringify(result)}\n\n`));
+        controller.close();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-store",
+      },
+    });
+  });
+
+  app.post("/api/agent/demo/seed", async (c) => {
+    const deps = c.get("deps");
+    const res = await seedSampleCareerWorkspace(deps.store, requestContext(c));
+    return c.json(res);
+  });
+
+  app.post("/api/agent/demo/clear", async (c) => {
+    const deps = c.get("deps");
+    const res = await clearSampleCareerWorkspace(deps.store, requestContext(c));
+    return c.json(res);
+  });
+
+  // ---- Round 3 · Cursor-Style Grounded Resume Diff & +1 Role Intelligence ----
+
+  app.post("/api/agent/resume/diff-preview", async (c) => {
+    const deps = c.get("deps");
+    const body = await jsonBody(c) as Json;
+    const docId = positiveIdParam(String(body.doc_id ?? ""), "doc_id");
+    const jobId = positiveIdParam(String(body.job_id ?? ""), "job_id");
+    const result = await buildGroundedResumeDiff(deps.store, { docId, jobId });
+    return c.json(result);
+  });
+
+  app.post("/api/agent/resume/apply-diff", async (c) => {
+    const deps = c.get("deps");
+    const body = await jsonBody(c) as Json;
+    const docId = positiveIdParam(String(body.doc_id ?? ""), "doc_id");
+    const rawEdits = Array.isArray(body.edits) ? body.edits : [];
+    const edits = rawEdits
+      .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === "object"))
+      .map((e) => ({
+        section_id: String(e.section_id ?? ""),
+        item_id: String(e.item_id ?? ""),
+        bullet_index: Math.trunc(Number(e.bullet_index ?? -1)),
+        after_text: String(e.after_text ?? ""),
+      }));
+    if (!edits.length) throw new CoreError("请至少勾选 1 条改动再写入简历", "invalid");
+    const result = await applyGroundedResumeDiff(deps.store, { docId, edits }, requestContext(c));
+    return c.json(result);
   });
 }

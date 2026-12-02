@@ -8,6 +8,20 @@ import { CoreError, type CoreContext, type CoreStore, type StoredRecord } from "
 
 export type GoalItemStatus = "todo" | "in_progress" | "done";
 export type GoalReviewCadence = "daily" | "weekly" | "biweekly";
+export type CareerLifecyclePhase =
+  | "daily_intern"
+  | "summer_intern"
+  | "return_offer_defense"
+  | "campus_recruit"
+  | "career_growth";
+
+export const CAREER_LIFECYCLE_LABELS: Record<CareerLifecyclePhase, string> = {
+  daily_intern: "日常实习冲刺",
+  summer_intern: "暑期实习冲刺",
+  return_offer_defense: "实习转正答辩与成果沉淀",
+  campus_recruit: "秋招 / 春招全周期冲刺",
+  career_growth: "入职后 +1 / +2 晋升与终身复利",
+};
 
 export interface GoalMilestone {
   id: string;
@@ -31,6 +45,8 @@ export interface CareerGoalSpec {
   priority_focus: string[];
   strategy: string;
   review_cadence: GoalReviewCadence;
+  /** Lifetime RSI career stage: transitions post-offer into return-offer defense & +1/+2 growth. */
+  lifecycle_phase?: CareerLifecyclePhase;
   milestones: GoalMilestone[];
   learning_tasks: GoalLearningTask[];
   /** Authorized public search/career-page queries for proactive opportunity discovery. */
@@ -49,6 +65,13 @@ export interface CareerGoalView {
 
 const VALID_ITEM_STATUS = new Set<GoalItemStatus>(["todo", "in_progress", "done"]);
 const VALID_CADENCE = new Set<GoalReviewCadence>(["daily", "weekly", "biweekly"]);
+const VALID_LIFECYCLE = new Set<CareerLifecyclePhase>([
+  "daily_intern",
+  "summer_intern",
+  "return_offer_defense",
+  "campus_recruit",
+  "career_growth",
+]);
 
 function strList(value: unknown, max = 20): string[] {
   if (!Array.isArray(value)) return [];
@@ -108,11 +131,13 @@ export function normalizeGoalSpec(raw: unknown): CareerGoalSpec {
       .slice(0, 30)
     : [];
 
+  const lifecycleRaw = String(obj.lifecycle_phase ?? "").trim().toLowerCase() as CareerLifecyclePhase;
   return {
     target_roles: strList(obj.target_roles, 12),
     priority_focus: strList(obj.priority_focus, 12),
     strategy: String(obj.strategy ?? "").trim().slice(0, 1000),
     review_cadence: VALID_CADENCE.has(cadenceRaw) ? cadenceRaw : "weekly",
+    ...(VALID_LIFECYCLE.has(lifecycleRaw) ? { lifecycle_phase: lifecycleRaw } : {}),
     milestones,
     learning_tasks: learningTasks,
     discovery_queries: strList(obj.discovery_queries, 10),
@@ -126,6 +151,7 @@ export function renderGoalMarkdown(title: string, spec: CareerGoalSpec): string 
   if (spec.priority_focus.length) lines.push(`- 优先事项：${spec.priority_focus.join(" · ")}`);
   if (spec.strategy) lines.push(`- 当前策略：${spec.strategy}`);
   const cadenceLabel = spec.review_cadence === "daily" ? "每日复盘" : spec.review_cadence === "biweekly" ? "双周复盘" : "每周复盘";
+  if (spec.lifecycle_phase) lines.push(`- 终身阶段：${CAREER_LIFECYCLE_LABELS[spec.lifecycle_phase]}`);
   lines.push(`- 复盘节奏：${cadenceLabel}`);
   if (spec.milestones.length) {
     lines.push("", "## 阶段里程碑");
@@ -184,6 +210,7 @@ export interface UpsertCareerGoalInput {
   priority_focus?: string[];
   strategy?: string;
   review_cadence?: GoalReviewCadence;
+  lifecycle_phase?: CareerLifecyclePhase;
   milestones?: GoalMilestone[];
   learning_tasks?: GoalLearningTask[];
   discovery_queries?: string[];
@@ -211,6 +238,7 @@ export async function upsertCareerGoal(
     ...(input.priority_focus !== undefined ? { priority_focus: input.priority_focus } : {}),
     ...(input.strategy !== undefined ? { strategy: input.strategy } : {}),
     ...(input.review_cadence !== undefined ? { review_cadence: input.review_cadence } : {}),
+    ...(input.lifecycle_phase !== undefined ? { lifecycle_phase: input.lifecycle_phase } : {}),
     ...(input.milestones !== undefined ? { milestones: input.milestones } : {}),
     ...(input.learning_tasks !== undefined ? { learning_tasks: input.learning_tasks } : {}),
     ...(input.discovery_queries !== undefined ? { discovery_queries: input.discovery_queries } : {}),
@@ -295,5 +323,75 @@ export async function goalPromptBlock(store: CoreStore): Promise<string> {
   if (openMilestones.length) {
     parts.push(`- 未完成里程碑：${openMilestones.slice(0, 4).map((item) => item.title).join("；")}`);
   }
+  if (goal.spec.lifecycle_phase) {
+    parts.push(`- 当前终身进化阶段：${CAREER_LIFECYCLE_LABELS[goal.spec.lifecycle_phase]}`);
+  }
   return `${parts.join("\n")}\n`;
+}
+
+const DEFAULT_PHASE_MILESTONES: Record<CareerLifecyclePhase, Array<{ id: string; title: string }>> = {
+  daily_intern: [
+    { id: "ms_daily_1", title: "完成 1 份零编造真实档案与首轮 10 岗初筛" },
+    { id: "ms_daily_2", title: "跑通至少 3 场真实面试四维复盘并沉淀首条个人 Skill" },
+  ],
+  summer_intern: [
+    { id: "ms_summer_1", title: "完成目标大厂同级 / +1 Role Intelligence 对标与缺口补齐" },
+    { id: "ms_summer_2", title: "拿下至少 1 个核心暑期实习 Offer" },
+  ],
+  return_offer_defense: [
+    { id: "ms_ro_1", title: "每周沉淀 2 条可量化真实业务指标进 Career Vault（防止转正答辩空谈）" },
+    { id: "ms_ro_2", title: "完成转正述职 PPT 核心叙事与高压评委三连深挖演练" },
+    { id: "ms_ro_3", title: "将实习真实产出无损升级为秋招/正式批旗舰简历" },
+  ],
+  campus_recruit: [
+    { id: "ms_cr_1", title: "聚合实习成果与秋招目标岗 +1 对标，锁定高胜率投递批次" },
+    { id: "ms_cr_2", title: "基于过往面经持续进化个人 GEPA 面试专长" },
+  ],
+  career_growth: [
+    { id: "ms_cg_1", title: "按季度沉淀关键业务架构决策与量化产出至个人 Career Vault" },
+    { id: "ms_cg_2", title: "对标目标 +1 / +2 职级能力矩阵，规划晋升答辩与跳槽窗口" },
+  ],
+};
+
+/** Transition the active Career Goal into a new lifetime RSI phase (e.g. Post-Offer return-offer defense). */
+export async function transitionCareerLifecycle(
+  store: CoreStore,
+  phase: CareerLifecyclePhase,
+  ctx: CoreContext,
+  options: { offerLabel?: string; strategyNote?: string } = {},
+): Promise<{ goal: CareerGoalView; change_id: number | null }> {
+  if (!VALID_LIFECYCLE.has(phase)) {
+    throw new CoreError(`不支持的职业生命周期阶段：${String(phase)}`, "invalid");
+  }
+  const active = await getActiveCareerGoal(store);
+  const existingMilestones = active?.spec.milestones ?? [];
+  const existingIds = new Set(existingMilestones.map((m) => m.id));
+  const appended: GoalMilestone[] = DEFAULT_PHASE_MILESTONES[phase]
+    .filter((m) => !existingIds.has(m.id))
+    .map((m) => ({
+      id: m.id,
+      title: m.title,
+      status: "todo" as const,
+      ...(options.offerLabel ? { notes: `来源：${options.offerLabel}` } : {}),
+    }));
+
+  const title = active?.title || CAREER_LIFECYCLE_LABELS[phase];
+  const strategy = [
+    active?.spec.strategy,
+    options.strategyNote || (options.offerLabel ? `已收获 ${options.offerLabel}，切换至「${CAREER_LIFECYCLE_LABELS[phase]}」持续沉淀真实成果与个人专长。` : ""),
+  ].filter(Boolean).join(" ").trim();
+
+  return upsertCareerGoal(store, {
+    ...(active ? { id: active.id } : {}),
+    title,
+    target_roles: active?.spec.target_roles ?? [],
+    priority_focus: active?.spec.priority_focus ?? [],
+    strategy,
+    review_cadence: active?.spec.review_cadence ?? "weekly",
+    lifecycle_phase: phase,
+    milestones: [...existingMilestones, ...appended],
+    learning_tasks: active?.spec.learning_tasks ?? [],
+    discovery_queries: active?.spec.discovery_queries ?? [],
+    active: true,
+  }, ctx);
 }

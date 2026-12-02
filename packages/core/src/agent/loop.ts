@@ -13,7 +13,15 @@
 import { PiiSessionVault } from "../desensitize";
 import type { ReasoningEffort } from "../llm-reasoning";
 import { classifyToolError, toolFailure, unknownToolFailure, type ToolFailure } from "../tools/preflight";
-import { compactSession, estimateTokens, isContextOverflow, type CompactionPolicy, DEFAULT_COMPACTION } from "./compaction";
+import {
+  attachLedgerWithoutMutatingSystem,
+  compactSessionCacheAware,
+  estimateTokens,
+  isContextOverflow,
+  type CacheCompactionMode,
+  type CompactionPolicy,
+  DEFAULT_COMPACTION,
+} from "./compaction";
 import { globalPromptCache } from "./prompt-cache";
 import { isReadOnlyCall } from "./sandbox";
 import { DEFAULT_STREAM_GUARD, guardedStream, type StreamGuardPolicy, type StreamRetryReason } from "./stream-guard";
@@ -40,7 +48,16 @@ export type LoopEvent =
   | { type: "turn_end"; usage: LlmUsage; messages: ChatMessage[] }
   | { type: "agent_end" }
   | { type: "stream_retry"; attempt: number; reason: StreamRetryReason; error: string }
-  | { type: "compaction"; before: number; after: number; shrunk: number; aggressive: boolean };
+  | {
+    type: "compaction";
+    before: number;
+    after: number;
+    shrunk: number;
+    aggressive: boolean;
+    mode?: CacheCompactionMode;
+    prefixPreserved?: boolean;
+    estimatedNetCostDeltaTokens?: number;
+  };
 
 export interface LoopOptions {
   client: LlmClient;
@@ -210,19 +227,35 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
     let error: string | undefined;
     for (let overflowRetry = 0; ; overflowRetry += 1) {
       if (compaction) {
-        const compacted = compactSession(session, fixedTokens, compaction, overflowRetry > 0);
+        const compacted = compactSessionCacheAware(session, fixedTokens, {
+          policy: compaction,
+          aggressive: overflowRetry > 0,
+          modelOrProvider: options.model ?? options.client.model ?? options.client.provider,
+          remainingTurns: Math.max(2, options.softLimit - turns),
+        });
+        globalPromptCache.recordCompactionDecision(compacted);
         if (compacted.compacted) {
           session.splice(0, session.length, ...compacted.messages);
           ledger = compacted.ledger;
-          await emit({ type: "compaction", before: compacted.before, after: compacted.after, shrunk: compacted.shrunk, aggressive: overflowRetry > 0 });
+          await emit({
+            type: "compaction",
+            before: compacted.before,
+            after: compacted.after,
+            shrunk: compacted.shrunk,
+            aggressive: overflowRetry > 0,
+            mode: compacted.mode,
+            prefixPreserved: compacted.prefixPreserved,
+            estimatedNetCostDeltaTokens: compacted.estimatedNetCostDeltaTokens,
+          });
         }
       }
       // O(1) per-message incremental PII masking with stable per-run nonce (preserves KV cache prefix!)
-      const outgoingMessages = piiVault ? piiVault.maskMessages(session) : session;
-      const systemContent = ledger ? `${options.systemPrompt}\n${ledger}` : options.systemPrompt;
+      // Keep systemPrompt 100% byte-for-byte immutable so provider KV prefix cache NEVER breaks on compaction.
+      const withLedger = ledger ? attachLedgerWithoutMutatingSystem(session, ledger) : session;
+      const outgoingMessages = piiVault ? piiVault.maskMessages(withLedger) : withLedger;
       const promptCacheKey = options.cacheHints?.promptCacheKey ?? splitPromptForCache(options.systemPrompt).cacheKey;
       const request = {
-        messages: [{ role: "system" as const, content: systemContent }, ...outgoingMessages],
+        messages: [{ role: "system" as const, content: options.systemPrompt }, ...outgoingMessages],
         tools: specs.length ? specs : undefined,
         model: options.model,
         reasoningEffort: options.reasoningEffort,

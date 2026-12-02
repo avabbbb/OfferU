@@ -12,6 +12,7 @@ import { BASICS, ModuleList } from "@/components/resume/ModuleList";
 import { type EditorFocus, ModuleEditor } from "@/components/resume/ModuleEditor";
 import { type PreviewHandle, ResumePreview } from "@/components/resume/ResumePreview";
 import { ResumeActions } from "@/components/resume/ResumeActions";
+import { GroundedDiffStudio } from "@/components/resume/GroundedDiffStudio";
 import { StyleTab } from "@/components/resume/StyleTab";
 import { hasTailorResult, TailorBar } from "@/components/resume/TailorBar";
 import { TemplateTab } from "@/components/resume/TemplateTab";
@@ -196,13 +197,27 @@ function Editor({ doc, docs, jobs, photo, onCopy, onCreate }: {
             onDelete={(d) => void remove(d)} />
         </aside>
 
-        {/* 焦点：文档本身。上面一条安静的「按岗位定制」，点开才露出岗位选择和 AI 结果。 */}
+        {/* 焦点：文档本身。上面放 Cursor 式原汤逐句红绿 Diff 工作台 + 完整 LLM 按岗位定制。 */}
         <motion.section className="rz-doc" aria-label="简历预览" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={SPRING}>
-          <div className="rz-tailor">
+          <div className="rz-tailor space-y-3">
+            <GroundedDiffStudio
+              docId={doc.id}
+              jobId={doc.job_id}
+              jobs={jobs}
+              disabled={!allSaved || tailoring}
+              onApplied={async (nextResume) => {
+                if (nextResume) {
+                  setResume(normalizeResume(nextResume));
+                  setSaved(true);
+                }
+                await mutate((k) => Array.isArray(k) && k[0] === "tool");
+                refreshOverview();
+              }}
+            />
             <Disclosure testId="resume-tailor" defaultOpen={hasTailorResult(doc.id)}
               icon={<Sparkles size={15} className="rz-agent-icon" aria-hidden />}
-              title={job ? "按「" + job.label + "」再改一版" : "按岗位定制"}
-              summary={tailoring ? "Agent 在改写…" : "Agent 起草 · 审稿 · 可撤销"}>
+              title={job ? "按「" + job.label + "」全文再改一版（需模型）" : "按岗位全文定制（需模型）"}
+              summary={tailoring ? "Agent 在改写…" : "Agent 全文起草 · 审稿 · 可撤销"}>
               <TailorBar docId={doc.id} jobId={doc.job_id} jobs={jobs} disabled={!allSaved} onRunning={setTailoring}
                 onDone={async (id) => { await mutate((k) => Array.isArray(k) && k[0] === "tool"); if (id !== doc.id) router.push("/resume/" + id); }} />
             </Disclosure>

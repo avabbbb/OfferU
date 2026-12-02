@@ -17,7 +17,8 @@ export type ProactiveActionKind =
   | "unevaluated_jobs"
   | "tailor_top_job"
   | "stale_application"
-  | "interview_review";
+  | "interview_review"
+  | "post_offer_compounding";
 
 export type ProactiveDirectAction = "confirm_memories" | "open_route";
 
@@ -250,6 +251,27 @@ export async function buildProactiveActions(store: CoreStore, ctx: CoreContext):
       route: `/jobs/${job.id}`,
       job_id: job.id,
       record_ids: [job.id],
+    });
+  }
+
+  // 10. Post-Offer Lifetime RSI Loop: landing an offer starts return-offer defense & +1 career compounding
+  const offerJobs = jobs.filter((job) => job.status === "offer");
+  const postOfferAssets = memories.filter(
+    (m) => m.confirmed === true && /转正|述职|实习产出|答辩|周报|季度复盘|晋升/.test(`${m.title ?? ""} ${m.body ?? ""}`),
+  );
+  if (offerJobs.length > 0 && postOfferAssets.length < 2) {
+    const firstOffer = offerJobs[0];
+    actions.push({
+      id: `post_offer_compounding:${firstOffer.id}`,
+      kind: "post_offer_compounding",
+      priority: "high",
+      title: `已拿「${label(firstOffer)}」Offer · 启动转正/职业复利模式`,
+      reason: "拿到 Offer 是 RSI 复利的新起点：沉淀每周真实业务指标，自动生成转正述职答辩要点与下一阶段 +1 旗舰简历",
+      button_label: "开启转正复利",
+      prompt: `我已经拿到「${label(firstOffer)}」（#${firstOffer.id}）的 Offer！请帮我将长期职业目标切换至「实习转正答辩与成果沉淀」阶段，规划每周真实项目指标记录模板，并准备一套面向转正答辩与后续 +1 职级对标的成长计划。`,
+      route: `/jobs/${firstOffer.id}`,
+      job_id: firstOffer.id,
+      record_ids: [firstOffer.id],
     });
   }
 

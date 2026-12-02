@@ -1247,7 +1247,202 @@ export const careerOsApi = {
       "/api/agent/byoa/sync-specialties",
       { method: "POST" },
     ),
+  infraTelemetry: () => request<InfraTelemetryView>("/api/agent/infra/telemetry"),
+  instantTriage: (payload: { text: string; url?: string; save?: boolean }) =>
+    request<InstantTriageView>("/api/agent/triage/instant", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  seedSampleWorkspace: () =>
+    request<{ seeded: boolean; counts: Record<string, number>; sample_pack: string }>(
+      "/api/agent/demo/seed",
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+  clearSampleWorkspace: () =>
+    request<{ deleted: number }>(
+      "/api/agent/demo/clear",
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+  resumeDiffPreview: (docId: number, jobId: number) =>
+    request<ResumeDiffPreviewView>("/api/agent/resume/diff-preview", {
+      method: "POST",
+      body: JSON.stringify({ doc_id: docId, job_id: jobId }),
+    }),
+  applyResumeDiff: (
+    docId: number,
+    edits: Array<{ section_id: string; item_id: string; bullet_index: number; after_text: string }>,
+  ) =>
+    request<{ doc_id: number; applied_count: number; change_id: number | null; resume: unknown }>(
+      "/api/agent/resume/apply-diff",
+      {
+        method: "POST",
+        body: JSON.stringify({ doc_id: docId, edits }),
+      },
+    ),
 };
+
+export interface ProvenanceCitationView {
+  memory_id: number;
+  title: string;
+  kind: string;
+  quote: string;
+  verified: true;
+}
+
+export interface ResumeDiffHunkView {
+  id: string;
+  section_id: string;
+  section_title: string;
+  item_id: string;
+  item_title: string;
+  bullet_index: number;
+  before_text: string;
+  after_text: string;
+  quadrant: "full_match" | "partial_match" | "gap_important";
+  quadrant_label: string;
+  why_changed: string;
+  jd_keywords_hit: string[];
+  citations: ProvenanceCitationView[];
+  fact_gate: {
+    passed: boolean;
+    factuality_score: number;
+    blocked_claims: string[];
+    ai_fluff_removed: string[];
+  };
+  score_gain: number;
+}
+
+export interface RoleIntelBriefCardView {
+  common_ground: Array<{ skill: string; why: string }>;
+  senior_plus_one: Array<{ level: "+1" | "+2"; capability: string; phrasing: string }>;
+  evidence_gaps: Array<{ requirement: string; honest_question: string }>;
+}
+
+export interface ResumeDiffPreviewView {
+  doc_id: number;
+  job_id: number;
+  job_label: string;
+  company: string;
+  role_title: string;
+  score_before: number;
+  score_after_all: number;
+  tokens_used: 0;
+  elapsed_ms: number;
+  factuality_summary: {
+    passed: boolean;
+    total_hunks: number;
+    cited_hunks: number;
+    blocked_hallucinations: number;
+    ai_fluff_cleaned: number;
+  };
+  role_intelligence: RoleIntelBriefCardView;
+  hunks: ResumeDiffHunkView[];
+}
+
+export interface AgUiEventView {
+  type: string;
+  runId?: string;
+  stepId?: string;
+  label?: string;
+  detail?: string;
+  elapsedMs?: number;
+  toolName?: string;
+  tokensUsed?: number;
+  summary?: string;
+  prefixHitRate?: number;
+  tokensSaved?: number;
+  timestamp: string;
+}
+
+export interface InstantTriageView {
+  company: string;
+  title: string;
+  city: string;
+  url: string;
+  is_official_source: boolean;
+  triage_score: number;
+  bucket: "focus_today" | "worth_eval" | "uncertain" | "low_priority";
+  bucket_label: string;
+  confidence: "high" | "medium" | "low";
+  tokens_used: 0;
+  elapsed_ms: number;
+  extracted_skills: string[];
+  matched_signals: string[];
+  risk_flags: string[];
+  role_delta_preview: {
+    common_ground: string[];
+    senior_plus_one: string[];
+    evidence_gap: string;
+  };
+  resume_diff_preview: {
+    before_line: string;
+    after_line: string;
+    evidence_badge: string;
+  };
+  duplicate_job_id: number | null;
+  saved_job_id: number | null;
+  ag_ui_events: AgUiEventView[];
+}
+
+export interface CapabilityTierItemView {
+  id: string;
+  title: string;
+  detail: string;
+  badge: string;
+  active: boolean;
+}
+
+export interface InfraTelemetryView {
+  generated_at: string;
+  runtime: string;
+  storage: string;
+  is_sample_workspace: boolean;
+  data_sovereignty: {
+    local_only: true;
+    cloud_upload_bytes: 0;
+    record_count: number;
+    confirmed_evidence_count: number;
+    undoable_changes_count: number;
+  };
+  kv_cache: {
+    prefix_hit_rate_pct: number;
+    system_prefix_immutable: boolean;
+    cache_aware_clears: number;
+    tokens_saved: number;
+    speedup_factor: number;
+    provider_cached_tokens: number;
+  };
+  recap: {
+    shielded_evidence_count: number;
+    reversible_handles_count: number;
+    compression_ratio: number;
+    estimated_savings_pct: number;
+    sample_graph: {
+      totalTokens: number;
+      retainedTokens: number;
+      effectiveBilledTokens: number;
+      compressionRatio: number;
+      estimatedSavingsPct: number;
+    };
+  };
+  gepa_rsi: {
+    active_specialties: number;
+    verified_skills: number;
+    feedback_count: number;
+    noise_rejection_pct: number;
+    best_factuality_score: number;
+  };
+  protocols: {
+    ag_ui_version: string;
+    a2ui_enabled: boolean;
+    mcp_http_ready: boolean;
+    mcp_endpoint: string;
+  };
+  capability_layers: {
+    local_free: CapabilityTierItemView[];
+    agentic_accelerator: CapabilityTierItemView[];
+  };
+}
 
 export interface ByoaSuperAgentView {
   id: string;

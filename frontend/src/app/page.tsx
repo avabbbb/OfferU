@@ -3,8 +3,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import useSWR from "swr";
-import { ArrowUp, Calendar, ChevronDown, ChevronUp, History, Kanban, Sparkles, Target } from "lucide-react";
+import useSWR, { mutate as globalMutate } from "swr";
+import { ArrowUp, Calendar, ChevronDown, ChevronUp, History, Kanban, RotateCcw, Sparkles, Target } from "lucide-react";
 
 import { PageError, PageLoading } from "@/components/layout/PageState";
 import { AddEvent, EventRow } from "@/components/core/EventList";
@@ -13,11 +13,13 @@ import { JobBoard } from "@/components/today/JobBoard";
 import { Button, Input, Pill } from "@/components/ui";
 import { CareerGoalCard } from "@/components/workbench/CareerGoalCard";
 import { DynamicPanelsSection } from "@/components/workbench/DynamicPanelsSection";
+import { GoldenThreeSecondsHero } from "@/components/workbench/GoldenThreeSecondsHero";
 import { HomeActionDeck } from "@/components/workbench/HomeActionDeck";
+import { InfraControlHud } from "@/components/workbench/InfraControlHud";
 import { PerceptibleInboxCard } from "@/components/workbench/PerceptibleInboxCard";
-import { careerOsApi, type CareerGoalView } from "@/lib/api";
+import { careerOsApi, type CareerGoalView, type InfraTelemetryView } from "@/lib/api";
 import { composeToAgent } from "@/lib/agentCompose";
-import { type Overview, useTool } from "@/lib/core";
+import { refreshAll, type Overview, useTool } from "@/lib/core";
 
 const STAGE: Record<string, string> = {
   not_started: "刚起步",
@@ -109,11 +111,17 @@ function formatDateTape(todayIso: string): string {
 export default function TodayPage() {
   const router = useRouter();
   const { data, error, mutate } = useTool<Overview>("overview", {}, 5000);
-  const { data: profileData } = useTool<{ items?: Array<{ name?: string }> }>("list", { type: "profile" });
-  const { data: goalData } = useSWR<{ active: CareerGoalView | null }>("career-os-goals", () => careerOsApi.goals(), { revalidateOnFocus: false });
+  const { data: profileData, mutate: mutateProfile } = useTool<{ items?: Array<{ name?: string }> }>("list", { type: "profile" });
+  const { data: goalData, mutate: mutateGoal } = useSWR<{ active: CareerGoalView | null }>("career-os-goals", () => careerOsApi.goals(), { revalidateOnFocus: false });
+  const { data: telemetry, mutate: mutateTelemetry } = useSWR<InfraTelemetryView>(
+    "career-os-infra-telemetry",
+    () => careerOsApi.infraTelemetry(),
+    { refreshInterval: 15000, revalidateOnFocus: false },
+  );
 
   const [agentInput, setAgentInput] = useState("");
   const [drawer, setDrawer] = useState<DrawerView>(null);
+  const [clearingSample, setClearingSample] = useState(false);
 
   if (error && !data) return <PageError title="今天的工作台没能读出来" error={error} onRetry={() => void mutate()} />;
   if (!data) return <PageLoading label="正在为你整理今天…" />;
@@ -126,6 +134,30 @@ export default function TodayPage() {
     .reduce((sum, [, count]) => sum + Number(count || 0), 0);
   const changeCount = data.recent_changes.length;
   const emptyTodos = todoCount === 0;
+
+  const refreshWorkspace = async () => {
+    await refreshAll();
+    await Promise.all([
+      mutate(),
+      mutateProfile(),
+      mutateGoal(),
+      mutateTelemetry(),
+      globalMutate("career-os-inbox-feed"),
+      globalMutate("agent-proactive"),
+      globalMutate(["career-os-triage", 1]),
+      globalMutate((key) => Array.isArray(key) && key[0] === "career-os-panels"),
+    ]);
+  };
+
+  const handleClearSample = async () => {
+    setClearingSample(true);
+    try {
+      await careerOsApi.clearSampleWorkspace();
+      await refreshWorkspace();
+    } finally {
+      setClearingSample(false);
+    }
+  };
 
   const sendToPersonalAgent = (textOverride?: string) => {
     const clean = (textOverride ?? agentInput).trim();
@@ -141,108 +173,130 @@ export default function TodayPage() {
 
   const isBrandNew = data.stage === "not_started" && activeJobCount === 0 && !userName;
   const weekDays = buildWeekStrip(data.today, data.todos);
-  const heroSubtitle = isBrandNew
-    ? "先建一份档案，后续岗位筛选、定制简历和面试准备都会自动复用你的真实经历。"
-    : `${todoCount > 0 ? `近期有 ${todoCount} 项安排待推进，` : ""}OfferU 已把最值得先做的事排在下面。`;
+  const heroSubtitle = `${todoCount > 0 ? `近期有 ${todoCount} 项安排待推进，` : ""}OfferU 已把最值得先做的事排在下面。`;
 
   return (
     <div className="ou-page ou-page-wide space-y-7" data-testid="hark-home-workspace">
-      {/* Notebook Companion Header: Mascot Badge + Date Tape + Live 7-Day Mini Calendar */}
-      <header className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex min-w-0 flex-1 items-center gap-3.5">
-            <div className="ou-mascot-badge" aria-hidden>
-              <img src="/mascot/naiwa-thinking.webp" alt="" width={42} height={42} className="h-10 w-10 object-contain" />
-            </div>
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[var(--ou-text-secondary)]">
-                <span className="ou-nb-tape ou-nb-tape-butter">{formatDateTape(data.today)}</span>
-                <span>
-                  {STAGE[data.stage] ?? data.stage}
-                  {activeJobCount > 0 ? ` · ${activeJobCount} 个岗位跟进中` : ""}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => toggleDrawer("goal")}
-                  data-testid="home-goal-chip"
-                  className="inline-flex items-center gap-1 rounded-[var(--ou-radius-1)] px-1.5 py-0.5 text-xs font-semibold text-[var(--ou-color-purple)] transition-colors hover:bg-[var(--ou-tone-purple-bg)]"
-                >
-                  <Target size={12} aria-hidden className="shrink-0" />
-                  <span className="max-w-[200px] truncate">
-                    {activeGoal ? `目标：${activeGoal.title}` : "设定长期求职目标"}
-                  </span>
-                </button>
-              </div>
-              <h1 className="text-[length:var(--ou-type-page)] font-bold leading-tight tracking-[var(--ou-tracking-display)] text-[var(--ou-text-primary)]">
-                {timeGreeting()}{userName ? `，${userName}` : ""}
-              </h1>
-              <p className="text-sm text-[var(--ou-text-secondary)]">{heroSubtitle}</p>
-            </div>
-          </div>
-
-          <div className="ou-week-strip shrink-0" aria-label="本周求职周历">
-            {weekDays.map((day) => (
-              <div key={day.iso} className="ou-week-day" data-today={day.isToday ? "true" : undefined}>
-                <span className="ou-week-day-w">{day.weekday}</span>
-                <span className="ou-week-day-d">{day.dayNum}</span>
-                <span className="ou-week-dots" aria-hidden>
-                  {day.dots.map((dot) => (
-                    <i key={dot.key} className="ou-week-dot" data-kind={dot.kind} />
-                  ))}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Continuous Personal Agent Main Composer right on Home (Notebook ink-lined bar) */}
-        <div
-          className="ou-home-composer"
-          data-testid="home-agent-composer"
-        >
-          <span className="ou-nb-tape ou-nb-tape-lavender shrink-0">
-            <Sparkles size={12} aria-hidden />
-            问奶蛙
-          </span>
-          <Input
-            value={agentInput}
-            onChange={(e) => setAgentInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) sendToPersonalAgent();
-            }}
-            placeholder="问 OfferU，或贴入岗位 JD / 面试邀约…"
-            aria-label="给 OfferU 发消息"
-            className="min-w-0 flex-1"
-          />
-          <Button
-            variant={agentInput.trim() ? "primary" : "secondary"}
-            size="sm"
-            disabled={!agentInput.trim()}
-            onClick={() => sendToPersonalAgent()}
-            aria-label="发送给 OfferU"
-            data-testid="home-agent-send"
-          >
-            <ArrowUp size={14} aria-hidden />
-            发送
-          </Button>
-        </div>
-      </header>
-
-      {/* For brand-new users, put the #1 onboarding action above inbox sync so first-run path is unmistakable */}
       {isBrandNew ? (
-        <>
-          <HomeActionDeck overview={data} />
-          <PerceptibleInboxCard />
-        </>
+        <GoldenThreeSecondsHero
+          telemetry={telemetry ?? null}
+          onWorkspaceActivated={refreshWorkspace}
+        />
       ) : (
         <>
+          {/* Sample Workspace Banner (1-click return to spotless personal workspace) */}
+          {telemetry?.is_sample_workspace && (
+            <div className="ou-g3s-sample-banner" data-testid="sample-workspace-banner">
+              <div className="flex min-w-0 flex-1 items-center gap-2 text-xs">
+                <Sparkles size={14} aria-hidden className="shrink-0 text-[var(--ou-nb-butter-text)]" />
+                <span className="font-semibold text-[var(--ou-text-primary)]">
+                  正在体验「林沐 · 校招实战样板间」— 邮箱回执、一键撤销、动态面板与右上角 KV 引擎胶囊均真实可操作。
+                </span>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={clearingSample}
+                onClick={() => void handleClearSample()}
+                data-testid="clear-sample-workspace-btn"
+              >
+                <RotateCcw size={12} aria-hidden />
+                {clearingSample ? "正在清空…" : "清空样板，开始我的真实求职"}
+              </Button>
+            </div>
+          )}
+
+          {/* Notebook Companion Header: Mascot Badge + Date Tape + Live 7-Day Mini Calendar + Apple Control HUD */}
+          <header className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex min-w-0 flex-1 items-center gap-3.5">
+                <div className="ou-mascot-badge" aria-hidden>
+                  <img src="/mascot/naiwa-thinking.webp" alt="" width={42} height={42} className="h-10 w-10 object-contain" />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[var(--ou-text-secondary)]">
+                    <span className="ou-nb-tape ou-nb-tape-butter">{formatDateTape(data.today)}</span>
+                    <span>
+                      {STAGE[data.stage] ?? data.stage}
+                      {activeJobCount > 0 ? ` · ${activeJobCount} 个岗位跟进中` : ""}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => toggleDrawer("goal")}
+                      data-testid="home-goal-chip"
+                      className="inline-flex items-center gap-1 rounded-[var(--ou-radius-1)] px-1.5 py-0.5 text-xs font-semibold text-[var(--ou-color-purple)] transition-colors hover:bg-[var(--ou-tone-purple-bg)]"
+                    >
+                      <Target size={12} aria-hidden className="shrink-0" />
+                      <span className="max-w-[200px] truncate">
+                        {activeGoal ? `目标：${activeGoal.title}` : "设定长期求职目标"}
+                      </span>
+                    </button>
+                  </div>
+                  <h1 className="text-[length:var(--ou-type-page)] font-bold leading-tight tracking-[var(--ou-tracking-display)] text-[var(--ou-text-primary)]">
+                    {timeGreeting()}{userName ? `，${userName}` : ""}
+                  </h1>
+                  <p className="text-sm text-[var(--ou-text-secondary)]">{heroSubtitle}</p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <InfraControlHud telemetryOverride={telemetry ?? null} />
+                <div className="ou-week-strip shrink-0" aria-label="本周求职周历">
+                  {weekDays.map((day) => (
+                    <div key={day.iso} className="ou-week-day" data-today={day.isToday ? "true" : undefined}>
+                      <span className="ou-week-day-w">{day.weekday}</span>
+                      <span className="ou-week-day-d">{day.dayNum}</span>
+                      <span className="ou-week-dots" aria-hidden>
+                        {day.dots.map((dot) => (
+                          <i key={dot.key} className="ou-week-dot" data-kind={dot.kind} />
+                        ))}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Continuous Personal Agent Main Composer right on Home (Notebook ink-lined bar) */}
+            <div
+              className="ou-home-composer"
+              data-testid="home-agent-composer"
+            >
+              <span className="ou-nb-tape ou-nb-tape-lavender shrink-0">
+                <Sparkles size={12} aria-hidden />
+                问奶蛙
+              </span>
+              <Input
+                value={agentInput}
+                onChange={(e) => setAgentInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) sendToPersonalAgent();
+                }}
+                placeholder="问 OfferU，或贴入岗位 JD / 面试邀约…"
+                aria-label="给 OfferU 发消息"
+                className="min-w-0 flex-1"
+              />
+              <Button
+                variant={agentInput.trim() ? "primary" : "secondary"}
+                size="sm"
+                disabled={!agentInput.trim()}
+                onClick={() => sendToPersonalAgent()}
+                aria-label="发送给 OfferU"
+                data-testid="home-agent-send"
+              >
+                <ArrowUp size={14} aria-hidden />
+                发送
+              </Button>
+            </div>
+          </header>
+
           <PerceptibleInboxCard />
           <HomeActionDeck overview={data} />
+
+          {/* Zone 3: Pinned Generative Panels 2.0 with inline Reply & version restore */}
+          <DynamicPanelsSection homeMode />
         </>
       )}
-
-      {/* Zone 3: Pinned Generative Panels 2.0 with inline Reply & version restore */}
-      <DynamicPanelsSection homeMode />
 
       {/* Progressive Disclosure Bar: Full Board, Todos, Goal Editor, Recent Changes on demand */}
       <section className="space-y-3 border-t border-[var(--ou-line-separator)] pt-4" aria-label="按需展开更多视图" data-testid="home-progressive-disclosure">
