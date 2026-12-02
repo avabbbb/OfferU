@@ -13,7 +13,7 @@ import { LOCAL_WEB } from "@/lib/local/mode";
 import { safeClientErrorMessage } from "@/lib/safe-error";
 import { SHOWCASE } from "@/lib/showcase";
 import { Button, Dialog, Pill } from "@/components/ui";
-import { offeruWebAgentConnectPrompt } from "@/lib/agentConnectionPrompt";
+import { OFFERU_AGENT_CONNECT_PROMPT, offeruWebAgentConnectPrompt } from "@/lib/agentConnectionPrompt";
 import { isLiteRuntime } from "@/lib/liteSession";
 import { updateConfig, useConfig } from "@/lib/configApi";
 
@@ -159,9 +159,11 @@ export function AgentConnectionPanel({ embedded = false }: { embedded?: boolean 
         <span className="inline-flex items-center gap-2 text-[11px] font-semibold tracking-wide text-[var(--foreground-muted)]"><Plug size={14} /> 你的 Agent</span>
         <h3 className="mt-4 text-xl font-semibold tracking-tight sm:text-2xl">把 OfferU 交给你正在使用的 Agent。</h3>
         <p className="mt-2 max-w-xl text-sm leading-relaxed text-[var(--foreground-muted)]">
-          {LOCAL_WEB
-            ? "网页版的数据只在这个浏览器里。把下面的提示词交给你的 Agent：它会用你自己的存储桶接好加密同步，再发你一条链接；你打开链接、输入它告诉你的口令，它就能读写这里的岗位和档案。"
-            : "OfferU 为你已有的 Agent 提供职业档案、岗位工具和审核工作区。准备接入后，在你的 Agent 中使用 OfferU，连接结果会自动回读。你也可以先用内置 Agent 操作 OfferU、准备岗位简历。"}
+          {LOCAL_WEB && bridge.active
+            ? "当前网页已直连本机 OfferU（127.0.0.1:8766），与本机命令行及外置 Agent 实时共享同一份 offeru.db，无需配置 S3 / R2 存储桶。"
+            : LOCAL_WEB
+              ? "网页版默认把数据存在当前浏览器里。推荐先在下方连接本机 OfferU 直连读写；若需跨设备同步，也可把提示词交给 Agent 接好你自己的加密存储桶。"
+              : "OfferU 为你已有的 Agent 提供职业档案、岗位工具和审核工作区。准备接入后，在你的 Agent 中使用 OfferU，连接结果会自动回读。你也可以先用内置 Agent 操作 OfferU、准备岗位简历。"}
         </p>
       </div>
 
@@ -169,8 +171,12 @@ export function AgentConnectionPanel({ embedded = false }: { embedded?: boolean 
         {LOCAL_WEB ? <>
           <LocalBridgeCard />
           <ByoaSyncCard />
-          <AgentConnectPrompt prompt={offeruWebAgentConnectPrompt(window.location.origin)}
-            description="粘贴到 Claude Code、Codex、WorkBuddy 等任意 Agent。它会装好命令行、把你的存储桶接成加密同步，最后发你一条链接；你只需要登录确认和输入口令。" />
+          <AgentConnectPrompt
+            prompt={bridge.active ? OFFERU_AGENT_CONNECT_PROMPT : offeruWebAgentConnectPrompt(window.location.origin)}
+            description={bridge.active
+              ? "已直连本机 offeru.db：把这条提示词贴给 Claude Code、Codex、Antigravity 等任意本机 Agent，即可直接通过命令行读写当前网页数据。"
+              : "若暂不连接本机伴侣，可把这条提示词贴给任意 Agent，用你自己的 S3 / R2 存储桶接好端到端加密同步。"}
+          />
           {bridge.active ? <AgentBoard /> : (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ou-radius-card)] border border-[var(--border)] p-4" data-testid="agent-board-desktop-only">
               <span className="min-w-0">

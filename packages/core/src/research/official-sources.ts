@@ -20,6 +20,14 @@ export const OFFICIAL_DOMAINS: Record<string, readonly string[]> = {
   "华为": ["career.huawei.com"],
   "拼多多": ["careers.pddglobalhr.com"],
   "哔哩哔哩": ["jobs.bilibili.com"],
+  "米哈游": ["jobs.mihoyo.com", "campus.mihoyo.com"],
+  "小红书": ["job.xiaohongshu.com"],
+  "Anthropic": ["anthropic.com"],
+  "OpenAI": ["openai.com"],
+  "Vercel": ["vercel.com"],
+  "月之暗面": ["moonshot.cn"],
+  "MiniMax": ["minimaxi.com"],
+  "智谱": ["zhipuai.cn"],
 };
 
 /** Hosted ATS a company opens itself: the domain is not the company's, the page must name it. */
@@ -36,7 +44,14 @@ function hostIn(host: string, domains: readonly string[]): boolean {
 export function officialKind(url: string, company: string): "own" | "ats" | "" {
   const host = hostnameOf(url);
   if (!host) return "";
-  if (company && Object.hasOwn(OFFICIAL_DOMAINS, company) && hostIn(host, OFFICIAL_DOMAINS[company])) return "own";
+  if (company) {
+    const lowerCompany = company.toLowerCase();
+    for (const [canonical, domains] of Object.entries(OFFICIAL_DOMAINS)) {
+      if ((company === canonical || lowerCompany.includes(canonical.toLowerCase())) && hostIn(host, domains)) {
+        return "own";
+      }
+    }
+  }
   if (hostIn(host, HOSTED_ATS)) return "ats";
   return "";
 }

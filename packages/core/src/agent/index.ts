@@ -32,3 +32,4 @@ export * from "./interview-evolution";
 export * from "./schedules";
 export * from "./ag-ui";
 export * from "./resume-diff";
+export * from "./product-dreaming";

@@ -16,6 +16,7 @@ import {
   CoreError,
   MemoryBackgroundTaskStore,
   applyGroundedResumeDiff,
+  applyProductDreamActions,
   buildByoaContextPack,
   buildGroundedResumeDiff,
   buildInfraTelemetrySnapshot,
@@ -48,6 +49,7 @@ import {
   normalizeAutonomyPolicy,
   nowIso,
   parseImportedSkillMarkdown,
+  previewProductDreaming,
   promoteMemoryToGlobal,
   recordRsiFeedback,
   replyToPanel,
@@ -917,6 +919,24 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
       }));
     if (!edits.length) throw new CoreError("请至少勾选 1 条改动再写入简历", "invalid");
     const result = await applyGroundedResumeDiff(deps.store, { docId, edits }, requestContext(c));
+    return c.json(result);
+  });
+
+  // ---- Local-First Product Dreaming (End-User Career Memory Consolidation, 0 KB Cloud Upload) ----
+
+  app.post("/api/agent/profile/dream-preview", async (c) => {
+    const deps = c.get("deps");
+    const result = await previewProductDreaming(deps.store);
+    return c.json(result);
+  });
+
+  app.post("/api/agent/profile/dream-apply", async (c) => {
+    const deps = c.get("deps");
+    const body = await jsonBody(c) as Json;
+    const actionIds = Array.isArray(body.action_ids)
+      ? body.action_ids.map((x) => String(x)).filter(Boolean)
+      : [];
+    const result = await applyProductDreamActions(deps.store, actionIds, requestContext(c));
     return c.json(result);
   });
 }

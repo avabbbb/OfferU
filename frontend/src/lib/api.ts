@@ -1279,7 +1279,56 @@ export const careerOsApi = {
         body: JSON.stringify({ doc_id: docId, edits }),
       },
     ),
+  profileDreamPreview: () =>
+    request<ProductDreamPreviewView>("/api/agent/profile/dream-preview", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  profileDreamApply: (actionIds: string[]) =>
+    request<ProductDreamApplyView>("/api/agent/profile/dream-apply", {
+      method: "POST",
+      body: JSON.stringify({ action_ids: actionIds }),
+    }),
 };
+
+export interface ProductDreamActionView {
+  id: string;
+  op: "MERGE" | "CORRECT" | "PROMOTE";
+  op_label: string;
+  title: string;
+  why: string;
+  target_memory_id: number;
+  duplicate_memory_id?: number;
+  before_preview: string;
+  after_preview: string;
+  metrics_preserved: string[];
+}
+
+export interface ProductDreamPreviewView {
+  status: "READY" | "NOOP";
+  elapsed_ms: number;
+  tokens_used: 0;
+  privacy: {
+    local_only: true;
+    cloud_upload_bytes: 0;
+    git_isolated: true;
+  };
+  stats: {
+    total_memories: number;
+    confirmed_memories: number;
+    pending_memories: number;
+    proposed_actions: number;
+  };
+  headline: string;
+  actions: ProductDreamActionView[];
+}
+
+export interface ProductDreamApplyView {
+  applied_count: number;
+  change_ids: number[];
+  remaining_actions: number;
+  status: "READY" | "NOOP";
+}
 
 export interface ProvenanceCitationView {
   memory_id: number;

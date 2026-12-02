@@ -186,6 +186,30 @@ function shortQuote(text: string, limit = 120): string {
 }
 
 /**
+ * Extract the single best-matching concise clause from a potentially multi-bullet career memory
+ * so a 5-bullet experience record never dumps all 5 lines into one resume bullet.
+ */
+function pickBestMemoryClause(memBody: string, beforeText: string, jdText: string): string {
+  const rawLines = memBody
+    .split(/\r?\n+/)
+    .map((line) => line.replace(/^\s*(?:[-*•+]|\d+[.)、])\s*/, "").trim())
+    .filter((line) => line.length >= 6);
+  if (rawLines.length <= 1) {
+    return (rawLines[0] ?? memBody).replace(/\s+/g, " ").trim();
+  }
+  let best = rawLines[0];
+  let bestScore = -1;
+  for (const line of rawLines) {
+    const score = overlapScore(beforeText, line) * 3 + overlapScore(jdText, line) + (extractMetrics(line).length > 0 ? 2 : 0);
+    if (score > bestScore) {
+      bestScore = score;
+      best = line;
+    }
+  }
+  return best;
+}
+
+/**
  * Build surgical Cursor-style bullet-by-bullet Red/Green Diff hunks + Peer/+1/+2 Role Intelligence
  * strictly grounded in the user's confirmed career memories (zero LLM call required, 0 hallucination).
  */
@@ -316,8 +340,9 @@ export async function buildGroundedResumeDiff(
 
         if (bestMem) {
           const memBody = String(bestMem.body ?? "").trim();
+          const focusedClause = pickBestMemoryClause(memBody, beforeText, jdText);
           const memTitle = String(bestMem.title ?? "已确认经历").trim();
-          const memMetrics = extractMetrics(memBody);
+          const memMetrics = extractMetrics(focusedClause);
           const beforeMetrics = extractMetrics(beforeText);
           const missingMetrics = memMetrics.filter((m) => !beforeMetrics.includes(m));
           const alreadyUsedMem = usedMemoryIds.has(bestMem.id);
@@ -326,18 +351,18 @@ export async function buildGroundedResumeDiff(
             memory_id: bestMem.id,
             title: memTitle,
             kind: String(bestMem.kind ?? "project"),
-            quote: shortQuote(memBody, 140),
+            quote: shortQuote(focusedClause, 140),
             verified: true,
           });
 
-          const cleanedMem = memBody.replace(/^在[^，,]+中/, "").trim();
+          const cleanedMem = focusedClause.replace(/^在[^，,]+中/, "").trim();
           const candidateFull = `针对「${topSkill}」场景：${cleanedMem}`;
 
           if (
             !alreadyUsedMem
-            && memBody
+            && cleanedMem
             && !usedAfterTexts.has(candidateFull)
-            && (missingMetrics.length > 0 || uniqueFluff.length > 0 || beforeText.length < memBody.length * 0.7)
+            && (missingMetrics.length > 0 || uniqueFluff.length > 0 || beforeText.length < cleanedMem.length * 0.7)
           ) {
             // Craft grounded, sharp bullet strictly from confirmed memory text — ZERO invented numbers!
             afterText = candidateFull;

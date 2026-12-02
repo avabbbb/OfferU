@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { ProductDreamingCard } from "@/components/profile/ProductDreamingCard";
 import { Select } from "@/components/ui";
 import { apiUrl, MEMORY_KIND, MEMORY_MODE, type Memory, type MemoryKind, type Profile, tool, upload, useTool, write } from "@/lib/core";
 import { ApiImg } from "@/lib/apiAsset";
@@ -156,6 +157,8 @@ export default function ProfilePage() {
         <input ref={fileRef} type="file" accept=".pdf,.docx,.txt,.md" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importResume(f); e.target.value = ""; }} />
       </header>
       {importing && <p className="-mt-6 flex flex-wrap items-center gap-3 text-[13px] text-[var(--foreground-muted)]">{importing}{lastImport.length > 0 && <button type="button" onClick={() => void undoImport()} className="underline">撤销这次导入</button>}</p>}
+
+      <ProductDreamingCard />
 
       <section className="flex gap-8">
         <dl className="grid flex-1 grid-cols-[88px_1fr] items-center gap-x-2 gap-y-0.5">

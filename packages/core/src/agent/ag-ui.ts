@@ -627,6 +627,30 @@ export async function seedSampleCareerWorkspace(
     },
   }, ctx);
 
+  // Two realistic draft notes so users immediately experience local Product Dreaming (MERGE + CORRECT) on /profile
+  await saveRecord(store, {
+    type: "memory",
+    data: {
+      kind: "note",
+      title: "草稿备忘：校园智能助手工具网关 KV 前缀缓存优化笔记",
+      body: "之前随手记的零碎笔记：Go/TypeScript 工具网关加了 3 级静态前缀缓存，P95 首字延迟降低 42%，Token 节省 78%。",
+      confirmed: false,
+      sample_pack: SAMPLE_PACK_TAG,
+    },
+  }, ctx);
+
+  await saveRecord(store, {
+    type: "memory",
+    data: {
+      kind: "note",
+      title: "备忘：即将参加字节跳动后端一面（待准备缓存问题）",
+      body: "准备参加字节跳动一面，记得重点复习 Go 并发与 Redis 热点拆分思路。",
+      confirmed: false,
+      job_id: jobBytedance.record.id,
+      sample_pack: SAMPLE_PACK_TAG,
+    },
+  }, ctx);
+
   // Upcoming calendar events (lights up 7-day calendar strip + HomeActionDeck urgent card!)
   await saveRecord(store, {
     type: "event",
@@ -888,7 +912,7 @@ export async function seedSampleCareerWorkspace(
     counts: {
       profile: profileRes.record.id ? 1 : 0,
       jobs: 4,
-      memories: 5,
+      memories: 7,
       events: 3,
       docs: 6,
     },

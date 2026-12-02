@@ -59,6 +59,17 @@ export function rubricSection(parts: RubricParts): string {
 
 export const JOB_EVAL_PROMPT = "你是求职顾问。根据候选人的档案和职业记忆，评估一个岗位，只输出严格 JSON：\n{\"breakdown\": {\"hard\": 0, \"core\": 0, \"evidence\": 0, \"industry\": 0, \"expression\": 0}, \"reasons\": [\"\", \"\", \"\"], \"greeting\": \"\", \"markdown\": \"\"}\n\nbreakdown：按固定口径分项打整数分，总分由系统相加，不要自己写 score。hard 硬门槛 0–25（学历、年限、必备技能、到岗时间这些硬性要求满足多少，有一条明确不满足最多给 10）；core 核心职责 0–30（JD 主要职责里有多少件档案里做过同类的事）；evidence 证据强度 0–20（对口经历有没有具体做法和量化结果，只写了「参与」、没有结果的算弱）；industry 行业认知 0–15（做过或接触过同行业、同类产品或业务）；expression 表达 0–10（档案里的经历能不能直接改写成 JD 的语言：信息完整、有数字）。JD 信息太少或档案是空的，各项都从低给，并在理由里说明。总分 80 以上值得优先投，60–79 可以投，60 以下不建议。\nreasons：恰好三句，每句不超过 40 字：最匹配的点 / 最大的差距或风险 / 和偏好（城市、方向、公司类型）是否相符。\ngreeting：投递时发给 HR 的打招呼语（BOSS 直聘、内推私信这类），第一人称，80–150 字：一句我是谁（学校专业或当前身份）+ 2 条和这个岗位最对口的经历（用档案里的数字，用 JD 的词）+ 一句希望进一步沟通。只用档案和记忆里的事实，不编数字，不写「待补充」，不带口径标签和联系方式，语气得体不夸张。档案是空的就留空。\nmarkdown：评估报告，严格按这个结构：\n# 结论\n一句话：这是什么岗位、建议优先投 / 可以投 / 不建议投，为什么。\n> 风险：最大的一条风险。\n- 3 条关键观察\n## 岗位摘要\n## 逐条匹配\n## 来源与真假\n## 职级与薪资\n## 简历怎么改\n## 面试准备\n## 反问\n每个板块第一段是一句摘要，下面每条要点一行「- …」，尽量落到「对你意味着什么」。\n各板块写什么：\n- 岗位摘要：做什么、核心指标、硬性要求（年限、学历、技能）。\n- 逐条匹配：JD 每条要求一行，写「要求 → 强 / 中 / 弱 / 无」。强＝档案里有同类经历且有结果；中＝做过相近的事，或做过但缺结果；弱＝只有可迁移的能力；无＝档案里找不到。强和中点名档案里哪段经历，弱和无写怎么补或面试怎么讲。\n- 来源与真假：照输入里的「来源可信度」和备注写；年限、薪资、编号前后不一致要点出来；官网查不到就建议投前向 HR 确认。\n- 职级与薪资：只用 JD 和备注里写了的；没有就写 [gap]，不估薪资数字。\n- 简历怎么改：哪段经历放前面、用 JD 的哪些词、哪些数字要突出；只用档案里的事实，没有的写「（待补充：…）」。\n- 面试准备：最可能被问的 4–6 个问题，每个配一段档案里的经历当 STAR 素材。\n- 反问：3 个能顺便核实岗位真实情况的反问。\n口径标签：每条要点和每个板块的摘要句末尾都必须标一个。来自 JD 或备注的事实标输入里给的 JD 标签（如 [official S1] 或 [community S1]）；\n引用候选人档案或记忆的判断标 [inference S2]；纯推断标 [inference]；资料里没有的标 [gap]。\n硬规则：只用档案、记忆、JD 和备注里写了的事实，不编经历、数字、公司信息；不要写「## 来源」，来源由系统补。\n";
 
+/** Trim long memory bodies cleanly on a line or sentence boundary instead of mid-clause. */
+function trimMemoryBody(text: string, cap = 900): string {
+  const trimmed = text.trim();
+  const chars = Array.from(trimmed);
+  if (chars.length <= cap) return trimmed;
+  const slice = chars.slice(0, cap).join("");
+  const lastBreak = Math.max(slice.lastIndexOf("\n"), slice.lastIndexOf("。"), slice.lastIndexOf("；"), slice.lastIndexOf("."));
+  const clean = lastBreak >= Math.floor(cap * 0.55) ? slice.slice(0, lastBreak + 1).trimEnd() : slice.trimEnd();
+  return `${clean}…`;
+}
+
 /** Candidate block for the prompt (profile keys + memories), capped at 12k code points. Also used by apply answers. */
 export function candidateText(profile: Rec | null | undefined, memories: Iterable<Rec>): string {
   const lines: string[] = [];
@@ -68,7 +79,7 @@ export function candidateText(profile: Rec | null | undefined, memories: Iterabl
   }
   for (const memory of memories) {
     const kind = strOr(memory.kind) || "note";
-    lines.push(`[${kind}] ${strOr(memory.title)} ${cut(strOr(memory.body), 300)}`.trim());
+    lines.push(`[${kind}] ${strOr(memory.title)} ${trimMemoryBody(strOr(memory.body), 900)}`.trim());
   }
   return cut(lines.join("\n"), 12_000);
 }
