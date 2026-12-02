@@ -16,14 +16,15 @@
 ```text
 packages/core/            纯规则：types / operations（records + changes + 撤销）/ concurrency（RingDeque / LruCache / Singleflight / StoreEpochCache / AdaptivePriorityBulkhead）/ hot-store（L1 HotCachedCoreStore 内存表与二级索引 + 全量双字元倒排 FastSearchIndex）/ byoa（1-Shot Context Pack 与 Read-Parallel/Write-Serial Batch）/ tools（工具表与 WeakMap 记忆化 slimSchema）
                           llm（静态前置 + 3/4 断点 Prompt Cache、PiiSessionVault 跨轮稳定脱敏与 400 回退）/ llm-limit（AIMD 自适应并发隔离舱）/ llm-config / llm-presets / config（/api/config 规则）/ career-vault（Markdown Vault 轻量投影、Epoch 缓存与冲突回写）
-                          research / resume / attachments / data / data-backups / agent（含目标、分层记忆与零分配倒排索引 Top-K 召回、混合上下文压缩、三层 PromptCacheEngine、100-Agent 并发画布调度器 `agent/concurrency.ts`、只读并发写屏障、运行中插话抢占与幂等/引用溯源、动态面板 2.0、自然语言定时任务 `schedules`、混合主动推理、邮箱同步、零Token初筛、Role Intelligence、面试自进化、Hark Specialties & RSI、以及 7 大求职复合工作流与 `career_vault` / `career_specialty` / `career_schedule`）/ agent-board
+                          research / resume / attachments / data / data-backups / agent（含目标、分层记忆与零分配倒排索引 Top-K 召回、混合上下文压缩与 ReCAP 可逆依赖图、三层 PromptCacheEngine、AG-UI/A2UI 流与 0-Token 极速初筛 `agent/ag-ui.ts`、Cursor 式原汤逐句红绿简历 Diff 与可点击出处 `agent/resume-diff.ts`、100-Agent 并发画布调度器 `agent/concurrency.ts`、只读并发写屏障、运行中插话抢占与幂等/引用溯源、动态面板 2.0、自然语言定时任务 `schedules`、混合主动推理、邮箱同步、Role Intelligence、面试自进化、Hark Specialties & GEPA RSI、以及 7 大求职复合工作流与 `career_vault` / `career_specialty` / `career_schedule`）/ agent-board
                           vault（records ⇄ Markdown 文件、YAML 子集、文件名规则、zip 读写；格式见 vault.md）
 backend-ts/src/app.ts     createApp(deps)：自动包装 L1 `withHotCache(store)`、CORS、配对 token、/api/health、错误映射，挂 routes/
-backend-ts/src/routes/    运行时无关的路由模块，每个领域一个文件（含 career-os.ts 的 BYOA 路由、agent.ts 的 `/api/agent/runtime/perf`、data.ts 等）；只解析参数、调 core、回 JSON
+backend-ts/src/routes/    运行时无关的路由模块，每个领域一个文件（含 career-os.ts 的 BYOA / AG-UI / 0-Token 诊断 / 原汤红绿 Diff / 遥测 HUD 路由、agent.ts 的 `/api/agent/runtime/perf`、data.ts 等）；只解析参数、调 core、回 JSON
 backend-ts/src/routes/companion/
                           只在 Node 伴侣上有的适配器和路由（磁盘文件、Playwright、poppler、BOSS CLI、Agent 看板与 Specialties 双向同步、配置文件、邮箱 IMAP/SMTP、7 宿主自愈故障转移 BYOA Super Agent 执行器、SQLite 后台任务账本与常驻调度器）
-backend-ts/src/server.ts  Node 伴侣入口（@hono/node-server，127.0.0.1:8767），组装 SQLite（预处理语句 + `PRAGMA data_version` 跨进程版本感知）+ companion 适配器
-backend-ts/src/cli.ts     offeru-ts CLI（doctor [--byoa] / context / batch / tool / recipe / sync status|now|configure|pair / data export|import / serve / start），外置 Agent 唯一入口
+backend-ts/src/mcpHttp.ts 零依赖纯 TS 的 Streamable HTTP MCP（2025-03-26 JSON-RPC 2.0）处理器，挂载在 Node 伴侣 `/mcp`，直连 core 工具表与 `offeru://overview` 资源
+backend-ts/src/server.ts  Node 伴侣入口（@hono/node-server，127.0.0.1:8767），组装 SQLite（预处理语句 + `PRAGMA data_version` 跨进程版本感知）+ companion 适配器 + `/mcp`
+backend-ts/src/cli.ts     offeru-ts CLI（doctor [--byoa] / context / batch / tool / recipe / sync status|now|configure|pair / data export|import / serve / start），外置 Agent 主入口
 backend-ts/src/data-bundle.ts 「导出全部数据」装什么、怎么恢复（运行时无关：网页版、伴侣、CLI 共用）；密钥文件加密在 packages/sync/src/secrets-box.ts
 backend-ts/src/data-folder.ts 数据文件夹和旁边 zip 的磁盘读写（CLI 和伴侣共用）
 backend-ts/src/worker.ts  Cloudflare Worker 入口：静态资源 + 无状态模型转发，不碰数据
@@ -62,7 +63,7 @@ frontend/src/lib/demo/    展示站 demo 的 BrowserDemoStore（网页版复用�
 | 内置 Agent（运行、流式、恢复、100 并发画布 `#/canvas`） | ✅ 运行记录存 IndexedDB（结构共享 + 微任务合并刷盘） | ❌ | ✅ SQLite（Epoch CoW 缓存 + `data_version` 一致性） | 关页面会中断运行，重开后标记可恢复；画布通过 `/api/agent/canvas/*` 支持最多 128 并发调度与 Prompt Cache 遥测 |
 | 模型调用 | 直连，失败走 `/llm-proxy` | 转发 | 直连 | 本地模型（localhost）始终直连 |
 | 联网搜索（Bocha / Tavily / Serper / Exa / Brave） | ✅ 设置加密存 IndexedDB + 插件 5 域名白名单转发 | ❌ | ✅ 设置文件或环境变量（自动回退链） | Key 在「设置 › 账号与来源」配置；网页版配合插件零 CORS 障碍直连搜索服务商，不经 Worker |
-| Career OS 主动工作流（`/api/agent/*`：邮箱归档、初筛、Role Intelligence、原汤化原食、面试自进化、动态面板 2.0 `reply/restore/layout`、Skill RSI） | ✅ 规则、BYOK 推理与插件网页邮箱/搜索均可用 | ❌ 501 | ✅ 规则 + BYOK 或继承本机外部 Super Agent（`agy` 等） | 伴侣侧另有 SQLite 后台任务账本与 L0–L3 常驻调度器（关闭页面仍可运行，电脑关机不常驻） |
+| Career OS 主动工作流（`/api/agent/*`：0-Token 极速诊断与 AG-UI/A2UI 流、原汤逐句红绿简历 Diff、基础设施遥测 HUD、邮箱归档、Role Intelligence、面试自进化、动态面板 2.0 `reply/restore/layout`、GEPA Skill RSI） | ✅ 规则、0-Token 体验、BYOK 推理与插件网页邮箱/搜索均可用 | ❌ 501 | ✅ 规则 + BYOK 或继承本机外部 Super Agent（`agy` 等） | 伴侣侧另有 SQLite 后台任务账本与 L0–L3 常驻调度器（关闭页面仍可运行，电脑关机不常驻） |
 | 抓网页 / 按链接存岗位 | ✅ 贴 JD 文本 + **插件「存为岗位」离线直达线上网页**（链接抓取受 CORS 限制） | ❌ | ✅ | 插件在无本地伴侣时自动将抓取的岗位推送到已打开的线上 OfferU 标签页写入 IndexedDB；Worker 仍不做通用代理 |
 | 简历渲染 HTML、模板、校徽 | ✅ 校徽按需取静态文件 | 静态文件 | ✅ | |
 | 简历 PDF / PNG | 浏览器打印 | ❌ | ✅ Playwright | |
@@ -70,7 +71,7 @@ frontend/src/lib/demo/    展示站 demo 的 BrowserDemoStore（网页版复用�
 | 本机文件工具（read_file / find_files） | 仅 `read_file` 可读已上传文件，任意磁盘路径与 `find_files` 回 501 | ❌ | ✅ | 网页版不越界读本机磁盘，只解已上传进 IndexedDB 的简历 |
 | BOSS 扫码登录 | ❌ 501 | ❌ | ✅ 需本机自装 boss CLI | 安装包不再附带 boss 可执行文件 |
 | Agent 看板（外置 Agent） | ❌ 501 | ❌ | ✅ | |
-| 外置 Agent 命令行（`offeru tool`） | ❌ | ❌ | ✅ | MCP 已于 2026-11-24 移除 |
+| 外置 Agent 接入（CLI `offeru tool` + Streamable HTTP `/mcp`） | ❌ | ❌ | ✅ | CLI 按需渐进披露仍是主入口；v4.5 桌面伴侣同步提供零依赖纯 TS Streamable HTTP MCP（`/mcp`，2025-03-26 JSON-RPC 2.0）供 Cursor / Claude Code 直连 |
 | S3 / R2 加密同步（`/api/sync/*`） | ✅ 页面内引擎，设置存 IndexedDB；打开 / 切回页面时自动同步一次 | ❌ | ✅ `<data>/sync.json`（0600） | 网页版连外置 Agent 的唯一办法：Agent 在本机 `offeru sync configure` + `offeru sync pair` 发链接，用户在 `#/sync/pair` 输入口令。存储桶要允许网页版来源的 CORS。见 [sync.md](./sync.md) |
 | 邮箱 IMAP / SMTP（`mail` 工具、`/api/mail/*`） | ❌ 501 | ❌ 501 | ✅ 授权码存 `<data>/offeru-mail.json`（0600） | 读收件箱、存草稿箱、发信；发信只由用户在界面点「确认发送」，Agent 调用只回 needs_confirmation。没连邮箱时邀约邮件照样贴给 Agent |
 | 邮箱与后台自动化 via 浏览器插件（写信 + 读信 + 两阶段自动同步 + `chrome.alarms` 离线提醒） | ✅ 装了插件：Gmail / QQ / 163 网页 + 持久化任务账本与系统通知 | ❌ | — | 不用邮件 API / OAuth / 授权码：插件在用户已登录的邮箱网页里填草稿（发送由用户自己点）；支持稳定 `messageId` 去重与两阶段扫描（先零 Token 预筛跳过无关邮件，再仅对新求职邮件提取正文与链接），开启后台自动同步后按授权范围增量拉取、持久化队列（MV3 休眠/浏览器重启恢复）并推送成果通知；关掉 OfferU 标签页仍按时弹面试/笔试/截止提醒（彻底关闭浏览器时暂停，重开自动恢复）。选择器随邮箱改版可能失效，退回粘贴/复制。见 DESIGN §10.2 |
@@ -95,4 +96,4 @@ frontend/src/lib/demo/    展示站 demo 的 BrowserDemoStore（网页版复用�
 
 ## 6. Python 后端（已删除）
 
-`backend/`（FastAPI）和只给它用的 `agent-runtime/`（外置 Claude 执行器）已删除，最后一版在 tag `python-backend-final`。157 条旧路由中 135 条由 TS 提供，其余 22 条（`/api/research/*`、`/api/bridge/proposals/*`、`/api/agent/runtime/skill`）按决定不迁，见 [route-coverage](./route-coverage.md)。没迁的能力：系统钥匙串。邮箱 2026-11 以 `mail` 工具重做（桌面版，IMAP/SMTP + 授权码），不是 Python 版的自动同步。MCP 已于 2026-11-24 移除，外置 Agent 只走 CLI。
+`backend/`（FastAPI）和只给它用的 `agent-runtime/`（外置 Claude 执行器）已删除，最后一版在 tag `python-backend-final`。157 条旧路由中 135 条由 TS 提供，其余 22 条（`/api/research/*`、`/api/bridge/proposals/*`、`/api/agent/runtime/skill`）按决定不迁，见 [route-coverage](./route-coverage.md)。没迁的能力：系统钥匙串。邮箱 2026-11 以 `mail` 工具重做（桌面版，IMAP/SMTP + 授权码），不是 Python 版的自动同步。旧版重型 SDK/stdio MCP 已于 2026-11-24 退役；v4.5 在桌面伴侣以零外部依赖的纯 TS Streamable HTTP（`/mcp`）重新开放，与 CLI 共用同一份 core 工具表。

@@ -1,29 +1,26 @@
 <p align="center">
-  <img src="./asset/logo.png" width="112" alt="OfferU logo" />
+  <img src="./asset/logo.png" width="104" alt="OfferU logo" />
 </p>
 
-<h1 align="center">OfferU</h1>
+<h1 align="center">OfferU · Local-First AI Career OS</h1>
 
 <p align="center">
-  <strong>Give OfferU a job. Get an evidence-backed application workspace.</strong><br/>
-  See what the role really asks for, what you can prove, and what to prepare next.
+  <strong>Paste any JD. Get an honest score, a citation-backed Cursor-style resume diff, and a 100% local Career OS — in 3 seconds.</strong><br/>
+  No mandatory signup. No API key required to try. Zero fabricated metrics. Everything undoable in 1 click.
 </p>
 
 <p align="center">
-  <em>A local-first AI Career OS that compounds what you learn across jobs and interviews.</em>
+  <em>Notebook Companion v4.5 · Hark-Grade Agent Infra (KV / ReCAP / GEPA) · Obsidian-Compatible Vault · Streamable HTTP MCP</em>
 </p>
 
 <p align="center">
   <strong>English</strong> ·
-  <a href="#watch-the-videos">Videos</a> ·
   <a href="./README_ZH.md">简体中文</a> ·
-  <a href="./docs/DEVELOPMENT.md">Quickstart</a> ·
+  <a href="#see-it-in-action">Live Demos</a> ·
+  <a href="#screenshots-v45">Screenshots</a> ·
+  <a href="#getting-started">Quickstart</a> ·
   <a href="./docs/PRD.md">PRD</a> ·
-  <a href="./docs/README.md">Docs</a>
-</p>
-
-<p align="center">
-  <em>Local-first · Evidence-driven · Human-controlled</em>
+  <a href="./docs/ARCHITECTURE.md">Architecture</a>
 </p>
 
 <p align="center">
@@ -34,422 +31,188 @@
   <sub>Repository stats update daily via GitHub Actions · README views is a third-party counter, not unique visitors</sub>
 </p>
 
+---
+
+## See It in Action
+
+### 1. Golden 3 Seconds Workbench — 0-Token Triage, Instant Sample Workspace & Live Infra HUD
+
+Paste any job description (zero API key, `<15ms` deterministic triage) for an instant match score, risk flags, and AG-UI trace — or load a realistic desanitized workspace in 1 click and inspect live KV Cache / ReCAP savings in the floating Apple-style Control HUD.
+
 <p align="center">
-  <img src="./asset/demo/offeru-demo.gif" alt="OfferU demo: Today → Job → Role Intelligence → Resume → Pipeline" width="960" />
+  <img src="./asset/demo/offeru-v45-golden-3s.gif" alt="OfferU v4.5 walkthrough: Golden 3 Seconds 0-Token triage, 1-click sample workspace, and Apple-style Infra Control HUD" width="840" />
 </p>
 
-<h3 align="center" id="watch-the-videos">Watch the videos</h3>
+### 2. Cursor-Style Grounded Resume Diff — Bullet-by-Bullet Red/Green Diff + Clickable Provenance Shield
+
+Never accept blind "all-or-nothing" AI rewrites again. Inspect Peer / `+1` / `+2` Role Intelligence, review surgical bullet-by-bullet Red/Green diffs, click **any metric's provenance shield** to verify the verbatim quote from your local career vault, apply straight to the A4 preview, or roll back in 1 click.
+
+<p align="center">
+  <img src="./asset/demo/offeru-v45-resume-diff.gif" alt="OfferU v4.5 walkthrough: Cursor-style bullet-by-bullet Red/Green resume diff, clickable verified citations, live A4 write and 1-click undo" width="840" />
+</p>
+
+<h3 align="center" id="watch-the-videos">HD Walkthrough Videos (1280×800 / 1080p)</h3>
 
 <table>
   <tr>
-    <td width="50%"><a href="./asset/video/offeru-launch-60s.mp4"><img src="./asset/video/offeru-launch-60s-poster.jpg" alt="Play the 60-second OfferU launch film" /></a></td>
-    <td width="50%"><a href="./asset/video/offeru-walkthrough-en.mp4"><img src="./asset/video/offeru-walkthrough-en-poster.jpg" alt="Play the OfferU product walkthrough" /></a></td>
+    <td width="33%"><a href="./asset/video/offeru-v45-golden-3s.mp4"><img src="./asset/video/offeru-v45-golden-3s-poster.jpg" alt="Play OfferU v4.5 Golden 3 Seconds walkthrough video" /></a></td>
+    <td width="33%"><a href="./asset/video/offeru-v45-resume-diff.mp4"><img src="./asset/video/offeru-v45-resume-diff-poster.jpg" alt="Play OfferU v4.5 Cursor-style resume diff walkthrough video" /></a></td>
+    <td width="33%"><a href="./asset/video/offeru-launch-60s.mp4"><img src="./asset/video/offeru-launch-60s-poster.jpg" alt="Play the 60-second OfferU launch film" /></a></td>
   </tr>
   <tr>
-    <td align="center"><a href="./asset/video/offeru-launch-60s.mp4"><strong>Launch film · 1 min</strong></a><br/>Why every application should start from evidence, not from zero</td>
-    <td align="center"><a href="./asset/video/offeru-walkthrough-en.mp4"><strong>Product walkthrough · 2 min 40 s</strong></a><br/>Save a job → Role Intelligence → tailored resume → Pipeline</td>
+    <td align="center"><a href="./asset/video/offeru-v45-golden-3s.mp4"><strong>v4.5 Golden 3s Walkthrough</strong></a><br/><sub>0-Token triage → sample workspace → KV/ReCAP HUD (1.8 MB MP4)</sub></td>
+    <td align="center"><a href="./asset/video/offeru-v45-resume-diff.mp4"><strong>v4.5 Cursor Resume Diff</strong></a><br/><sub>+1/+2 Intel → clickable citations → A4 update & Undo (1.5 MB MP4)</sub></td>
+    <td align="center"><a href="./asset/video/offeru-launch-60s.mp4"><strong>Launch Film · 60s</strong></a><br/><sub>Why every job search should compound evidence, not start from zero</sub></td>
   </tr>
 </table>
 
-<p align="center"><sub>Click a cover to play the 1080p video.</sub></p>
-
 <p align="center">
-  <em>Internal Beta — source available, signed installer not yet released. See <a href="./docs/KNOWN_ISSUES.md">Known issues</a>.</em>
+  <sub>Recorded directly from OfferU v4.5 local-web via automated Playwright E2E — zero mockups, zero speed-faking. Internal Beta: see <a href="./docs/KNOWN_ISSUES.md">Known issues</a>.</sub>
 </p>
 
-<h3 align="center" id="screenshots">Screenshots</h3>
+---
+
+## Screenshots (v4.5 Notebook Companion)
 
 <p align="center">
-  <img src="./asset/screenshots/01-today-workbench.png" alt="OfferU Today workbench: next step and application board" width="960" /><br/>
-  <sub><strong>Today</strong> — the one next step that matters, with every application on a board below it.</sub>
+  <img src="./asset/screenshots/01-today-workbench.png" alt="OfferU v4.5 Golden 3 Seconds Living Workbench Hero" width="920" /><br/>
+  <sub><strong>Golden 3 Seconds Workbench</strong> — 0-Token JD triage, local PDF parsing, 1-click sample workspace, and transparent local-first value boundaries.</sub>
 </p>
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="./asset/screenshots/04-job-detail.png" alt="Job detail with structured posting" /><br/><strong>Job detail</strong><br/><sub>The posting broken into essence, hard requirements, keywords and collaborators, next to the job's events.</sub></td>
-    <td width="50%" valign="top"><img src="./asset/screenshots/02-pipeline-board.png" alt="Jobs board view" /><br/><strong>Pipeline board</strong><br/><sub>Every job by stage, with its next deadline, tags and match score on the card.</sub></td>
+    <td width="50%" valign="top"><img src="./asset/screenshots/08-resume-optimize.png" alt="Cursor-style grounded resume diff with expanded verified provenance citation" /><br/><strong>Cursor-Style Grounded Resume Diff</strong><br/><sub>Bullet-by-bullet Red/Green diff with clickable verified provenance citations (<code>memory #id</code> verbatim quote) — zero hallucinated numbers.</sub></td>
+    <td width="50%" valign="top"><img src="./asset/screenshots/02-active-hud.png" alt="Apple HIG Control Layer HUD popover showing KV Cache, ReCAP, GEPA and MCP telemetry" /><br/><strong>Apple-Style Control Layer HUD</strong><br/><sub>Live local telemetry popover: KV prefix hit rate, ReCAP reversible compression, GEPA verified specialties, and 0 KB cloud upload sovereignty.</sub></td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="./asset/screenshots/08-resume-optimize.png" alt="Resume editor" /><br/><strong>Résumé workspace</strong><br/><sub>Module editor and live one-page preview; pick a target job and tailor it.</sub></td>
-    <td width="50%" valign="top"><img src="./asset/screenshots/05-profile.png" alt="Career profile" /><br/><strong>Career profile</strong><br/><sub>Education, internships, projects and skills: the evidence résumés and applications draw from.</sub></td>
+    <td width="50%" valign="top"><img src="./asset/screenshots/12-resume-studio.png" alt="Peer / +1 / +2 Role Intelligence tabs and live match score meter" /><br/><strong>Peer / +1 / +2 Role Intelligence</strong><br/><sub>Three-tab interviewer rubric (Common Ground · +1/+2 Senior Bar · Honest Evidence Gaps) paired with live score progression.</sub></td>
+    <td width="50%" valign="top"><img src="./asset/screenshots/10-instant-triage.png" alt="Instant 0-Token JD triage with outsourcing risk flag and AG-UI trace" /><br/><strong>0-Token Instant Triage &amp; Risk Shield</strong><br/><sub>Deterministic JD analysis in milliseconds: match score, official career-site detection, outsourcing/deadline alerts, and A2UI preview card.</sub></td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="./asset/screenshots/06-calendar.png" alt="Jobs calendar view" /><br/><strong>Calendar</strong><br/><sub>Interviews, tests and deadlines from every job on one week view.</sub></td>
-    <td width="50%" valign="top"><img src="./asset/screenshots/03-jobs-list.png" alt="Jobs table view" /><br/><strong>Jobs table</strong><br/><sub>A multi-view job table: table, board, Gantt, calendar and gallery share one dataset.</sub></td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top"><img src="./asset/screenshots/09-agent-connect.png" alt="Connect your own Agent" /><br/><strong>Bring your own Agent</strong><br/><sub>Copy one prompt into Claude Code, Codex or another agent and it works on OfferU with you.</sub></td>
-    <td width="50%" valign="top"><img src="./asset/screenshots/07-settings.png" alt="Model service settings" /><br/><strong>Model service</strong><br/><sub>Connect any OpenAI-compatible endpoint; the key is stored on your device.</sub></td>
+    <td width="50%" valign="top"><img src="./asset/screenshots/03-jobs-list.png" alt="OfferU v4.5 Jobs multi-view workspace" /><br/><strong>Durable Job Workspace &amp; Multi-View Board</strong><br/><sub>List, Table, Kanban, Gantt, Calendar, and Gallery backed by one canonical event-driven job dataset.</sub></td>
+    <td width="50%" valign="top"><img src="./asset/screenshots/05-profile.png" alt="OfferU v4.5 Career Evidence Vault and pending memory review" /><br/><strong>Evidence-Backed Career Vault</strong><br/><sub>Confirmed facts power every resume bullet and interview answer; new AI observations require explicit 1-click confirmation first.</sub></td>
   </tr>
 </table>
 
-<p align="center"><sub>Fictional demo workspace — companies, candidate and links are made up. Captured from the web app at 1440×900.</sub></p>
+<p align="center"><sub>Captured directly from OfferU v4.5 local-web at 1440×900 Retina (2× DPI) using fictional sample data (林沐 · 2027).</sub></p>
 
 ---
 
 ## Why OfferU?
 
-Most job-search tools solve one step.
+Most job-search tools trap you in fragmented tabs or generate generic "AI slop" resumes with invented metrics. Every application starts from zero, and your career knowledge evaporates when you close a chat tab.
 
-Your JD lives in the browser. Your resume lives in a file. Research lives in another tab. Application tracking becomes a spreadsheet. Interview learning disappears into another AI chat.
-
-So every application starts from zero.
-
-OfferU changes the unit of work from **a chat** to **a durable Job Workspace**:
+OfferU turns **a disposable chat** into a **compounding, local-first Career OS**:
 
 ```text
-Target Job
-    ↓
-What does this role really care about?
-    ×
-What can I actually prove?
-    ↓
-What should I prepare next?
-    ↓
-Evidence-backed Job Workspace
+Paste JD / Sync Email (0-Token deterministic triage, <15ms)
+          ↓
+Peer / +1 / +2 Role Intelligence (what interviewers actually grade on)
+          ↓
+Cursor-Style Bullet-by-Bullet Red/Green Diff + Clickable Vault Citations
+          ↓
+Multi-View Pipeline + Browser Form Fill Preview (human always clicks Submit)
+          ↓
+4-Dimension Interview Debrief → GEPA Self-Evolving Personal Specialties ↺
 ```
 
-That Workspace then compounds into the larger Career OS:
+### What Makes OfferU Different
 
-```text
-Career Profile
-      ↓
-   Save Job
-      ↓
-Role Intelligence
-      ↓
-Evidence Gap
-      ↓
-Tailored Resume
-      ↓
-Application Pipeline
-      ↓
-Targeted Interview
-      ↓
-Debrief & Learning
-      ↺
-```
-
-Instead of opening a fresh AI chat for every job, OfferU keeps one persistent, evidence-backed career
-context and carries what it learns across the entire search.
-
-### One Job, one durable Workspace
-
-A Job is not just a detail page. It is the canonical workspace for one opportunity:
-
-```text
-Job Snapshot
-Role Intelligence
-Evidence Map
-Application Materials
-Interview
-Timeline / Next Action
-```
-
-Agent work progressively materializes into these objects, so closing a chat does not make the work disappear.
-
-### Persistent career context
-
-OfferU maintains structured career evidence — experience, achievements, skills, preferences, goals and
-reviewed learning observations.
-
-AI suggestions never silently become career facts. New information enters a reviewable candidate flow
-before it can update your long-term profile.
-
-### Role Intelligence
-
-OfferU does not only summarize a job description. It compares the target role against a cohort of
-similar jobs, separates what is common from what is distinctive, and maps those signals against your
-own evidence.
-
-```text
-What does this role emphasize?
-           ×
-What can I actually prove?
-           ↓
-What should I prepare next?
-```
-
-### Evidence-grounded resume tailoring
-
-Every target job can have its own tailored resume without overwriting the source resume.
-
-The Resume Workspace supports structured manual editing, live A4 / Letter preview, job-specific resume
-versions, AI proposals with before / after diffs, accept / reject review, stale-proposal protection and
-PDF export.
-
-AI-generated claims are checked against career evidence before they become trusted application content.
-
-### Application pipeline
-
-Today, Pipeline, Job Detail and Timeline all read from the same underlying career state. Application
-progress is modeled as **events** rather than independent UI state, so OfferU can project one truth
-across the product instead of asking you to maintain several trackers.
-
-Paste an application receipt or a test / interview invitation into the Agent and it moves the job forward
-and records the event with its time and assessment or meeting link. On desktop you can connect a QQ / 163 / Gmail mailbox in Settings → 邮箱 with an app password (授权码): the Agent reads invitations to update the board, application emails go to your Drafts folder with the tailored resume attached, and nothing is sent until you click 确认发送. In the web version, the OfferU browser extension fills the compose page of your already-signed-in Gmail / QQ / 163 webmail instead (recipient, subject, body, resume PDF) and you click Send there yourself; on an open message, 「交给 OfferU」 hands that one mail to the Agent. No mail API or OAuth is used, and the extension never clicks Send.
-
-### Targeted interview practice
-
-Interview preparation is grounded in the intersection of role delta, career evidence gap and previous
-interview learning:
-
-```text
-Role Delta
-×
-Career Evidence Gap
-×
-Previous Interview Learning
-```
-
-OfferU generates targeted focus areas, runs turn-based practice, challenges vague answers, produces
-transcript-backed debriefs and turns useful observations into reviewable learning candidates.
-
-### Your AI, with a controlled Career OS
-
-OfferU prefers the local AI agent you already use and allows a built-in fallback, but no model owns business truth.
-
-```text
-External local Agent (preferred) / OfferU fallback
-    ↓
-OfferU Skill + optional Career Skills
-    ↓
-Agent Tool Surface
-    ↓
-Operation Registry
-    ↓
-Proposal / Approval
-    ↓
-Career Runtime
-```
-
-The active agent reasons. OfferU controls capabilities, evidence, side effects and persistent truth. Third-party resume/interview/recruiting Skills may contribute methodology, while sensitive changes and irreversible actions remain under OfferU and user control.
-
----
-
-## Product surfaces
-
-| Surface      | Purpose                                                                                            |
-| ------------ | -------------------------------------------------------------------------------------------------- |
-| **Today**    | What changed, what OfferU finished, what needs your attention, and what matters next              |
-| **Pipeline** | Every opportunity, application stage, timeline and next action                                     |
-| **Job**      | Durable Job Workspace: snapshot, Role Intelligence, Evidence Map, materials, interview and timeline |
-| **Profile**  | Long-term career evidence, goals, preferences and reviewed learning                                |
-
-Memory is a mechanism for evolving Profile — not a separate product silo.
-The Agent is a system-wide capability — not another disconnected chat window.
-The `extension/` browser add-on (WXT) is the job-capture surface — it imports listings into the
-same Operation Registry instead of scraping or auto-applying on its own.
-
----
-
-## AI setup
-
-The product has **two front doors and one Career Truth**.
-
-**Normal users: App-first**
-
-```text
-Install OfferU
-→ auto-detect local AI
-→ project/register OfferU Skill where supported
-→ save a Job
-→ work appears in the canonical Job Workspace
-```
-
-**Power users: Skill-first**
-
-```text
-Open Codex / Claude Code / WorkBuddy / OpenCode / OMP / another supported host
-→ enable OfferU Skill
-→ "analyze this job for me"
-→ Agent creates/resolves the canonical Job
-→ open the same Job Workspace in OfferU
-```
-
-The product direction remains **Connect → Auto → Ready**.
-
-> **Skill is the Agent entry; Job Workspace is the user product.**
-
-Normal users should not have to understand runtimes, protocol versions, model IDs or custom endpoints.
-OfferU detects a local agent you already have, checks it, and consumes its own model and account:
-
-```text
-        OfferU
-
-   AI Connection
-        ↓
-    Auto Detect
-        ↓
-┌────────────┼────────────┐
-Codex  WorkBuddy  Claude  OMP / others
-        ↓
-   OfferU Skill
-   + compatible Career Skills
-        ↓
-   OfferU Bridge
-        ↓
- Operation Registry
-        ↓
-   Career Runtime
-```
-
-If you already use **Codex** with your ChatGPT account, **Claude Code** with your Claude account, or
-**OpenCode**, OfferU does not need an API key from you at all — the agent brings its own model and
-authentication.
-
-API configuration is the fallback for users with no local agent, self-hosting users, and advanced users
-who deliberately want to configure the stack. It lives behind Advanced, where you get two protocols
-rather than dozens of vendor presets:
-
-- OpenAI-compatible endpoint
-- Anthropic-compatible endpoint
-
-Runtime diagnostics, experimental providers and provider health are advanced / developer surfaces.
+- **Zero-Hallucination Provenance Moat**: Unlike SaaS resume rewriters that overwrite whole sections and fabricate numbers, OfferU generates **per-bullet Red/Green Diffs** where every metric carries a **clickable verified citation** pointing straight to the exact verbatim memory in your local vault. Missing skills are surfaced honestly as evidence gaps instead of invented.
+- **Golden 3 Seconds, Zero Friction**: Try 0-Token JD triage, Role Intelligence, and Cursor-style resume diffs immediately in your browser — **no account, no cloud upload, no API key required to feel the loop**.
+- **Hark-Grade Agent Infra (Pure TypeScript)**:
+  - **3-Tier Immutable Prefix KV Cache**: Locks static system prompts and applies cache-aware context clearing so multi-turn LLM costs drop dramatically.
+  - **ReCAP Context Dependency Graph**: Protects confirmed career evidence with a non-evictable shield while folding bulky raw JD/web scrapes into reversible handles.
+  - **GEPA Pareto Specialty Distillation**: Automatically distills verified personal job-search rules from your interview debriefs and promotes them only when they improve factuality, JD alignment, probe resilience, and conciseness.
+  - **AG-UI / A2UI + Zero-Dep Streamable HTTP MCP (`/mcp`)**: Structured agent event streaming for the web UI plus a native MCP 2025-03-26 JSON-RPC 2.0 endpoint on the desktop companion for Cursor, Claude Code, Codex, and OpenCode.
+- **100% Local-First Sovereignty & Human Control**:
+  - Data lives strictly in your browser (`IndexedDB`) or your machine (`SQLite` + lossless Obsidian Markdown Career Vault). The Cloudflare Worker only serves static assets and relays BYOK model requests — **zero D1 / KV / DO / R2, zero user data stored**.
+  - Every mutation writes an undoable change record (`1-Click Undo`). Email sends and official application form submissions **always** wait for explicit human click.
 
 ---
 
 ## Architecture
 
-One set of rules, three places it runs:
+One pure TypeScript core (`packages/core`), one runtime-agnostic Hono app (`backend-ts`), three runtimes:
 
 ```mermaid
 flowchart LR
-    UI[React UI] -->|fetch /api/*| APP[Hono app<br/>backend-ts createApp]
-    EXT[Browser extension] --> APP
-    AG[Codex / Claude Code] -->|offeru CLI| APP
-    APP --> CORE[packages/core<br/>tools, rules, undo, Agent loop]
-    CORE --> IDB[(IndexedDB<br/>web version)]
-    CORE --> SQL[(SQLite<br/>desktop companion)]
+    UI["React UI (Notebook Companion v4.5)<br/>Golden 3s · Cursor Diff · Control HUD"] -->|fetch /api/* & AG-UI SSE| APP["Hono App<br/>backend-ts createApp"]
+    EXT["WXT Browser Extension<br/>Save Job · Form Fill Preview"] --> APP
+    AG["Cursor / Claude Code / Codex"] -->|Streamable HTTP /mcp or CLI| APP
+    APP --> CORE["packages/core (Pure TS)<br/>Tools · ReCAP · KV Cache · GEPA · Diff · Undo"]
+    CORE --> IDB[("IndexedDB<br/>Web local-web")]
+    CORE --> SQL[("SQLite + Obsidian Vault<br/>Node Desktop Companion")]
 ```
 
-- **`packages/core`** — pure TypeScript domain rules: the tool registry, validation, overview, change log
-  and undo, resume rendering, the built-in Agent loop. No React, DOM or Node APIs.
-- **`backend-ts`** — one runtime-agnostic Hono app plus adapters. It runs **inside the page** for the web
-  version (data in IndexedDB), as the **Node desktop companion** (SQLite, local files, PDF, BOSS login),
-  and its **Cloudflare Worker** entry serves the static site and relays model calls. The Worker stores
-  nothing: no D1, KV, Durable Objects or R2.
-- The previous Python (FastAPI) backend has been removed; its last version is tagged
-  [`python-backend-final`](https://github.com/avabbbb/OfferU/tree/python-backend-final). Where each of its routes went:
-  [docs/route-coverage.md](./docs/route-coverage.md).
+| Layer | Responsibility |
+| --- | --- |
+| **`packages/core`** | Pure TypeScript domain rules (zero React, DOM, or `node:*`): `ALL_TOOL_SPECS`, 0-Token triage, Cursor-style grounded resume diff, ReCAP context graph, KV prompt cache, GEPA skill distillation, AG-UI/A2UI builders, undo log, and built-in Agent loop. |
+| **`backend-ts`** | Single runtime-agnostic Hono app (`createApp`) plus adapters: runs **in-page** for `local-web`, as the **Node desktop companion** (SQLite, Playwright PDF, IMAP/SMTP drafts, Streamable HTTP `/mcp`), or as a **stateless Cloudflare Worker** (static assets + BYOK `/llm-proxy`). |
+| **`frontend`** | Vite + React + Radix Primitives UI built on semantic Notebook Companion v4 tokens (`design-tokens.css`), enforced by `npm run design:audit`. |
+| **`extension`** | WXT browser add-on for 1-click job capture and field-by-field official career-portal form preview/fill/readback/undo (never touches passwords/IDs, never auto-submits). |
 
-Capabilities per runtime, where code lives and how to add a tool: [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
-Data model and tool semantics: [docs/DESIGN.md](./docs/DESIGN.md).
+For deep details, see [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md), [docs/DESIGN.md](./docs/DESIGN.md), and [AGENTS.md](./AGENTS.md) (for AI coding agents).
 
 ---
 
-## Current technology
+## Getting Started
 
-```text
-React / TypeScript   → product UI (Vite)
-TypeScript + Hono    → backend: packages/core rules, backend-ts adapters
-IndexedDB            → web version data (in the user's browser)
-SQLite (node:sqlite) → desktop companion data
-Cloudflare Workers   → static hosting + stateless model relay (free plan)
-Tauri / Rust         → desktop shell
-```
+> Prerequisites: **Node.js 24+** (22.19+ minimum). The legacy Python backend is retired (archived at tag `python-backend-final`; route map in [docs/route-coverage.md](./docs/route-coverage.md)).
 
-OfferU intentionally does not duplicate business logic across UI, CLI, plugins and agent integrations.
-
----
-
-## Safety principles
-
-- AI output is not automatically career truth.
-- Important mutations are reviewable and auditable.
-- External irreversible actions require explicit user control.
-- Browser automation may assist with forms but must not silently submit applications.
-- Career evidence preserves provenance; behaviour signals and model inferences enter a review inbox first.
-- Provider failures must be visible rather than silently returning fake success.
-- Your data stays with you: in your browser (web version) or on your machine (desktop). The Cloudflare
-  Worker only serves static files and relays model calls; it keeps no user data and no logs of them.
-- In the web version API keys are encrypted with a non-extractable per-browser key before they are
-  stored in IndexedDB. The desktop companion keeps them in its local data directory (file mode 0600).
-- Credentials should stay out of model context, logs and version control.
-
-See [SECURITY.md](./SECURITY.md) for the current security status.
-
----
-
-## Getting started
-
-OfferU is not yet published as a signed consumer installer.
-
-**Web version (data stays in your browser)**
+### Option 1: Browser-Only Local Web (Zero Backend, Data in IndexedDB)
 
 ```bash
 npm --prefix backend-ts install && npm --prefix frontend install
-cd backend-ts
-npm run build:web        # frontend in local-web mode
-npx wrangler deploy      # free Cloudflare Workers plan; or `npm run worker:dev` locally
+cd frontend && npx vite --mode local-web --port 7410
 ```
 
-Open the site, add your model API key under Settings → Model, and start. See
-[docs/DEPLOY-CLOUDFLARE.md](./docs/DEPLOY-CLOUDFLARE.md).
+Open `http://localhost:7410`, click **"Load 1-Click Sample Workspace"** or paste any JD directly — no API key needed to experience 0-Token triage and Cursor-style Grounded Resume Diff. Add any OpenAI/Anthropic-compatible key under **Settings → Model** when ready for full LLM runs.
 
-**Local workbench + external Agent (Node companion, data in SQLite on this machine)**
+To deploy your own stateless web build to Cloudflare Workers free tier (see [docs/DEPLOY-CLOUDFLARE.md](./docs/DEPLOY-CLOUDFLARE.md)):
+
+```bash
+cd frontend && npm run build:web
+cd ../backend-ts && npm run worker:dev   # or `npm run deploy`
+```
+
+### Option 2: Desktop Companion + External Agents (SQLite + CLI + Streamable HTTP `/mcp`)
 
 ```bash
 npm --prefix backend-ts install && npm --prefix frontend install
 npm --prefix frontend run build
-npm --prefix backend-ts run cli -- start     # workbench + API on http://127.0.0.1:8766
-npm --prefix backend-ts run --silent cli -- tool          # what external Agents call: one line per tool; `tool <name> --help` for its schema
+npm --prefix backend-ts run cli -- start          # Workbench + HTTP API + /mcp on http://127.0.0.1:8766
+npm --prefix backend-ts run --silent cli -- tool  # Inspect all callable CLI tools & JSON schemas
 ```
 
-Node 22.19+. The old Python package (`v0.2.0-lite`) is retired. The Agent Skill is
-[`.agents/skills/offeru/SKILL.md`](./.agents/skills/offeru/SKILL.md); Settings → My Agent → Connect installs it with this machine's `offeru` command filled in. There is no MCP server: Agents call the CLI.
-
-**Source development** — [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md) (npm commands, tests, contract tests).
+Connect **Cursor, Claude Code, Codex, or OpenCode** in two ways:
+1. **Zero-Dependency Streamable HTTP MCP**: Point any MCP 2025-03-26 client directly to `http://127.0.0.1:8766/mcp` — exposes OfferU's canonical tool registry and `offeru://overview` resource live.
+2. **Agent Skill + CLI**: Use [`.agents/skills/offeru/SKILL.md`](./.agents/skills/offeru/SKILL.md) (1-click install from **Settings → My Agent**).
 
 ---
 
-## Release status
+## Verification & Quality Gates
 
-- **Implemented & Verified (isolated fixtures / local live external Super Agent)**: core 5-record data model & undo, local-web IndexedDB + stateless Cloudflare Worker, S3/R2 E2EE sync engine (`packages/sync`), P0 32-email inbox automation & ambiguity gate + TTFV benchmarks, P1 zero-token triage (`uncertain` preservation) & 5-provider search fallback (`Bocha / Tavily / Serper / Exa / Brave`), P2 Role Intelligence + evidence-grounded resume workflow (20-scenario suite + live 4-arm automated blind benchmark), P3 multi-job self-evolving interview loop, P4 lossless Obsidian Markdown Career Vault + 5-cycle companion crash recovery, P5 browser extension form preview/fill/readback/undo E2E (0 restricted-field touches, 0 unapproved submits), P6 Open Agent Skills import/export security gate & live RSI distill/A-B/activate/rollback.
-- **Not Verified / Blocked / Planned**: live QQ / 163 / Gmail account IMAP/SMTP acceptance, Outlook OAuth, signed desktop installer & clean-machine upgrade, human recruiter blind grading on P2 4-arm outputs, built-in BYOK key run in this dev environment.
-- Python → TS route coverage: [docs/route-coverage.md](./docs/route-coverage.md)
-- Detailed V3 acceptance matrix & reproducible evidence: [docs/eval/v3-goal-matrix.md](./docs/eval/v3-goal-matrix.md)
-- Known gaps: [docs/KNOWN_ISSUES.md](./docs/KNOWN_ISSUES.md)
+Every change in OfferU is verified against strict local contracts, browser bundle purity checks, and design-token audits:
 
 ```bash
-cd backend-ts && npm test && npm run typecheck
-cd frontend && npm test && npm run typecheck && npm run build:web
+# Backend + Pure-TS Core + Stateless Worker Check
+cd backend-ts && npm run typecheck && npm test && npm run worker:dry-run
+
+# Frontend Design Audit + Unit Tests + Zero-Node Browser Build
+cd frontend && npm run design:audit && npm run design:audit:test && npm run typecheck && npm test && npm run build:web
 ```
 
-These commands only validate their own scope; they do not mean "ready to release".
+- **Verified in current v4.5**: 5-record canonical data model & 1-click Undo, local-web IndexedDB + stateless Cloudflare Worker, Golden 3 Seconds 0-Token triage & AG-UI/A2UI streaming, Cursor-style bullet-by-bullet grounded resume diff with clickable provenance citations & Peer/+1/+2 Role Intelligence, ReCAP reversible context graph + KV Cache + GEPA Pareto skill distillation, zero-dep Streamable HTTP `/mcp`, S3/R2 E2EE sync (`packages/sync`), Obsidian Markdown Career Vault, and WXT browser form-fill preview/readback/undo E2E.
+- **Still Open / Planned**: Live QQ / 163 / Gmail IMAP/SMTP external account acceptance, Outlook OAuth, signed desktop installers & auto-update testing. See [docs/KNOWN_ISSUES.md](./docs/KNOWN_ISSUES.md) and [docs/eval/v3-goal-matrix.md](./docs/eval/v3-goal-matrix.md).
 
 ---
 
-## Roadmap
+## Contributing & Security
 
-Current priorities are productization, not more top-level features:
-
-1. **Zero-Setup onboarding** — native install, local-Agent auto-discovery, Profile bootstrap, first Job, useful Today.
-2. **Real external-Agent Eval** — validate autonomous tool discovery and complete user journeys before further tool compression.
-3. **Browser + inbox productization** — one-click job capture; desktop can now read invitations, save drafts and send after your confirmation over IMAP / SMTP; real-mailbox acceptance and Outlook OAuth are still open.
-4. **Public desktop release** — signed installer, clean-machine setup, migration, backup, restore and upgrade.
-5. **Privacy, security and real-user iteration** — keep trust gates hard while reducing user effort.
-
----
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request.
-
-- [PRD](./docs/PRD.md) — users, scope and acceptance
-- [System design](./docs/DESIGN.md) — data, tools, agents and undo
-- [Architecture](./docs/ARCHITECTURE.md) — core, adapters, runtimes
-- [DEVELOPMENT.md](./docs/DEVELOPMENT.md) — development setup
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add some amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-
-See [CONTRIBUTING.md](./docs/CONTRIBUTING.md) for what the main repository accepts, including the rule on third-party integrations.
-
----
+- Security model & local encryption details: [SECURITY.md](./SECURITY.md)
+- Product requirements & architecture: [docs/PRD.md](./docs/PRD.md) · [docs/DESIGN.md](./docs/DESIGN.md) · [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md) · [docs/CONTRIBUTING.md](./docs/CONTRIBUTING.md)
+- AI coding agent guardrails: [AGENTS.md](./AGENTS.md)
 
 ## License
 

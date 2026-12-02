@@ -14,7 +14,7 @@
 
 - 不做权限审批流、提案队列、Run 生命周期、Operation Registry。旧版的这些设计已归档。
 - 不做多用户；不在服务器上存用户数据。网页版部署在 Cloudflare Worker 上，但 Worker 只发静态文件和转发模型请求（见 [DEPLOY-CLOUDFLARE](./DEPLOY-CLOUDFLARE.md)）。跨设备同步只用用户自己的 S3 / R2 存储桶，端到端加密（见 10.1 和 [sync.md](./sync.md)）。
-- 不为每种 Agent 宿主写适配层，外置 Agent 只走命令行（`offeru tool`）。MCP 于 2026-11-24 移除：每次会话要把全部工具 schema 塞进上下文，还要在每个宿主各注册一次；命令行按需 `--help`，装上 Skill 就能用。
+- 不为每种 Agent 宿主写独立适配层，也不引入重型 MCP SDK 依赖。旧版 stdio MCP 于 2026-11-24 移除；外置 Agent 默认走渐进披露命令行（`offeru tool`）+ Skill，v4.5 同时在桌面伴侣提供一个**零外部依赖、无状态纯 TS 的 Streamable HTTP MCP 端点（`/mcp`，2025-03-26 JSON-RPC 2.0）**，与 CLI 复用同一份 core 工具表。
 
 ## 2. 总体结构
 
@@ -121,9 +121,10 @@ changes(id, at, actor, summary, type, record_id, before JSON, after JSON, undone
 | 入口 | 地址 | 说明 |
 | --- | --- | --- |
 | HTTP | `GET /api/tools`、`POST /api/tools/{name}` | 网页、插件、小球都用这个。请求头 `x-offeru-actor` 指定 actor。 |
-| 命令行（BYOA） | `offeru context` / `offeru batch` / `offeru tool` | 外置 Agent（Antigravity / Claude Code / Codex / Gemini / OpenCode / Pi / OMP 等）的唯一入口，Skill 由 Agent 看板「连接」装进对应 Skill 目录（见 7.1，支持 `POST /api/agent/byoa/sync-specialties` 双向同步个人求职专长）。V4.4 新增 1-Shot 上下文包 `offeru context [--job <id>] [--query <text>]`、读并行/写串行批执行 `offeru batch '<json|@file|->'` 与 `offeru doctor --byoa`；渐进披露：`offeru tool` 每个工具一行（`--json` 给机器读），`offeru tool <name> --help` 给完整说明和 schema，`offeru recipe <id>` 给常用流程。参数支持 `@文件路径`（UTF-8 JSON）或 `-`（标准输入），避开 PowerShell 吞引号。 |
+| 命令行（BYOA） | `offeru context` / `offeru batch` / `offeru tool` | 外置 Agent（Antigravity / Claude Code / Codex / Gemini / OpenCode / Pi / OMP 等）的渐进披露主入口，Skill 由 Agent 看板「连接」装进对应 Skill 目录（见 7.1，支持 `POST /api/agent/byoa/sync-specialties` 双向同步个人求职专长）。V4.4 新增 1-Shot 上下文包 `offeru context [--job <id>] [--query <text>]`、读并行/写串行批执行 `offeru batch '<json|@file|->'` 与 `offeru doctor --byoa`；渐进披露：`offeru tool` 每个工具一行（`--json` 给机器读），`offeru tool <name> --help` 给完整说明和 schema，`offeru recipe <id>` 给常用流程。参数支持 `@文件路径`（UTF-8 JSON）或 `-`（标准输入），避开 PowerShell 吞引号。 |
+| Streamable HTTP MCP | `POST http://127.0.0.1:8766/mcp` | V4.5 桌面伴侣零依赖纯 TS 实现（`backend-ts/src/mcpHttp.ts`，MCP 2025-03-26 JSON-RPC 2.0）：原生暴露 `tools/list`、`tools/call` 与 `offeru://overview` 资源，供 Cursor / Claude Code 等原生 MCP 宿主零配置直连。 |
 
-两个入口最后都调用 `tools.call(name, args, actor=)`，没有各自的业务逻辑。
+三个入口最后都调用 `packages/core` 里的同一套工具表与 `callTool`，没有各自的业务逻辑。
 
 ### 7.1 Agent 看板（设置 > 我的 Agent）
 

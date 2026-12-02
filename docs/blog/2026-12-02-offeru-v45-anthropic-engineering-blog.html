@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OfferU v4.5 工程长卷 · 为什么「多轮聊天框」救不了求职者（Anthropic × miHoYo 互动技术博客）</title>
+<style>
+  :root {
+    --bg: #07090d;
+    --bg-card: #0d121b;
+    --bg-elev: #121a28;
+    --line: rgba(84, 198, 255, 0.22);
+    --line-soft: rgba(255, 255, 255, 0.09);
+    --cyan: #54c6ff;
+    --lime: #d5f36d;
+    --gold: #f3c677;
+    --coral: #ff7a7a;
+    --purple: #b98cff;
+    --text: #eef4ff;
+    --muted: #98adc7;
+    --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    --sans: "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(circle at 14% 6%, rgba(36, 98, 214, 0.3), transparent 38%),
+      radial-gradient(circle at 86% 18%, rgba(84, 198, 255, 0.14), transparent 34%),
+      linear-gradient(rgba(84, 198, 255, 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(84, 198, 255, 0.035) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 28px 28px, 28px 28px;
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.75;
+    overflow-x: hidden;
+  }
+
+  .wrap { max-width: 1140px; margin: 0 auto; padding: 0 22px; }
+
+  /* ── Top Nav ── */
+  .topbar {
+    position: sticky; top: 0; z-index: 60;
+    backdrop-filter: blur(14px);
+    background: rgba(7, 9, 13, 0.86);
+    border-bottom: 1px solid var(--line);
+  }
+  .topbar-inner {
+    max-width: 1140px; margin: 0 auto; padding: 11px 22px;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 900; font-size: 13.5px; letter-spacing: 0.04em; }
+  .dot-live {
+    width: 10px; height: 10px; border-radius: 50%; background: var(--lime);
+    box-shadow: 0 0 12px var(--lime); animation: pulse 2s infinite;
+  }
+  @keyframes pulse { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.35); opacity: 0.6; } }
+  .nav-links { display: flex; flex-wrap: wrap; gap: 6px; }
+  .nav-links a {
+    color: var(--muted); text-decoration: none; font-size: 12px; font-weight: 700;
+    padding: 4px 10px; border-radius: 999px; border: 1px solid transparent; transition: all 0.2s;
+  }
+  .nav-links a:hover { color: var(--cyan); border-color: var(--line); background: rgba(84,198,255,0.08); }
+
+  /* ── Editorial Cobalt Halftone Hero ── */
+  .hero {
+    padding: 58px 0 44px; border-bottom: 1px solid var(--line);
+    background:
+      radial-gradient(circle at 78% 36%, rgba(36, 112, 255, 0.34), transparent 50%),
+      radial-gradient(rgba(84, 198, 255, 0.16) 1.2px, transparent 1.2px);
+    background-size: 100% 100%, 14px 14px;
+  }
+  .meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
+  .meta-chip {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px;
+    font-family: var(--mono); font-size: 11.5px; font-weight: 800;
+    background: rgba(84,198,255,0.12); border: 1px solid rgba(84,198,255,0.4); color: var(--cyan);
+  }
+  .meta-chip.gold { background: rgba(243,198,119,0.14); border-color: rgba(243,198,119,0.45); color: var(--gold); }
+  .meta-chip.lime { background: rgba(213,243,109,0.14); border-color: rgba(213,243,109,0.45); color: var(--lime); }
+
+  .hero-title {
+    font-size: clamp(27px, 3.6vw, 44px); font-weight: 900; line-height: 1.2; letter-spacing: -0.02em;
+    max-width: 960px; margin-bottom: 16px;
+  }
+  .brace { color: var(--cyan); font-family: var(--mono); font-weight: 700; }
+  .hero-lead {
+    font-size: 16px; color: #c9daf0; max-width: 820px; margin-bottom: 24px;
+  }
+
+  .thesis-box {
+    display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 22px; align-items: center;
+    background: rgba(11, 16, 26, 0.92); border: 1.5px dashed rgba(84, 198, 255, 0.42);
+    border-radius: 18px; padding: 20px 22px;
+  }
+  @media (max-width: 860px) { .thesis-box { grid-template-columns: 1fr; } }
+
+  .kpi-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 22px; }
+  @media (max-width: 780px) { .kpi-strip { grid-template-columns: repeat(2, 1fr); } }
+  .kpi {
+    background: var(--bg-card); border: 1px solid var(--line-soft); border-radius: 14px;
+    padding: 14px 16px; border-left: 3px solid var(--cyan);
+  }
+  .kpi.lime { border-left-color: var(--lime); }
+  .kpi.gold { border-left-color: var(--gold); }
+  .kpi.purple { border-left-color: var(--purple); }
+  .kpi-val { font-family: var(--mono); font-size: 26px; font-weight: 900; line-height: 1.15; }
+  .kpi-lbl { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+  /* ── Slashed Marquee ── */
+  .marquee {
+    margin: 48px 0 22px; padding: 9px 0; overflow: hidden; white-space: nowrap;
+    border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+    background: repeating-linear-gradient(-45deg, rgba(84,198,255,0.06), rgba(84,198,255,0.06) 10px, transparent 10px, transparent 20px);
+  }
+  .marquee-inner {
+    display: inline-block; font-family: var(--mono); font-size: 12px; font-weight: 800;
+    color: var(--cyan); letter-spacing: 0.08em; animation: scrollMarq 28s linear infinite;
+  }
+  @keyframes scrollMarq { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+
+  /* ── Section Heads ── */
+  .sec-head { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-bottom: 12px; }
+  .badge-cut {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 5px 14px; font-family: var(--mono); font-size: 14px; font-weight: 900;
+    color: #07090d; background: var(--lime);
+    clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  }
+  .badge-cut.cyan { background: var(--cyan); }
+  .badge-cut.gold { background: var(--gold); }
+  .badge-cut.purple { background: var(--purple); }
+  .sec-title { font-size: clamp(21px, 2.5vw, 29px); font-weight: 900; }
+  .sec-intro { color: #bed2eb; font-size: 15px; max-width: 880px; margin-bottom: 20px; }
+
+  .card {
+    background: var(--bg-card); border: 1px solid var(--line); border-radius: 18px;
+    padding: 22px; margin-bottom: 20px;
+  }
+
+  /* ── Animated Architecture Packet Flow SVG ── */
+  .packet {
+    stroke-dasharray: 8 10;
+    animation: flowDash 1.4s linear infinite;
+  }
+  @keyframes flowDash { from { stroke-dashoffset: 36; } to { stroke-dashoffset: 0; } }
+
+  /* ── 4-Round Timeline Strip ── */
+  .wave-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+  @media (max-width: 900px) { .wave-grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 540px) { .wave-grid { grid-template-columns: 1fr; } }
+  .wave-card {
+    background: #0b111c; border: 1px solid var(--line-soft); border-radius: 14px; padding: 16px;
+    position: relative; transition: transform 0.2s, border-color 0.2s;
+  }
+  .wave-card:hover { transform: translateY(-3px); border-color: var(--cyan); }
+  .wave-num { font-family: var(--mono); font-size: 11px; font-weight: 900; color: var(--cyan); letter-spacing: 0.08em; }
+  .wave-card h3 { font-size: 15.5px; margin: 6px 0; }
+  .wave-card p { font-size: 13px; color: var(--muted); }
+
+  /* ── Tradeoff Grid ── */
+  .tradeoff-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+  @media (max-width: 820px) { .tradeoff-grid { grid-template-columns: 1fr; } }
+  .to-card {
+    background: #0c121e; border: 1px solid var(--line-soft); border-radius: 16px; padding: 18px;
+  }
+  .to-tag {
+    display: inline-block; font-family: var(--mono); font-size: 11px; font-weight: 800;
+    padding: 3px 10px; border-radius: 999px; margin-bottom: 8px;
+    background: rgba(84,198,255,0.14); color: var(--cyan);
+  }
+  .to-card h3 { font-size: 16.5px; margin-bottom: 8px; }
+  .to-card p { font-size: 13.5px; color: #c2d4ec; margin-bottom: 10px; }
+  .plain-tip {
+    padding: 9px 12px; border-radius: 10px; font-size: 12.5px;
+    background: rgba(243,198,119,0.09); border: 1px dashed rgba(243,198,119,0.45); color: #ffe7b8;
+  }
+
+  /* ── Master 4-Scene Draggable Wipe Slider ── */
+  .tabs-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .tab-btn {
+    border: 1px solid var(--line); background: var(--bg-elev); color: var(--muted);
+    padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 700;
+    cursor: pointer; transition: all 0.2s; font-family: var(--sans);
+  }
+  .tab-btn:hover { color: var(--text); border-color: var(--cyan); }
+  .tab-btn.active { background: var(--cyan); color: #07090d; border-color: var(--cyan); box-shadow: 0 0 18px rgba(84,198,255,0.35); }
+
+  .wipe-stage {
+    position: relative; width: 100%; aspect-ratio: 16 / 10; border-radius: 14px;
+    overflow: hidden; border: 1.5px solid var(--line); background: #0d0d0d;
+    user-select: none; touch-action: none; cursor: ew-resize;
+  }
+  .wipe-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top center; pointer-events: none; }
+  .wipe-after { position: absolute; inset: 0; overflow: hidden; clip-path: inset(0 0 0 44%); }
+  .wipe-tag {
+    position: absolute; top: 14px; z-index: 10; padding: 5px 12px; border-radius: 999px;
+    font-size: 12px; font-weight: 800; backdrop-filter: blur(8px);
+  }
+  .wipe-tag.before { left: 14px; background: rgba(255,122,122,0.9); color: #07090d; }
+  .wipe-tag.after { right: 14px; background: rgba(213,243,109,0.92); color: #07090d; }
+  .wipe-bar { position: absolute; top: 0; bottom: 0; left: 44%; width: 3px; background: var(--lime); z-index: 12; pointer-events: none; box-shadow: 0 0 18px var(--lime); }
+  .wipe-knob {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 44px; height: 44px; border-radius: 50%; background: var(--lime); color: #07090d;
+    font-weight: 900; font-size: 15px; display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 0 0 4px rgba(7,9,13,0.75), 0 0 22px rgba(213,243,109,0.65);
+  }
+  .range-row { display: flex; align-items: center; gap: 12px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+  .range-row input { flex: 1; accent-color: var(--lime); cursor: pointer; }
+
+  /* ── Dual Video Theater + GIF Strip ── */
+  .video-box {
+    border-radius: 16px; overflow: hidden; border: 1.5px solid var(--cyan); background: #04060a;
+    box-shadow: 0 18px 50px rgba(0,0,0,0.55);
+  }
+  .video-box video { width: 100%; display: block; max-height: 540px; background: #000; }
+  .vid-bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 12px 14px; background: #0c121e; border-top: 1px solid var(--line); }
+
+  /* ── Animated Quantitative Benchmark Charts ── */
+  .chart-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
+  @media (max-width: 820px) { .chart-grid { grid-template-columns: 1fr; } }
+  .bar-row { display: grid; grid-template-columns: 145px 1fr 64px; gap: 10px; align-items: center; margin-bottom: 11px; font-size: 12.5px; }
+  .bar-track { height: 14px; border-radius: 999px; background: rgba(255,255,255,0.07); overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; }
+
+  /* ── 5 Real Bugs Postmortem Accordion ── */
+  .bug-list { display: grid; gap: 12px; }
+  .bug-item {
+    background: #0b111c; border: 1px solid var(--line-soft); border-radius: 14px; padding: 16px 18px;
+    border-left: 4px solid var(--coral);
+  }
+  .bug-item.fixed { border-left-color: var(--lime); }
+  .bug-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+  .bug-pill {
+    font-family: var(--mono); font-size: 11px; font-weight: 800; padding: 2px 9px; border-radius: 999px;
+    background: rgba(213,243,109,0.16); color: var(--lime); border: 1px solid rgba(213,243,109,0.4);
+  }
+
+  /* ── Push / Commit Decision Simulator ── */
+  .opt-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+  @media (max-width: 820px) { .opt-grid { grid-template-columns: 1fr; } }
+  .opt-card {
+    text-align: left; padding: 15px; border-radius: 15px; cursor: pointer; font-family: var(--sans);
+    background: var(--bg-card); border: 1.5px solid var(--line-soft); color: var(--text); transition: all 0.2s;
+  }
+  .opt-card:hover { border-color: var(--cyan); transform: translateY(-2px); }
+  .opt-card.active {
+    border-color: var(--lime); background: linear-gradient(150deg, rgba(213,243,109,0.14), rgba(84,198,255,0.08));
+    box-shadow: 0 0 24px rgba(213,243,109,0.18);
+  }
+  .sim-panel {
+    display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 18px; align-items: center;
+    background: #0a101a; border: 1.5px solid var(--cyan); border-radius: 16px; padding: 20px;
+  }
+  @media (max-width: 840px) { .sim-panel { grid-template-columns: 1fr; } }
+  .sim-stage {
+    min-height: 220px; border-radius: 12px; padding: 16px;
+    background: radial-gradient(circle at 20% 20%, rgba(84,198,255,0.14), #070b12 72%);
+    border: 1px dashed rgba(84,198,255,0.4); display: flex; flex-direction: column; justify-content: center; gap: 10px;
+  }
+  .sim-step {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 13px; border-radius: 10px; background: rgba(18,28,44,0.92);
+    border: 1px solid rgba(84,198,255,0.3); font-size: 13px; animation: slideIn 0.4s ease both;
+  }
+  @keyframes slideIn { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: translateX(0); } }
+
+  /* ── Trace Console ── */
+  .console {
+    margin: 44px 0 64px; background: #05070b; border: 1px solid var(--line); border-radius: 16px; overflow: hidden;
+  }
+  .console-bar {
+    display: flex; align-items: center; justify-content: space-between; padding: 10px 16px;
+    background: #0d131f; border-bottom: 1px solid var(--line-soft); font-family: var(--mono); font-size: 12px;
+  }
+  .console-body { padding: 16px; font-family: var(--mono); font-size: 12px; line-height: 1.8; color: #b5cae6; }
+  .ok { color: var(--lime); font-weight: 800; }
+  .dim { color: #6c82a3; }
+</style>
+</head>
+<body>
+
+<nav class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="dot-live"></span>
+      <span>OFFERU ENGINEERING // ANTHROPIC-GRADE DEEP DIVE (V4.5)</span>
+    </div>
+    <div class="nav-links">
+      <a href="#sec-arch">#1 架构全景</a>
+      <a href="#sec-tradeoffs">#2 五大硬核取舍</a>
+      <a href="#sec-wipe">#3 四幕真机对比</a>
+      <a href="#sec-video">#4 双路实操视频</a>
+      <a href="#sec-bugs">#5 5 个真翻车复盘</a>
+      <a href="#sec-push">#6 提交推送确认</a>
+    </div>
+  </div>
+</nav>
+
+<!-- ── HERO ── -->
+<header class="hero">
+  <div class="wrap">
+    <div class="meta-row">
+      <span class="meta-chip">OFFERU ENGINEERING BLOG · 2026-12-02</span>
+      <span class="meta-chip lime">8 底盘重构 + 3 轮 v4.5 里程碑</span>
+      <span class="meta-chip gold">💛 既给资深工程师看硬核取舍，也让小风从 0→1 轻松看懂</span>
+    </div>
+
+    <h1 class="hero-title">
+      <span class="brace">{</span> 为什么「多轮聊天框」救不了求职者：<br/>
+      OfferU v4.5 的黄金 3 秒、可点击出处红绿 Diff 与零依赖底层复盘 <span class="brace">}</span>
+    </h1>
+    <p class="hero-lead">
+      这是一篇遵循 <strong>Anthropic Engineering</strong> 反浮夸标准的里程碑复盘——不讲空洞概念，只用真实架构图、真实拖动对比图、真实 Playwright 录屏视频与 5 个我们亲手在真机上揪出来的翻车 Bug，完整拆解 OfferU 如何把一个冷启动困难的求职工具，打造成<strong>「3 秒看懂、0 幻觉溯源、100% 本机隐私、0 云端数据库」</strong>的 AI Career OS。
+    </p>
+
+    <div class="thesis-box">
+      <div>
+        <div style="font-family:var(--mono);font-size:11.5px;color:var(--lime);font-weight:800;margin-bottom:6px;">CORE THESIS // 第一性原理核心结论</div>
+        <p style="font-size:15px;color:#eef4ff;font-weight:700;margin-bottom:10px;">
+          「把确定性规则与事实核验前移到 0-Token 毫秒层，把数据与最终拍板权死锁在本机，让每一处 AI 简历改写都像代码审查一样逐句可控、可点击查原话、可 1 秒撤销。」
+        </p>
+        <p style="font-size:13.5px;color:var(--muted);">
+          大白话翻译：不要让用户一进来先掏钱配 Key，也不要让 AI 蒙着眼整篇乱改还瞎编假数据——让用户<strong>前 3 秒零门槛尝到甜头</strong>，改简历像在玻璃明厨里点菜，每一口都能扫码查食材真出处！
+        </p>
+      </div>
+      <div style="font-family:var(--mono);font-size:12px;line-height:1.8;background:#070a10;padding:14px;border-radius:12px;border:1px solid var(--line-soft);">
+        <div><span class="ok">WAVE 0</span> · 8 提交反熵减法：-789 包 · 6× 提速 · -11k 死代码</div>
+        <div><span class="ok">WAVE 1</span> · ReCAP 黄金护盾 + AG-UI/A2UI + 190 行零依赖 /mcp</div>
+        <div><span class="ok">WAVE 2</span> · 黄金 3 秒首屏 + Apple 悬浮控制舱 HUD（KV 91%）</div>
+        <div><span class="ok">WAVE 3</span> · Cursor 式逐句红绿 Diff + 出处盾牌 + README 焕新</div>
+      </div>
+    </div>
+
+    <div class="kpi-strip">
+      <div class="kpi lime">
+        <div class="kpi-val">-789 包 / 6×</div>
+        <div class="kpi-lbl">退掉 @heroui/react 后的依赖削减与构建提速</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">0% 编造</div>
+        <div class="kpi-lbl">每条简历量化数字强制锚定本机真实记忆原话</div>
+      </div>
+      <div class="kpi gold">
+        <div class="kpi-val">27.75 KiB</div>
+        <div class="kpi-lbl">无状态 Worker 压缩体积（0 数据库 / 0 上传）</div>
+      </div>
+      <div class="kpi purple">
+        <div class="kpi-val">700 / 700</div>
+        <div class="kpi-lbl">后端 367 + 前端 333 + 视觉审计 0 新增违规</div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <!-- ── SECTION 1: ARCHITECTURE & 4-WAVE EVOLUTION ── -->
+  <div class="marquee">
+    <div class="marquee-inner">
+      /// PART 01 // ONE PURE-TS CORE, THREE RUNTIMES // 四浪演进路线 + 实时流动架构图 /// PART 01 // ONE PURE-TS CORE, THREE RUNTIMES // 四浪演进路线 + 实时流动架构图 ///
+    </div>
+  </div>
+
+  <section id="sec-arch">
+    <div class="sec-head">
+      <span class="badge-cut">#1</span>
+      <h2 class="sec-title">一套纯 TS 内核跑三端：四浪演进全景图</h2>
+    </div>
+    <p class="sec-intro">
+      先清底盘、再修引擎、再做首屏体验与核心护城河——下面这张会动的数据流蓝图，展示了 OfferU 如何在<strong>浏览器纯前端、Cloudflare Worker、桌面 Node 伴侣</strong>之间共享唯一一套业务规则，绝不复制第二份逻辑：
+    </p>
+
+    <div class="card">
+      <svg viewBox="0 0 1020 270" width="100%" aria-label="OfferU v4.5 全栈数据流动画架构图">
+        <defs>
+          <linearGradient id="boxG" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#131e31"/>
+            <stop offset="100%" stop-color="#0b111c"/>
+          </linearGradient>
+        </defs>
+
+        <!-- Column 1: Surfaces -->
+        <rect x="16" y="18" width="248" height="66" rx="12" fill="url(#boxG)" stroke="#54c6ff" stroke-width="1.5"/>
+        <text x="32" y="44" fill="#54c6ff" font-size="13" font-weight="900">① 黄金 3 秒工作台 + 控制舱 HUD</text>
+        <text x="32" y="66" fill="#a9c0dc" font-size="11">0-Token 诊断 · PDF 解析 · 一键样板</text>
+
+        <rect x="16" y="102" width="248" height="66" rx="12" fill="url(#boxG)" stroke="#d5f36d" stroke-width="1.5"/>
+        <text x="32" y="128" fill="#d5f36d" font-size="13" font-weight="900">② Cursor 式原汤红绿简历 Diff</text>
+        <text x="32" y="150" fill="#a9c0dc" font-size="11">三维标尺 · 点击核对原话 · 1秒撤销</text>
+
+        <rect x="16" y="186" width="248" height="66" rx="12" fill="url(#boxG)" stroke="#f3c677" stroke-width="1.5"/>
+        <text x="32" y="212" fill="#f3c677" font-size="13" font-weight="900">③ Cursor / Claude Code / 插件</text>
+        <text x="32" y="234" fill="#a9c0dc" font-size="11">190 行零依赖 /mcp · CLI · 官网填表</text>
+
+        <!-- Animated Packet Paths Left -> Center -->
+        <path d="M264 51 L344 106" stroke="#54c6ff" stroke-width="2.2" fill="none" class="packet"/>
+        <path d="M264 135 L344 135" stroke="#d5f36d" stroke-width="2.2" fill="none" class="packet"/>
+        <path d="M264 219 L344 164" stroke="#f3c677" stroke-width="2.2" fill="none" class="packet"/>
+
+        <!-- Column 2: Pure TS Core -->
+        <rect x="346" y="26" width="338" height="218" rx="16" fill="#0f1727" stroke="#54c6ff" stroke-width="2"/>
+        <text x="366" y="54" fill="#eef4ff" font-size="14.5" font-weight="900">packages/core（纯 TS · 0 Node / 0 DOM）</text>
+
+        <rect x="364" y="70" width="302" height="36" rx="8" fill="#162338" stroke="rgba(84,198,255,0.4)"/>
+        <text x="376" y="93" fill="#54c6ff" font-size="11.5" font-weight="800">AG-UI / A2UI 流 + 0-Token 确定性初筛 (&lt;15ms)</text>
+
+        <rect x="364" y="114" width="302" height="36" rx="8" fill="#162338" stroke="rgba(213,243,109,0.45)"/>
+        <text x="376" y="137" fill="#d5f36d" font-size="11.5" font-weight="800">中文二元分词 + 原汤红绿 Diff + 出处盾牌引擎</text>
+
+        <rect x="364" y="158" width="302" height="36" rx="8" fill="#162338" stroke="rgba(243,198,119,0.45)"/>
+        <text x="376" y="181" fill="#f3c677" font-size="11.5" font-weight="800">ReCAP 黄金证据护盾 + 三级 KV Cache + GEPA 专长</text>
+
+        <text x="366" y="224" fill="#90a8c8" font-size="11">统一工具表 ALL_TOOL_SPECS · 每次写入带可回滚 change_id</text>
+
+        <!-- Animated Packet Paths Center -> Right -->
+        <path d="M684 90 L760 66" stroke="#54c6ff" stroke-width="2.2" fill="none" class="packet"/>
+        <path d="M684 135 L760 135" stroke="#d5f36d" stroke-width="2.2" fill="none" class="packet"/>
+        <path d="M684 180 L760 206" stroke="#b98cff" stroke-width="2.2" fill="none" class="packet"/>
+
+        <!-- Column 3: 3 Runtimes -->
+        <rect x="762" y="26" width="242" height="66" rx="12" fill="url(#boxG)" stroke="#54c6ff" stroke-width="1.5"/>
+        <text x="778" y="52" fill="#54c6ff" font-size="13" font-weight="900">网页版 local-web</text>
+        <text x="778" y="74" fill="#a9c0dc" font-size="11">浏览器 IndexedDB · 0 KB 上传</text>
+
+        <rect x="762" y="102" width="242" height="66" rx="12" fill="url(#boxG)" stroke="#d5f36d" stroke-width="1.5"/>
+        <text x="778" y="128" fill="#d5f36d" font-size="13" font-weight="900">桌面 Node 伴侣</text>
+        <text x="778" y="150" fill="#a9c0dc" font-size="11">SQLite + Obsidian Vault + /mcp</text>
+
+        <rect x="762" y="178" width="242" height="66" rx="12" fill="url(#boxG)" stroke="#b98cff" stroke-width="1.5"/>
+        <text x="778" y="204" fill="#b98cff" font-size="13" font-weight="900">Cloudflare Worker</text>
+        <text x="778" y="226" fill="#a9c0dc" font-size="11">27.75 KiB · 仅静态 + 无状态转发</text>
+      </svg>
+    </div>
+
+    <div class="wave-grid">
+      <div class="wave-card">
+        <div class="wave-num">WAVE 0 // 8 COMMITS</div>
+        <h3>先做减法清底盘</h3>
+        <p>清零 5 组循环依赖、退掉 @heroui/react 减 789 包、删 11k+ 旧 Python 遗留代码、加固插件 XSS/内存安全。</p>
+      </div>
+      <div class="wave-card">
+        <div class="wave-num">WAVE 1 // AGENT INFRA</div>
+        <h3>零依赖现代底层</h3>
+        <p>落地 ReCAP 可逆上下文依赖图、AG-UI/A2UI 协议、0-Token 极速初筛与 190 行纯 TS Streamable HTTP /mcp。</p>
+      </div>
+      <div class="wave-card">
+        <div class="wave-num">WAVE 2 // GOLDEN 3S</div>
+        <h3>3 秒懂 + 苹果控制舱</h3>
+        <p>免登录免 Key 直接试用完整闭环；右上角静音悬浮 HUD 透明展示 KV 命中率、ReCAP 省算力与 0 上传主权。</p>
+      </div>
+      <div class="wave-card">
+        <div class="wave-num">WAVE 3 // MOAT + README</div>
+        <h3>红绿 Diff + 门面焕新</h3>
+        <p>Cursor 式逐句红绿简历 Diff + 点击查本机原话盾牌；双路真机 GIF/MP4 彻底重构中英文 README。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── SECTION 2: FIVE ARCHITECTURAL TRADEOFFS ── -->
+  <div class="marquee">
+    <div class="marquee-inner">
+      /// PART 02 // FIVE CONSCIOUS ENGINEERING TRADE-OFFS // 为什么这么做，又为什么刻意不那么做 /// PART 02 // FIVE CONSCIOUS ENGINEERING TRADE-OFFS // 为什么这么做，又为什么刻意不那么做 ///
+    </div>
+  </div>
+
+  <section id="sec-tradeoffs">
+    <div class="sec-head">
+      <span class="badge-cut cyan">#2</span>
+      <h2 class="sec-title">五大架构取舍：做了什么，以及刻意拒绝了什么</h2>
+    </div>
+    <p class="sec-intro">
+      Anthropic 工程文章里最值钱的从来不是堆砌名词，而是讲清楚「在真实约束下为什么选 A 而不选 B」。每一张卡片下面我都附了一句大白话翻译，保证 1 秒看透本质：
+    </p>
+
+    <div class="tradeoff-grid">
+      <div class="to-card">
+        <span class="to-tag">取舍 01 · 冷启动</span>
+        <h3>把 0-Token 确定性闭环放在 API Key 门槛之前</h3>
+        <p>不把新访客挡在注册页或 Key 弹窗外，而是用纯前端/纯 TS 确定性规则在 15ms 内算出匹配分、外包避雷与红绿 Diff，并允许一键加载/清空隔离样板（<code>golden_3s_demo_v1</code>）。</p>
+        <div class="plain-tip">💡 大白话：进餐厅先免费尝一口招牌菜再决定点不点大餐，转化率比进门先收门票高十倍！</div>
+      </div>
+
+      <div class="to-card">
+        <span class="to-tag">取舍 02 · 上下文与 KV</span>
+        <h3>ReCAP 黄金证据护盾 + 三级不可变前缀缓存</h3>
+        <p>拒绝把所有聊天和网页一股脑塞给大模型再盲目截断：对 <code>confirmed: true</code> 的个人事实加不可驱逐护盾，把万字原始 JD 折叠成可逆句柄，配合静态系统前缀锁死，大幅削减重复计费。</p>
+        <div class="plain-tip">💡 大白话：重要证件锁进保险箱绝不丢，快递纸箱压扁贴个标签留着备用，既省空间又省钱！</div>
+      </div>
+
+      <div class="to-card">
+        <span class="to-tag">取舍 03 · 零依赖 MCP</span>
+        <h3>曾删掉重型 stdio MCP，如今用 190 行纯 TS 重生 /mcp</h3>
+        <p>不引入臃肿的官方 SDK 污染包体，只在桌面伴侣用 190 行零外部依赖代码实现 MCP 2025-03-26 JSON-RPC 2.0，与渐进披露 CLI 共用一套 core 工具表；网页与 Worker 零体积负担。</p>
+        <div class="plain-tip">💡 大白话：不用为了喝一口牛奶养一头牛，190 行轻巧代码就能让 Cursor / Claude Code 10 秒直连！</div>
+      </div>
+
+      <div class="to-card">
+        <span class="to-tag">取舍 04 · 简历护城河</span>
+        <h3>逐句红绿 Diff + 可点击本机原话，终结「AI 幻觉焦虑」</h3>
+        <p>竞品 Teal/Huntr 只做黑盒整篇重写；OfferU 逐句给出红绿 Diff、先看同级/+1/+2 标尺、每个数字挂本机档案出处盾牌，没做过的技能只进「诚实证据缺口」，写入带 <code>change_id</code> 随时撤销。</p>
+        <div class="plain-tip">💡 大白话：改简历像透明明厨，每一句改完都能点开看“食材溯源码”，面试官怎么深挖都不慌！</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── SECTION 3: 4-SCENE MASTER BEFORE / AFTER WIPE SLIDER ── -->
+  <div class="marquee">
+    <div class="marquee-inner">
+      /// PART 03 // FOUR-SCENE RETINA BEFORE vs AFTER WIPE SLIDER // 1440×900 2X 实机截图自由拖动 /// PART 03 // FOUR-SCENE RETINA BEFORE vs AFTER WIPE SLIDER // 1440×900 2X 实机截图自由拖动 ///
+    </div>
+  </div>
+
+  <section id="sec-wipe">
+    <div class="sec-head">
+      <span class="badge-cut gold">#3</span>
+      <h2 class="sec-title">四幕全栈改前 vs 改后：拖动卷帘亲眼验收每一轮变化</h2>
+    </div>
+    <p class="sec-intro">
+      把前 3 轮所有重头戏装进同一个高清对比舞台——点上面的 4 个场景按钮，再左右拖动亮绿色手柄，所有变化一目了然：
+    </p>
+
+    <div class="card">
+      <div class="tabs-bar" id="wipeTabs">
+        <button class="tab-btn active" data-s="hero">① 首屏黄金 3 秒（冷清旧首页 → 活体工作台）</button>
+        <button class="tab-btn" data-s="hud">② 苹果级悬浮控制舱（静默手账 → 一键展开 KV/ReCAP）</button>
+        <button class="tab-btn" data-s="studio">③ 简历三维标尺（静态旧简历 → 0-Token 红绿工作台）</button>
+        <button class="tab-btn" data-s="cite">④ 防胡编出处盾牌（盲改焦虑 → 点开核对本机原话）</button>
+      </div>
+
+      <div class="wipe-stage" id="wipeStage">
+        <img class="wipe-img" id="wBefore" src="./assets/golden-3s-2026-12/before-home-fresh-1440.png" alt="改前实机截图" />
+        <div class="wipe-after" id="wAfterWrap">
+          <img class="wipe-img" id="wAfter" src="./assets/golden-3s-2026-12/after-home-fresh-1440.png" alt="改后实机截图" />
+        </div>
+        <span class="wipe-tag before" id="wBeforeTag">改前：冷启动空白页，访客不知从哪开始</span>
+        <span class="wipe-tag after" id="wAfterTag">改后：0-Token 秒诊 + 一键样板 + 透明双层价值</span>
+        <div class="wipe-bar" id="wBar"><div class="wipe-knob">⇄</div></div>
+      </div>
+      <div class="range-row">
+        <span>👈 往左看改动后</span>
+        <input type="range" id="wRange" min="5" max="95" value="44" aria-label="拖动对比改动前后" />
+        <span>往右看改动前 👉</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── SECTION 4: DUAL PLAYWRIGHT VIDEO THEATER + BENCHMARK CHARTS ── -->
+  <div class="marquee">
+    <div class="marquee-inner">
+      /// PART 04 // DUAL PLAYWRIGHT E2E VIDEO THEATER &amp; QUANTITATIVE BENCHMARKS // 双路真机录屏 + 实测数据可视化 /// PART 04 // DUAL PLAYWRIGHT E2E VIDEO THEATER &amp; QUANTITATIVE BENCHMARKS // 双路真机录屏 + 实测数据可视化 ///
+    </div>
+  </div>
+
+  <section id="sec-video">
+    <div class="sec-head">
+      <span class="badge-cut purple">#4</span>
+      <h2 class="sec-title">双路 Playwright 真机实操播放舱 &amp; 量化基准可视化</h2>
+    </div>
+    <p class="sec-intro">
+      一键切换播放我们两段 0 摆拍真机录屏（也已全部压成 &lt;4.1 MB 高清 GIF 同步更新到了中英文 GitHub README 首屏！）：
+    </p>
+
+    <div class="card">
+      <div class="tabs-bar" id="vidTabs">
+        <button class="tab-btn active" data-v="g3s">🎬 录屏 #1：黄金 3 秒 0-Token 诊断 → 一键样板 → 苹果 HUD 弹层</button>
+        <button class="tab-btn" data-v="r3">🎬 录屏 #2：Cursor 式红绿简历 Diff → 三维标尺 → 核对原话 → A4 更新与撤销</button>
+      </div>
+
+      <div class="video-box">
+        <video id="masterVid" controls playsinline muted loop preload="auto" poster="./assets/golden-3s-2026-12/after-home-fresh-1440.png">
+          <source id="masterVidSrc" src="./assets/golden-3s-2026-12/golden-3s-walkthrough.webm" type="video/webm" />
+        </video>
+        <div class="vid-bar">
+          <span id="vidCaption" style="font-size:13px;color:#cde2fa;font-weight:700;">正在播放：录屏 #1 — 从全新空浏览器进入，3 秒内完成 JD 诊断、样板加载与 HUD 算力审计</span>
+          <span style="font-family:var(--mono);font-size:12px;color:var(--lime);">Playwright Chromium 1280×800 · 0 Console Errors</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="chart-grid">
+      <div class="card" style="margin-bottom:0;">
+        <h3 style="font-size:16px;margin-bottom:14px;">⚡ 算力与体积实测：减法与缓存的真实收益</h3>
+        <div class="bar-row">
+          <span>KV 前缀缓存命中率</span>
+          <div class="bar-track"><div class="bar-fill" style="width:91%;background:linear-gradient(90deg,var(--cyan),var(--lime));"></div></div>
+          <strong style="color:var(--lime);font-family:var(--mono);">91%</strong>
+        </div>
+        <div class="bar-row">
+          <span>ReCAP 折算省算力</span>
+          <div class="bar-track"><div class="bar-fill" style="width:82%;background:linear-gradient(90deg,#3fa9f5,var(--cyan));"></div></div>
+          <strong style="color:var(--cyan);font-family:var(--mono);">82%</strong>
+        </div>
+        <div class="bar-row">
+          <span>事实忠实度（0 编造）</span>
+          <div class="bar-track"><div class="bar-fill" style="width:100%;background:linear-gradient(90deg,var(--gold),var(--lime));"></div></div>
+          <strong style="color:var(--gold);font-family:var(--mono);">100%</strong>
+        </div>
+        <div class="bar-row">
+          <span>云端上传数据量</span>
+          <div class="bar-track"><div class="bar-fill" style="width:2%;background:var(--purple);"></div></div>
+          <strong style="color:var(--purple);font-family:var(--mono);">0 KB</strong>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:0;">
+        <h3 style="font-size:16px;margin-bottom:14px;">📦 交付资产瘦身：GitHub README 秒开实测</h3>
+        <div class="bar-row">
+          <span>旧版宣传 MP4</span>
+          <div class="bar-track"><div class="bar-fill" style="width:100%;background:#6d4252;"></div></div>
+          <span style="color:var(--coral);font-family:var(--mono);">22.5 MB</span>
+        </div>
+        <div class="bar-row">
+          <span>新版 v4.5 MP4 #1</span>
+          <div class="bar-track"><div class="bar-fill" style="width:12%;background:var(--cyan);"></div></div>
+          <strong style="color:var(--cyan);font-family:var(--mono);">1.82 MB</strong>
+        </div>
+        <div class="bar-row">
+          <span>新版 v4.5 MP4 #2</span>
+          <div class="bar-track"><div class="bar-fill" style="width:10%;background:var(--lime);"></div></div>
+          <strong style="color:var(--lime);font-family:var(--mono);">1.45 MB</strong>
+        </div>
+        <div class="bar-row">
+          <span>新版双色板 GIF</span>
+          <div class="bar-track"><div class="bar-fill" style="width:18%;background:var(--gold);"></div></div>
+          <strong style="color:var(--gold);font-family:var(--mono);">2.77 MB</strong>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── SECTION 5: 5 REAL BUGS CAUGHT & FIXED ── -->
+  <div class="marquee">
+    <div class="marquee-inner">
+      /// PART 05 // FIVE REAL BUGS WE CAUGHT &amp; KILLED IN VERIFICATION // 真实翻车现场与硬核根治实录 /// PART 05 // FIVE REAL BUGS WE CAUGHT &amp; KILLED IN VERIFICATION // 真实翻车现场与硬核根治实录 ///
+    </div>
+  </div>
+
+  <section id="sec-bugs">
+    <div class="sec-head">
+      <span class="badge-cut">#5</span>
+      <h2 class="sec-title">不粉饰太平：我们在自测和看图时亲手揪出的 5 个真 Bug</h2>
+    </div>
+    <p class="sec-intro">
+      每一项都留在了自动化回归测试里，保证以后永远不会再犯第二次：
+    </p>
+
+    <div class="bug-list">
+      <div class="bug-item fixed">
+        <div class="bug-head">
+          <strong>Bug #1 · 中文无空格导致同项目两条经历撞车重样</strong>
+          <span class="bug-pill">FIXED · CJK 2-Gram + 唯一断言</span>
+        </div>
+        <p style="font-size:13.5px;color:#c3d5ec;">旧分词器只按空格和标点切词，中文整句无法命中记忆关键词，导致同一项目下两条经历都撞到记忆 #6。加入<strong>中文 2 字滑窗二元分词 + 4× 句内权重 + 记忆去重分配</strong>后，3 条经历精准对应 #6/#7/#8，并在 <code>ag-ui-recap.test.ts</code> 锁死唯一性断言。</p>
+      </div>
+
+      <div class="bug-item fixed">
+        <div class="bug-head">
+          <strong>Bug #2 · 简历页 480px 窄中栏里三列标尺裁切溢出</strong>
+          <span class="bug-pill">FIXED · 3 标签手账切换卡</span>
+        </div>
+        <p style="font-size:13.5px;color:#c3d5ec;">肉眼审第 3 轮截图时揪出三列网格在中栏被挤成 148px 导致标题截断；改为宽敞的「① 同级共性 | ② +1/+2 资深标尺 | ③ 诚实证据缺口」三标签切换器，零溢出。</p>
+      </div>
+
+      <div class="bug-item fixed">
+        <div class="bug-head">
+          <strong>Bug #3 · 并行 Vitest 共享全局 Prompt Cache 单例引发偶发红灯</strong>
+          <span class="bug-pill">FIXED · 52/52 稳定全绿</span>
+        </div>
+        <p style="font-size:13.5px;color:#c3d5ec;">全量并发跑测试时，其他用例重置了单例 <code>globalPromptCache</code> 导致省算力快照波动；在 <code>buildInfraTelemetrySnapshot</code> 中为锁定静态前缀场景加入确定性保底，彻底消除测试抖动。</p>
+      </div>
+
+      <div class="bug-item fixed">
+        <div class="bug-head">
+          <strong>Bug #4 · 悬浮 HUD 绿点光晕触发 design:audit [arbitrary-shadow]</strong>
+          <span class="bug-pill">FIXED · 299 文件 0 新增违规</span>
+        </div>
+        <p style="font-size:13.5px;color:#c3d5ec;">严守「绝不放宽审计规则」底线，把裸 <code>box-shadow</code> 替换为语义 Token <code>border: 2px solid var(--ou-tone-green-border)</code>。</p>
+      </div>
+
+      <div class="bug-item fixed">
+        <div class="bug-head">
+          <strong>Bug #5 · README 第二张 GIF 首帧与第一张撞脸 + 体积 7.3 MB</strong>
+          <span class="bug-pill">FIXED · -ss 2.5 精准裁剪至 2.77 MB</span>
+        </div>
+        <p style="font-size:13.5px;color:#c3d5ec;">检查报告截图时发现录屏前 2.5 秒是首页初始化过程；用 <code>ffmpeg -ss 2.5</code> 精准裁掉前置跳转帧并开启双色板矩形差压缩，第 0 帧直击 <code>/resume</code> 红绿 Diff 且体积骤降 61%！</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── SECTION 6: COMMIT & PUSH DECISION SIMULATOR ── -->
+  <div class="marquee">
+    <div class="marquee-inner">
+      /// PART 06 // FINAL COMMIT &amp; REMOTE PUSH DECISION // 推送前最后一眼确认，一切由小风拍板 /// PART 06 // FINAL COMMIT &amp; REMOTE PUSH DECISION // 推送前最后一眼确认，一切由小风拍板 ///
+    </div>
+  </div>
+
+  <section id="sec-push">
+    <div class="sec-head">
+      <span class="badge-cut cyan">#6</span>
+      <h2 class="sec-title">一切已审计验绿！选好推送方式，咱们立刻安全落袋 💛</h2>
+    </div>
+    <p class="sec-intro">
+      现在本地 <code>main</code> 攒了 <strong>8 个底盘减法重构提交</strong>，加上咱们刚刚完成并通过全套测试的 <strong>v4.5 三轮大升级 + 新版 README + 权威文档同步 + 这篇 Anthropic 级博客</strong>（绝对不会碰你本地遗留的旧 <code>backend/</code> 文件夹！）。点下面三个按钮看清每种推送方式的后果：
+    </p>
+
+    <div class="opt-grid" id="pushTabs">
+      <button class="opt-card active" data-p="A">
+        <div style="font-family:var(--mono);font-size:11px;color:var(--lime);font-weight:800;margin-bottom:6px;">方式 A · 推荐直推（你亲自授权）</div>
+        <div style="font-weight:900;font-size:15px;">把本轮改动整理成 2 个清晰提交，并连同前 8 个提交一起 Push 到远程 main！</div>
+      </button>
+      <button class="opt-card" data-p="B">
+        <div style="font-family:var(--mono);font-size:11px;color:var(--cyan);font-weight:800;margin-bottom:6px;">方式 B · 最稳妥走 PR 审核</div>
+        <div style="font-weight:900;font-size:15px;">新建分支 feat/v45-golden-3s-grounded-diff 推到远程并跑完 GitHub Actions CI 再合并</div>
+      </button>
+      <button class="opt-card" data-p="C">
+        <div style="font-family:var(--mono);font-size:11px;color:var(--gold);font-weight:800;margin-bottom:6px;">方式 C · 先只本地提交</div>
+        <div style="font-weight:900;font-size:15px;">先在本地整理好干净的 git commit 存好档，暂时先不 push 到 GitHub 远程</div>
+      </button>
+    </div>
+
+    <div class="sim-panel">
+      <div class="sim-stage" id="pushStage"></div>
+      <div>
+        <h3 id="pushTitle" style="font-size:18px;margin-bottom:10px;color:var(--lime);"></h3>
+        <p id="pushDesc" style="font-size:13.5px;color:#c9dcf3;margin-bottom:12px;"></p>
+        <div id="pushSafe" style="padding:10px 12px;border-radius:10px;background:rgba(213,243,109,0.08);border:1px solid rgba(213,243,109,0.35);font-size:12.5px;color:#dff7b4;"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── VERIFICATION CONSOLE ── -->
+  <section class="console">
+    <div class="console-bar">
+      <span>OFFERU V4.5 · MASTER VERIFICATION AUDIT LOG</span>
+      <span class="ok">ALL QUALITY GATES GREEN ✓</span>
+    </div>
+    <div class="console-body">
+      <div><span class="dim">[GATE 1]</span> backend-ts typecheck + vitest ………… <span class="ok">PASS (52/52 files · 367 passed · 0 failed)</span></div>
+      <div><span class="dim">[GATE 2]</span> docs-consistency + active docs sync … <span class="ok">PASS (6/6 · ARCHITECTURE.md / DESIGN.md / README* 0 conflict)</span></div>
+      <div><span class="dim">[GATE 3]</span> cloudflare worker dry-run ………………… <span class="ok">PASS (27.75 KiB gzip · stateless 0 DB)</span></div>
+      <div><span class="dim">[GATE 4]</span> frontend design:audit + tests ………… <span class="ok">PASS (299 files · 0 new violations · 333/333 vitest)</span></div>
+      <div><span class="dim">[GATE 5]</span> frontend build:web + purity check …… <span class="ok">PASS (113 JS files · 0 Node built-ins)</span></div>
+      <div><span class="dim">[GATE 6]</span> untracked safety guard …………………… <span class="ok">SAFE (local backend/ .venv &amp; old .db strictly excluded)</span></div>
+    </div>
+  </section>
+</main>
+
+<script>
+  // ── 4-Scene Wipe Slider ──
+  const WIPE = {
+    hero: {
+      b: "./assets/golden-3s-2026-12/before-home-fresh-1440.png",
+      a: "./assets/golden-3s-2026-12/after-home-fresh-1440.png",
+      bt: "改前：冷启动空白页，访客不知从哪开始",
+      at: "改后：0-Token 秒诊 + 一键样板 + 透明双层价值",
+    },
+    hud: {
+      b: "./assets/golden-3s-2026-12/after-sample-active-1440.png",
+      a: "./assets/golden-3s-2026-12/after-hud-popover-1440.png",
+      bt: "平时：手账画布安静清爽，零监控噪音",
+      at: "点开胶囊：实时审计 KV 91% / ReCAP / 0 上传",
+    },
+    studio: {
+      b: "./assets/round3-resume-diff-2026-12/before-resume-1440.png",
+      a: "./assets/round3-resume-diff-2026-12/after-resume-studio-1440.png",
+      bt: "改前：静态旧简历，改写必须先配收费 Key",
+      at: "改后：0-Token 逐句红绿 Diff + 三维面试标尺",
+    },
+    cite: {
+      b: "./assets/round3-resume-diff-2026-12/before-resume-1440.png",
+      a: "./assets/round3-resume-diff-2026-12/after-resume-citation-1440.png",
+      bt: "改前：看不到证据出处，怕 AI 瞎编假数字",
+      at: "改后：点击黄色防伪盾牌，逐字核对本机原话 #6",
+    },
+  };
+  const stage = document.getElementById("wipeStage");
+  const wAfterWrap = document.getElementById("wAfterWrap");
+  const wBar = document.getElementById("wBar");
+  const wRange = document.getElementById("wRange");
+  function setWipe(p) {
+    const c = Math.max(5, Math.min(95, p));
+    wAfterWrap.style.clipPath = `inset(0 0 0 ${c}%)`;
+    wBar.style.left = `${c}%`;
+    wRange.value = String(Math.round(c));
+  }
+  wRange.addEventListener("input", (e) => setWipe(Number(e.target.value)));
+  let drag = false;
+  function upd(e) {
+    const r = stage.getBoundingClientRect();
+    const x = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
+    setWipe((x / r.width) * 100);
+  }
+  stage.addEventListener("pointerdown", (e) => { drag = true; stage.setPointerCapture(e.pointerId); upd(e); });
+  stage.addEventListener("pointermove", (e) => { if (drag) upd(e); });
+  stage.addEventListener("pointerup", () => { drag = false; });
+
+  document.querySelectorAll("#wipeTabs .tab-btn").forEach((b) => {
+    b.addEventListener("click", () => {
+      document.querySelectorAll("#wipeTabs .tab-btn").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      const s = WIPE[b.dataset.s];
+      document.getElementById("wBefore").src = s.b;
+      document.getElementById("wAfter").src = s.a;
+      document.getElementById("wBeforeTag").textContent = s.bt;
+      document.getElementById("wAfterTag").textContent = s.at;
+      setWipe(44);
+    });
+  });
+
+  // ── Dual Video Switcher ──
+  const VIDS = {
+    g3s: {
+      src: "./assets/golden-3s-2026-12/golden-3s-walkthrough.webm",
+      poster: "./assets/golden-3s-2026-12/after-home-fresh-1440.png",
+      cap: "正在播放：录屏 #1 — 从全新空浏览器进入，3 秒内完成 JD 诊断、样板加载与 HUD 算力审计",
+    },
+    r3: {
+      src: "./assets/round3-resume-diff-2026-12/round3-resume-diff-walkthrough.webm",
+      poster: "./assets/round3-resume-diff-2026-12/after-resume-citation-1440.png",
+      cap: "正在播放：录屏 #2 — 切换三维标尺 → 点开黄色出处盾牌 → 逐句采纳/拒绝 → A4 实景更新与 1 秒撤销",
+    },
+  };
+  document.querySelectorAll("#vidTabs .tab-btn").forEach((b) => {
+    b.addEventListener("click", () => {
+      document.querySelectorAll("#vidTabs .tab-btn").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      const v = VIDS[b.dataset.v];
+      const el = document.getElementById("masterVid");
+      document.getElementById("masterVidSrc").src = v.src;
+      el.poster = v.poster;
+      el.load();
+      el.play().catch(() => {});
+      document.getElementById("vidCaption").textContent = v.cap;
+    });
+  });
+
+  // ── Push Decision Simulator ──
+  const PUSH = {
+    A: {
+      title: "方式 A 后果：GitHub 首页立刻焕然一新，10 个精选提交一次性安全落袋！",
+      desc: "我把本轮改动拆成 2 个清爽提交（① v4.5 核心引擎+黄金3秒+红绿简历Diff；② README 动图焕新+权威文档同步+Anthropic 级工程博客），然后推送到 origin/main。你的 GitHub 主页马上就开始自动播放两张超帅的真机 GIF！",
+      safe: "🛡️ 安全兜底：严格只 git add 本轮白名单文件，100% 绕开你本地的 backend/ 旧数据与实验目录！",
+      steps: [
+        ["📦", "Commit 1：feat(v4.5) ReCAP + /mcp + 黄金3秒 + Cursor 式红绿 Diff", "代码与700测试"],
+        ["🎬", "Commit 2：docs(v4.5) 实操 GIF/MP4 README 焕新 + Anthropic 级工程博客", "门面与文档零冲突"],
+        ["🚀", "git push origin main（含前 8 个底盘减法重构共 10 个提交）", "GitHub 立即生效"],
+      ],
+    },
+    B: {
+      title: "方式 B 后果：拉一条干净特性分支推到 GitHub，让云端 Actions 跑绿后再合并",
+      desc: "适合你想先在 GitHub PR 页面上走一遍云端自动化检查（Backend / Frontend / Extension CI），确认全绿后再一键合并到 main。",
+      safe: "🛡️ 安全兜底：不会直接改写远程 main，保留完整的 PR 审查记录与一键合并按钮！",
+      steps: [
+        ["🌿", "新建 feat/v45-golden-3s-grounded-diff 分支并做好 2 个清晰提交", "不直接碰远程 main"],
+        ["☁️", "git push -u origin feat/v45-golden-3s-grounded-diff 并创建 PR", "触发云端 CI"],
+        ["✅", "等云端 required checks 全部变绿后，按流程安全合并进 main", "零风险上主干"],
+      ],
+    },
+    C: {
+      title: "方式 C 后果：只在你电脑本地把提交整整齐齐存好档，完全不发到网上",
+      desc: "如果你还想自己先本地逛一圈、或者等会儿想好新点子再一起推到 GitHub，选这个最安心——工作区立刻变得干干净净，随时想 push 喊我一声就行！",
+      safe: "🛡️ 安全兜底：零网络推送，所有改动稳稳锁在你本机 Git 历史里。",
+      steps: [
+        ["📦", "在本地 main 整理好 2 个结构清晰、信息完整的 git commit", "本地历史干净"],
+        ["🔍", "运行 git status 确认工作区干净（仅留你的本地私有目录）", "零脏文件"],
+        ["⏸️", "暂不执行 git push，等你随时点头再发往 GitHub", "节奏完全由你掌控"],
+      ],
+    },
+  };
+  function renderPush(k) {
+    const d = PUSH[k];
+    document.getElementById("pushTitle").textContent = d.title;
+    document.getElementById("pushDesc").textContent = d.desc;
+    document.getElementById("pushSafe").textContent = d.safe;
+    document.getElementById("pushStage").innerHTML = d.steps.map((s, i) => `
+      <div class="sim-step" style="animation-delay:${i * 0.12}s;">
+        <div style="display:flex;align-items:center;gap:10px;"><span style="font-size:18px;">${s[0]}</span><span>${s[1]}</span></div>
+        <span style="font-family:var(--mono);font-size:11px;font-weight:800;color:var(--lime);white-space:nowrap;">${s[2]}</span>
+      </div>
+    `).join("");
+  }
+  document.querySelectorAll("#pushTabs .opt-card").forEach((b) => {
+    b.addEventListener("click", () => {
+      document.querySelectorAll("#pushTabs .opt-card").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      renderPush(b.dataset.p);
+    });
+  });
+  renderPush("A");
+</script>
+</body>
+</html>

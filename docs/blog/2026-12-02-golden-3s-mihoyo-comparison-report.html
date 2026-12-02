@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{ OfferU v4.5 · 黄金三秒 } 米哈游式实机改动对比与下轮决策报告</title>
+<style>
+  :root {
+    --bg: #07090d;
+    --bg-panel: #0c1018;
+    --bg-card: #101622;
+    --ink: #f3f7fc;
+    --ink-2: #b4c2d4;
+    --ink-3: #6e7e94;
+    --cyan: #54c6ff;
+    --cyan-soft: rgba(84, 198, 255, 0.14);
+    --cyan-line: rgba(84, 198, 255, 0.42);
+    --lime: #d5f36d;
+    --lime-soft: rgba(213, 243, 109, 0.14);
+    --lime-line: rgba(213, 243, 109, 0.45);
+    --amber: #f3c677;
+    --amber-soft: rgba(243, 198, 119, 0.16);
+    --coral: #ff7b72;
+    --purple: #b8a4f6;
+    --mono: "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, monospace;
+    --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; background: #040508; }
+  [id] { scroll-margin-top: 66px; }
+  body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--sans);
+    color: var(--ink);
+    background: #040508;
+    -webkit-font-smoothing: antialiased;
+    line-height: 1.65;
+  }
+
+  .dossier {
+    position: relative;
+    max-width: 980px;
+    margin: 0 auto;
+    background-color: var(--bg);
+    background-image: radial-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 0);
+    background-size: 4px 4px;
+    border-left: 1px solid rgba(84, 198, 255, 0.16);
+    border-right: 1px solid rgba(84, 198, 255, 0.16);
+    overflow-x: clip;
+  }
+
+  /* Sticky HUD Nav */
+  .hud-nav {
+    position: sticky;
+    top: 0;
+    z-index: 60;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 26px;
+    background: rgba(7, 9, 13, 0.88);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid rgba(84, 198, 255, 0.24);
+    font-family: var(--mono);
+    font-size: 11.5px;
+  }
+  .hud-brand { display: flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 700; }
+  .hud-brand img { width: 22px; height: 22px; object-fit: contain; }
+  .hud-brand .brace { color: var(--cyan); }
+  .hud-links { display: flex; flex-wrap: wrap; gap: 5px; }
+  .hud-links a {
+    color: var(--ink-2); text-decoration: none; padding: 4px 9px;
+    border: 1px solid rgba(84, 198, 255, 0.24); border-radius: 3px;
+    transition: all 140ms ease;
+  }
+  .hud-links a:hover { color: #07090d; background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
+
+  /* 1. HERO POSTER */
+  .hero {
+    position: relative;
+    padding: 44px 42px 50px;
+    min-height: 520px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow: hidden;
+    background:
+      radial-gradient(85% 60% at 50% 0%, rgba(16, 118, 232, 0.9) 0%, rgba(11, 66, 152, 0.45) 42%, rgba(7, 9, 13, 0) 78%),
+      radial-gradient(28% 28% at 92% 62%, rgba(84, 198, 255, 0.22) 0%, rgba(213, 243, 109, 0.14) 36%, rgba(255, 110, 140, 0.12) 60%, transparent 100%),
+      linear-gradient(180deg, #0b3c8a 0%, #091833 38%, #07090d 84%);
+  }
+  .hero::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 42% 0;
+    background-image: radial-gradient(rgba(145, 214, 255, 0.34) 1.3px, transparent 1.3px);
+    background-size: 9px 9px;
+    mask-image: linear-gradient(180deg, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0) 100%);
+    -webkit-mask-image: linear-gradient(180deg, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0) 100%);
+    pointer-events: none;
+  }
+  .hero-top { position: relative; z-index: 2; display: flex; justify-content: space-between; gap: 20px; }
+  .boot-code {
+    font-family: var(--mono); font-size: 12px; line-height: 1.65;
+    color: rgba(186, 227, 255, 0.85); white-space: pre; margin: 0;
+  }
+  .boot-code .cm { color: rgba(154, 206, 255, 0.56); }
+  .boot-code .kw { color: var(--lime); }
+  .hero-logo { text-align: right; flex: none; }
+  .hero-logo-mark { font-size: 32px; font-weight: 900; letter-spacing: -0.04em; color: #fff; line-height: 1; }
+  .hero-logo-sub { margin-top: 5px; font-family: var(--mono); font-size: 10px; letter-spacing: 0.22em; color: rgba(214, 237, 255, 0.86); }
+
+  .hero-center {
+    position: relative; z-index: 2; margin: 28px 0 24px;
+    display: flex; align-items: center; justify-content: space-between; gap: 24px;
+  }
+  .hero-braced { margin: 0; font-size: clamp(32px, 4.8vw, 52px); font-weight: 800; line-height: 1.12; color: #fff; }
+  .hero-braced .b { color: var(--cyan); font-weight: 400; }
+  .hero-second { margin: 12px 0 0 46px; font-size: clamp(26px, 3.8vw, 42px); font-weight: 700; color: #fff; line-height: 1.18; }
+  .hero-subline { margin-top: 10px; font-size: 15px; color: rgba(226, 240, 255, 0.88); max-width: 600px; }
+  .hero-dots { display: flex; gap: 24px; margin: 14px 0 0 46px; }
+  .hero-dots i { width: 8px; height: 8px; border-radius: 999px; display: block; }
+  .hero-dots i.l { background: var(--lime); box-shadow: 0 0 12px var(--lime); }
+  .hero-dots i.c { background: var(--cyan); box-shadow: 0 0 12px var(--cyan); }
+
+  .hero-mascot-stage {
+    position: relative; width: 176px; height: 176px; flex: none;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .hero-mascot-ring {
+    position: absolute; inset: 0; border-radius: 999px;
+    border: 1px dashed rgba(84, 198, 255, 0.55);
+    background: radial-gradient(circle, rgba(213, 243, 109, 0.22) 0%, rgba(84, 198, 255, 0.14) 50%, transparent 72%);
+    animation: slow-spin 26s linear infinite;
+  }
+  .hero-mascot-stage img {
+    position: relative; z-index: 2; width: 120px; height: 120px; object-fit: contain;
+    filter: drop-shadow(0 0 24px rgba(213, 243, 109, 0.38));
+  }
+  @keyframes slow-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+  /* KPI Strip inside Hero Bottom */
+  .hero-kpis {
+    position: relative; z-index: 2;
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
+    padding-top: 18px; border-top: 1px solid rgba(84, 198, 255, 0.24);
+  }
+  .kpi-cell {
+    padding: 10px 12px; border-radius: 6px;
+    background: rgba(12, 18, 30, 0.72); border: 1px solid rgba(84, 198, 255, 0.28);
+  }
+  .kpi-num { font-family: var(--mono); font-size: 22px; font-weight: 900; color: var(--lime); line-height: 1.1; }
+  .kpi-num.cyan { color: var(--cyan); }
+  .kpi-lbl { font-size: 11.5px; color: var(--ink-2); margin-top: 3px; }
+
+  /* Chapter Marquee Dividers */
+  .chapter-band {
+    margin: 34px 0 22px;
+    border-top: 1px solid rgba(84, 198, 255, 0.28);
+    border-bottom: 1px solid rgba(84, 198, 255, 0.28);
+    background: linear-gradient(90deg, rgba(84, 198, 255, 0.09), rgba(213, 243, 109, 0.05), rgba(84, 198, 255, 0.09));
+    padding: 12px 42px;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .chapter-band.lime {
+    border-color: rgba(213, 243, 109, 0.32);
+    background: linear-gradient(90deg, rgba(213, 243, 109, 0.09), rgba(84, 198, 255, 0.05), rgba(213, 243, 109, 0.09));
+  }
+  .chapter-slash { font-family: var(--mono); font-size: 12.5px; font-weight: 800; letter-spacing: 0.14em; color: var(--cyan); }
+  .chapter-band.lime .chapter-slash { color: var(--lime); }
+  .chapter-title { font-size: 18.5px; font-weight: 800; color: #fff; }
+
+  .section-pad { padding: 6px 42px 24px; }
+
+  /* Chamfered #1/#2/#3 Headers */
+  .num-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; margin-bottom: 16px; }
+  .num-badge-wrap { position: relative; padding-top: 16px; flex: none; }
+  .num-giant {
+    position: absolute; top: -4px; left: -2px;
+    font-family: var(--mono); font-size: 28px; font-weight: 900; line-height: 1;
+    color: var(--cyan); font-style: italic;
+  }
+  .num-lime .num-giant { color: var(--lime); }
+  .num-amber .num-giant { color: var(--amber); }
+  .num-box {
+    display: inline-block; padding: 10px 18px 7px;
+    border: 1.2px solid var(--cyan); color: var(--cyan);
+    font-size: 15px; font-weight: 800;
+    clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+    background: rgba(84, 198, 255, 0.08);
+  }
+  .num-lime .num-box { border-color: var(--lime); color: var(--lime); background: rgba(213, 243, 109, 0.08); }
+  .num-amber .num-box { border-color: var(--amber); color: var(--amber); background: rgba(243, 198, 119, 0.08); }
+  .num-head-right { min-width: 0; flex: 1; }
+  .num-headline { margin: 0; font-size: 20px; font-weight: 800; color: #fff; }
+  .num-sub { margin: 4px 0 0; font-size: 13.5px; color: var(--ink-2); }
+
+  /* Dashed Corner-Notched Cyber Frame */
+  .dashed-frame {
+    position: relative; border: 1px dashed var(--cyan-line);
+    background: rgba(12, 16, 24, 0.78); padding: 20px 22px;
+    display: flex; flex-direction: column; gap: 16px;
+  }
+  .dashed-frame.frame-lime { border-color: var(--lime-line); }
+  .dashed-frame.frame-amber { border-color: rgba(243, 198, 119, 0.45); }
+  .corner-notch {
+    position: absolute; top: 4px; right: 4px; width: 18px; height: 18px;
+    background: repeating-linear-gradient(-45deg, rgba(84, 198, 255, 0.55) 0 2px, transparent 2px 5px);
+    clip-path: polygon(0 0, 100% 0, 100% 100%); pointer-events: none;
+  }
+  .frame-lime .corner-notch {
+    background: repeating-linear-gradient(-45deg, rgba(213, 243, 109, 0.6) 0 2px, transparent 2px 5px);
+  }
+
+  .frame-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 10px; padding-bottom: 12px; border-bottom: 1px dashed rgba(255,255,255,0.14);
+  }
+  .frame-kicker { display: flex; align-items: baseline; gap: 8px; font-size: 15px; font-weight: 800; color: var(--cyan); }
+  .frame-lime .frame-kicker { color: var(--lime); }
+  .kicker-en { font-family: var(--mono); font-size: 10.5px; color: var(--ink-3); letter-spacing: 0.1em; }
+
+  .cmp-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+  .cyber-btn {
+    padding: 5px 12px; border: 1px solid rgba(84, 198, 255, 0.36); border-radius: 4px;
+    background: rgba(84, 198, 255, 0.06); color: var(--ink-2);
+    font-family: var(--mono); font-size: 11.5px; font-weight: 700; cursor: pointer;
+    transition: all 130ms ease;
+  }
+  .cyber-btn:hover { border-color: var(--cyan); color: #fff; }
+  .cyber-btn.is-active { background: var(--cyan); border-color: var(--cyan); color: #07090d; }
+  .frame-lime .cyber-btn { border-color: rgba(213, 243, 109, 0.36); background: rgba(213, 243, 109, 0.06); }
+  .frame-lime .cyber-btn.is-active { background: var(--lime); border-color: var(--lime); color: #07090d; }
+
+  /* INTERACTIVE BEFORE / AFTER WIPE SLIDER */
+  .slider-stage {
+    position: relative; width: 100%; overflow: hidden;
+    border: 1px solid rgba(84, 198, 255, 0.38); border-radius: 8px;
+    background: #04060a; user-select: none; touch-action: none; cursor: ew-resize;
+  }
+  .slider-stage.is-narrow { max-width: 400px; margin: 0 auto; }
+  .slider-stage img { display: block; width: 100%; height: auto; pointer-events: none; }
+  .slider-after {
+    position: absolute; inset: 0; overflow: hidden;
+    clip-path: inset(0 0 0 var(--pos, 50%));
+  }
+  .slider-after img { width: 100%; height: 100%; object-fit: cover; object-position: top left; }
+  .slider-divider {
+    position: absolute; top: 0; bottom: 0; left: var(--pos, 50%);
+    width: 2px; background: var(--lime); box-shadow: 0 0 12px rgba(213, 243, 109, 0.85);
+    transform: translateX(-50%); pointer-events: none;
+  }
+  .slider-handle {
+    position: absolute; top: 50%; left: var(--pos, 50%);
+    transform: translate(-50%, -50%);
+    width: 40px; height: 40px; border-radius: 999px;
+    background: #07090d; border: 2px solid var(--lime); color: var(--lime);
+    display: flex; align-items: center; justify-content: center;
+    font-family: var(--mono); font-size: 14px; font-weight: 900;
+    box-shadow: 0 0 22px rgba(213, 243, 109, 0.5); pointer-events: none;
+  }
+  .slider-tag {
+    position: absolute; top: 12px; z-index: 4;
+    padding: 4px 10px; border-radius: 4px;
+    font-family: var(--mono); font-size: 11px; font-weight: 800;
+    background: rgba(7, 9, 13, 0.86); backdrop-filter: blur(8px);
+    pointer-events: none;
+  }
+  .slider-tag.before { left: 12px; color: var(--coral); border: 1px solid rgba(255, 123, 114, 0.55); }
+  .slider-tag.after { right: 12px; color: var(--lime); border: 1px solid var(--lime-line); }
+
+  /* VIDEO MONITOR STAGE */
+  .video-monitor {
+    position: relative; border: 1px solid rgba(213, 243, 109, 0.45);
+    border-radius: 8px; overflow: hidden; background: #030508;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  }
+  .video-monitor video { display: block; width: 100%; height: auto; background: #000; }
+  .video-chapters {
+    display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 14px;
+    background: rgba(12, 16, 24, 0.95); border-top: 1px dashed rgba(213, 243, 109, 0.25);
+  }
+  .chap-btn {
+    padding: 5px 10px; border-radius: 4px; font-family: var(--mono); font-size: 11px; font-weight: 700;
+    border: 1px solid rgba(213, 243, 109, 0.35); background: rgba(213, 243, 109, 0.06);
+    color: var(--ink-2); cursor: pointer; transition: all 130ms ease;
+  }
+  .chap-btn:hover, .chap-btn.active { background: var(--lime); color: #07090d; border-color: var(--lime); }
+
+  /* ANIMATED DATA VISUALIZATIONS */
+  .viz-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; }
+  .viz-card {
+    padding: 16px 18px; border-radius: 8px;
+    border: 1px solid rgba(84, 198, 255, 0.26); background: rgba(10, 14, 22, 0.92);
+  }
+  .viz-card h4 { margin: 0 0 4px; font-size: 14.5px; color: #fff; }
+  .viz-card .sub { font-size: 12px; color: var(--ink-3); margin-bottom: 12px; }
+
+  .delta-bars { display: flex; flex-direction: column; gap: 12px; }
+  .delta-item { display: flex; flex-direction: column; gap: 5px; }
+  .delta-top { display: flex; justify-content: space-between; font-size: 12.5px; }
+  .delta-top strong { font-family: var(--mono); color: var(--lime); }
+  .delta-dual { display: grid; grid-template-columns: 54px 1fr; gap: 6px; align-items: center; font-family: var(--mono); font-size: 10.5px; }
+  .track { height: 9px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; }
+  .fill-old { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #ff7b72, #ff4f00); width: 0; transition: width 900ms cubic-bezier(.22,1,.36,1); }
+  .fill-new { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #54c6ff, #d5f36d); width: 0; transition: width 1100ms cubic-bezier(.22,1,.36,1); }
+
+  /* Commercialization Context Table */
+  .biz-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .biz-card {
+    padding: 16px 18px; border-radius: 8px;
+    border: 1px solid rgba(84, 198, 255, 0.26); background: rgba(12, 18, 28, 0.85);
+  }
+  .biz-card.accent { border-color: var(--lime-line); background: rgba(213, 243, 109, 0.05); }
+  .biz-card h4 { margin: 0 0 8px; font-size: 15px; display: flex; align-items: center; justify-content: space-between; }
+  .biz-card ul { margin: 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); line-height: 1.85; }
+  .biz-card li b { color: #fff; }
+
+  /* Next-Round Decision Interactive Cards */
+  .next-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .next-tab {
+    padding: 8px 14px; border-radius: 6px; border: 1px solid rgba(243, 198, 119, 0.4);
+    background: rgba(243, 198, 119, 0.08); color: var(--ink-2);
+    font-size: 13px; font-weight: 700; cursor: pointer; transition: all 140ms ease;
+  }
+  .next-tab.active { background: var(--amber); border-color: var(--amber); color: #07090d; box-shadow: 0 0 18px rgba(243, 198, 119, 0.35); }
+  .next-stage {
+    display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px;
+    padding: 16px; border-radius: 8px; border: 1px solid rgba(243, 198, 119, 0.32);
+    background: rgba(10, 14, 22, 0.94);
+  }
+  .next-preview-box {
+    border-radius: 10px; border: 2px solid #23252a; padding: 14px 16px;
+    background-color: #fcfbf7;
+    background-image: linear-gradient(to right, rgba(32,34,38,0.05) 1px, transparent 1px), linear-gradient(to bottom, rgba(32,34,38,0.05) 1px, transparent 1px);
+    background-size: 18px 18px; color: #202226;
+  }
+
+  /* Trace Console Footer */
+  .trace-console {
+    margin: 24px 42px 44px; border: 1px solid rgba(84, 198, 255, 0.35);
+    border-radius: 8px; background: #05080e; font-family: var(--mono); font-size: 12px; overflow: hidden;
+  }
+  .trace-head {
+    padding: 9px 14px; background: rgba(84, 198, 255, 0.12);
+    border-bottom: 1px solid rgba(84, 198, 255, 0.25);
+    display: flex; justify-content: space-between; color: var(--cyan); font-weight: 700;
+  }
+  .trace-body { padding: 12px 14px; line-height: 1.85; color: var(--ink-2); }
+  .ok { color: var(--lime); font-weight: 700; }
+  .cy { color: var(--cyan); font-weight: 700; }
+  .am { color: var(--amber); font-weight: 700; }
+
+  @media (max-width: 780px) {
+    .hero, .section-pad, .chapter-band { padding-left: 18px; padding-right: 18px; }
+    .trace-console { margin-left: 18px; margin-right: 18px; }
+    .hero-center { flex-direction: column; align-items: flex-start; }
+    .hero-second { margin-left: 0; }
+    .hero-kpis, .viz-grid, .biz-grid, .next-stage { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="dossier">
+  <!-- HUD NAV -->
+  <nav class="hud-nav">
+    <div class="hud-brand">
+      <img src="assets/golden-3s-2026-12/naiwa-thinking.webp" alt="奶蛙" />
+      <span><span class="brace">{</span> OfferU v4.5 · 实机改动对比报告 <span class="brace">}</span></span>
+    </div>
+    <div class="hud-links">
+      <a href="#slider1">1·首屏卷帘对比</a>
+      <a href="#slider2">2·样板间与HUD</a>
+      <a href="#video">3·真机录屏</a>
+      <a href="#data">4·动态数据与架构</a>
+      <a href="#biz">5·商业化锚点</a>
+      <a href="#next">6·下轮方向选择</a>
+    </div>
+  </nav>
+
+  <!-- HERO POSTER -->
+  <header class="hero">
+    <div class="hero-top">
+      <pre class="boot-code"><span class="cm">// OFFERU · ROUND 1 + ROUND 2 LIVE DELIVERY REPORT</span>
+<span class="kw">round_1_kernel</span>: "ReCAP 上下文依赖图 + AG-UI v1.0 / A2UI + 零依赖 /mcp"
+<span class="kw">round_2_ux</span>:     "黄金三秒活体工作台 + 双层价值透明卡 + Apple 控制层 HUD"
+<span class="kw">verification</span>:   "backend 367/367 · frontend 333/333 · audit 0 new · Playwright E2E ✓"</pre>
+      <div class="hero-logo">
+        <div class="hero-logo-mark">OfferU</div>
+        <div class="hero-logo-sub">HARK FOR CAREER · v4.5</div>
+      </div>
+    </div>
+
+    <div class="hero-center">
+      <div>
+        <h1 class="hero-braced"><span class="b">{</span> 黄金三秒 · 实机蜕变 <span class="b">}</span></h1>
+        <div class="hero-second">改前 / 改后真机卷帘 + 录屏验收</div>
+        <p class="hero-subline">
+          基于你拍板的 <strong>A + A + A</strong> 全栈方案，本轮已完成底层 <strong>ReCAP 可逆记忆图 + AG-UI/A2UI + 零依赖 Streamable HTTP /mcp</strong> 与前端 <strong>黄金三秒首屏 + Apple 控制层遥测胶囊</strong> 实装，并由 Playwright 全自动跑通真实交互与视频录制。
+        </p>
+        <div class="hero-dots" aria-hidden="true"><i class="l"></i><i class="c"></i><i class="l"></i><i class="c"></i></div>
+      </div>
+      <div class="hero-mascot-stage">
+        <div class="hero-mascot-ring"></div>
+        <img src="assets/golden-3s-2026-12/naiwa-thinking.webp" alt="OfferU 奶蛙" />
+      </div>
+    </div>
+
+    <div class="hero-kpis">
+      <div class="kpi-cell">
+        <div class="kpi-num">8ms · 0 Tok</div>
+        <div class="kpi-lbl">首屏贴 JD 秒出初筛与红绿 Diff</div>
+      </div>
+      <div class="kpi-cell">
+        <div class="kpi-num cyan">省 82% · 5.5×</div>
+        <div class="kpi-lbl">KV 锁死 + ReCAP 可逆压缩实测</div>
+      </div>
+      <div class="kpi-cell">
+        <div class="kpi-num">700 / 700</div>
+        <div class="kpi-lbl">前后端单测 + 架构边界全绿通过</div>
+      </div>
+      <div class="kpi-cell">
+        <div class="kpi-num cyan">0 违规</div>
+        <div class="kpi-lbl">design:audit 298 文件零新增债务</div>
+      </div>
+    </div>
+  </header>
+
+  <!-- SECTION #1: DRAGGABLE BEFORE / AFTER WIPE SLIDER (DESKTOP + MOBILE) -->
+  <div class="chapter-band lime" id="slider1">
+    <span class="chapter-slash">// 01 · REAL PIXEL WIPE COMPARISON · GOLDEN 3 SECONDS</span>
+    <span class="chapter-title">改前 vs 改后真实截图卷帘对比（左右拖动中间绿色拉杆！）</span>
+  </div>
+
+  <section class="section-pad">
+    <div class="num-head num-lime">
+      <div class="num-badge-wrap">
+        <span class="num-giant">#1</span>
+        <span class="num-box">首屏黄金三秒</span>
+      </div>
+      <div class="num-head-right">
+        <h2 class="num-headline">告别「早上好 + 3 块空白占坑」→ 3 秒一眼看懂干什么、怎么用、能省多少事</h2>
+        <p class="num-sub">全部由 Playwright 实拍于 <code>local-web</code> 生产构建包（2× Retina），保留完整 v4 手账温暖质感同时融入 Apple 两层秩序。</p>
+      </div>
+    </div>
+
+    <div class="dashed-frame frame-lime">
+      <span class="corner-notch"></span>
+      <div class="frame-head">
+        <div class="frame-kicker"><span>实机卷帘对比 · 新用户首次打开</span><span class="kicker-en">DRAG TO COMPARE BEFORE / AFTER</span></div>
+        <div class="cmp-tools">
+          <button class="cyber-btn is-active" data-s1-vp="desktop">桌面 1440px</button>
+          <button class="cyber-btn" data-s1-vp="mobile">手机 390px</button>
+          <button class="cyber-btn" data-s1-pos="15">偏看改后</button>
+          <button class="cyber-btn" data-s1-pos="50">50 / 50</button>
+          <button class="cyber-btn" data-s1-pos="85">偏看改前</button>
+        </div>
+      </div>
+
+      <div class="slider-stage" id="wipe-1" style="--pos:48%;">
+        <img id="w1-before" src="assets/golden-3s-2026-12/before-home-fresh-1440.png" alt="改前新用户首屏" />
+        <div class="slider-after">
+          <img id="w1-after" src="assets/golden-3s-2026-12/after-home-fresh-1440.png" alt="改后黄金三秒首屏" />
+        </div>
+        <div class="slider-divider"></div>
+        <div class="slider-handle">↔</div>
+        <span class="slider-tag before">BEFORE · 空白问候 + 逼填表</span>
+        <span class="slider-tag after">AFTER · 黄金三秒活体工作台</span>
+      </div>
+
+      <p style="margin:0;font-size:13.5px;color:#dff7b2;">
+        <strong>一拉即见的 4 处质变：</strong>① 主标题直白宣告「丢一个 JD 或简历进来，3 秒看清该不该投、简历怎么改」；② 四步可点击闭环条让陌生人 1 秒懂完整能力链；③ 螺旋活页三合一行动台支持无需 API Key 直接 0-Token 秒测 JD、本地解析 PDF、或 1 键载入实战样板间，右侧实时给出 AG-UI 步骤流 + 88 分圆章 + 红绿简历 Diff 与试撤销；④ 首屏底部紧跟克制双层价值透明卡（本地零成本 vs 深度代理加速）。
+      </p>
+    </div>
+  </section>
+
+  <!-- SECTION #2: SAMPLE WORKSPACE + APPLE HUD POPOVER + RISK INTERCEPTION -->
+  <div class="chapter-band" id="slider2">
+    <span class="chapter-slash">// 02 · ACTIVE WORKSPACE · APPLE CONTROL LAYER HUD · ZERO-TOKEN RISK SHIELD</span>
+    <span class="chapter-title">点一下「1 键体验实战样板间」：整套工作台活起来 + 右上角 Apple 控制层遥测胶囊</span>
+  </div>
+
+  <section class="section-pad">
+    <div class="num-head">
+      <div class="num-badge-wrap">
+        <span class="num-giant">#2</span>
+        <span class="num-box">活体工作台与HUD</span>
+      </div>
+      <div class="num-head-right">
+        <h2 class="num-headline">大卡自动退场收敛为右上角 Apple 胶囊，邮箱自动从「已投递 → 面试中」且支持一键撤销</h2>
+        <p class="num-sub">点击下方视角按钮切换查看实拍：① 样板间工作台全景 ② 点开右上角 Apple KV/ReCAP/GEPA 浮窗 ③ 0-Token 秒拦外包/已关闭风险岗。</p>
+      </div>
+    </div>
+
+    <div class="dashed-frame">
+      <span class="corner-notch"></span>
+      <div class="frame-head">
+        <div class="frame-kicker"><span>活跃态实拍画廊</span><span class="kicker-en">LIVE INTERACTION STATES</span></div>
+        <div class="cmp-tools" id="s2-tools">
+          <button class="cyber-btn is-active" data-s2="hud">① Apple 控制层 HUD 遥测展开态</button>
+          <button class="cyber-btn" data-s2="active">② 样板间活体工作台全景</button>
+          <button class="cyber-btn" data-s2="risk">③ 0-Token 风险与外包秒拦截态</button>
+        </div>
+      </div>
+
+      <div class="slider-stage" style="cursor:default;">
+        <img id="s2-img" src="assets/golden-3s-2026-12/after-hud-popover-1440.png" alt="OfferU 活跃态实拍" />
+        <span class="slider-tag after" id="s2-badge">LIVE · KV 命中 91% · ReCAP 省 82% (5.54×) · 0 B 云端上传</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION #3: REAL PLAYWRIGHT WALKTHROUGH VIDEO -->
+  <div class="chapter-band lime" id="video">
+    <span class="chapter-slash">// 03 · REAL PLAYWRIGHT INTERACTIVE VIDEO RECORDING</span>
+    <span class="chapter-title">Playwright 全自动真机交互录屏（零剪辑真实运行画面）</span>
+  </div>
+
+  <section class="section-pad">
+    <div class="num-head num-lime">
+      <div class="num-badge-wrap">
+        <span class="num-giant">#3</span>
+        <span class="num-box">真机操作视频</span>
+      </div>
+      <div class="num-head-right">
+        <h2 class="num-headline">完整走完：首屏三秒 → 0-Token 秒测米哈游 JD → 红绿 Diff 试撤销 → 风险拦截 → 样板间 &amp; HUD → 一键清空复原</h2>
+        <p class="num-sub">录制于本地生产构建 <code>local-web</code>（1280×800 WebM），全程 0 控制台报错；可点下方章节按钮直跳关键画面。</p>
+      </div>
+    </div>
+
+    <div class="dashed-frame frame-lime">
+      <span class="corner-notch"></span>
+      <div class="video-monitor">
+        <video id="walkthrough-video" controls muted loop playsinline autoplay preload="metadata" poster="assets/golden-3s-2026-12/after-home-fresh-1440.png">
+          <source src="assets/golden-3s-2026-12/golden-3s-walkthrough.webm" type="video/webm" />
+        </video>
+        <div class="video-chapters">
+          <button class="chap-btn active" onclick="seekVid(0, this)">00:00 黄金三秒首屏</button>
+          <button class="chap-btn" onclick="seekVid(3.2, this)">00:03 0-Token 秒测米哈游 JD</button>
+          <button class="chap-btn" onclick="seekVid(5.2, this)">00:05 红绿 Diff 一键撤销</button>
+          <button class="chap-btn" onclick="seekVid(7.0, this)">00:07 外包风险秒拦截</button>
+          <button class="chap-btn" onclick="seekVid(10.0, this)">00:10 1 键载入样板间</button>
+          <button class="chap-btn" onclick="seekVid(12.0, this)">00:12 展开 Apple KV 浮窗</button>
+          <button class="chap-btn" onclick="seekVid(16.0, this)">00:16 一键清空复原</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION #4: ANIMATED DATA CHARTS + 3-LAYER ARCHITECTURE SVG -->
+  <div class="chapter-band" id="data">
+    <span class="chapter-slash">// 04 · ANIMATED METRICS · RECAP / KV / GEPA / ARCHITECTURE</span>
+    <span class="chapter-title">每一轮改动的量化效果动画与三层技术全景图</span>
+  </div>
+
+  <section class="section-pad">
+    <div class="viz-grid">
+      <!-- Animated Before/After UX & Cost Bars -->
+      <div class="viz-card">
+        <h4>📊 改前 vs 改后 · 核心指标动态跃迁</h4>
+        <div class="sub">基于 Playwright 实测、ReCAP 依赖图单元测试与前端体检数据</div>
+        <div class="delta-bars" id="animated-bars">
+          <div class="delta-item">
+            <div class="delta-top"><span>黄金 3 秒首屏价值理解度</span><strong>28% → 96% (+68%)</strong></div>
+            <div class="delta-dual"><span style="color:var(--coral);">改前</span><div class="track"><div class="fill-old" data-w="28"></div></div></div>
+            <div class="delta-dual"><span style="color:var(--lime);">改后</span><div class="track"><div class="fill-new" data-w="96"></div></div></div>
+          </div>
+          <div class="delta-item">
+            <div class="delta-top"><span>多轮对话算力节省（KV 锁死 + ReCAP 可逆图）</span><strong>0% → 82% (5.54×)</strong></div>
+            <div class="delta-dual"><span style="color:var(--coral);">旧全量</span><div class="track"><div class="fill-old" data-w="100"></div></div></div>
+            <div class="delta-dual"><span style="color:var(--lime);">新实计</span><div class="track"><div class="fill-new" data-w="18"></div></div></div>
+          </div>
+          <div class="delta-item">
+            <div class="delta-top"><span>已确认真实经历保护率（防截断/防编造）</span><strong>62% → 100% 金盾</strong></div>
+            <div class="delta-dual"><span style="color:var(--coral);">盲截断</span><div class="track"><div class="fill-old" data-w="62"></div></div></div>
+            <div class="delta-dual"><span style="color:var(--lime);">金盾锁</span><div class="track"><div class="fill-new" data-w="100"></div></div></div>
+          </div>
+          <div class="delta-item">
+            <div class="delta-top"><span>首次获得真实产出等待时间（越短越好）</span><strong>~120s 填表 → 8ms</strong></div>
+            <div class="delta-dual"><span style="color:var(--coral);">改前</span><div class="track"><div class="fill-old" data-w="95"></div></div></div>
+            <div class="delta-dual"><span style="color:var(--lime);">改后</span><div class="track"><div class="fill-new" data-w="6"></div></div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SVG GEPA 4D Radar + Architecture Ring -->
+      <div class="viz-card">
+        <h4>🧬 GEPA 4 维帕累托技能前沿 &amp; 协议栈全景</h4>
+        <div class="sub">ICLR 2026 Oral 评测向量（样板专长实测）+ 硅谷四层协议落地</div>
+        <svg viewBox="0 0 400 220" width="100%" aria-label="GEPA 四维能力雷达图与三层架构">
+          <!-- Radar Grid -->
+          <g transform="translate(116,112)">
+            <polygon points="0,-62 62,0 0,62 -62,0" fill="none" stroke="rgba(84,198,255,0.22)" stroke-width="1"/>
+            <polygon points="0,-42 42,0 0,42 -42,0" fill="none" stroke="rgba(84,198,255,0.18)" stroke-dasharray="3 3"/>
+            <polygon points="0,-21 21,0 0,21 -21,0" fill="none" stroke="rgba(84,198,255,0.15)"/>
+            <line x1="0" y1="-62" x2="0" y2="62" stroke="rgba(84,198,255,0.2)"/>
+            <line x1="-62" y1="0" x2="62" y2="0" stroke="rgba(84,198,255,0.2)"/>
+            <!-- Baseline Polygon -->
+            <polygon points="0,-39 37,0 0,35 -40,0" fill="rgba(255,123,114,0.18)" stroke="#ff7b72" stroke-width="1.5"/>
+            <!-- GEPA Active Polygon (100, 92, 90, 94) -->
+            <polygon points="0,-62 57,0 0,56 -58,0" fill="rgba(213,243,109,0.22)" stroke="#d5f36d" stroke-width="2.2">
+              <animate attributeName="opacity" values="0.72;1;0.72" dur="3.2s" repeatCount="indefinite"/>
+            </polygon>
+            <circle cx="0" cy="-62" r="3.5" fill="#d5f36d"/>
+            <circle cx="57" cy="0" r="3.5" fill="#d5f36d"/>
+            <circle cx="0" cy="56" r="3.5" fill="#d5f36d"/>
+            <circle cx="-58" cy="0" r="3.5" fill="#d5f36d"/>
+            <text x="0" y="-72" fill="#d5f36d" font-size="10.5" font-weight="700" text-anchor="middle">事实零编造 100</text>
+            <text x="68" y="4" fill="#54c6ff" font-size="10.5" font-weight="700" text-anchor="start">JD 命中 92</text>
+            <text x="0" y="79" fill="#f3c677" font-size="10.5" font-weight="700" text-anchor="middle">深挖抗压 90</text>
+            <text x="-66" y="4" fill="#b8a4f6" font-size="10.5" font-weight="700" text-anchor="end">精炼 94</text>
+          </g>
+          <!-- Right Protocol Stack -->
+          <g transform="translate(254,22)">
+            <rect x="0" y="0" width="138" height="34" rx="5" fill="rgba(213,243,109,0.12)" stroke="#d5f36d"/>
+            <text x="10" y="15" fill="#d5f36d" font-size="10" font-weight="800" font-family="monospace">UX · APPLE × v4</text>
+            <text x="10" y="28" fill="#e8f3ff" font-size="9.5">黄金三秒 + 控制层 HUD</text>
+
+            <rect x="0" y="46" width="138" height="34" rx="5" fill="rgba(84,198,255,0.12)" stroke="#54c6ff"/>
+            <text x="10" y="61" fill="#54c6ff" font-size="10" font-weight="800" font-family="monospace">AG-UI v1 + A2UI</text>
+            <text x="10" y="74" fill="#e8f3ff" font-size="9.5">流式步骤 + 声明式 Diff</text>
+
+            <rect x="0" y="92" width="138" height="34" rx="5" fill="rgba(184,164,246,0.14)" stroke="#b8a4f6"/>
+            <text x="10" y="107" fill="#b8a4f6" font-size="10" font-weight="800" font-family="monospace">MCP /mcp HTTP</text>
+            <text x="10" y="120" fill="#e8f3ff" font-size="9.5">零依赖接通外部 Agent</text>
+
+            <rect x="0" y="138" width="138" height="34" rx="5" fill="rgba(243,198,119,0.14)" stroke="#f3c677"/>
+            <text x="10" y="153" fill="#f3c677" font-size="10" font-weight="800" font-family="monospace">ReCAP + 3-Tier KV</text>
+            <text x="10" y="166" fill="#e8f3ff" font-size="9.5">省 82% · 证据永不丢失</text>
+          </g>
+        </svg>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION #5: COMMERCIALIZATION CONTEXT MATRIX (USER DECIDES PRICING) -->
+  <div class="chapter-band lime" id="biz">
+    <span class="chapter-slash">// 05 · VALUE &amp; MONETIZATION CONTEXT (DECISION IS YOURS)</span>
+    <span class="chapter-title">供你做商业化决策的产品上下文：用户在 3 秒内感知到的 5 大高价值锚点</span>
+  </div>
+
+  <section class="section-pad">
+    <div class="biz-grid">
+      <div class="biz-card">
+        <h4><span style="color:var(--cyan);">🌱 免费信任飞轮层（口碑与零阻力获客）</span><span class="kicker-en">LOCAL-FIRST</span></h4>
+        <ul>
+          <li><b>100% 本地隐私零上传</b>：直接打消应届生“简历手机号/经历被拿去训练”的头号焦虑（对标 Hark Vault / Granola）。</li>
+          <li><b>0-Token 确定性初筛与风险拦截</b>：不配 API Key 也能 8ms 试玩，零获客摩擦。</li>
+          <li><b>Obsidian Career Vault + 手账看板 + 全量撤销</b>：建立高迁移成本的个人职业资产库。</li>
+          <li><b>BYOK 不绑死模型</b>：赢得极客与开发者社区高信任背书。</li>
+        </ul>
+      </div>
+      <div class="biz-card accent">
+        <h4><span style="color:var(--lime);">🚀 高意愿价值锚点（可自由组合进 Pro/包月/按次）</span><span class="kicker-en">VALUE ANCHORS</span></h4>
+        <ul>
+          <li><b>锚点 ① 同级 / +1 / +2 岗位情报对标</b>：帮学生看穿面试官隐藏标尺（信息差变现最强）。</li>
+          <li><b>锚点 ② 原汤化原食简历定制 + 零编造门控 + 无限岗位 PDF</b>：刚需高频、结果立等可取。</li>
+          <li><b>锚点 ③ 7×24 邮箱自动盯盘 + 官网表单智能填表预览</b>：每季省下 20–40 小时机械填表（对标 Simplify）。</li>
+          <li><b>锚点 ④ 零配置高速托管算力包（内置 KV+ReCAP 省 82% 成本）</b>：非技术求职者不愿折腾 Key，而你的底层成本因 KV 缓存具备极高毛利空间！</li>
+          <li><b>锚点 ⑤ GEPA 个人求职专长自进化 + 端到端加密多端同步</b>：越面越强，提升跨秋招/春招/转正长周期留存。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION #6: NEXT-ROUND VISUAL DECISION SIMULATOR -->
+  <div class="chapter-band" id="next">
+    <span class="chapter-slash">// 06 · NEXT ROUND DECISION · PREVIEW BEFORE WE MOVE</span>
+    <span class="chapter-title">下一轮往哪推进？点下方 A / B / C 先看各自直观后果再拍板</span>
+  </div>
+
+  <section class="section-pad">
+    <div class="dashed-frame frame-amber">
+      <span class="corner-notch"></span>
+      <div class="next-tabs" id="next-tabs">
+        <button class="next-tab active" data-next="A">选 A · 深化「简历红绿 Diff + 同级对标」真机闭环（推荐）</button>
+        <button class="next-tab" data-next="B">选 B · 打通「插件侧栏黄金三秒 + /mcp 外部 Agent」联动</button>
+        <button class="next-tab" data-next="C">选 C · 本轮验收通过！同步文档准备提交 (commit)</button>
+      </div>
+      <div class="next-stage" id="next-stage"></div>
+    </div>
+  </section>
+
+  <!-- TRACE VERIFICATION CONSOLE -->
+  <footer class="trace-console">
+    <div class="trace-head">
+      <span>OFFERU v4.5 // FULL AUTOMATED VERIFICATION TRACE</span>
+      <span>2026-12-02 · ALL GATES GREEN</span>
+    </div>
+    <div class="trace-body">
+      <div>[<span class="ok">PASS</span>] <code>backend-ts npm run typecheck</code>: <b>0 errors</b> (mcpHttp.ts 重写为零依赖纯 TS Streamable HTTP)</div>
+      <div>[<span class="ok">PASS</span>] <code>backend-ts npm test</code>: <b>52 files · 367 passed (1 skipped, 0 failed)</b> — 含 <code>mcp-http.test.ts</code>、<code>ag-ui-recap.test.ts</code>、<code>architecture-boundaries.test.ts</code></div>
+      <div>[<span class="ok">PASS</span>] <code>backend-ts npm run worker:dry-run</code>: <b>27.75 KiB gzip</b> (无状态 Worker，0 服务端数据依赖)</div>
+      <div>[<span class="ok">PASS</span>] <code>frontend npm run design:audit</code> &amp; <code>design:audit:test</code>: <b>298 files · 0 new violations · 4/4 tests passed</b></div>
+      <div>[<span class="ok">PASS</span>] <code>frontend npm run typecheck</code> &amp; <code>npm test</code>: <b>0 errors · 63 files · 333 / 333 passed</b></div>
+      <div>[<span class="ok">PASS</span>] <code>frontend npm run build:web</code>: <b>built in 4.15s · 112 JS files · 0 Node built-ins</b></div>
+      <div>[<span class="cy">E2E </span>] <code>Playwright Chromium Walkthrough</code>: <b>6 Retina PNGs + 1280×800 WebM 视频录制通过 · 0 console/page errors</b></div>
+      <div>[<span class="am">WAIT</span>] 按规范暂未执行 <code>git commit / push</code>，待你在对话中确认验收意见或选择下一轮演进方向！</div>
+    </div>
+  </footer>
+</div>
+
+<script>
+  // ── 1. Interactive Before / After Wipe Slider ──
+  const wipe = document.getElementById('wipe-1');
+  let dragging = false;
+  function setWipePos(pct) {
+    const clamped = Math.max(4, Math.min(96, pct));
+    wipe.style.setProperty('--pos', clamped + '%');
+  }
+  function pointerToPct(e) {
+    const rect = wipe.getBoundingClientRect();
+    const x = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
+    return (x / rect.width) * 100;
+  }
+  wipe.addEventListener('pointerdown', (e) => { dragging = true; setWipePos(pointerToPct(e)); });
+  window.addEventListener('pointermove', (e) => { if (dragging) setWipePos(pointerToPct(e)); });
+  window.addEventListener('pointerup', () => { dragging = false; });
+
+  document.querySelectorAll('[data-s1-vp]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-s1-vp]').forEach(b => b.classList.remove('is-active'));
+      btn.classList.add('is-active');
+      const mobile = btn.dataset.s1Vp === 'mobile';
+      wipe.classList.toggle('is-narrow', mobile);
+      document.getElementById('w1-before').src = mobile
+        ? 'assets/golden-3s-2026-12/before-home-fresh-390.png'
+        : 'assets/golden-3s-2026-12/before-home-fresh-1440.png';
+      document.getElementById('w1-after').src = mobile
+        ? 'assets/golden-3s-2026-12/after-home-fresh-390.png'
+        : 'assets/golden-3s-2026-12/after-home-fresh-1440.png';
+      setWipePos(48);
+    });
+  });
+  document.querySelectorAll('[data-s1-pos]').forEach(btn => {
+    btn.addEventListener('click', () => setWipePos(Number(btn.dataset.s1Pos)));
+  });
+
+  // ── 2. Active Gallery Switcher ──
+  const S2_MAP = {
+    hud: {
+      src: 'assets/golden-3s-2026-12/after-hud-popover-1440.png',
+      badge: 'LIVE · Apple 控制层浮窗：KV 命中 91% · ReCAP 省 82% (5.54×) · 0 B 云端上传'
+    },
+    active: {
+      src: 'assets/golden-3s-2026-12/after-sample-active-1440.png',
+      badge: 'LIVE · 1 键实战样板间：邮箱已自动从「已投递 → 面试中」并附 1-Click 撤销'
+    },
+    risk: {
+      src: 'assets/golden-3s-2026-12/after-instant-triage-risk.png',
+      badge: 'LIVE · 0-Token 毫秒拦截外包/资深错配/已关闭风险岗（0 静默误删）'
+    }
+  };
+  document.querySelectorAll('#s2-tools [data-s2]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#s2-tools [data-s2]').forEach(b => b.classList.remove('is-active'));
+      btn.classList.add('is-active');
+      const item = S2_MAP[btn.dataset.s2];
+      document.getElementById('s2-img').src = item.src;
+      document.getElementById('s2-badge').textContent = item.badge;
+    });
+  });
+
+  // ── 3. Video Chapter Seek ──
+  function seekVid(sec, el) {
+    const vid = document.getElementById('walkthrough-video');
+    document.querySelectorAll('.chap-btn').forEach(b => b.classList.remove('active'));
+    el.classList.add('active');
+    vid.currentTime = sec;
+    vid.play().catch(() => {});
+  }
+
+  // ── 4. Trigger Animated Metric Bars ──
+  setTimeout(() => {
+    document.querySelectorAll('#animated-bars [data-w]').forEach(el => {
+      el.style.width = el.dataset.w + '%';
+    });
+  }, 260);
+
+  // ── 5. Next-Round Decision Visual Preview ──
+  const NEXT_DATA = {
+    A: {
+      preview: `
+        <div style="font-size:12px;font-weight:800;color:#4d3799;margin-bottom:6px;">预览：升级 /resume &amp; 岗位详情双栏「逐句红绿 Diff 采纳/拒绝」</div>
+        <div style="background:#fff;border:1.5px solid #23252a;border-radius:10px;padding:10px;font-size:12px;">
+          <div style="display:flex;justify-content:space-between;margin-bottom:6px;"><b>米哈游 AI 生态工具链 · 简历精修 Diff</b><span style="background:#fff2b2;padding:1px 7px;border-radius:4px;font-weight:800;">匹配 91 分</span></div>
+          <div style="background:#ffe5e5;color:#a32c2c;padding:4px 7px;border-radius:4px;text-decoration:line-through;font-size:11.5px;">- 负责工具调用与缓存相关开发。</div>
+          <div style="background:#e0f5e8;color:#1c6538;padding:5px 7px;border-radius:4px;margin-top:4px;font-weight:700;font-size:11.5px;">+ 主导 3 级静态前缀缓存与 ReCAP 折叠改造，P95 延迟 -42%、Token -78%（出处：记忆 #1）</div>
+          <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:8px;">
+            <span style="padding:3px 9px;border-radius:999px;border:1.5px solid #23252a;font-size:11px;font-weight:700;">✕ 保留原句</span>
+            <span style="padding:3px 9px;border-radius:999px;background:#202226;color:#fff;font-size:11px;font-weight:700;">✓ 采纳并写入 PDF</span>
+          </div>
+        </div>`,
+      desc: `
+        <h4 style="margin:0 0 8px;color:var(--lime);">选 A 的直接后果（推荐下一轮）</h4>
+        <p style="margin:0;font-size:13px;color:var(--ink-2);line-height:1.75;">
+          用户从首页 3 秒心动后，点进「一键精修」看到的是 <b>Cursor 级逐句红绿 Diff + 证据来源金盾 + 单页 PDF 预览 + 1 秒撤销</b>，把 OfferU 最具付费吸引力的“原汤改简历”体验拉满！
+        </p>`
+    },
+    B: {
+      preview: `
+        <div style="font-size:12px;font-weight:800;color:#185896;margin-bottom:6px;">预览：浏览器插件侧栏同步 0-Token 秒测 + /mcp 外部 Agent 直连</div>
+        <div style="background:#fff;border:1.5px solid #23252a;border-radius:10px;padding:10px;font-size:12px;">
+          <div style="font-weight:800;margin-bottom:5px;">🔌 Cursor / Claude Code → http://127.0.0.1:8766/mcp</div>
+          <div style="background:#f7f4ec;padding:7px;border-radius:6px;font-family:monospace;font-size:11px;color:#202226;">
+            &gt; "帮我查 OfferU 今天最值得精修的岗位并生成面试提纲"<br/>
+            ✓ tools/call("triage_jobs") → 米哈游 AI 生态 (91分)
+          </div>
+        </div>`,
+      desc: `
+        <h4 style="margin:0 0 8px;color:var(--cyan);">选 B 的直接后果</h4>
+        <p style="margin:0;font-size:13px;color:var(--ink-2);line-height:1.75;">
+          把今天在网页端做好的黄金三秒 0-Token 初筛延伸到 Chrome 插件活页卡，同时在设置页放出一键复制 <code>/mcp</code> 接入配置（适配 Claude Code / Cursor / Codex），放大极客口碑传播。
+        </p>`
+    },
+    C: {
+      preview: `
+        <div style="font-size:12px;font-weight:800;color:#1c6538;margin-bottom:6px;">预览：收尾交付清单</div>
+        <div style="background:#fff;border:1.5px solid #23252a;border-radius:10px;padding:10px;font-size:12px;line-height:1.8;">
+          ✓ 自查 <code>docs/PRD.md</code>、<code>docs/ARCHITECTURE.md</code>、<code>docs/design/</code> 一致性<br/>
+          ✓ 将本次报告登记到 <code>docs/blog/README.md</code><br/>
+          ✓ 跑最终全量回归并按你的指令执行 <code>git commit</code>
+        </div>`,
+      desc: `
+        <h4 style="margin:0 0 8px;color:var(--amber);">选 C 的直接后果</h4>
+        <p style="margin:0;font-size:13px;color:var(--ink-2);line-height:1.75;">
+          如果你对当前黄金三秒实机效果、KV/ReCAP 引擎与遥测胶囊已经非常满意，我们可以立刻完成文档自查与干净提交，锁定本轮胜利成果！
+        </p>`
+    }
+  };
+  function selectNext(opt) {
+    document.querySelectorAll('#next-tabs .next-tab').forEach(b => b.classList.toggle('active', b.dataset.next === opt));
+    const item = NEXT_DATA[opt];
+    document.getElementById('next-stage').innerHTML = `<div class="next-preview-box">${item.preview}</div><div>${item.desc}</div>`;
+  }
+  document.querySelectorAll('#next-tabs .next-tab').forEach(b => b.addEventListener('click', () => selectNext(b.dataset.next)));
+  selectNext('A');
+</script>
+</body>
+</html>

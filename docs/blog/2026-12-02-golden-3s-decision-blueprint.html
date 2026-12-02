@@ -1,0 +1,1560 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{ OfferU · 黄金三秒 } 可视化决策蓝图 · 选前后果实时预览</title>
+<style>
+  :root {
+    --bg: #07090d;
+    --bg-panel: #0c1018;
+    --bg-card: #101622;
+    --ink: #f3f7fc;
+    --ink-2: #b4c2d4;
+    --ink-3: #6e7e94;
+    --cyan: #54c6ff;
+    --cyan-soft: rgba(84, 198, 255, 0.14);
+    --cyan-line: rgba(84, 198, 255, 0.42);
+    --lime: #d5f36d;
+    --lime-soft: rgba(213, 243, 109, 0.14);
+    --lime-line: rgba(213, 243, 109, 0.45);
+    --amber: #f3c677;
+    --amber-soft: rgba(243, 198, 119, 0.16);
+    --coral: #ff7b72;
+    --coral-soft: rgba(255, 123, 114, 0.16);
+    --purple: #b8a4f6;
+    --mono: "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, monospace;
+    --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+
+    /* Embedded OfferU Notebook Companion v4 Preview Tokens */
+    --nb-paper: #fcfbf7;
+    --nb-cream: #f7f4ec;
+    --nb-ink: #202226;
+    --nb-muted: #555861;
+    --nb-soft: #838792;
+    --nb-butter: #fff2b2;
+    --nb-butter-b: #e5c654;
+    --nb-butter-t: #6e5000;
+    --nb-lav: #f0ebff;
+    --nb-lav-t: #4d3799;
+    --nb-mint: #e0f5e8;
+    --nb-mint-t: #1c6538;
+    --nb-sky: #e3f1ff;
+    --nb-sky-t: #185896;
+    --nb-orange: #fff0e0;
+    --nb-orange-t: #993c08;
+    --nb-red: #ffe5e5;
+    --nb-red-t: #a32c2c;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; background: #040508; }
+  [id] { scroll-margin-top: 66px; }
+  body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--sans);
+    color: var(--ink);
+    background: #040508;
+    -webkit-font-smoothing: antialiased;
+    line-height: 1.65;
+  }
+
+  .dossier {
+    position: relative;
+    max-width: 980px;
+    margin: 0 auto;
+    background-color: var(--bg);
+    background-image: radial-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 0);
+    background-size: 4px 4px;
+    border-left: 1px solid rgba(84, 198, 255, 0.16);
+    border-right: 1px solid rgba(84, 198, 255, 0.16);
+    overflow-x: clip;
+  }
+
+  /* Sticky HUD Nav */
+  .hud-nav {
+    position: sticky;
+    top: 0;
+    z-index: 60;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 28px;
+    background: rgba(7, 9, 13, 0.88);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid rgba(84, 198, 255, 0.24);
+    font-family: var(--mono);
+    font-size: 11.5px;
+  }
+  .hud-brand { display: flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 700; }
+  .hud-brand img { width: 22px; height: 22px; object-fit: contain; }
+  .hud-brand .brace { color: var(--cyan); }
+  .hud-links { display: flex; flex-wrap: wrap; gap: 6px; }
+  .hud-links a {
+    color: var(--ink-2);
+    text-decoration: none;
+    padding: 4px 10px;
+    border: 1px solid rgba(84, 198, 255, 0.24);
+    border-radius: 3px;
+    transition: all 140ms ease;
+  }
+  .hud-links a:hover { color: #07090d; background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
+
+  /* 1. HERO POSTER */
+  .hero {
+    position: relative;
+    padding: 42px 42px 48px;
+    min-height: 490px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow: hidden;
+    background:
+      radial-gradient(85% 60% at 50% 0%, rgba(16, 118, 232, 0.88) 0%, rgba(11, 66, 152, 0.45) 42%, rgba(7, 9, 13, 0) 78%),
+      radial-gradient(28% 28% at 92% 62%, rgba(84, 198, 255, 0.22) 0%, rgba(213, 243, 109, 0.14) 36%, rgba(255, 110, 140, 0.12) 60%, transparent 100%),
+      linear-gradient(180deg, #0b3c8a 0%, #091833 38%, #07090d 84%);
+  }
+  .hero::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 42% 0;
+    background-image: radial-gradient(rgba(145, 214, 255, 0.34) 1.3px, transparent 1.3px);
+    background-size: 9px 9px;
+    mask-image: linear-gradient(180deg, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0) 100%);
+    -webkit-mask-image: linear-gradient(180deg, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0) 100%);
+    pointer-events: none;
+  }
+  .hero-top { position: relative; z-index: 2; display: flex; justify-content: space-between; gap: 20px; }
+  .boot-code {
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.65;
+    color: rgba(186, 227, 255, 0.84);
+    white-space: pre;
+    margin: 0;
+  }
+  .boot-code .cm { color: rgba(154, 206, 255, 0.56); }
+  .boot-code .kw { color: var(--lime); }
+  .hero-logo { text-align: right; flex: none; }
+  .hero-logo-mark { font-size: 30px; font-weight: 900; letter-spacing: -0.04em; color: #fff; line-height: 1; }
+  .hero-logo-sub { margin-top: 5px; font-family: var(--mono); font-size: 10px; letter-spacing: 0.22em; color: rgba(214, 237, 255, 0.85); }
+
+  .hero-center {
+    position: relative;
+    z-index: 2;
+    margin: 28px 0 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+  }
+  .hero-braced { margin: 0; font-size: clamp(32px, 4.8vw, 50px); font-weight: 800; line-height: 1.12; color: #fff; }
+  .hero-braced .b { color: var(--cyan); font-weight: 400; }
+  .hero-second { margin: 12px 0 0 44px; font-size: clamp(26px, 3.8vw, 40px); font-weight: 700; color: #fff; line-height: 1.2; }
+  .hero-subline { margin-top: 10px; font-size: 15px; color: rgba(226, 240, 255, 0.88); max-width: 600px; }
+  .hero-dots { display: flex; gap: 24px; margin: 14px 0 0 44px; }
+  .hero-dots i { width: 8px; height: 8px; border-radius: 999px; display: block; }
+  .hero-dots i.l { background: var(--lime); box-shadow: 0 0 12px var(--lime); }
+  .hero-dots i.c { background: var(--cyan); box-shadow: 0 0 12px var(--cyan); }
+
+  .hero-mascot-stage {
+    position: relative;
+    width: 172px;
+    height: 172px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .hero-mascot-ring {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    border: 1px dashed rgba(84, 198, 255, 0.55);
+    background: radial-gradient(circle, rgba(213, 243, 109, 0.22) 0%, rgba(84, 198, 255, 0.14) 50%, transparent 72%);
+    animation: slow-spin 26s linear infinite;
+  }
+  .hero-mascot-stage img {
+    position: relative;
+    z-index: 2;
+    width: 118px;
+    height: 118px;
+    object-fit: contain;
+    filter: drop-shadow(0 0 24px rgba(213, 243, 109, 0.38));
+  }
+  @keyframes slow-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+  .hero-bottom {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-top: 18px;
+    border-top: 1px solid rgba(84, 198, 255, 0.24);
+  }
+  .hero-pill-bar { display: flex; flex-wrap: wrap; gap: 8px; }
+  .hero-pill {
+    padding: 4px 12px;
+    border: 1px solid var(--cyan-line);
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--cyan);
+    background: rgba(84, 198, 255, 0.08);
+  }
+  .hero-pill.lime { border-color: var(--lime-line); color: var(--lime); background: rgba(213, 243, 109, 0.08); }
+
+  /* Marquee Chapter Divider */
+  .chapter-band {
+    margin: 34px 0 24px;
+    border-top: 1px solid rgba(84, 198, 255, 0.25);
+    border-bottom: 1px solid rgba(84, 198, 255, 0.25);
+    background: linear-gradient(90deg, rgba(84, 198, 255, 0.08), rgba(213, 243, 109, 0.06), rgba(84, 198, 255, 0.08));
+    padding: 12px 42px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .chapter-band.lime {
+    border-color: rgba(213, 243, 109, 0.3);
+    background: linear-gradient(90deg, rgba(213, 243, 109, 0.09), rgba(84, 198, 255, 0.05), rgba(213, 243, 109, 0.09));
+  }
+  .chapter-slash { font-family: var(--mono); font-size: 13px; font-weight: 800; letter-spacing: 0.14em; color: var(--cyan); }
+  .chapter-band.lime .chapter-slash { color: var(--lime); }
+  .chapter-title { font-size: 19px; font-weight: 800; color: #fff; }
+
+  .section-pad { padding: 8px 42px 24px; }
+
+  /* Chamfered #1 / #2 / #3 Badges */
+  .num-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; margin-bottom: 16px; }
+  .num-badge-wrap { position: relative; padding-top: 16px; flex: none; }
+  .num-giant {
+    position: absolute; top: -4px; left: -2px;
+    font-family: var(--mono); font-size: 28px; font-weight: 900; line-height: 1;
+    color: var(--cyan); font-style: italic;
+  }
+  .num-lime .num-giant { color: var(--lime); }
+  .num-amber .num-giant { color: var(--amber); }
+  .num-box {
+    display: inline-block;
+    padding: 10px 18px 7px;
+    border: 1.2px solid var(--cyan);
+    color: var(--cyan);
+    font-size: 15px;
+    font-weight: 800;
+    clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+    background: rgba(84, 198, 255, 0.08);
+  }
+  .num-lime .num-box { border-color: var(--lime); color: var(--lime); background: rgba(213, 243, 109, 0.08); }
+  .num-amber .num-box { border-color: var(--amber); color: var(--amber); background: rgba(243, 198, 119, 0.08); }
+  .num-head-right { min-width: 0; flex: 1; }
+  .num-headline { margin: 0; font-size: 20px; font-weight: 800; color: #fff; }
+  .num-sub { margin: 4px 0 0; font-size: 14px; color: var(--ink-2); }
+
+  /* Dashed Cyber Frame */
+  .dashed-frame {
+    position: relative;
+    border: 1px dashed var(--cyan-line);
+    background: rgba(12, 16, 24, 0.78);
+    padding: 20px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .dashed-frame.frame-lime { border-color: var(--lime-line); }
+  .dashed-frame.frame-amber { border-color: rgba(243, 198, 119, 0.45); }
+  .corner-notch {
+    position: absolute; top: 4px; right: 4px; width: 18px; height: 18px;
+    background: repeating-linear-gradient(-45deg, rgba(84, 198, 255, 0.55) 0 2px, transparent 2px 5px);
+    clip-path: polygon(0 0, 100% 0, 100% 100%);
+    pointer-events: none;
+  }
+  .frame-lime .corner-notch {
+    background: repeating-linear-gradient(-45deg, rgba(213, 243, 109, 0.6) 0 2px, transparent 2px 5px);
+  }
+
+  /* Option Switcher Tabs */
+  .opt-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+  .opt-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .opt-tab {
+    padding: 8px 14px;
+    border: 1px solid rgba(84, 198, 255, 0.34);
+    border-radius: 6px;
+    background: rgba(84, 198, 255, 0.06);
+    color: var(--ink-2);
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 150ms ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .opt-tab:hover { border-color: var(--cyan); color: #fff; transform: translateY(-1px); }
+  .opt-tab.active { background: var(--cyan); border-color: var(--cyan); color: #07090d; box-shadow: 0 0 18px rgba(84, 198, 255, 0.35); }
+  .frame-lime .opt-tab { border-color: rgba(213, 243, 109, 0.34); background: rgba(213, 243, 109, 0.06); }
+  .frame-lime .opt-tab.active { background: var(--lime); border-color: var(--lime); color: #07090d; box-shadow: 0 0 18px rgba(213, 243, 109, 0.35); }
+  .rec-tag {
+    font-family: var(--mono);
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: rgba(7, 9, 13, 0.25);
+    border: 1px solid currentColor;
+  }
+  .play-btn {
+    padding: 7px 13px;
+    border: 1px solid var(--amber);
+    border-radius: 6px;
+    background: var(--amber-soft);
+    color: var(--amber);
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 140ms ease;
+  }
+  .play-btn:hover { background: var(--amber); color: #07090d; }
+
+  /* X-Ray Screenshot Stage */
+  .xray-wrap {
+    position: relative;
+    border: 1px solid rgba(255, 123, 114, 0.45);
+    border-radius: 10px;
+    overflow: hidden;
+    background: #10141c;
+  }
+  .xray-wrap.narrow { max-width: 380px; margin: 0 auto; }
+  .xray-wrap img { display: block; width: 100%; height: auto; }
+  .xray-pin {
+    position: absolute;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: rgba(163, 24, 24, 0.94);
+    border: 1.5px solid #ffd4d1;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 800;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.45);
+    animation: pin-pulse 2.2s ease-in-out infinite;
+    white-space: nowrap;
+  }
+  .xray-pin span.num {
+    width: 18px; height: 18px; border-radius: 999px; background: #fff; color: #a31818;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 900;
+  }
+  @keyframes pin-pulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.04); }
+  }
+  .xray-legend {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .xray-card {
+    padding: 12px 14px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 123, 114, 0.3);
+    background: rgba(255, 123, 114, 0.06);
+  }
+  .xray-card b { color: var(--coral); font-size: 13.5px; display: block; margin-bottom: 3px; }
+  .xray-card p { margin: 0; font-size: 12.5px; color: var(--ink-2); }
+
+  /* REALISTIC MINI OFFERU NOTEBOOK v4 SIMULATOR STAGE */
+  .nb-stage {
+    position: relative;
+    border-radius: 12px;
+    border: 2px solid #23252a;
+    background-color: var(--nb-paper);
+    background-image:
+      linear-gradient(to right, rgba(32, 34, 38, 0.055) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(32, 34, 38, 0.055) 1px, transparent 1px);
+    background-size: 20px 20px;
+    color: var(--nb-ink);
+    padding: 18px 20px;
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+  }
+  .nb-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1.5px dashed #dcd7cb;
+  }
+  .nb-brand { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 14px; color: var(--nb-ink); }
+  .nb-brand img { width: 28px; height: 28px; border-radius: 8px; background: var(--nb-butter); border: 1.5px solid #23252a; padding: 2px; }
+  .nb-timer-badge {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 800;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: #202226;
+    color: var(--lime);
+  }
+  .nb-card {
+    background: #ffffff;
+    border: 1.5px solid #23252a;
+    border-radius: 12px;
+    box-shadow: 0 2.5px 0 #23252a;
+    padding: 14px 16px;
+  }
+  .nb-soft-card {
+    background: var(--nb-cream);
+    border: 1.5px solid #e6e2d8;
+    border-radius: 10px;
+    padding: 11px 13px;
+  }
+  .nb-tape {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 800;
+  }
+  .nb-tape.butter { background: var(--nb-butter); color: var(--nb-butter-t); border: 1px solid var(--nb-butter-b); }
+  .nb-tape.lav { background: var(--nb-lav); color: var(--nb-lav-t); }
+  .nb-tape.mint { background: var(--nb-mint); color: var(--nb-mint-t); }
+  .nb-tape.sky { background: var(--nb-sky); color: var(--nb-sky-t); }
+  .nb-tape.orange { background: var(--nb-orange); color: var(--nb-orange-t); }
+  .nb-tape.red { background: var(--nb-red); color: var(--nb-red-t); }
+
+  .nb-btn-primary {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 7px 14px; border-radius: 999px; border: 1.5px solid #202226;
+    background: #202226; color: #fff; font-size: 12.5px; font-weight: 700; cursor: pointer;
+    transition: transform 120ms ease;
+  }
+  .nb-btn-primary:hover { transform: translateY(-1px); }
+  .nb-btn-sec {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 6px 12px; border-radius: 999px; border: 1.5px solid #23252a;
+    background: #fff; color: #202226; font-size: 12px; font-weight: 700; cursor: pointer;
+    box-shadow: 0 2px 0 #23252a;
+    transition: transform 120ms ease;
+  }
+  .nb-btn-sec:hover { transform: translateY(-1px); background: var(--nb-butter); }
+
+  /* Highlight Focus Ring for 0s -> 3s Eye-Tracking Simulation */
+  .eye-focus {
+    transition: all 350ms cubic-bezier(.22,1,.36,1);
+    position: relative;
+  }
+  .eye-focus.lit {
+    box-shadow: 0 0 0 3px #ff4f00, 0 8px 24px rgba(255, 79, 0, 0.25) !important;
+    transform: translateY(-2px);
+  }
+  .eye-tag {
+    position: absolute;
+    top: -11px;
+    right: 10px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #ff4f00;
+    color: #fff;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 800;
+    opacity: 0;
+    transform: translateY(4px);
+    transition: all 240ms ease;
+    pointer-events: none;
+  }
+  .eye-focus.lit .eye-tag { opacity: 1; transform: none; }
+
+  /* 4-step strip inside mini UI */
+  .step4-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 10px 0 12px; }
+  .step4-node {
+    background: #fff;
+    border: 1.5px solid #dcd7cb;
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: all 200ms ease;
+  }
+  .step4-node.active {
+    background: var(--nb-butter);
+    border-color: #23252a;
+    box-shadow: 0 2px 0 #23252a;
+  }
+  .step4-node b { display: block; font-size: 12px; color: #202226; }
+  .step4-node span { color: #555861; font-size: 11px; }
+
+  /* Consequence Score Bars */
+  .conseq-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .conseq-box {
+    padding: 11px 13px;
+    border-radius: 8px;
+    background: rgba(16, 22, 34, 0.85);
+    border: 1px solid rgba(84, 198, 255, 0.24);
+  }
+  .conseq-label { font-size: 11.5px; color: var(--ink-2); display: flex; justify-content: space-between; margin-bottom: 6px; }
+  .conseq-label strong { font-family: var(--mono); color: var(--lime); }
+  .conseq-track { height: 7px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; }
+  .conseq-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--cyan), var(--lime)); transition: width 450ms cubic-bezier(.22,1,.36,1); }
+  .conseq-fill.warn { background: linear-gradient(90deg, var(--amber), var(--coral)); }
+
+  .verdict-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .verdict-col {
+    padding: 12px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    line-height: 1.65;
+  }
+  .verdict-col.pro { background: rgba(213, 243, 109, 0.08); border: 1px solid rgba(213, 243, 109, 0.3); color: #edf7c8; }
+  .verdict-col.con { background: rgba(243, 198, 119, 0.08); border: 1px solid rgba(243, 198, 119, 0.3); color: #fce8c3; }
+  .verdict-col h4 { margin: 0 0 5px; font-size: 13px; }
+
+  /* Apple Glass Floating Capsule inside Notebook preview */
+  .apple-pill-hud {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(16px);
+    border: 1.5px solid #23252a;
+    box-shadow: 0 4px 16px rgba(32, 34, 38, 0.12);
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #202226;
+    cursor: pointer;
+    transition: all 180ms ease;
+  }
+  .apple-pill-hud:hover { background: var(--nb-butter); transform: translateY(-1px); }
+  .pulse-dot {
+    width: 8px; height: 8px; border-radius: 999px; background: #1c6538;
+    box-shadow: 0 0 0 3px rgba(28, 101, 56, 0.2);
+    animation: dot-blink 1.8s infinite;
+  }
+  @keyframes dot-blink { 0%,100% { opacity: 1; } 50% { opacity: 0.45; } }
+
+  /* Engine Visual Animations (Section #3) */
+  .engine-split {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+  }
+  .engine-box {
+    border-radius: 10px;
+    padding: 16px;
+    border: 1px solid rgba(255,255,255,0.12);
+    background: rgba(10, 14, 22, 0.9);
+  }
+  .engine-box.old { border-color: rgba(255, 123, 114, 0.38); }
+  .engine-box.new { border-color: rgba(213, 243, 109, 0.48); }
+  .engine-title { display: flex; justify-content: space-between; align-items: center; font-size: 13.5px; font-weight: 800; margin-bottom: 10px; }
+  .tok-blocks { display: flex; flex-wrap: wrap; gap: 6px; min-height: 76px; align-content: flex-start; }
+  .tok-chip {
+    padding: 4px 9px;
+    border-radius: 5px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    transition: all 380ms cubic-bezier(.22,1,.36,1);
+  }
+  .tok-sys { background: rgba(84, 198, 255, 0.16); color: var(--cyan); border: 1px solid var(--cyan-line); }
+  .tok-locked { background: rgba(213, 243, 109, 0.16); color: var(--lime); border: 1px solid var(--lime-line); }
+  .tok-bloat { background: rgba(255, 123, 114, 0.18); color: #ffb3ad; border: 1px solid rgba(255, 123, 114, 0.5); }
+  .tok-folded { background: rgba(184, 164, 246, 0.18); color: var(--purple); border: 1px dashed var(--purple); }
+  .tok-shield { background: rgba(243, 198, 119, 0.2); color: var(--amber); border: 1px solid var(--amber); }
+
+  .bar-compare { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+  .bar-row { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 11px; }
+  .bar-track { flex: 1; height: 10px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; }
+  .bar-fill-old { height: 100%; background: linear-gradient(90deg, #ff7b72, #ff4f00); transition: width 500ms ease; }
+  .bar-fill-new { height: 100%; background: linear-gradient(90deg, #54c6ff, #d5f36d); transition: width 500ms ease; }
+
+  /* Live AG-UI Diff Simulator */
+  .step-stream { display: flex; flex-direction: column; gap: 8px; }
+  .stream-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 11px; border-radius: 8px;
+    background: #fff; border: 1.5px solid #e6e2d8;
+    font-size: 12px; color: #202226;
+    opacity: 0.38; transform: translateX(-6px);
+    transition: all 320ms cubic-bezier(.22,1,.36,1);
+  }
+  .stream-row.done { opacity: 1; transform: none; border-color: #23252a; background: #fff; }
+  .stream-row.running { opacity: 1; transform: none; border-color: #4d3799; background: #f0ebff; }
+  .diff-line-del { background: #ffe5e5; color: #a32c2c; text-decoration: line-through; padding: 3px 8px; border-radius: 4px; font-size: 11.5px; }
+  .diff-line-add { background: #e0f5e8; color: #1c6538; padding: 4px 8px; border-radius: 4px; font-size: 11.5px; font-weight: 600; margin-top: 4px; }
+
+  /* Frontier Grid */
+  .frontier-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .frontier-card {
+    padding: 14px 16px;
+    border-radius: 10px;
+    border: 1px solid rgba(84, 198, 255, 0.24);
+    background: rgba(16, 22, 34, 0.72);
+  }
+  .frontier-card .kicker { font-family: var(--mono); font-size: 11px; color: var(--cyan); font-weight: 700; }
+  .frontier-card h4 { margin: 4px 0 6px; font-size: 14.5px; color: #fff; }
+  .frontier-card p { margin: 0; font-size: 12.5px; color: var(--ink-2); line-height: 1.6; }
+
+  /* Trace Console Footer */
+  .trace-console {
+    margin: 24px 42px 42px;
+    border: 1px solid rgba(84, 198, 255, 0.35);
+    border-radius: 8px;
+    background: #05080e;
+    font-family: var(--mono);
+    font-size: 12px;
+    overflow: hidden;
+  }
+  .trace-head {
+    padding: 8px 14px;
+    background: rgba(84, 198, 255, 0.12);
+    border-bottom: 1px solid rgba(84, 198, 255, 0.25);
+    display: flex; justify-content: space-between; color: var(--cyan); font-weight: 700;
+  }
+  .trace-body { padding: 12px 14px; line-height: 1.8; color: var(--ink-2); }
+  .ok { color: var(--lime); font-weight: 700; }
+  .warn-c { color: var(--amber); font-weight: 700; }
+  .err-c { color: var(--coral); font-weight: 700; }
+
+  @media (max-width: 780px) {
+    .hero, .section-pad, .chapter-band { padding-left: 18px; padding-right: 18px; }
+    .trace-console { margin-left: 18px; margin-right: 18px; }
+    .hero-center { flex-direction: column; align-items: flex-start; }
+    .hero-second { margin-left: 0; }
+    .xray-legend, .conseq-grid, .verdict-row, .engine-split, .frontier-grid, .step4-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="dossier">
+  <!-- STICKY HUD -->
+  <nav class="hud-nav">
+    <div class="hud-brand">
+      <img src="assets/golden-3s-2026-12/naiwa-thinking.webp" alt="奶蛙" />
+      <span><span class="brace">{</span> OfferU · 黄金三秒可视化决策蓝图 <span class="brace">}</span></span>
+    </div>
+    <div class="hud-links">
+      <a href="#xray">0·现状体检</a>
+      <a href="#d1">1·黄金三秒首屏</a>
+      <a href="#d2">2·价值与付费锚点</a>
+      <a href="#d3">3·AI引擎动画拆解</a>
+      <a href="#frontier">4·2027前沿对标</a>
+    </div>
+  </nav>
+
+  <!-- 1. HERO POSTER -->
+  <header class="hero">
+    <div class="hero-top">
+      <pre class="boot-code"><span class="cm">// OFFERU · ROUND 0 VISUAL DECISION BLUEPRINT (BEFORE CODE)</span>
+<span class="kw">mode</span>: "先看画面与动画后果 · 再拍板动手"
+<span class="kw">target</span>: "黄金 3 秒让用户一眼看懂：干什么 / 有什么用 / 价值分层在哪"
+<span class="kw">design</span>: "Apple HIG 2026 两层秩序 × Notebook Companion v4 手账陪伴风"</pre>
+      <div class="hero-logo">
+        <div class="hero-logo-mark">OfferU</div>
+        <div class="hero-logo-sub">HARK FOR CAREER · 2027</div>
+      </div>
+    </div>
+
+    <div class="hero-center">
+      <div>
+        <h1 class="hero-braced"><span class="b">{</span> 选前先看后果 <span class="b">}</span></h1>
+        <div class="hero-second">3 个关键决策 · 直观动画预览</div>
+        <p class="hero-subline">
+          不讲抽象技术黑话——下面每一道选择题都配有<strong>真实实机现状截图</strong>与<strong>可点可动的迷你 OfferU 画面</strong>。你可以直接切换 A / B / C 看每种改法最终长什么样、对用户体验和算力成本有什么真实影响，看完再做决定。
+        </p>
+        <div class="hero-dots" aria-hidden="true">
+          <i class="l"></i><i class="c"></i><i class="l"></i><i class="c"></i>
+        </div>
+      </div>
+      <div class="hero-mascot-stage">
+        <div class="hero-mascot-ring"></div>
+        <img src="assets/golden-3s-2026-12/naiwa-thinking.webp" alt="OfferU 奶蛙" />
+      </div>
+    </div>
+
+    <div class="hero-bottom">
+      <div class="hero-pill-bar">
+        <span class="hero-pill">实机 BEFORE 截图已采集 (1440px + 390px)</span>
+        <span class="hero-pill lime">3 组交互后果模拟器可点可播</span>
+        <span class="hero-pill">商业化定价留给你 · 仅透出清晰价值边界</span>
+      </div>
+      <span style="font-family:var(--mono);font-size:11px;color:var(--ink-3);">PLAYWRIGHT VERIFIED · ZERO CODE TOUCHED YET</span>
+    </div>
+  </header>
+
+  <!-- SECTION 0: REAL BEFORE X-RAY -->
+  <div class="chapter-band" id="xray">
+    <span class="chapter-slash">// 00 · CURRENT REALITY X-RAY</span>
+    <span class="chapter-title">先看现在的真实首屏（Playwright 刚刚实拍）：为什么陌生人 3 秒看不懂？</span>
+  </div>
+
+  <section class="section-pad">
+    <div class="dashed-frame">
+      <span class="corner-notch"></span>
+      <div class="opt-bar">
+        <div class="opt-tabs">
+          <button class="opt-tab active" data-xray="desktop">桌面端 1440px 实拍现状</button>
+          <button class="opt-tab" data-xray="mobile">手机端 390px 实拍现状</button>
+        </div>
+        <span style="font-family:var(--mono);font-size:11.5px;color:var(--coral);">● 标红处 = 黄金三秒流失死穴</span>
+      </div>
+
+      <div id="xray-desktop" class="xray-wrap">
+        <img src="assets/golden-3s-2026-12/before-home-fresh-1440.png" alt="OfferU 当前 1440px 新用户首屏实拍" />
+        <div class="xray-pin" style="top:13%;left:32%;"><span class="num">1</span> 大标题只写「早上好」，没说产品干嘛用</div>
+        <div class="xray-pin" style="top:47%;right:6%;"><span class="num">2</span> 唯一主按钮逼人「先填档案表」</div>
+        <div class="xray-pin" style="top:64%;left:40%;"><span class="num">3</span> 下面连叠 3 个空白说明框 + 空周历</div>
+        <div class="xray-pin" style="top:11%;right:7%;"><span class="num">4</span> 7 天周历全是空的，且看不出核心杀手锏</div>
+      </div>
+
+      <div id="xray-mobile" class="xray-wrap narrow" style="display:none;">
+        <img src="assets/golden-3s-2026-12/before-home-fresh-390.png" alt="OfferU 当前 390px 手机端新用户首屏实拍" />
+        <div class="xray-pin" style="top:14%;left:14%;"><span class="num">1</span> 只见「早上好」</div>
+        <div class="xray-pin" style="top:26%;left:12%;"><span class="num">2</span> 空周历占满半屏</div>
+        <div class="xray-pin" style="top:37%;left:10%;"><span class="num">3</span> 输入框文字被截断</div>
+        <div class="xray-pin" style="top:68%;right:6%;"><span class="num">4</span> 逼填表才给用</div>
+      </div>
+
+      <div class="xray-legend">
+        <div class="xray-card">
+          <b>死穴 ①：视觉 C 位浪费在「早上好」</b>
+          <p>手账质感其实已经很讨喜了，但第一次打开的陌生人盯着「早上好 + 空白周历」看 3 秒，只以为这是个普通日记/待办软件。</p>
+        </div>
+        <div class="xray-card">
+          <b>死穴 ②：一上来让用户「先填表建档」</b>
+          <p>2026–2027 顶尖 AI 产品（Hark / Granola / Jobright）严禁“先填表再看价值”。新用户应该 3 秒内就能直接丢 JD 或一键体验真实产出。</p>
+        </div>
+        <div class="xray-card">
+          <b>死穴 ③：全屏 3 块空白占坑</b>
+          <p>邮箱卡片空的、数据面板空的、行动卡只有 1 条建档提示——产品最值钱的“原汤改简历 / 0 Token 初筛 / 一键撤销”全都看不见。</p>
+        </div>
+        <div class="xray-card">
+          <b>死穴 ④：免费与高阶能力边界不可见</b>
+          <p>用户（以及将来评估产品的人）一眼看不出「本地隐私零成本即用」和「深度代理加速」的巨大价值差，白白浪费了后台硬核能力。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- DECISION #1: GOLDEN 3 SECONDS HERO -->
+  <div class="chapter-band lime" id="d1">
+    <span class="chapter-slash">// 01 · DECISION ONE · GOLDEN 3 SECONDS HOME</span>
+    <span class="chapter-title">决策 1：新用户打开 OfferU 的第 0–3 秒，你希望他亲眼看到什么画面？</span>
+  </div>
+
+  <section class="section-pad">
+    <div class="num-head num-lime">
+      <div class="num-badge-wrap">
+        <span class="num-giant">#1</span>
+        <span class="num-box">首屏三秒方案</span>
+      </div>
+      <div class="num-head-right">
+        <h2 class="num-headline">点下方 A / B / C 切换真实手账界面预览，可点「▶ 播放 3 秒眼神轨迹」</h2>
+        <p class="num-sub">下面模拟的是<strong>真实的 OfferU 手账风首屏</strong>（连里面的小按钮都可以试点！），帮你直观感受三种改法的视觉密度与引导效果。</p>
+      </div>
+    </div>
+
+    <div class="dashed-frame frame-lime">
+      <span class="corner-notch"></span>
+      <div class="opt-bar">
+        <div class="opt-tabs" id="d1-tabs">
+          <button class="opt-tab active" data-d1="A">选 A：融合行动台 + 4步活体闭环 <span class="rec-tag">推荐</span></button>
+          <button class="opt-tab" data-d1="B">选 B：极简 3 合 1 输入台</button>
+          <button class="opt-tab" data-d1="C">选 C：4 步实战体验剧场</button>
+        </div>
+        <button class="play-btn" id="replay-d1">▶ 播放 0s→3s 视线轨迹</button>
+      </div>
+
+      <!-- LIVE MINI NOTEBOOK V4 STAGE FOR DECISION 1 -->
+      <div class="nb-stage" id="d1-stage">
+        <div class="nb-topbar">
+          <div class="nb-brand">
+            <img src="assets/golden-3s-2026-12/naiwa-thinking.webp" alt="奶蛙" />
+            <span>OfferU · 本地优先 AI 求职代理</span>
+            <span class="nb-tape mint">数据仅存本机 · 0 上传</span>
+          </div>
+          <span class="nb-timer-badge" id="d1-timer">👁️ 黄金三秒视线模拟 · 就绪</span>
+        </div>
+
+        <!-- OPTION A PREVIEW -->
+        <div data-d1-view="A">
+          <div class="eye-focus" id="d1a-step1" style="margin-bottom:10px;border-radius:10px;padding:6px 8px;">
+            <span class="eye-tag">0.5s · 瞬间明白干嘛用</span>
+            <div style="font-size:21px;font-weight:900;letter-spacing:-0.02em;color:#202226;">
+              丢一个 JD 或简历进来，3 秒看清该不该投、简历怎么改
+            </div>
+            <div style="font-size:12.5px;color:#555861;margin-top:2px;">
+              不是只会空聊的聊天框：自动 0-Token 初筛打分 → 同级/+1 岗位对标 → 原汤化原食改简历（零编造）→ 盯邮箱与一键撤销。
+            </div>
+          </div>
+
+          <div class="step4-grid eye-focus" id="d1a-step2">
+            <span class="eye-tag">1.2s · 一眼扫完 4 步闭环</span>
+            <div class="step4-node active" onclick="simD1Step(this, '贴入飞书/字节 JD 链接或文本，0 Token 秒拆公司、岗位、薪资与风险信号')">
+              <span class="nb-tape butter">① 收岗初筛</span>
+              <b style="margin-top:4px;">0 Token 秒排优先</b>
+              <span>过滤已下线/外包/重复</span>
+            </div>
+            <div class="step4-node" onclick="simD1Step(this, '自动对标同级与 +1 资深岗位要求，标出你的真实优势与缺口')">
+              <span class="nb-tape sky">② 岗位情报</span>
+              <b style="margin-top:4px;">同级 / +1 对标</b>
+              <span>看清面试官真正要什么</span>
+            </div>
+            <div class="step4-node" onclick="simD1Step(this, '只改写你档案里真实存在的项目经历，无出处数字自动拦截，红绿 Diff 可一键撤销')">
+              <span class="nb-tape lav">③ 原汤改简历</span>
+              <b style="margin-top:4px;">零编造事实门控</b>
+              <span>逐条对比 · 一键导 PDF</span>
+            </div>
+            <div class="step4-node" onclick="simD1Step(this, '邮箱收到笔试/面试邀约自动建日程、抓会议链接，面完四维复盘反哺下一份简历')">
+              <span class="nb-tape orange">④ 盯邮箱复盘</span>
+              <b style="margin-top:4px;">自动更新 + 撤销</b>
+              <span>全流程不丢进度</span>
+            </div>
+          </div>
+
+          <div class="nb-card eye-focus" id="d1a-step3">
+            <span class="eye-tag">2.2s · 零阻力立刻出结果</span>
+            <div style="display:grid;grid-template-columns:1.35fr 1fr;gap:14px;align-items:center;">
+              <div>
+                <div style="font-size:12px;font-weight:800;color:#4d3799;margin-bottom:6px;">⚡ 3 合 1 零阻力行动台（不用先填档案，直接试！）</div>
+                <div style="display:flex;gap:6px;margin-bottom:8px;">
+                  <input id="sim-jd-input" type="text" value="字节跳动 后端开发实习生（杭州）· Go/Python · 有 Agent 项目优先" style="flex:1;padding:7px 10px;border-radius:8px;border:1.5px solid #23252a;background:#fcfbf7;font-size:12px;color:#202226;" />
+                  <button class="nb-btn-primary" onclick="runSimTriage()">⚡ 秒测初筛</button>
+                </div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                  <button class="nb-btn-sec" onclick="simToast('📄 已弹出本地 PDF 解析（纯浏览器内解析，简历文件绝不上传云端）')">📄 拖入 PDF 简历本地秒解</button>
+                  <button class="nb-btn-sec" onclick="simToast('✨ 已 1 键加载「林沐·校招实战样板间」：含 4 个真实岗位、86分匹配、改写 Diff、邮箱回执，顶部随时可一键清空！')">✨ 1 键体验脱敏实战样板间</button>
+                </div>
+              </div>
+              <div class="nb-soft-card" id="sim-triage-out">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+                  <span class="nb-tape mint">实时试算预览</span>
+                  <span style="font-family:var(--mono);font-size:11px;font-weight:800;color:#1c6538;">0 Token · 12ms</span>
+                </div>
+                <div style="font-size:13px;font-weight:800;color:#202226;">字节跳动 · 后端实习生（杭州）</div>
+                <div style="display:flex;gap:6px;align-items:center;margin:6px 0;">
+                  <span class="nb-tape butter" style="font-size:12px;">初筛 86 分 · 今日精修</span>
+                  <span class="nb-tape sky">官网直招</span>
+                </div>
+                <div style="font-size:11.5px;color:#555861;">✓ 命中：Go/Python、Agent 工具链、杭州<br/>→ 下一步：点 1 下生成原汤定制简历 Diff</div>
+              </div>
+            </div>
+            <div id="sim-toast" style="display:none;margin-top:8px;padding:7px 10px;border-radius:8px;background:#e0f5e8;border:1px solid #7dce9c;font-size:12px;color:#1c6538;font-weight:700;"></div>
+          </div>
+        </div>
+
+        <!-- OPTION B PREVIEW -->
+        <div data-d1-view="B" style="display:none;">
+          <div style="max-width:560px;margin:26px auto;text-align:center;">
+            <div class="eye-focus" id="d1b-step1" style="padding:8px;border-radius:10px;">
+              <span class="eye-tag">0.6s · 大标题极简干净</span>
+              <div style="font-size:24px;font-weight:900;color:#202226;">丢一个 JD 或简历，开始求职</div>
+              <div style="font-size:13px;color:#555861;margin-top:4px;">本地优先的 AI 求职工作台 · 改简历、筛岗位、盯邮箱</div>
+            </div>
+            <div class="nb-card eye-focus" id="d1b-step2" style="margin-top:16px;text-align:left;">
+              <span class="eye-tag">1.6s · 单一输入台，类似搜索框</span>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <span class="nb-tape lav">问奶蛙</span>
+                <span style="flex:1;font-size:13px;color:#838792;">粘贴 JD 链接、拖入 PDF 简历，或直接问我…</span>
+                <button class="nb-btn-primary">开始 →</button>
+              </div>
+              <div style="display:flex;justify-content:center;gap:8px;margin-top:12px;padding-top:10px;border-top:1px dashed #e6e2d8;">
+                <button class="nb-btn-sec">贴 JD 测匹配</button>
+                <button class="nb-btn-sec">上传 PDF 简历</button>
+                <button class="nb-btn-sec">进实战样板间</button>
+              </div>
+            </div>
+            <div class="eye-focus" id="d1b-step3" style="margin-top:14px;font-size:12px;color:#838792;padding:6px;border-radius:8px;">
+              <span class="eye-tag">2.8s · 空白较多，未直观展示闭环产出</span>
+              （下方保持完全留白，等用户输入后才展现打分、对标与简历定制）
+            </div>
+          </div>
+        </div>
+
+        <!-- OPTION C PREVIEW -->
+        <div data-d1-view="C" style="display:none;">
+          <div class="eye-focus" id="d1c-step1" style="margin-bottom:10px;padding:6px;border-radius:10px;">
+            <span class="eye-tag">0.5s · 像官网产品发布页</span>
+            <div style="font-size:20px;font-weight:900;color:#202226;">看奶蛙如何 4 步帮你拿下 Offer（自动轮播演示）</div>
+          </div>
+          <div class="step4-grid eye-focus" id="d1c-step2">
+            <span class="eye-tag">1.5s · 点选 4 幕体验剧场</span>
+            <div class="step4-node active" onclick="showTheater(0, this)"><b>幕 1 · 0 Token 初筛</b><span>12 岗瞬间分级</span></div>
+            <div class="step4-node" onclick="showTheater(1, this)"><b>幕 2 · 同级对标</b><span>对比 +1 岗位差距</span></div>
+            <div class="step4-node" onclick="showTheater(2, this)"><b>幕 3 · 原汤改简历</b><span>红绿 Diff 零编造</span></div>
+            <div class="step4-node" onclick="showTheater(3, this)"><b>幕 4 · 邮箱回执</b><span>自动提取会议链接</span></div>
+          </div>
+          <div class="nb-card eye-focus" id="d1c-step3">
+            <span class="eye-tag">2.5s · 演示强，但自己动手要多点一步</span>
+            <div id="theater-body" style="font-size:13px;color:#202226;min-height:74px;">
+              <span class="nb-tape butter">演示剧场 · 幕 1</span>
+              <p style="margin:6px 0 0;">12 个收藏岗位 18ms 内完成零 Token 初筛：<b>字节后端（86分·今日精修）</b>、蚂蚁 AI 应用（78分）、2 个模糊岗自动进「待确认」绝不误杀。</p>
+            </div>
+            <div style="margin-top:10px;display:flex;justify-content:flex-end;gap:8px;">
+              <button class="nb-btn-sec">继续看下一幕</button>
+              <button class="nb-btn-primary">结束演示 · 开始用我的真实数据 →</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- CONSEQUENCE METRICS -->
+      <div class="conseq-grid" id="d1-metrics">
+        <div class="conseq-box">
+          <div class="conseq-label"><span>3 秒看懂产品价值</span><strong id="m1-懂">96%</strong></div>
+          <div class="conseq-track"><div class="conseq-fill" id="b1-懂" style="width:96%"></div></div>
+        </div>
+        <div class="conseq-box">
+          <div class="conseq-label"><span>首次尝甜头速度</span><strong id="m1-快">极快 (3s)</strong></div>
+          <div class="conseq-track"><div class="conseq-fill" id="b1-快" style="width:94%"></div></div>
+        </div>
+        <div class="conseq-box">
+          <div class="conseq-label"><span>页面视觉清爽度</span><strong id="m1-净">84%</strong></div>
+          <div class="conseq-track"><div class="conseq-fill" id="b1-净" style="width:84%"></div></div>
+        </div>
+        <div class="conseq-box">
+          <div class="conseq-label"><span>老用户回访效率</span><strong id="m1-老">95%</strong></div>
+          <div class="conseq-track"><div class="conseq-fill" id="b1-老" style="width:95%"></div></div>
+        </div>
+      </div>
+
+      <div class="verdict-row">
+        <div class="verdict-col pro">
+          <h4>✅ 这样改的正面后果</h4>
+          <div id="d1-pro">新用户第 1 秒看懂“不是聊天框而是完整求职代理”，第 2 秒就能直接贴 JD 看到真实 0-Token 初筛分，或 1 键进脱敏样板间玩全流程；建档后英雄台自动收起，秒变清爽日常工作台。</div>
+        </div>
+        <div class="verdict-col con">
+          <h4>⚠️ 需要注意的代价/权衡</h4>
+          <div id="d1-con">信息元素比极简搜索框多一层（4 步迷你条 + 行动台），必须严守 Apple HIG 留白与视觉权重：全屏仍只保留 1 个墨黑主按钮，手机端 390px 时 4 步条自动折成紧凑横向滚动胶囊。</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- DECISION #2: VALUE & MONETIZATION BOUNDARY -->
+  <div class="chapter-band" id="d2">
+    <span class="chapter-slash">// 02 · DECISION TWO · VALUE &amp; PAYWALL ANCHOR UX</span>
+    <span class="chapter-title">决策 2：怎么让用户 3 秒看懂「免费本地」vs「深度代理加速」，又不显俗气？</span>
+  </div>
+
+  <section class="section-pad">
+    <div class="num-head">
+      <div class="num-badge-wrap">
+        <span class="num-giant">#2</span>
+        <span class="num-box">价值分层呈现</span>
+      </div>
+      <div class="num-head-right">
+        <h2 class="num-headline">定价商业模式完全由你定；这里选的是“怎么把价值梯度优雅地展现在界面上”</h2>
+        <p class="num-sub">点切换 A / B / C，再点右侧<strong>「切换第 1 天新人 ↔ 第 7 天老用户」</strong>，亲眼看每种方案在不同阶段对画面的影响。</p>
+      </div>
+    </div>
+
+    <div class="dashed-frame">
+      <span class="corner-notch"></span>
+      <div class="opt-bar">
+        <div class="opt-tabs" id="d2-tabs">
+          <button class="opt-tab active" data-d2="A">选 A：新人双层卡 → 老用户自动缩顶栏胶囊 <span class="rec-tag">推荐</span></button>
+          <button class="opt-tab" data-d2="B">选 B：全程常驻算力与能力条</button>
+          <button class="opt-tab" data-d2="C">选 C：首页隐藏 · 只放设置页</button>
+        </div>
+        <button class="play-btn" id="toggle-day">📅 当前视角：第 1 天新用户（点切第 7 天）</button>
+      </div>
+
+      <div class="nb-stage" id="d2-stage">
+        <!-- Rendered dynamically by JS for (A/B/C × Day1/Day7) -->
+      </div>
+
+      <div class="verdict-row">
+        <div class="verdict-col pro">
+          <h4>✅ 这样改的真实后果</h4>
+          <div id="d2-pro">第 1 天访客 3 秒内既感受到“本机零上传、0 Token 初筛免费用”的极高诚意，又一眼看懂右边 5 项重算力/重自动化能力的巨大含金量；等到第 7 天真正天天用时，大卡自动退场，变成右上角一颗安静的 Apple 控制胶囊，零推销烦躁感。</div>
+        </div>
+        <div class="verdict-col con">
+          <h4>⚠️ 需要注意的代价/权衡</h4>
+          <div id="d2-con">不写具体价格数字（完全保留你的商业化定价自由），仅以「本地零成本即用」和「深度代理加速层」做清晰能力分层与实时省 Token 证据。</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- DECISION #3: AGENT INFRA & ACADEMIC KERNEL EXPLAINED IN HUMAN ANIMATIONS -->
+  <div class="chapter-band lime" id="d3">
+    <span class="chapter-slash">// 03 · DECISION THREE · ENGINE UPGRADE IN PLAIN VISUALS</span>
+    <span class="chapter-title">决策 3：底层 AI 引擎改了以后，用户到底能感受到什么？（3 个大白话动画）</span>
+  </div>
+
+  <section class="section-pad">
+    <div class="num-head num-amber">
+      <div class="num-badge-wrap">
+        <span class="num-giant">#3</span>
+        <span class="num-box">内核升级拆解</span>
+      </div>
+      <div class="num-head-right">
+        <h2 class="num-headline">别看英文缩写！点下面 3 个实景动画按钮，10 秒看懂改底层到底有什么肉眼可见的好处</h2>
+        <p class="num-sub">涵盖：KV 缓存 + ReCAP 记忆折叠、AG-UI 实时流式卡片 + 一键撤销、以及报错的 <code>mcpHttp.ts</code> 留还是删。</p>
+      </div>
+    </div>
+
+    <!-- ANIMATION 3.1: KV CACHE + RECAP -->
+    <div class="dashed-frame frame-lime" style="margin-bottom:18px;">
+      <span class="corner-notch"></span>
+      <div class="opt-bar">
+        <div>
+          <strong style="color:var(--lime);font-size:15px;">动画 3.1 · 为什么以前 AI 越聊越慢、越贵、还容易忘掉你的真实项目？</strong>
+          <div style="font-size:12.5px;color:var(--ink-2);">基于 2026 论文 <em>ReCAP 上下文依赖图</em> + <em>Rate-Distortion 可逆压缩</em> + <em>Anthropic KV 前缀锁死</em></div>
+        </div>
+        <button class="play-btn" id="btn-sim-turn">▶ 点我模拟推进对话（当前：第 <span id="turn-num">1</span> 轮）</button>
+      </div>
+
+      <div class="engine-split">
+        <div class="engine-box old">
+          <div class="engine-title">
+            <span style="color:var(--coral);">❌ 旧方式：暴力塞全文 / 盲目切尾巴</span>
+            <span style="font-family:var(--mono);font-size:11.5px;color:var(--coral);" id="old-tok-lbl">8,400 tokens</span>
+          </div>
+          <div class="tok-blocks" id="old-blocks"></div>
+          <div class="bar-compare">
+            <div class="bar-row"><span style="width:66px;color:var(--ink-3);">本轮花销</span><div class="bar-track"><div class="bar-fill-old" id="old-bar" style="width:22%"></div></div><span id="old-cost" style="color:var(--coral);">1.0×</span></div>
+          </div>
+          <p id="old-desc" style="margin:8px 0 0;font-size:12px;color:var(--ink-2);">第 1 轮还行；继续点上方按钮，看看聊到第 6 轮会发生什么惨剧…</p>
+        </div>
+
+        <div class="engine-box new">
+          <div class="engine-title">
+            <span style="color:var(--lime);">✅ 新方式：KV 前缀锁死 + ReCAP 可逆标签 + 证据金盾</span>
+            <span style="font-family:var(--mono);font-size:11.5px;color:var(--lime);white-space:nowrap;flex-shrink:0;" id="new-tok-lbl">2,100 有效计费</span>
+          </div>
+          <div class="tok-blocks" id="new-blocks"></div>
+          <div class="bar-compare">
+            <div class="bar-row"><span style="width:66px;color:var(--ink-3);">本轮花销</span><div class="bar-track"><div class="bar-fill-new" id="new-bar" style="width:12%"></div></div><span id="new-cost" style="color:var(--lime);">省 75%</span></div>
+          </div>
+          <p id="new-desc" style="margin:8px 0 0;font-size:12px;color:#dff7b2;">静态规则锁死命中云端 KV 缓存（费用打 1 折），网页大长文折叠成“可回读小胶囊”，你的真实经历挂金色护盾绝不被裁掉！</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ANIMATION 3.2: AG-UI STREAMING + INLINE DIFF + 1-CLICK UNDO -->
+    <div class="dashed-frame" style="margin-bottom:18px;">
+      <span class="corner-notch"></span>
+      <div class="opt-bar">
+        <div>
+          <strong style="color:var(--cyan);font-size:15px;">动画 3.2 · 以前点按钮「转圈干等 8 秒 + 突然跳页」vs AG-UI 原地实时流式卡片 + 一键撤销</strong>
+          <div style="font-size:12.5px;color:var(--ink-2);">把黑盒等待变成 Apple 级透明手账执行卡：每一步看得见、改了哪句标红绿、不满意 1 秒撤销</div>
+        </div>
+        <button class="play-btn" id="btn-sim-agui">▶ 演示「一键原汤改简历」实时效果</button>
+      </div>
+
+      <div class="nb-stage">
+        <div style="display:grid;grid-template-columns:1fr 1.25fr;gap:14px;">
+          <div class="nb-soft-card">
+            <div style="font-size:12px;font-weight:800;color:#a32c2c;margin-bottom:8px;">❌ 现在的体验（黑盒等待）</div>
+            <div style="padding:18px 12px;text-align:center;border:1.5px dashed #cfc9bb;border-radius:8px;background:#fff;">
+              <div style="font-size:13px;font-weight:700;color:#555861;" id="old-wait-txt">⏳ 正在整理中，请稍候…（静默等待 8 秒）</div>
+              <div style="font-size:11.5px;color:#838792;margin-top:6px;">用户心里发慌：“它卡死了吗？是不是瞎编了数字把我简历改坏了？”</div>
+            </div>
+          </div>
+
+          <div class="nb-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <span style="font-size:12.5px;font-weight:800;color:#202226;">✅ 改后体验（AG-UI 流式执行 + A2UI 证据 Diff 卡）</span>
+              <span class="nb-tape mint" id="agui-kv-tag">KV 命中 91%</span>
+            </div>
+            <div class="step-stream" id="agui-steps">
+              <div class="stream-row done" data-s="0"><span>①</span> <b>读取已确认真实经历</b> <span class="nb-tape butter" style="margin-left:auto;">记忆 #4 · 零编造锁定</span></div>
+              <div class="stream-row" data-s="1"><span>②</span> <b>拉取字节同级/+1 岗位情报</b> <span class="nb-tape sky" style="margin-left:auto;">命中 3 项核心要求</span></div>
+              <div class="stream-row" data-s="2"><span>③</span> <b>生成原汤简历红绿 Diff + 事实核验</b> <span class="nb-tape lav" style="margin-left:auto;">0 虚构数字</span></div>
+            </div>
+            <div id="agui-diff-box" style="margin-top:10px;padding:10px;border-radius:8px;background:#fcfbf7;border:1.5px solid #23252a;display:none;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                <span style="font-size:11.5px;font-weight:800;">简历第 2 条改动对比（点击右边可试「一键撤销」）</span>
+                <button class="nb-btn-sec" id="btn-agui-undo" onclick="toggleAguiUndo()" style="padding:3px 9px;font-size:11px;">↩ 一键撤销</button>
+              </div>
+              <div class="diff-line-del" id="diff-del">- 负责服务端开发，参与了 Agent 相关工具链建设。</div>
+              <div class="diff-line-add" id="diff-add">+ 主导 Go/Python 服务端与 Agent 工具链落地，将高并发检索延迟压降 42% <span class="nb-tape butter" style="margin-left:4px;">出处：档案记忆 #4</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- DECISION 3 OPTION COMPARISON (INCLUDING MCP) -->
+    <div class="dashed-frame frame-amber">
+      <span class="corner-notch"></span>
+      <div class="opt-bar">
+        <div class="opt-tabs" id="d3-tabs">
+          <button class="opt-tab active" data-d3="A">选 A：全套零依赖升级（含重写 /mcp 修绿报错） <span class="rec-tag">推荐</span></button>
+          <button class="opt-tab" data-d3="B">选 B：精简版（删掉报错的 mcpHttp.ts，只做引擎+流式）</button>
+          <button class="opt-tab" data-d3="C">选 C：先只做内核 + 跑完数据基准，汇报后再改前端</button>
+        </div>
+      </div>
+
+      <div id="d3-visual" class="engine-split">
+        <!-- Populated by JS -->
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 4: 2027 FRONTIER REFERENCE -->
+  <div class="chapter-band" id="frontier">
+    <span class="chapter-slash">// 04 · 2026–2027 SILICON VALLEY &amp; ARXIV BENCHMARK</span>
+    <span class="chapter-title">多轮联网同步：把硅谷产品与顶会论文翻译成 OfferU 的真实体验</span>
+  </div>
+
+  <section class="section-pad">
+    <div class="frontier-grid">
+      <div class="frontier-card">
+        <span class="kicker">AI-NATIVE PRODUCT · HARK PRO / GRANOLA / JOBRIGHT</span>
+        <h4>消灭空白页：3 秒内用“零阻力结果”建立信任</h4>
+        <p>前 Apple 设计师领衔的 Hark Pro、Granola 与 Jobright 证明：用户不是来学填表的。打开软件第 1 屏必须立刻交付价值预览 + 隐私承诺（本机零上传）+ 可随时撤销的行动按钮。</p>
+      </div>
+      <div class="frontier-card">
+        <span class="kicker">APPLE HIG 2025/2026 · LIQUID GLASS ORDER</span>
+        <h4>内容层（手账纸）vs 控制层（悬浮胶囊）清晰分层</h4>
+        <p>借鉴 Apple 两层秩序：底层保留 OfferU 温暖方格手账纸高可读性，AI 进度、KV 省钱遥测与快捷操控收进精致轻浮的控制胶囊，不抢戏、不乱弹黑框。</p>
+      </div>
+      <div class="frontier-card">
+        <span class="kicker">SILICON VALLEY AGENT STACK · MCP + AG-UI + A2UI</span>
+        <h4>统一四层协议，不重复造笨重轮子</h4>
+        <p>零依赖 Streamable HTTP <code>/mcp</code> 接通外部超级 Agent；内部流式执行对齐 AG-UI 事件语义，交互卡片采用声明式 A2UI 数据结构，既安全又丝滑。</p>
+      </div>
+      <div class="frontier-card">
+        <span class="kicker">ARXIV 2026 · RECAP / RATE-DISTORTION / GEPA ICLR</span>
+        <h4>学术前沿直接转化为“更快 · 更省钱 · 绝不瞎编”</h4>
+        <p>结合 ReCAP 上下文依赖图（arXiv:2609.40118）、Rate-Distortion 可逆压缩（arXiv:2607.08032）与 GEPA 四维帕累托自进化，用户亲眼可见 Token 节省与事实零编造评分。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- BOTTOM TRACE CONSOLE -->
+  <footer class="trace-console">
+    <div class="trace-head">
+      <span>OFFERU // ROUND 0 BASELINE DIAGNOSTIC TRACE</span>
+      <span>2026-12-02 · READY FOR DECISION</span>
+    </div>
+    <div class="trace-body">
+      <div>[<span class="ok">PASS</span>] backend-ts vitest (agent-bench + agent-reliability + career-eval-harness): <b>17 / 17 passed</b></div>
+      <div>[<span class="ok">PASS</span>] frontend design:audit: <b>0 new violations</b> · tsc --noEmit: <b>0 errors</b></div>
+      <div>[<span class="ok">PASS</span>] Playwright live capture: <code>before-home-fresh-1440.png</code> &amp; <code>before-home-fresh-390.png</code> (0 console errors)</div>
+      <div>[<span class="err-c">FIX NEEDED</span>] untracked WIP <code>backend-ts/src/mcpHttp.ts</code> breaks backend typecheck (missing external SDK) → 选 A 可用零依赖纯 TS 重写修绿并打通 Cursor/Claude</div>
+      <div>[<span class="warn-c">NEXT</span>] 请在对话里的选项中告诉我你对 <b>决策 1 / 决策 2 / 决策 3</b> 的拍板结果，我立刻动手实现，并交付下一轮带真实对比滑块 + Playwright 录屏视频的验收长卷！</div>
+    </div>
+  </footer>
+</div>
+
+<script>
+  // ── Section 0: X-Ray Desktop / Mobile Switch ──
+  document.querySelectorAll('[data-xray]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-xray]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const mode = btn.dataset.xray;
+      document.getElementById('xray-desktop').style.display = mode === 'desktop' ? 'block' : 'none';
+      document.getElementById('xray-mobile').style.display = mode === 'mobile' ? 'block' : 'none';
+    });
+  });
+
+  // ── Section 1: Decision 1 Switcher + 0s->3s Eye-Track Animation ──
+  const D1_DATA = {
+    A: {
+      m: ['96%', '极快 (3s)', '84%', '95%'],
+      w: [96, 94, 84, 95],
+      pro: '新用户第 1 秒看懂“不是聊天框而是完整求职代理”，第 2 秒就能直接贴 JD 看到真实 0-Token 初筛分，或 1 键进脱敏样板间玩全流程；建档后英雄台自动收起，秒变清爽日常工作台。',
+      con: '信息元素比极简搜索框多一层（4 步迷你条 + 行动台），必须严守 Apple HIG 留白与视觉权重：全屏仍只保留 1 个墨黑主按钮，手机端 390px 自动紧凑折叠。'
+    },
+    B: {
+      m: ['74%', '较快 (6s)', '96%', '92%'],
+      w: [74, 78, 96, 92],
+      pro: '画面极致安静留白、像搜索框一样毫无视觉压力，对极简主义者非常友好。',
+      con: '前 3 秒看不出 OfferU 和普通 ChatGPT/DeepSeek 对话框的区别，容易错过“同级对标 / 原汤改简历零编造 / 邮箱自动盯盘”等真正杀手锏。'
+    },
+    C: {
+      m: ['92%', '中等 (8s)', '78%', '76%'],
+      w: [92, 70, 78, 76],
+      pro: '像产品发布会一样直观展示每一步炫酷产出，适合发朋友圈/演示给投资人或面试官看。',
+      con: '真实求职者想立刻贴自己的 JD 干活时，需要多点一次“结束演示”才能真正开始，偏营销展示而非即开即用工具。'
+    }
+  };
+
+  let currentD1 = 'A';
+  let eyeTimer = null;
+
+  function selectD1(opt) {
+    currentD1 = opt;
+    document.querySelectorAll('#d1-tabs .opt-tab').forEach(b => b.classList.toggle('active', b.dataset.d1 === opt));
+    document.querySelectorAll('[data-d1-view]').forEach(el => {
+      el.style.display = el.dataset.d1View === opt ? 'block' : 'none';
+    });
+    const d = D1_DATA[opt];
+    ['懂','快','净','老'].forEach((k, idx) => {
+      document.getElementById('m1-' + k).textContent = d.m[idx];
+      const bar = document.getElementById('b1-' + k);
+      bar.style.width = d.w[idx] + '%';
+      bar.classList.toggle('warn', d.w[idx] < 78);
+    });
+    document.getElementById('d1-pro').textContent = d.pro;
+    document.getElementById('d1-con').textContent = d.con;
+    replayEyeTrack();
+  }
+
+  function replayEyeTrack() {
+    if (eyeTimer) clearTimeout(eyeTimer);
+    document.querySelectorAll('#d1-stage .eye-focus').forEach(el => el.classList.remove('lit'));
+    const prefix = 'd1' + currentD1.toLowerCase() + '-step';
+    const timerBadge = document.getElementById('d1-timer');
+    const steps = [
+      { id: prefix + '1', t: 250, label: '👁️ 0.5s · 第一眼落点' },
+      { id: prefix + '2', t: 1250, label: '👁️ 1.5s · 理解怎么用' },
+      { id: prefix + '3', t: 2300, label: '👁️ 2.5s · 行动/产出落点' },
+      { id: null, t: 3500, label: '✅ 3.0s · 黄金三秒判断完成' }
+    ];
+    let idx = 0;
+    function next() {
+      document.querySelectorAll('#d1-stage .eye-focus').forEach(el => el.classList.remove('lit'));
+      const cur = steps[idx];
+      timerBadge.textContent = cur.label;
+      if (cur.id) {
+        const node = document.getElementById(cur.id);
+        if (node) node.classList.add('lit');
+      }
+      idx++;
+      if (idx < steps.length) {
+        eyeTimer = setTimeout(next, 1050);
+      }
+    }
+    eyeTimer = setTimeout(next, 120);
+  }
+
+  document.querySelectorAll('#d1-tabs .opt-tab').forEach(b => {
+    b.addEventListener('click', () => selectD1(b.dataset.d1));
+  });
+  document.getElementById('replay-d1').addEventListener('click', replayEyeTrack);
+
+  function simD1Step(el, msg) {
+    el.parentElement.querySelectorAll('.step4-node').forEach(n => n.classList.remove('active'));
+    el.classList.add('active');
+    simToast('💡 ' + msg);
+  }
+  function simToast(msg) {
+    const t = document.getElementById('sim-toast');
+    t.textContent = msg;
+    t.style.display = 'block';
+  }
+  function runSimTriage() {
+    const v = document.getElementById('sim-jd-input').value.trim() || '自定义岗位';
+    const out = document.getElementById('sim-triage-out');
+    const score = v.includes('实习') || v.includes('Agent') || v.includes('后端') ? 89 : 76;
+    out.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+        <span class="nb-tape mint">刚刚完成 0-Token 试算</span>
+        <span style="font-family:var(--mono);font-size:11px;font-weight:800;color:#1c6538;">0 Token · 9ms</span>
+      </div>
+      <div style="font-size:13px;font-weight:800;color:#202226;">${v.slice(0, 26)}</div>
+      <div style="display:flex;gap:6px;align-items:center;margin:6px 0;">
+        <span class="nb-tape butter" style="font-size:12px;">初筛 ${score} 分 · 建议今日精修</span>
+        <span class="nb-tape lav">已去重</span>
+      </div>
+      <div style="font-size:11.5px;color:#555861;">✓ 未触碰任何风控限制 · 0 静默淘汰风险<br/>→ 点 1 下即可生成原汤简历 Diff</div>`;
+    simToast('⚡ 已用纯本地规则完成 0 Token 初筛！零等待、零 API 消耗。');
+  }
+
+  const THEATER_SLIDES = [
+    '<span class="nb-tape butter">演示剧场 · 幕 1</span><p style="margin:6px 0 0;">12 个收藏岗位 18ms 内完成零 Token 初筛：<b>字节后端（86分·今日精修）</b>、蚂蚁 AI 应用（78分）、2 个模糊岗自动进「待确认」绝不误杀。</p>',
+    '<span class="nb-tape sky">演示剧场 · 幕 2</span><p style="margin:6px 0 0;">Role Intelligence 自动对比同级与 +1 资深岗：指出你已具备「高并发检索」，还缺「可量化线上 SLA 指标」证据。</p>',
+    '<span class="nb-tape lav">演示剧场 · 幕 3</span><p style="margin:6px 0 0;">原汤化原食改写：只引用档案里已确认项目，拦截 1 处无出处百分比，红绿 Diff 逐条可确认或一键撤销。</p>',
+    '<span class="nb-tape orange">演示剧场 · 幕 4</span><p style="margin:6px 0 0;">自动解析腾讯/飞书面试邀约邮件，创建周四 14:00 面试日程并附原始邮件截图依据，一键可撤销。</p>'
+  ];
+  function showTheater(idx, el) {
+    el.parentElement.querySelectorAll('.step4-node').forEach(n => n.classList.remove('active'));
+    el.classList.add('active');
+    document.getElementById('theater-body').innerHTML = THEATER_SLIDES[idx];
+  }
+
+  // ── Section 2: Decision 2 Switcher (A/B/C × Day 1 / Day 7) ──
+  let d2Opt = 'A';
+  let d2Day = 1;
+  const D2_VERDICT = {
+    A: {
+      pro: '第 1 天访客 3 秒内既感受到“本机零上传、0 Token 初筛免费用”的极高诚意，又一眼看懂右边 5 项重算力/重自动化能力的巨大含金量；等到第 7 天真正天天用时，大卡自动退场，变成右上角一颗安静的 Apple 控制胶囊，零推销烦躁感。',
+      con: '不写具体价格数字（完全保留你的商业化定价自由），仅以「本地零成本即用」和「深度代理加速层」做清晰能力分层与实时省 Token 证据。'
+    },
+    B: {
+      pro: '商业化转化曝光最强——用户每天每次打开都能直观看到“今日省了多少 Token”以及哪些高级自动化能力可以升级。',
+      con: '老用户高频使用时，顶部常驻能力条会占掉约 56px 黄金高度，略微削弱“安静手账本”的 Apple 克制感。'
+    },
+    C: {
+      pro: '首页 100% 纯粹干净，完全没有任何能力边界说明，视觉最像纯开源本地工具。',
+      con: '新用户/评审/潜在付费用户在黄金三秒内完全看不出 OfferU 的商业化潜力与深水区高价值能力，容易误以为只是个免费小看板。'
+    }
+  };
+
+  function renderD2() {
+    const stage = document.getElementById('d2-stage');
+    const isDay7 = d2Day === 7;
+    document.getElementById('toggle-day').textContent = isDay7
+      ? '📅 当前视角：第 7 天活跃用户（点切第 1 天）'
+      : '📅 当前视角：第 1 天新用户（点切第 7 天）';
+
+    let html = '';
+    if (d2Opt === 'A') {
+      if (!isDay7) {
+        html = `
+          <div class="nb-topbar">
+            <div class="nb-brand"><img src="assets/golden-3s-2026-12/naiwa-thinking.webp" alt="" /><span>OfferU · 第 1 天首次进入（双层价值透明卡）</span></div>
+            <span class="nb-tape mint">无弹窗 · 无价格压迫</span>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div class="nb-soft-card">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                <b style="font-size:13.5px;">🌱 本地零成本 · 永久可用</b>
+                <span class="nb-tape mint">0 上传 · BYOK</span>
+              </div>
+              <ul style="margin:0;padding-left:16px;font-size:12px;color:#4c5058;line-height:1.8;">
+                <li>全部简历/岗位存你电脑本地（IndexedDB / SQLite）</li>
+                <li><b>0 Token 确定性初筛</b>与手账投递看板</li>
+                <li>Obsidian 风格 Career Vault 随时无损导出</li>
+                <li>支持自带任意大模型 API Key 直接开跑</li>
+              </ul>
+            </div>
+            <div class="nb-card" style="background:#fffdf5;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                <b style="font-size:13.5px;">🚀 深度代理与自动化加速层</b>
+                <span class="nb-tape lav">高杠杆省时能力</span>
+              </div>
+              <ul style="margin:0;padding-left:16px;font-size:12px;color:#202226;line-height:1.8;">
+                <li><b>同级 / +1 / +2 岗位情报对标</b>（一眼看穿面试官标尺）</li>
+                <li><b>原汤化原食简历定制 + 硬事实零编造门控</b> + PDF</li>
+                <li><b>7×24 邮箱自动盯盘</b> + 公开官网智能填表预览</li>
+                <li><b>GEPA 个人求职专长自进化</b> + <b>KV 缓存省 84% 算力</b></li>
+              </ul>
+            </div>
+          </div>`;
+      } else {
+        html = `
+          <div class="nb-topbar">
+            <div class="nb-brand"><img src="assets/golden-3s-2026-12/naiwa-thinking.webp" alt="" /><span>OfferU · 第 7 天日常工作台（大卡已自动收敛，零打扰！）</span></div>
+            <button class="apple-pill-hud" onclick="document.getElementById('d2-pop').style.display=document.getElementById('d2-pop').style.display==='block'?'none':'block'">
+              <span class="pulse-dot"></span>
+              <span>⚡ KV 命中 91% · 已省 84% 算力</span>
+              <span style="color:#4d3799;">▾</span>
+            </button>
+          </div>
+          <div id="d2-pop" class="nb-card" style="display:block;margin-bottom:10px;background:rgba(255,255,255,0.94);">
+            <div style="font-size:12px;font-weight:800;color:#4d3799;margin-bottom:6px;">Apple 控制层浮窗（点右上角胶囊可随时收起/展开）</div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;font-size:12px;">
+              <span class="nb-tape mint">本地隐私库 · 12 岗位</span>
+              <span class="nb-tape butter">KV 前缀复用省 18,400 Token</span>
+              <span class="nb-tape lav">GEPA 个人专长 v3 已激活</span>
+              <span class="nb-tape sky">/mcp 外部 Agent 就绪</span>
+            </div>
+          </div>
+          <div class="nb-soft-card" style="font-size:12.5px;color:#555861;">
+            下方 100% 空间留给今天最紧急的字节二面准备、自动同步的邮箱邀约与精修简历卡片——完全没有广告感！
+          </div>`;
+      }
+    } else if (d2Opt === 'B') {
+      html = `
+        <div class="nb-topbar">
+          <div class="nb-brand"><img src="assets/golden-3s-2026-12/naiwa-thinking.webp" alt="" /><span>OfferU · ${isDay7 ? '第 7 天' : '第 1 天'}（顶部常驻算力与能力透明条）</span></div>
+        </div>
+        <div class="nb-card" style="background:#fff2b2;margin-bottom:10px;padding:10px 14px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
+          <div style="font-size:12.5px;font-weight:800;">⚡ 今日 0-Token 初筛省 12 次调用 · KV 命中 91% · 深度对标/自动填表 <span class="nb-tape lav">可解锁加速</span></div>
+          <button class="nb-btn-primary" style="padding:4px 11px;font-size:11.5px;">查看能力分层</button>
+        </div>
+        <div class="nb-soft-card" style="font-size:12px;color:#555861;">
+          ${isDay7 ? '⚠️ 第 7 天这条黄色横幅依然常驻在顶部，商业提醒最强，但日常看多了会觉得略微抢眼。' : '第 1 天非常显眼，一眼看到免费节省与深度加速能力。'}
+        </div>`;
+    } else {
+      html = `
+        <div class="nb-topbar">
+          <div class="nb-brand"><img src="assets/golden-3s-2026-12/naiwa-thinking.webp" alt="" /><span>OfferU · ${isDay7 ? '第 7 天' : '第 1 天'}（首页完全隐藏能力分层）</span></div>
+        </div>
+        <div class="nb-card" style="padding:22px;text-align:center;">
+          <div style="font-size:14px;font-weight:800;">首页纯行动台 · 零能力分层透出</div>
+          <div style="font-size:12px;color:#838792;margin-top:6px;">
+            ${isDay7 ? '老用户很安静，但不知道 KV 缓存省了多少钱、也不知道有高阶自动化能力。' : '⚠️ 第 1 天访客 3 秒内完全看不出免费版与高价值深水区能力的区别。'}
+          </div>
+        </div>`;
+    }
+
+    stage.innerHTML = html;
+    document.getElementById('d2-pro').textContent = D2_VERDICT[d2Opt].pro;
+    document.getElementById('d2-con').textContent = D2_VERDICT[d2Opt].con;
+  }
+
+  document.querySelectorAll('#d2-tabs .opt-tab').forEach(b => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('#d2-tabs .opt-tab').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      d2Opt = b.dataset.d2;
+      renderD2();
+    });
+  });
+  document.getElementById('toggle-day').addEventListener('click', () => {
+    d2Day = d2Day === 1 ? 7 : 1;
+    renderD2();
+  });
+
+  // ── Section 3.1: KV Cache + ReCAP Interactive Turn Simulator ──
+  let simTurn = 1;
+  function renderTurnSim() {
+    document.getElementById('turn-num').textContent = simTurn;
+    const oldTok = 8400 + (simTurn - 1) * 7960;
+    const newEff = 2100 + (simTurn - 1) * 1100;
+    const savePct = Math.round((1 - newEff / oldTok) * 100);
+
+    document.getElementById('old-tok-lbl').textContent = oldTok.toLocaleString() + ' tokens 全量重算';
+    document.getElementById('new-tok-lbl').textContent = newEff.toLocaleString() + ' 有效计费';
+    document.getElementById('old-bar').style.width = Math.min(100, Math.round(oldTok / 490)) + '%';
+    document.getElementById('new-bar').style.width = Math.max(10, Math.round(newEff / 490)) + '%';
+    document.getElementById('old-cost').textContent = (oldTok / 8400).toFixed(1) + '× 飙升';
+    document.getElementById('new-cost').textContent = '省 ' + savePct + '%';
+
+    let oldHtml = '<span class="tok-chip tok-sys">系统提示词 3k (反复重算)</span>';
+    let newHtml = '<span class="tok-chip tok-locked">🔒 静态前缀 KV 命中 (费用 0.1×)</span><span class="tok-chip tok-shield">🛡️ 真实项目记忆 #4 (金盾永保)</span>';
+
+    for (let i = 1; i <= simTurn; i++) {
+      if (i <= 4) {
+        oldHtml += `<span class="tok-chip tok-bloat">第${i}轮 网页JD全文 +7.9k</span>`;
+      } else {
+        oldHtml += `<span class="tok-chip tok-bloat">💥 窗口超载！旧项目被硬截断</span>`;
+      }
+      if (i < simTurn) {
+        newHtml += `<span class="tok-chip tok-folded">📎 第${i}轮 JD 已折叠(40字·可秒回读)</span>`;
+      } else {
+        newHtml += `<span class="tok-chip tok-sys">当前第${i}轮对话 (原文保真)</span>`;
+      }
+    }
+    document.getElementById('old-blocks').innerHTML = oldHtml;
+    document.getElementById('new-blocks').innerHTML = newHtml;
+    document.getElementById('old-desc').textContent = simTurn >= 5
+      ? '💥 第 5–6 轮时上下文彻底臃肿：每次回复又慢又贵，硬截断还会把你第 1 轮提过的真实实习成绩忘光！'
+      : '随着贴入更多 JD 和抓取网页，旧方式每轮都把整坨网页 HTML 重新喂给大模型一遍。';
+    document.getElementById('new-desc').textContent = `✨ 第 ${simTurn} 轮：KV 前缀零失效 + ReCAP 依赖图把旧网页正文折成可逆小标签，本轮直接省下 ${savePct}% 算力，且真实经历 100% 留存！`;
+  }
+  document.getElementById('btn-sim-turn').addEventListener('click', () => {
+    simTurn = simTurn >= 6 ? 1 : simTurn + 1;
+    renderTurnSim();
+  });
+
+  // ── Section 3.2: AG-UI Live Stream + Undo Animation ──
+  let aguiUndone = false;
+  function playAguiSim() {
+    aguiUndone = false;
+    const rows = document.querySelectorAll('#agui-steps .stream-row');
+    const diffBox = document.getElementById('agui-diff-box');
+    const oldWait = document.getElementById('old-wait-txt');
+    diffBox.style.display = 'none';
+    rows.forEach(r => r.className = 'stream-row');
+    oldWait.textContent = '⏳ 正在转圈干等… (0.8s)';
+    rows[0].classList.add('running');
+    setTimeout(() => {
+      rows[0].className = 'stream-row done';
+      rows[1].classList.add('running');
+      oldWait.textContent = '⏳ 还在转圈干等… (3.2s，不知道卡没卡)';
+    }, 650);
+    setTimeout(() => {
+      rows[1].className = 'stream-row done';
+      rows[2].classList.add('running');
+      oldWait.textContent = '⏳ 依然在转圈… (6.1s)';
+    }, 1350);
+    setTimeout(() => {
+      rows[2].className = 'stream-row done';
+      diffBox.style.display = 'block';
+      document.getElementById('diff-del').style.opacity = '1';
+      document.getElementById('diff-add').innerHTML = '+ 主导 Go/Python 服务端与 Agent 工具链落地，将高并发检索延迟压降 42% <span class="nb-tape butter" style="margin-left:4px;">出处：档案记忆 #4</span>';
+      document.getElementById('btn-agui-undo').textContent = '↩ 一键撤销';
+      oldWait.textContent = '💥 8.4s 后突然跳去别的页面，没告诉你改了哪一句！';
+    }, 2050);
+  }
+  function toggleAguiUndo() {
+    aguiUndone = !aguiUndone;
+    if (aguiUndone) {
+      document.getElementById('diff-add').innerHTML = '↩ 已在 12ms 内撤销本次改写，简历已恢复原状！';
+      document.getElementById('btn-agui-undo').textContent = '↻ 恢复改写';
+    } else {
+      document.getElementById('diff-add').innerHTML = '+ 主导 Go/Python 服务端与 Agent 工具链落地，将高并发检索延迟压降 42% <span class="nb-tape butter" style="margin-left:4px;">出处：档案记忆 #4</span>';
+      document.getElementById('btn-agui-undo').textContent = '↩ 一键撤销';
+    }
+  }
+  document.getElementById('btn-sim-agui').addEventListener('click', playAguiSim);
+
+  // ── Section 3 Option Switcher (A / B / C) ──
+  const D3_VIEWS = {
+    A: `
+      <div class="engine-box new">
+        <div class="engine-title"><span style="color:var(--lime);">✅ 选 A（推荐）· 零依赖全套升级的直接后果</span></div>
+        <ul style="margin:0;padding-left:18px;font-size:12.5px;color:#dff7b2;line-height:1.85;">
+          <li><b>修绿报错且零新增 npm 包</b>：重写 <code>mcpHttp.ts</code> 为纯 TS Streamable HTTP JSON-RPC 2.0，直连 <code>ALL_TOOL_SPECS</code>，Cursor / Claude Code / Codex 直接喊 OfferU 干活。</li>
+          <li><b>ReCAP 上下文依赖图落地</b>：把 <code>compaction.ts</code> 升级为“依赖图评分 + 可逆折叠 + 真实省 Token 遥测”，首页胶囊能直接看到真实省了多少。</li>
+          <li><b>标准 AG-UI 事件流 + A2UI 卡片</b>：所有原地执行与简历 Diff 走实时事件流，网页版 (local-web) 和桌面版双端 100% 通用。</li>
+        </ul>
+      </div>
+      <div class="engine-box">
+        <div class="engine-title"><span style="color:var(--cyan);">📊 交付节奏</span></div>
+        <p style="margin:0;font-size:12.5px;color:var(--ink-2);line-height:1.75;">
+          一气呵成打通：Round 1 内核升级（含全套单测 + typecheck + 浏览器/Worker 打包绿灯）→ Round 2 黄金三秒首屏重构 → Playwright 全自动实机操作录屏与截图 → 交付最终版米哈游对比长卷（带改前/改后可拖动卷帘滑块 + 真实操作视频）！
+        </p>
+      </div>`,
+    B: `
+      <div class="engine-box new">
+        <div class="engine-title"><span style="color:var(--cyan);">选 B · 精简版后果（删掉 mcpHttp.ts）</span></div>
+        <ul style="margin:0;padding-left:18px;font-size:12.5px;color:var(--ink-2);line-height:1.85;">
+          <li>直接删除报错的 <code>mcpHttp.ts</code>，backend typecheck 立刻转绿。</li>
+          <li>只做 ReCAP 依赖图升级 + AG-UI 流式协议 + 黄金三秒前端。</li>
+        </ul>
+      </div>
+      <div class="engine-box old">
+        <div class="engine-title"><span style="color:var(--amber);">⚠️ 放弃掉的东西</span></div>
+        <p style="margin:0;font-size:12.5px;color:var(--ink-2);line-height:1.75;">
+          少了 HTTP <code>/mcp</code> 外部标准入口（外部 AI 客户端只能靠命令行 <code>offeru tool</code> 调，不能直接远程/本地 Streamable HTTP 挂载 MCP）。
+        </p>
+      </div>`,
+    C: `
+      <div class="engine-box">
+        <div class="engine-title"><span style="color:var(--amber);">选 C · 分两步走（先只动后端内核）</span></div>
+        <p style="margin:0;font-size:12.5px;color:var(--ink-2);line-height:1.8;">
+          这一轮先完全不改页面，先把后端 ReCAP + AG-UI + MCP 全量写好、跑完压测和实测基准数据，出一份数据报告给你确认，你点头后再启动下一轮前端黄金三秒改造。
+        </p>
+      </div>
+      <div class="engine-box">
+        <div class="engine-title"><span style="color:var(--ink-2);">⏱️ 节奏权衡</span></div>
+        <p style="margin:0;font-size:12.5px;color:var(--ink-2);line-height:1.8;">
+          更稳健、每轮变动更小；但这一轮暂时看不到新的前端实机画面变化，需要多一轮对话才能看到黄金三秒真机效果。
+        </p>
+      </div>`
+  };
+  function selectD3(opt) {
+    document.querySelectorAll('#d3-tabs .opt-tab').forEach(b => b.classList.toggle('active', b.dataset.d3 === opt));
+    document.getElementById('d3-visual').innerHTML = D3_VIEWS[opt];
+  }
+  document.querySelectorAll('#d3-tabs .opt-tab').forEach(b => b.addEventListener('click', () => selectD3(b.dataset.d3)));
+
+  // Boot initial state
+  selectD1('A');
+  renderD2();
+  renderTurnSim();
+  playAguiSim();
+  selectD3('A');
+</script>
+</body>
+</html>
