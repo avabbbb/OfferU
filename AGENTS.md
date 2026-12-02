@@ -80,3 +80,10 @@ OfferU 的定位是 **Hark for Career**（**Hark 的自然主动体验 × Obsidi
   - 用户偏好：用户说要 / 不要、以后都…，或纠正了产出。尽量用原话，不放大成「总是」；写日期 | 场景 | 偏好 | 落到哪。
   - 同一问题更新原行不重复加；修好在行尾标「→ 已修 <commit>」。只写事实，原因不确定写「待查」；不写手机、邮箱、token、JD 或简历原文，岗位用 #id。
   - 改提示词、工具、评测前先读它；做法和已记录偏好冲突先问用户。真实数据先脱敏再进 Regression。
+
+## 开发者记忆与 Dreaming（跨会话持续认知）
+
+- **四层职责分离**：`AGENTS.md`（稳定宪法与导航）· `docs/`（正式设计/架构/评测规范）· `memory/`（Agent 跨会话认知层，不是 Docs 副本）· `artifacts/`（评测结果、截图与 Trace 证据）。
+- **会话启动加载**：新开发会话先读 `memory/MEMORY.md`（硬预算 ≤ 2,000 Tokens）与 `memory/STATE.md` 掌握当前基线与下一步；经验教训按需读 `memory/LESSONS.md` 与 `memory/topics/`，不把全量文档一次性灌入上下文。
+- **多 Agent 并发写边界**：并行子 Agent 只允许往 `memory/journal/<YYYY-MM-DD>-<slug>.md` 追加观察与证据路径，**不得并发直接改写 `memory/MEMORY.md`**；统一由单写者运行 `node scripts/dream/dream.mjs`（遵循 `.agents/skills/dreaming/SKILL.md`）按 Capture → Consolidate → Verify → Publish（含 NOOP）原子合并，并用 `node scripts/dream/memory-check.mjs` 做路径验真、Token 预算与防泄密门禁。
+- **双大脑硬防火墙与越权拦截**：`memory/` 只存**开发者工程记忆**，严禁写入真实用户简历、密钥、Token 或私人对话（求职者产品记忆永远留在用户本机 SQLite/IndexedDB）；Dreaming Worker 若建议修改 `AGENTS.md`、安全边界或核心架构，只允许写入 `memory/proposals/` 等待人类批准，绝不自行修改宪法。

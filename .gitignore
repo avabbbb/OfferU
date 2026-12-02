@@ -162,3 +162,6 @@ Videos/
 # ---- TS backend local state ----
 backend-ts/.data/
 backend-ts/coverage/
+
+# ---- Dreaming single-writer runtime lock ----
+memory/.dream-lock

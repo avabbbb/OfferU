@@ -54,7 +54,7 @@
 | `docs/DOGFOOD.md` | `CURRENT`（已更新） | 记录本轮 Outer RSI 捕获并修复的 5 类真实根因缺陷（均脱敏） |
 | `docs/sync.md` | `CURRENT` | 与 `packages/sync`（19/19 通过）一致 |
 | `docs/route-coverage.md` | `CURRENT` | 由 `test/route-coverage.test.ts` 自动化守卫 |
-| `docs/design/*.md` | `CURRENT` | 遵循 v3 Glass 视觉与组件规范，`design:audit` 新增违规为 0 |
+| `docs/design/*.md` | `CURRENT` | 已演进至 v4 Notebook Companion（手账陪伴风，旧 v1–v3 归档在 `docs/design/archive/`），`design:audit` 新增违规为 0 |
 | `docs/RESEARCH_FORMAT.md` / `docs/DEVELOPMENT.md` / `docs/DEPLOY-CLOUDFLARE.md` / `docs/CONTRIBUTING.md` | `CURRENT` | 经链接检查无断链 |
 | `README.md` / `README_ZH.md` | `CURRENT`（已更新） | 明确区分 `Implemented & Verified` 与 `Not Verified / Blocked / Planned` |
 | `docs/archive/**` | `HISTORICAL` | 仅作历史存档，不作现行指令 |

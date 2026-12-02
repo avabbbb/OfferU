@@ -109,8 +109,8 @@ changes(id, at, actor, summary, type, record_id, before JSON, after JSON, undone
 
 ## 6. 简历渲染
 
-- 简历是 doc（kind=resume）：结构化的 resume（basics + sections / items / bullets，见 core/resume_model.py）是唯一事实源，style 是排版（模板、字体、字号、行距、间距、边距、主题色、证件照、校徽）；body 由结构派生。
-- core/resume.py 从结构直接渲染 HTML，每个可编辑元素带 data-path（如 sections.1.items.0.bullets.2），预览里点哪儿就定位到左侧表单哪儿。
+- 简历是 doc（kind=resume）：结构化的 resume（basics + sections / items / bullets，见 `packages/core/src/resume/model.ts`）是唯一事实源，style 是排版（模板、字体、字号、行距、间距、边距、主题色、证件照、校徽）；body 由结构派生。
+- `packages/core/src/resume/render.ts` 从结构直接渲染 HTML，每个可编辑元素带 data-path（如 sections.1.items.0.bullets.2），预览里点哪儿就定位到左侧表单哪儿。
 - 正文和要点存轻量标记：双星号粗体、单星号斜体、方括号文字接圆括号链接、行首每 2 个空格缩进一级、{center} / {right} / {justify} 对齐、减号或「1.」开头的列表。前端 lib/richMarkup.ts 和后端渲染一一对应。
 - 预览（POST /api/resume/render）和 PDF（GET /api/resume/{id}/pdf、export_resume_pdf）用同一个渲染函数和同一份模板 CSS，所以纸面就是导出的样子。
 - PDF 用 Playwright 驱动本机的 Chrome 或 Edge 打印，不随安装包带浏览器。
@@ -199,14 +199,14 @@ Gmail API 的读写权限是受限 scope（未审核的 OAuth 应用只能加 10
 
 ## 11. 前端
 
-> **新增及迁移 UI 规范（唯一有效依据）**：[`docs/design/visual-system.md`](design/visual-system.md)，配套 Tokens 在 `frontend/src/styles/design-tokens.css`。组件规格见 [`docs/design/components.md`](design/components.md)，组件代码在 `frontend/src/components/ui/`（Radix Primitives + `--ou-*` Token）。2026-11-13 起全站旧变量已桥接到色卡 v2；本节描述与 v2 冲突时以 v2 为准。
+> **新增及迁移 UI 规范（唯一有效依据）**：[`docs/design/visual-system.md`](design/visual-system.md)（2026-12-01 起为 **v4 Notebook Companion / 手账陪伴风**，旧版 v1–v3 归档在 `docs/design/archive/`），配套 Tokens 在 `frontend/src/styles/design-tokens.css`。组件规格见 [`docs/design/components.md`](design/components.md)，组件代码在 `frontend/src/components/ui/`（Radix Primitives + `--ou-*` Token）。本节下文如有早期描述冲突，一律以 `visual-system.md` 为准。
 
 - Vite + React + HashRouter，`lib/core.ts` 提供 `tool()`、`useTool()`（SWR）、`write()`（写完全局刷新）。页面只调工具，不调其他接口。
 - 页面：今天 `/`、岗位 `/jobs`、岗位详情 `/jobs/:id`、简历 `/resume/:id?`、档案 `/profile`（和简历同一个导航项，两个标签）、面试 `/interview`、设置 `/settings`。
 - 共用组件：EventList、RecentChanges、JobBoard（今天页投递看板，前端直接 list job 和未完成 event）、TagInput、ChatDoc（PR3）、CommandK（PR3）。简历编辑器：顶栏一行（简历名下拉切换 / 新建 / 改名 / 复制 / 删除 | 排版工具栏，数值是「输入 + 下拉常用值」 | 下载 PDF）；左侧结构化表单，正文是所见即所得编辑框（存轻量标记）；右侧中性浅灰画布上的 A4 预览（只用一层浅阴影托出纸面），悬停模块显示蓝色虚线框，点击定位左侧；第一页分页线是中性灰虚线。简历编辑器配色和岗位页同一套 Notion 式中性色：底色、文字、细线继承全局，卡片纯白、输入框浅灰、标题无衬线、卡片圆角 10px（--radius-card）；主操作（下载 PDF）用墨黑主按钮，和「添加岗位」同一种，报错统一用 --primary-red。对齐：顶栏和左栏内边距都是 0.75rem，左栏卡片左缘对齐顶栏内容，卡片顶对齐右侧画布顶部。
 - 岗位页 /jobs 是多维表格（参考飞书多维表格，调研见 docs/design/jobs-table-research.md）：视图 tab 表格 / 看板 / 甘特；顶栏有搜索、筛选、分组、排序、字段显隐、行高、重置和添加岗位。评估未评估的岗位时走 `POST /api/jobs/evaluate`（SSE：start → job_start / job … → done），按钮显示「正在评估 3/7」；工具 evaluate_jobs 仍是同步调用，供 Agent 和命令行用。表格用 @tanstack/react-table，冻结公司列，悬停行出勾选框和「打开」，勾选后出批量栏，单元格直接改；「打开」进右侧详情抽屉（∧∨ 按当前顺序切换，Esc 关闭，失焦即存）。看板 tab 复用 JobBoard（embedded，不显示标题）。筛选 / 分组 / 排序是 lib/jobView.ts 里的纯函数；视图配置存 localStorage，自动保存。list 结果保留 created_at，给甘特当起点。甘特视图（components/jobs/JobsGantt.tsx，时间计算在 lib/jobGantt.ts，有单测）：左侧冻结岗位列（« / » 可折叠成窄边）、右侧时间轴，周 / 月两档缩放和「今天」按钮，竖红线标今天；条从收藏日画到最后一件事项（进行中的画到今天），颜色跟状态，已结束的变淡；条上菱形是截止 / 笔试 / 面试 / 待办，悬停出事项卡片（标题、类型、时间、备注），拖动按整天改 event.at（保留时刻），工具栏出「撤销」；条是推算的，不能拖。点行内空白处弹小表单，在那天给该岗位加事项（类型 + 标题，回车存、Esc 或失焦取消，表单夹在可视区内）。条整个在可视区外时行内贴边出 ← / →，点了滚到条起点。短条的文字画在条右边；网格按可视宽度往右补满；点条或岗位名打开详情抽屉；筛选 / 分组 / 排序用甘特视图自己的配置。看板列宽随窗口流动（`--ou-kanban-column`，16–22rem），放不下时在看板轨道内横向滚动、按列吸附。
 - 岗位页视觉照 Notion 数据库：表格白底、无外框、无竖线、无行号，只留淡横线；组头「▸ 状态胶囊 数量」，组末「+ 新建」。状态和单选 / 标签是色卡 v2 浅色胶囊：浅底 + 深字 + 同色 1px 描边 + 小圆点；状态下拉按 待办 / 进行中 / 已完成 分组。顶栏是一排灰色图标（生效的变深并带计数），视图 tab 是浅灰圆角底，搜索点了才展开，最右墨黑主按钮「添加岗位」。看板列底 N3 中性色，颜色只留给列头胶囊；卡片是 L2（白底 + 1px 分隔线 + 小阴影，悬停抬起一级），列底「+ 新建」是灰字。甘特左列无竖线、网格更淡，条用状态色浅底，今天是细红线加表头小圆点。
-- 视觉：色卡 v2（Minimal）：暖中性色阶为主、墨黑主按钮、橙色只表示紧急 / 委托、紫色只属于 Agent；字号和间距弹性适配（字号走 Token + clamp()，正文约 13–15px，间距 rem）；页面容器分 reading / default / wide 三种宽度，留白随视口流动；不用徽章、统计卡、彩色按钮、网格背景。状态六色：灰（想投、不投了）、蓝（已投递）、黄（笔试 / 测评）、橙（面试中）、绿（offer）、红（未通过）；单选 / 标签按文字哈希取九色之一，同一个值永远同一色。红色另用于截止和今天线。
+- 视觉：遵循 [`docs/design/visual-system.md`](design/visual-system.md)（v4 Notebook Companion / 手账陪伴风：24px 方格纸画布 + 1.5px 墨线 + 奶油黄选中态 + 糖果荧光胶带标签 + 墨黑胶囊主按钮；橙/珊瑚色表示紧急，紫色属于 Agent；字号与间距全部走 `design-tokens.css` 语义 Token，由 `npm run design:audit` 守门）。状态六色：灰（想投、不投了）、蓝（已投递）、黄（笔试 / 测评）、橙（面试中）、绿（offer）、红（未通过）。
 
 ### 11.1 Agent 侧栏组件规范
 

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "last_commit": "f15bcdea",
+  "last_run_at": "2026-12-02T17:00:00+08:00",
+  "last_status": "INITIALIZED",
+  "runs_count": 0,
+  "processed_journals": [
+    "2026-12-02-v45-shipped.md",
+    "2026-12-02-dreaming-audit.md"
+  ],
+  "core_hashes": {}
+}
