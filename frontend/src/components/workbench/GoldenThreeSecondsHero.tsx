@@ -234,10 +234,9 @@ export function GoldenThreeSecondsHero({ telemetry, onWorkspaceActivated }: Prop
             <img src="/mascot/naiwa-thinking.webp" alt="" width={40} height={40} className="h-10 w-10 object-contain" />
           </div>
           <div className="min-w-0 flex-1 space-y-1.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="ou-nb-tape ou-nb-tape-butter">OfferU · 本地优先 AI 求职代理</span>
-              <span className="ou-nb-tape ou-nb-tape-mint">数据仅存本机 · 0 上传</span>
-              <span className="ou-nb-tape ou-nb-tape-lavender">AG-UI 流式 · 0-Token 初筛就绪</span>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--ou-text-secondary)]">
+              <span className="ou-nb-tape ou-nb-tape-butter">本地优先 · 0 上传</span>
+              <span>无需注册与 API Key，3 秒先看结果</span>
             </div>
             <h1 className="text-[length:var(--ou-type-page)] font-bold leading-tight tracking-[var(--ou-tracking-display)] text-[var(--ou-text-primary)]">
               丢一个 JD 或简历进来，3 秒看清该不该投、简历怎么改

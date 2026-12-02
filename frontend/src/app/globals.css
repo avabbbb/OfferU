@@ -2311,6 +2311,13 @@ body {
   border-radius: var(--ou-radius-pill);
   background: var(--ou-pill-dot);
 }
+.ou-pill.ou-tone-gray {
+  padding-inline: 0.5rem;
+  font-weight: 550;
+}
+.ou-pill.ou-tone-gray::before {
+  display: none;
+}
 .ou-tone-gray { --ou-pill-bg: var(--ou-tone-gray-bg); --ou-pill-border: var(--ou-tone-gray-border); --ou-pill-dot: var(--ou-tone-gray-dot); --ou-pill-text: var(--ou-tone-gray-text); }
 .ou-tone-brown { --ou-pill-bg: var(--ou-tone-brown-bg); --ou-pill-border: var(--ou-tone-brown-border); --ou-pill-dot: var(--ou-tone-brown-dot); --ou-pill-text: var(--ou-tone-brown-text); }
 .ou-tone-orange { --ou-pill-bg: var(--ou-tone-orange-bg); --ou-pill-border: var(--ou-tone-orange-border); --ou-pill-dot: var(--ou-tone-orange-dot); --ou-pill-text: var(--ou-tone-orange-text); }

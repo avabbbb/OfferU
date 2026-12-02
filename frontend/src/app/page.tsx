@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
-import { ArrowUp, Calendar, ChevronDown, ChevronUp, History, Kanban, RotateCcw, Sparkles, Target } from "lucide-react";
+import { ArrowUp, Calendar, ChevronDown, ChevronUp, History, Kanban, Layers, Mail, RotateCcw, Sparkles, Target } from "lucide-react";
 
 import { PageError, PageLoading } from "@/components/layout/PageState";
 import { AddEvent, EventRow } from "@/components/core/EventList";
@@ -15,7 +15,6 @@ import { CareerGoalCard } from "@/components/workbench/CareerGoalCard";
 import { DynamicPanelsSection } from "@/components/workbench/DynamicPanelsSection";
 import { GoldenThreeSecondsHero } from "@/components/workbench/GoldenThreeSecondsHero";
 import { HomeActionDeck } from "@/components/workbench/HomeActionDeck";
-import { InfraControlHud } from "@/components/workbench/InfraControlHud";
 import { PerceptibleInboxCard } from "@/components/workbench/PerceptibleInboxCard";
 import { careerOsApi, type CareerGoalView, type InfraTelemetryView } from "@/lib/api";
 import { composeToAgent } from "@/lib/agentCompose";
@@ -32,7 +31,7 @@ const STAGE: Record<string, string> = {
 };
 const BUCKETS = [["overdue", "逾期"], ["today", "今天"], ["week", "7 天内"], ["later", "以后"], ["undated", "没定时间"]] as const;
 
-type DrawerView = null | "board" | "todos" | "goal" | "changes";
+type DrawerView = null | "board" | "todos" | "inbox" | "panels" | "goal" | "changes";
 
 function timeGreeting(): string {
   const h = new Date().getHours();
@@ -190,7 +189,7 @@ export default function TodayPage() {
               <div className="flex min-w-0 flex-1 items-center gap-2 text-xs">
                 <Sparkles size={14} aria-hidden className="shrink-0 text-[var(--ou-nb-butter-text)]" />
                 <span className="font-semibold text-[var(--ou-text-primary)]">
-                  正在体验「林沐 · 校招实战样板间」— 邮箱回执、一键撤销、动态面板与右上角 KV 引擎胶囊均真实可操作。
+                  正在体验「林沐 · 校招实战样板间」— 邮箱回执、一键撤销、动态面板与奶蛙档案巡检均真实可操作。
                 </span>
               </div>
               <Button
@@ -224,7 +223,7 @@ export default function TodayPage() {
                       type="button"
                       onClick={() => toggleDrawer("goal")}
                       data-testid="home-goal-chip"
-                      className="inline-flex items-center gap-1 rounded-[var(--ou-radius-1)] px-1.5 py-0.5 text-xs font-semibold text-[var(--ou-color-purple)] transition-colors hover:bg-[var(--ou-tone-purple-bg)]"
+                      className="inline-flex items-center gap-1 rounded-[var(--ou-radius-1)] px-1.5 py-0.5 text-xs font-medium text-[var(--ou-text-secondary)] transition-colors hover:bg-[var(--ou-bg-hover)] hover:text-[var(--ou-text-primary)]"
                     >
                       <Target size={12} aria-hidden className="shrink-0" />
                       <span className="max-w-[200px] truncate">
@@ -240,7 +239,6 @@ export default function TodayPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
-                <InfraControlHud telemetryOverride={telemetry ?? null} />
                 <div className="ou-week-strip shrink-0" aria-label="本周求职周历">
                   {weekDays.map((day) => (
                     <div key={day.iso} className="ou-week-day" data-today={day.isToday ? "true" : undefined}>
@@ -262,10 +260,7 @@ export default function TodayPage() {
               className="ou-home-composer"
               data-testid="home-agent-composer"
             >
-              <span className="ou-nb-tape ou-nb-tape-lavender shrink-0">
-                <Sparkles size={12} aria-hidden />
-                问奶蛙
-              </span>
+              <Pill tone="gray">问奶蛙</Pill>
               <Input
                 value={agentInput}
                 onChange={(e) => setAgentInput(e.target.value)}
@@ -290,15 +285,15 @@ export default function TodayPage() {
             </div>
           </header>
 
-          <PerceptibleInboxCard />
+          <PerceptibleInboxCard compactAuto />
           <HomeActionDeck overview={data} />
 
-          {/* Zone 3: Pinned Generative Panels 2.0 with inline Reply & version restore */}
+          {/* Zone 3: Pinned Generative Panels 2.0 (only occupies canvas when pinned panels exist) */}
           <DynamicPanelsSection homeMode />
         </>
       )}
 
-      {/* Progressive Disclosure Bar: Full Board, Todos, Goal Editor, Recent Changes on demand */}
+      {/* Progressive Disclosure Bar: Full Board, Todos, Inbox, Panels, Goal Editor, Recent Changes on demand */}
       <section className="space-y-3 border-t border-[var(--ou-line-separator)] pt-4" aria-label="按需展开更多视图" data-testid="home-progressive-disclosure">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -323,6 +318,28 @@ export default function TodayPage() {
               <Calendar size={13} aria-hidden />
               全部待办{todoCount > 0 ? ` (${todoCount})` : ""}
               {drawer === "todos" ? <ChevronUp size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
+            </Button>
+            <Button
+              variant={drawer === "inbox" ? "secondary" : "ghost"}
+              size="sm"
+              aria-expanded={drawer === "inbox"}
+              onClick={() => toggleDrawer("inbox")}
+              data-testid="disclosure-inbox-btn"
+            >
+              <Mail size={13} aria-hidden />
+              邮箱追踪
+              {drawer === "inbox" ? <ChevronUp size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
+            </Button>
+            <Button
+              variant={drawer === "panels" ? "secondary" : "ghost"}
+              size="sm"
+              aria-expanded={drawer === "panels"}
+              onClick={() => toggleDrawer("panels")}
+              data-testid="disclosure-panels-btn"
+            >
+              <Layers size={13} aria-hidden />
+              数据面板
+              {drawer === "panels" ? <ChevronUp size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
             </Button>
             <Button
               variant={drawer === "goal" ? "secondary" : "ghost"}
@@ -353,6 +370,10 @@ export default function TodayPage() {
         </div>
 
         {drawer === "board" && <JobBoard />}
+
+        {drawer === "inbox" && <PerceptibleInboxCard />}
+
+        {drawer === "panels" && <DynamicPanelsSection />}
 
         {drawer === "goal" && <CareerGoalCard />}
 

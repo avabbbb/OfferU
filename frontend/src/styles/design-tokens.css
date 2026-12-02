@@ -25,10 +25,11 @@
   --ou-color-warning: #6e5000;
   --ou-color-success: #1c6538;
 
-  /* Notebook Companion v4 signature tokens */
+  /* Notebook Companion v4 signature tokens + 2026 Warm Editorial Stationery palette */
+  --ou-brand-smile: #f5c443;
   --ou-nb-butter-bg: #fff2b2;
-  --ou-nb-butter-border: #e5c654;
-  --ou-nb-butter-text: #6e5000;
+  --ou-nb-butter-border: #e4c762;
+  --ou-nb-butter-text: #694e06;
   --ou-nb-cream: #f7f4ec;
   --ou-nb-paper-tint: #fffdf5;
   --ou-nb-note-bg: #fffef4;
@@ -118,16 +119,17 @@
   --ou-neutral-11: #555861;
   --ou-neutral-12: #202226;
 
-  /* Highlighter tape tones (ref: 我要做计划): pastel fill / crisp dot / AA-passing deep ink text. */
-  --ou-tone-gray-bg: #f4f1e8;   --ou-tone-gray-border: #dfd9cb;   --ou-tone-gray-dot: #838792;   --ou-tone-gray-text: #4c5058;
-  --ou-tone-brown-bg: #f7eee4;  --ou-tone-brown-border: #e3ccb6;  --ou-tone-brown-dot: #b5835a;  --ou-tone-brown-text: #6a4628;
-  --ou-tone-orange-bg: #fff0e0; --ou-tone-orange-border: #f5c493; --ou-tone-orange-dot: #e87a38; --ou-tone-orange-text: #993c08;
-  --ou-tone-yellow-bg: #fff2b2; --ou-tone-yellow-border: #e5c654; --ou-tone-yellow-dot: #d9a416; --ou-tone-yellow-text: #6e5000;
-  --ou-tone-green-bg: #e0f5e8;  --ou-tone-green-border: #7dce9c;  --ou-tone-green-dot: #42b872;  --ou-tone-green-text: #1c6538;
-  --ou-tone-blue-bg: #e3f1ff;   --ou-tone-blue-border: #8ec0f5;   --ou-tone-blue-dot: #4ea1f0;   --ou-tone-blue-text: #185896;
-  --ou-tone-purple-bg: #f0ebff; --ou-tone-purple-border: #b8a4f6; --ou-tone-purple-dot: #866de3; --ou-tone-purple-text: #4d3799;
-  --ou-tone-pink-bg: #ffebf4;   --ou-tone-pink-border: #f0b9d3;   --ou-tone-pink-dot: #d96b9f;   --ou-tone-pink-text: #852e58;
-  --ou-tone-red-bg: #ffe5e5;    --ou-tone-red-border: #f09595;    --ou-tone-red-dot: #ef6b6b;    --ou-tone-red-text: #a32c2c;
+  /* 2026 Warm Editorial Stationery palette (Anthropic warm paper × Hobonichi muted inks × 《我要做计划》):
+   * Ordinary metadata tags converge on warm oat (`gray`); semantic accents stay earthy, low-saturation, AA-passing. */
+  --ou-tone-gray-bg: #f3efe6;   --ou-tone-gray-border: #dfd9cc;   --ou-tone-gray-dot: #8b8479;   --ou-tone-gray-text: #524d46;
+  --ou-tone-brown-bg: #f5eee6;  --ou-tone-brown-border: #dfd0be;  --ou-tone-brown-dot: #a37b56;  --ou-tone-brown-text: #624529;
+  --ou-tone-orange-bg: #faede6; --ou-tone-orange-border: #e3b8a2; --ou-tone-orange-dot: #c96442; --ou-tone-orange-text: #8f3c1e;
+  --ou-tone-yellow-bg: #fff2b2; --ou-tone-yellow-border: #e4c762; --ou-tone-yellow-dot: #d6a31d; --ou-tone-yellow-text: #694e06;
+  --ou-tone-green-bg: #eaf3ec;  --ou-tone-green-border: #b6d1bc;  --ou-tone-green-dot: #5a8c69;  --ou-tone-green-text: #265738;
+  --ou-tone-blue-bg: #edf2f6;   --ou-tone-blue-border: #c3d2df;   --ou-tone-blue-dot: #64829c;   --ou-tone-blue-text: #2c4c68;
+  --ou-tone-purple-bg: #f2eff7; --ou-tone-purple-border: #d2c8e3; --ou-tone-purple-dot: #7d6ba6; --ou-tone-purple-text: #4b3b73;
+  --ou-tone-pink-bg: #f9eff1;   --ou-tone-pink-border: #e4c9cf;   --ou-tone-pink-dot: #b57a88;   --ou-tone-pink-text: #753c4a;
+  --ou-tone-red-bg: #fbeceb;    --ou-tone-red-border: #e4b8b4;    --ou-tone-red-dot: #bd5953;    --ou-tone-red-text: #8c2f2a;
 
   /* Semantic surfaces */
   --ou-bg-canvas: #fcfbf7;
@@ -277,6 +279,7 @@
   --ou-color-warning: #f5d87e;
   --ou-color-success: #8ce0ad;
 
+  --ou-brand-smile: #fbd362;
   --ou-nb-butter-bg: #473c17;
   --ou-nb-butter-border: #8c7426;
   --ou-nb-butter-text: #fbe594;

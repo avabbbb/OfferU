@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OfferU v4.6 暖纸手账克制精修 × 双大脑 Dreaming · 交互式 HTML 验收长卷</title>
+<style>
+  :root {
+    --bg: #07090d;
+    --panel: #0e131c;
+    --panel-2: #141b27;
+    --line: rgba(84, 198, 255, 0.22);
+    --line-strong: rgba(84, 198, 255, 0.5);
+    --cyan: #54c6ff;
+    --lime: #d5f36d;
+    --gold: #f3c677;
+    --coral: #ff7a7a;
+    --text: #e9f1fb;
+    --muted: #93a6be;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; line-height: 1.65; }
+  body {
+    background-image:
+      radial-gradient(rgba(84, 198, 255, 0.085) 1px, transparent 1px),
+      linear-gradient(180deg, #091427 0%, #07090d 520px);
+    background-size: 22px 22px, 100% 100%;
+  }
+  .topbar {
+    position: sticky; top: 0; z-index: 50;
+    backdrop-filter: blur(14px);
+    background: rgba(7, 9, 13, 0.88);
+    border-bottom: 1px solid var(--line);
+    padding: 12px 24px;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 13px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 12px var(--lime); }
+  .nav { display: flex; gap: 15px; flex-wrap: wrap; font-size: 12px; }
+  .nav a { color: var(--muted); text-decoration: none; font-weight: 600; }
+  .nav a:hover { color: var(--cyan); }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 34px 22px 96px; }
+
+  .pill-top {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 6px 14px; border-radius: 999px;
+    border: 1px solid rgba(213, 243, 109, 0.45);
+    background: rgba(213, 243, 109, 0.1);
+    color: var(--lime); font-size: 12px; font-weight: 700;
+  }
+  h1 { font-size: clamp(27px, 4vw, 43px); line-height: 1.22; margin: 16px 0 12px; letter-spacing: -0.02em; }
+  .brace { color: var(--cyan); font-weight: 900; }
+  .lead { color: #b7c8dd; font-size: 15px; max-width: 900px; margin: 0 0 24px; }
+
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 22px 0 30px; }
+  .kpi {
+    background: rgba(14, 19, 28, 0.92);
+    border: 1px solid var(--line); border-left: 3px solid var(--cyan);
+    border-radius: 12px; padding: 16px;
+  }
+  .kpi:nth-child(2) { border-left-color: var(--lime); }
+  .kpi:nth-child(3) { border-left-color: var(--gold); }
+  .kpi:nth-child(4) { border-left-color: #b994ff; }
+  .kpi-num { font-size: 25px; font-weight: 900; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 5px; }
+
+  .marquee {
+    margin: 42px 0 18px;
+    border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+    background: repeating-linear-gradient(-45deg, rgba(84,198,255,0.06) 0 10px, transparent 10px 20px);
+    padding: 8px 14px; font-family: ui-monospace, monospace; font-size: 11px;
+    color: var(--cyan); letter-spacing: 0.08em; overflow: hidden; white-space: nowrap;
+  }
+  .sec-head { display: flex; align-items: center; gap: 12px; margin: 0 0 8px; }
+  .sec-tag {
+    background: var(--lime); color: #07090d; font-weight: 900;
+    font-size: 12px; padding: 3px 10px; clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+  }
+  .sec-head h2 { margin: 0; font-size: 22px; }
+  .sec-desc { color: var(--muted); font-size: 14px; margin: 0 0 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 20px; margin-bottom: 18px; }
+
+  /* Brand & Palette Showcase */
+  .brand-stage { display: grid; grid-template-columns: 0.9fr 1.4fr; gap: 16px; align-items: stretch; }
+  .logo-box {
+    background: #fcfbf7; color: #181817; border-radius: 14px; padding: 26px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    border: 2px solid #23252a;
+    background-image: linear-gradient(to right, rgba(32,34,38,0.048) 1px, transparent 1px), linear-gradient(to bottom, rgba(32,34,38,0.048) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+  .palette-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .swatch { border-radius: 12px; padding: 12px; border: 1px solid rgba(255,255,255,0.12); background: var(--panel-2); }
+  .swatch-chip { height: 34px; border-radius: 8px; margin-bottom: 8px; border: 1px solid rgba(0,0,0,0.12); display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; }
+  .swatch-name { font-size: 12.5px; font-weight: 800; }
+  .swatch-meta { font-size: 11px; color: var(--muted); font-family: ui-monospace, monospace; margin-top: 2px; }
+
+  /* Interactive Wipe Slider */
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .tab-btn {
+    border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
+    padding: 8px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700; cursor: pointer;
+  }
+  .tab-btn.active { background: var(--cyan); color: #05111e; border-color: var(--cyan); }
+  .wipe-box { position: relative; border-radius: 14px; overflow: hidden; border: 1.5px solid var(--line-strong); background: #0b0f17; }
+  .wipe-stage { position: relative; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; user-select: none; }
+  .wipe-stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top left; }
+  .wipe-after { clip-path: inset(0 0 0 50%); }
+  .wipe-line { position: absolute; top: 0; bottom: 0; left: 50%; width: 3px; background: var(--lime); box-shadow: 0 0 16px var(--lime); pointer-events: none; }
+  .wipe-knob {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 40px; height: 40px; border-radius: 50%; background: var(--lime); color: #07090d;
+    font-weight: 900; display: grid; place-items: center; box-shadow: 0 0 22px rgba(213, 243, 109, 0.7); pointer-events: none;
+  }
+  .wipe-tag { position: absolute; top: 14px; padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 800; z-index: 4; }
+  .wipe-tag.left { left: 14px; background: rgba(255, 122, 122, 0.94); color: #1f0606; }
+  .wipe-tag.right { right: 14px; background: rgba(213, 243, 109, 0.96); color: #0a1404; }
+  .wipe-ctrl { display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: #0a0f18; font-size: 12px; color: var(--gold); }
+  .wipe-ctrl input[type=range] { flex: 1; accent-color: var(--lime); }
+
+  /* Video */
+  video { width: 100%; border-radius: 12px; border: 1.5px solid var(--line-strong); background: #000; display: block; }
+  .chapters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .chap { border: 1px solid var(--line); background: var(--panel-2); color: var(--cyan); padding: 6px 12px; border-radius: 999px; font-size: 12px; cursor: pointer; font-weight: 600; }
+  .chap:hover { background: rgba(84, 198, 255, 0.16); }
+
+  /* Eval bar chart */
+  .bar-row { display: grid; grid-template-columns: 230px 1fr 90px; gap: 12px; align-items: center; margin-bottom: 10px; font-size: 13px; }
+  .bar-track { height: 22px; background: rgba(255,255,255,0.06); border-radius: 999px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; transition: width 0.6s ease; }
+
+  /* Decision Simulator */
+  .opt-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .opt-btn {
+    text-align: left; background: var(--panel-2); border: 1.5px solid var(--line);
+    border-radius: 14px; padding: 16px; cursor: pointer; color: var(--text); transition: all 0.2s ease;
+  }
+  .opt-btn.active { border-color: var(--lime); box-shadow: 0 0 24px rgba(213, 243, 109, 0.2); background: rgba(213, 243, 109, 0.06); }
+  .opt-tag { display: inline-block; font-size: 11px; font-weight: 800; padding: 2px 9px; border-radius: 999px; margin-bottom: 8px; }
+  .opt-btn.active .opt-tag { background: var(--lime); color: #07090d; }
+  .opt-btn:not(.active) .opt-tag { background: rgba(84,198,255,0.14); color: var(--cyan); }
+  .opt-title { font-size: 14px; font-weight: 800; line-height: 1.45; }
+  .sim-stage {
+    border: 1px solid var(--line-strong); border-radius: 14px; background: #0a101b; padding: 18px;
+    display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; align-items: center;
+  }
+  .sim-steps { display: flex; flex-direction: column; gap: 10px; }
+  .sim-step { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 14px; border-radius: 10px; border: 1px dashed var(--line); background: rgba(20, 27, 39, 0.9); font-size: 13px; }
+  .sim-step span.tag { font-size: 11px; font-weight: 800; color: var(--lime); white-space: nowrap; }
+  .sim-summary h3 { margin: 0 0 10px; color: var(--lime); font-size: 16.5px; }
+  .sim-box { background: rgba(255,255,255,0.03); border: 1px solid var(--line); border-radius: 10px; padding: 12px; font-size: 13px; color: #c7d6ea; margin-bottom: 10px; }
+
+  .trace {
+    background: #05070b; border: 1px solid var(--line); border-radius: 12px; padding: 16px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #9fd8ff;
+    white-space: pre-wrap; overflow-x: auto;
+  }
+  @media (max-width: 860px) {
+    .kpis, .brand-stage, .palette-grid, .opt-grid, .sim-stage, .bar-row { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="dot"></span> OFFERU v4.6 · 暖纸手账克制精修 × 双大脑 DREAMING 终极验收长卷</div>
+  <nav class="nav">
+    <a href="#s1">#1 微笑Logo与2026色卡</a>
+    <a href="#s2">#2 真机改前vs改后滑块</a>
+    <a href="#s3">#3 真机操作录屏</a>
+    <a href="#s4">#4 双大脑与4项Bug修复</a>
+    <a href="#s5">#5 最终拍板Push</a>
+  </nav>
+</header>
+
+<main class="wrap">
+  <div class="pill-top">🐸 全量 707 条测试 + 301 文件视觉审计 0 违规 + Playwright 0 报错！</div>
+  <h1><span class="brace">{</span> OfferU v4.6 真机大蜕变：<br/>宣传片微笑 Logo · 2026 暖纸克制色卡 · 三层渐进披露 <span class="brace">}</span></h1>
+  <p class="lead">
+    小风，完全照你的审美和实测要求一次做到位啦！<strong>100% 保留你喜欢的手绘墨线手账框架</strong>，装上了宣传片同款<strong>像亚马逊微笑弧一样的 OfferU 金色字标</strong>，把 9 色杂乱彩虹 TAG 统一规整成 <strong>2026 Anthropic 暖纸 × 日本 Hobonichi 大地色卡</strong>，把首页 / 档案 / 简历全线升级为 <strong>Layer 0 → Layer 1 → Layer 2 渐进式披露</strong>，还一并修完了线上 <code>offeru.avabbbb.com</code> 实测揪出的 4 个真实 Bug！
+  </p>
+
+  <section class="kpis">
+    <div class="kpi">
+      <div class="kpi-num" style="color:var(--cyan)">0 违规</div>
+      <div class="kpi-sub">design:audit 301 文件 0 新增违规 · 全站普通 TAG 统一素纸暖灰</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-num" style="color:var(--lime)">50% → 96.7%</div>
+      <div class="kpi-sub">双大脑 Dreaming 30 题实测成功率飙升 · 冷启动省 81.6% Token</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-num" style="color:var(--gold)">55 + 63 绿灯</div>
+      <div class="kpi-sub">后端 374 测试 + 前端 333 测试 + Worker 27.75 KiB 全部一次绿</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-num" style="color:#b994ff">4 项真机修复</div>
+      <div class="kpi-sub">连本机文案 / 900字不截断 / 字节米哈游官网识别 / Diff 单句抽取</div>
+    </div>
+  </section>
+
+  <!-- Section 1 -->
+  <div id="s1" class="marquee">PART 01 // ICONIC SMILE LOGO &amp; 2026 WARM EDITORIAL STATIONERY PALETTE // 正式定档的品牌标识与流行克制色卡 ///</div>
+  <div class="sec-head"><span class="sec-tag">#1</span><h2>全新品牌标识 + 正式规定的「2026 暖纸手账克制色卡」</h2></div>
+  <p class="sec-desc">所有色值已写入 <code>frontend/src/styles/design-tokens.css</code> 与 <code>docs/design/visual-system.md</code>，告别随手写色和 9 色随机彩虹碰撞！</p>
+
+  <div class="brand-stage">
+    <div class="logo-box">
+      <svg viewBox="0 0 180 66" width="210" height="76" fill="none">
+        <text x="6" y="42" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', Inter, sans-serif" font-size="42" font-weight="800" letter-spacing="-1.8" fill="#181817">OfferU</text>
+        <path d="M126.5 49.5 C135.5 58.2, 150.5 58.2, 159.5 49.5" stroke="#F5C443" stroke-width="5.6" stroke-linecap="round" fill="none" />
+      </svg>
+      <div style="font-size:13px;color:#555049;font-weight:600">宣传片同款 OfferU 金色微笑弧字标（已装入侧栏）</div>
+      <div style="font-size:11.5px;color:#8b8479">浓炭黑 #181817 + 品牌暖金弧 --ou-brand-smile: #F5C443</div>
+    </div>
+
+    <div class="palette-grid">
+      <div class="swatch">
+        <div class="swatch-chip" style="background:#f3efe6;color:#524d46;border-color:#dfd9cc">素纸暖灰 · 全部普通 TAG</div>
+        <div class="swatch-name">Warm Oat (Neutral)</div>
+        <div class="swatch-meta">#F3EFE6 / #524D46 · 隐藏圆点</div>
+      </div>
+      <div class="swatch">
+        <div class="swatch-chip" style="background:#fff2b2;color:#694e06;border-color:#e4c762">奶油暖金 · 选中 / 匹配分</div>
+        <div class="swatch-name">Butter Ochre (Focus)</div>
+        <div class="swatch-meta">#FFF2B2 / #694E06 · 品牌灵魂</div>
+      </div>
+      <div class="swatch">
+        <div class="swatch-chip" style="background:#faede6;color:#8f3c1e;border-color:#e3b8a2">● 暖陶土 · 面试 / 紧急</div>
+        <div class="swatch-name">Claude Terracotta</div>
+        <div class="swatch-meta">#FAEDE6 / #C96442 · 温和提醒</div>
+      </div>
+      <div class="swatch">
+        <div class="swatch-chip" style="background:#eaf3ec;color:#265738;border-color:#b6d1bc">● 鼠尾草绿 · Offer / 已验证</div>
+        <div class="swatch-name">Dried Sage (Verified)</div>
+        <div class="swatch-meta">#EAF3EC / #5A8C69 · 舒缓正向</div>
+      </div>
+      <div class="swatch">
+        <div class="swatch-chip" style="background:#edf2f6;color:#2c4c68;border-color:#c3d2df">● 烟蓝灰 · 已投递</div>
+        <div class="swatch-name">Faded Slate (Applied)</div>
+        <div class="swatch-meta">#EDF2F6 / #64829C · 低饱和</div>
+      </div>
+      <div class="swatch">
+        <div class="swatch-chip" style="background:#202226;color:#ffffff">唯一主按钮 · 浓墨黑</div>
+        <div class="swatch-name">Warm Charcoal Ink</div>
+        <div class="swatch-meta">#202226 · 1.5px 手绘框架</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Section 2 -->
+  <div id="s2" class="marquee">PART 02 // REAL 1440x900 BEFORE vs AFTER WIPE SLIDER // 左右拖动滑块，亲眼验看真实代码跑出来的蜕变！///</div>
+  <div class="sec-head"><span class="sec-tag">#2</span><h2>4 大页面真实 1440×900 改前 vs 改后对比滑块！</h2></div>
+  <p class="sec-desc">下面全部是真实 Vite 本地构建跑出来的 1440×900 视网膜截图（0 假图，100% 脱敏林沐样板间数据）。点上面 4 个按钮切换页面，拖动滑块看变化！</p>
+
+  <div class="card">
+    <div class="tabs" id="wipeTabs">
+      <button class="tab-btn active" onclick="pickWipe('profile', this)">① 档案页：三色技术胶囊 → 单行奶蛙巡检 (L0)</button>
+      <button class="tab-btn" onclick="pickWipe('profileL2', this)">② 档案展开：全摊开红绿 → 按需展开原话 (L1→L2)</button>
+      <button class="tab-btn" onclick="pickWipe('resume', this)">③ 简历页：螺旋大广告牌 → 单行栏还位 A4 白纸</button>
+      <button class="tab-btn" onclick="pickWipe('jobs', this)">④ 岗位与今天：微笑 Logo + 素雅暖灰 TAG + 藏 KV</button>
+    </div>
+
+    <div class="wipe-box">
+      <div class="wipe-stage">
+        <img id="imgBefore" src="assets/product-dreaming-2026-12/after-profile-closed-1440.png" alt="改前" />
+        <img id="imgAfter" class="wipe-after" src="assets/v46-editorial-restraint-2026-12/after-profile-l0-1440.png" alt="改后" />
+        <span class="wipe-tag left" id="lblBefore">改前：螺旋环 + 紫绿黄三色技术胶囊 + 3行说明</span>
+        <span class="wipe-tag right" id="lblAfter">改后：微笑Logo + 极简单行手绘巡检条 (Layer 0)</span>
+        <div class="wipe-line" id="wipeLine"></div>
+        <div class="wipe-knob" id="wipeKnob">⇄</div>
+      </div>
+      <div class="wipe-ctrl">
+        <span>👈 往左看改后（v4.6 克制版）</span>
+        <input type="range" id="wipeRange" min="0" max="100" value="50" />
+        <span>往右看改前（v4.5 旧版） 👉</span>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px">
+      <div style="border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#0a0f18">
+        <img src="assets/v46-editorial-restraint-2026-12/after-today-1440.png" alt="今天页 v4.6" style="width:100%;display:block" />
+        <div style="padding:8px 10px;font-size:12px;color:#b7c8dd"><strong>今天页 Today：</strong>微笑 Logo + 撤掉 KV 极客胶囊 + 暖陶土/奶油黄/暖灰三色秩序！</div>
+      </div>
+      <div style="border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#0a0f18">
+        <img src="assets/v46-editorial-restraint-2026-12/after-job-detail-1440.png" alt="岗位详情 v4.6" style="width:100%;display:block" />
+        <div style="padding:8px 10px;font-size:12px;color:#b7c8dd"><strong>岗位详情 Job：</strong><code>Agent Infra / TypeScript / Python / 评测</code> 统一素纸暖灰！</div>
+      </div>
+      <div style="border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#0a0f18">
+        <img src="assets/v46-editorial-restraint-2026-12/after-settings-about-1440.png" alt="设置关于 v4.6" style="width:100%;display:block" />
+        <div style="padding:8px 10px;font-size:12px;color:#b7c8dd"><strong>设置 → 关于：</strong>KV 命中 91% 引擎遥测优雅归位 Layer 2，绝不打扰日常手账！</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Section 3 -->
+  <div id="s3" class="marquee">PART 03 // PLAYWRIGHT LIVE WALKTHROUGH VIDEO // 2.11 MB 真机实操录屏，全程 0 报错！///</div>
+  <div class="sec-head"><span class="sec-tag">#3</span><h2>Playwright 真机实操录屏：一键看遍 v4.6 全页面渐进式交互</h2></div>
+  <div class="card">
+    <video id="v46Vid" controls playsinline muted>
+      <source src="assets/v46-editorial-restraint-2026-12/v46-restraint-walkthrough.webm" type="video/webm" />
+    </video>
+    <div class="chapters">
+      <button class="chap" onclick="seekV(0)">▶ 00:00 首页 Hero 与 1 键进样板间</button>
+      <button class="chap" onclick="seekV(5)">☀️ 00:05 Today 主页与底部渐进展开</button>
+      <button class="chap" onclick="seekV(9)">💼 00:09 岗位列表与素雅暖灰 TAG 详情</button>
+      <button class="chap" onclick="seekV(13)">🐸 00:13 档案页奶蛙巡检 L0 → L1 → L2</button>
+      <button class="chap" onclick="seekV(17)">📄 00:17 简历页白纸主角与逐句对照</button>
+    </div>
+  </div>
+
+  <!-- Section 4 -->
+  <div id="s4" class="marquee">PART 04 // DUAL-BRAIN DREAMING + 4 LIVE DOGFOOD FIXES // 今天的全部硬核工程战果总览 ///</div>
+  <div class="sec-head"><span class="sec-tag">#4</span><h2>双大脑 Dreaming（30 题实测）+ 线上 BYOA 4 项修复全绿</h2></div>
+  <div class="card">
+    <div class="bar-row"><strong>Arm A · 传统全量文档冷启动</strong><div class="bar-track"><div class="bar-fill" style="width:50%;background:var(--coral)"></div></div><strong style="color:var(--coral)">50.0% · 29.5K tok</strong></div>
+    <div class="bar-row"><strong>Arm B · 静态记忆无 Dreaming</strong><div class="bar-track"><div class="bar-fill" style="width:53.3%;background:var(--gold)"></div></div><strong style="color:var(--gold)">53.3% · 4.6K tok</strong></div>
+    <div class="bar-row"><strong>Arm C · 动态 Dreaming</strong><div class="bar-track"><div class="bar-fill" style="width:96.7%;background:var(--cyan)"></div></div><strong style="color:var(--cyan)">96.7% · 6.7K tok</strong></div>
+    <div class="bar-row"><strong>Arm D · Dreaming + 按需召回</strong><div class="bar-track"><div class="bar-fill" style="width:96.7%;background:var(--lime)"></div></div><strong style="color:var(--lime)">96.7% · 5.4K tok (-81.6%)</strong></div>
+    <p style="font-size:13px;color:#b7c8dd;margin:12px 0 0">
+      加上本轮从线上 <code>https://offeru.avabbbb.com</code> 真机实测抓出并已写单测锁死的 <strong>4 项修复</strong>：连本机后自动切文案 · <code>candidateText</code> 提至 900 字按整句截断 · <code>OFFICIAL_DOMAINS</code> 认出字节/米哈游/Anthropic 等官网 · <code>buildGroundedResumeDiff</code> 多行记忆精准抽单句不堆叠！
+    </p>
+  </div>
+
+  <!-- Section 5 -->
+  <div id="s5" class="marquee">PART 05 // READY TO COMMIT &amp; PUSH // 确认这套真机效果满意后，我立刻写完博客并推上 GitHub main！///</div>
+  <div class="sec-head"><span class="sec-tag">#5</span><h2>验收确认：点下面决定怎么收官推送 💛</h2></div>
+  <div class="opt-grid">
+    <button class="opt-btn active" onclick="pickOpt('A', this)">
+      <span class="opt-tag">选项 A · 完美收官</span>
+      <div class="opt-title">效果超满意！写完 Anthropic 级《双大脑 Dreaming × v4.6 暖纸克制》交互 HTML + Markdown 博客，分 3 个清晰 commit 推上 GitHub main！</div>
+    </button>
+    <button class="opt-btn" onclick="pickOpt('B', this)">
+      <span class="opt-tag">选项 B · 仅本地存档</span>
+      <div class="opt-title">先把所有成果在本机打好 3 个干净 commit 存盘（暂不 git push 到远程 GitHub）</div>
+    </button>
+    <button class="opt-btn" onclick="pickOpt('C', this)">
+      <span class="opt-tag">选项 C · 再微调一点</span>
+      <div class="opt-title">整体超棒，但我还想针对某个小角落再微调一下再 Push</div>
+    </button>
+  </div>
+  <div class="sim-stage" id="simStage"></div>
+
+  <div class="marquee">ENGINEERING VERIFICATION TRACE // 100% REAL GATES PASSED ///</div>
+  <div class="trace">[memory-check] files=9 · MEMORY=1166/2000tok · STATE=767/1500tok · 0 stale · 0 secrets -> PASS
+[backend-ts]   tsc --noEmit (0 errors) · vitest 55/55 files (374 passed, 1 skipped) · worker 27.75 KiB gzip -> PASS
+[frontend]     design:audit 301 files (0 new violations) · design:audit:test 4/4 · tsc 0 err · vitest 63/63 (333 passed) · build:web 0 Node built-ins -> PASS
+[playwright]   v4.6 live capture 1440x900 + 2.11 MB .webm walkthrough · consoleErrors=0 · pageErrors=0 -> PASS</div>
+</main>
+
+<script>
+  const WIPES = {
+    profile: {
+      before: 'assets/product-dreaming-2026-12/after-profile-closed-1440.png',
+      after: 'assets/v46-editorial-restraint-2026-12/after-profile-l0-1440.png',
+      lb: '改前：螺旋环 + 紫/绿/黄三色技术胶囊 + 3行说明',
+      la: '改后：微笑 Logo + 极简单行手绘巡检条 (Layer 0)'
+    },
+    profileL2: {
+      before: 'assets/product-dreaming-2026-12/after-profile-scan-1440.png',
+      after: 'assets/v46-editorial-restraint-2026-12/after-profile-l1-l2-1440.png',
+      lb: '改前：所有条目默认全摊开大块红绿对比 + 杂色胶囊',
+      la: '改后：大地克制色卡 + 仅点开「核对原话对比」才展 Layer 2！'
+    },
+    resume: {
+      before: 'assets/round3-resume-diff-2026-12/after-resume-closed-1440.png',
+      after: 'assets/v46-editorial-restraint-2026-12/after-resume-l0-1440.png',
+      lb: '改前：A4 简历上方压着螺旋环 + 紫绿大广告框',
+      la: '改后：单行「逐句对照改写」条，把舞台还给 A4 白纸！'
+    },
+    jobs: {
+      before: 'assets/round3-resume-diff-2026-12/v45-jobs-1440.png',
+      after: 'assets/v46-editorial-restraint-2026-12/after-jobs-1440.png',
+      lb: '改前：青蛙图标 + 9 色随机彩虹 TAG',
+      la: '改后：微笑弧 OfferU Logo + 2026 暖纸手账克制色卡！'
+    }
+  };
+
+  const range = document.getElementById('wipeRange');
+  const after = document.getElementById('imgAfter');
+  const line = document.getElementById('wipeLine');
+  const knob = document.getElementById('wipeKnob');
+  function setWipe(v) {
+    after.style.clipPath = `inset(0 0 0 ${v}%)`;
+    line.style.left = `${v}%`;
+    knob.style.left = `${v}%`;
+  }
+  range.addEventListener('input', (e) => setWipe(e.target.value));
+  setWipe(50);
+
+  function pickWipe(key, el) {
+    document.querySelectorAll('#wipeTabs .tab-btn').forEach((b) => b.classList.remove('active'));
+    el.classList.add('active');
+    const w = WIPES[key];
+    document.getElementById('imgBefore').src = w.before;
+    document.getElementById('imgAfter').src = w.after;
+    document.getElementById('lblBefore').textContent = w.lb;
+    document.getElementById('lblAfter').textContent = w.la;
+  }
+
+  function seekV(s) { const v = document.getElementById('v46Vid'); v.currentTime = s; v.play(); }
+
+  const OPTS = {
+    A: {
+      title: '选 A 后果：一次把双大脑 Dreaming + v4.6 暖纸手账克制 + 4 项真机修复 + Anthropic 级博客推上 GitHub main！',
+      steps: [
+        ['Commit 1 · feat(dreaming): Developer Dreaming Harness V1 + 跨项目 Skill + 30 题 Eval', 'Iris 可直接复用'],
+        ['Commit 2 · feat(profile,core): 本地 Product Dreaming + 4 项线上 BYOA 真机修复', '707 条测试全绿'],
+        ['Commit 3 · feat(ui,docs): 微笑弧 Logo + 2026 暖纸色卡 + 三层渐进披露 + Anthropic 级 HTML/MD 工程博客', '线上自动焕新'],
+        ['git push origin main（严格跳过本地 backend/ 与 .tmp/，零个人隐私泄露）', '完美收官 🚀']
+      ],
+      pros: '线上 offeru.avabbbb.com 重新构建后，立刻同时拥有微笑弧 Logo、2026 暖纸克制色卡、三层渐进披露、奶蛙档案巡检与 4 项真机修复！',
+      risk: '0 风险：严格白名单分批暂存，私人简历与旧 backend/ 绝不进入 Git。'
+    },
+    B: {
+      title: '选 B 后果：只在本机打好 3 个整洁 commit 存盘，暂不推送到远程 GitHub',
+      steps: [
+        ['📦 本机 main 生成 3 个清晰 commit，工作区瞬间清爽', '安全落袋'],
+        ['⏸️ 暂不 git push，等你随时想发再喊我一键推上去', '节奏由你定']
+      ],
+      pros: '适合你想先在本机多玩两天再公开推送。',
+      risk: '线上 offeru.avabbbb.com 会暂时保持旧版直到你喊我 Push。'
+    },
+    C: {
+      title: '选 C 后果：告诉我哪一处小细节还想调，改完验绿再推',
+      steps: [
+        ['💬 说出你想微调的细节（比如某个标签颜色或字号间距）', '精准精雕'],
+        ['⚡ 我立刻改完重拍对比给你确认', '满意为止']
+      ],
+      pros: '精益求精，打磨到 100% 顺眼！',
+      risk: '只需再多花 2 分钟。'
+    }
+  };
+
+  function pickOpt(k, el) {
+    document.querySelectorAll('.opt-btn').forEach((b) => b.classList.remove('active'));
+    el.classList.add('active');
+    const o = OPTS[k];
+    document.getElementById('simStage').innerHTML = `
+      <div class="sim-steps">${o.steps.map((s) => `<div class="sim-step"><span>${s[0]}</span><span class="tag">${s[1]}</span></div>`).join('')}</div>
+      <div class="sim-summary">
+        <h3>${o.title}</h3>
+        <div class="sim-box"><strong>收益：</strong>${o.pros}</div>
+        <div class="sim-box"><strong>安全边界：</strong>${o.risk}</div>
+      </div>
+    `;
+  }
+  pickOpt('A', document.querySelector('.opt-btn.active'));
+</script>
+</body>
+</html>

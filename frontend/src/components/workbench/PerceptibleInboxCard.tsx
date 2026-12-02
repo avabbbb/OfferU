@@ -29,7 +29,7 @@ const INTENT_META: Record<InboxAutomationItemView["intent"], { label: string; to
  * shows every auto-updated job status, extracted interview/test link, original email quote,
  * and 1-click Undo — supporting both connected IMAP sync and instant pasted email ingestion.
  */
-export function PerceptibleInboxCard() {
+export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: boolean } = {}) {
   const { data, mutate } = useSWR<InboxFeedResponse>(
     "career-os-inbox-feed",
     () => careerOsApi.inboxFeed(),
@@ -191,6 +191,10 @@ export function PerceptibleInboxCard() {
       setBusy(false);
     }
   };
+
+  if (compactAuto && items.length === 0 && !pasteOpen && !statusMsg && !error) {
+    return null;
+  }
 
   return (
     <section className="ou-sheet space-y-3 p-4" aria-label="可感知邮箱自动化" data-testid="perceptible-inbox-card">

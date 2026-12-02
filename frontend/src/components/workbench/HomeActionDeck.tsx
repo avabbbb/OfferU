@@ -49,8 +49,8 @@ interface UnifiedHomeAction {
 
 const PRIORITY_TONE: Record<ProactiveAction["priority"], { verb: string; tone: Tone }> = {
   urgent: { verb: "优先", tone: "orange" },
-  high: { verb: "建议", tone: "purple" },
-  normal: { verb: "推进", tone: "blue" },
+  high: { verb: "建议", tone: "gray" },
+  normal: { verb: "推进", tone: "gray" },
 };
 
 /**
@@ -126,7 +126,7 @@ export function HomeActionDeck({ overview }: { overview: Overview }) {
     queue.push({
       id: `insight:${ins.id}`,
       verb: "洞察",
-      tone: "purple",
+      tone: "gray",
       title: ins.title,
       reason: ins.spec.summary,
       primaryLabel: ins.spec.recommended_action_label || "立即执行",
@@ -148,8 +148,8 @@ export function HomeActionDeck({ overview }: { overview: Overview }) {
     const meta = PRIORITY_TONE[act.priority];
     queue.push({
       id: act.id,
-      verb: act.direct_action === "confirm_memories" ? "确认" : meta.verb,
-      tone: meta.tone,
+      verb: act.direct_action === "confirm_memories" ? "待确认" : meta.verb,
+      tone: act.direct_action === "confirm_memories" ? "yellow" : meta.tone,
       title: act.title,
       reason: act.reason,
       primaryLabel: act.button_label,
@@ -168,7 +168,7 @@ export function HomeActionDeck({ overview }: { overview: Overview }) {
     queue.push({
       id: `triage:${topFocus.job_id}`,
       verb: "精修",
-      tone: "purple",
+      tone: "gray",
       title: `为「${topFocus.label}」定制简历`,
       reason: topFocus.matched_signals.length
         ? `初筛高匹配（${topFocus.triage_score} 分）：${topFocus.matched_signals.slice(0, 2).join(" · ")}。`

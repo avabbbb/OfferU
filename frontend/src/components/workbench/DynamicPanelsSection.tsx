@@ -218,6 +218,10 @@ export function DynamicPanelsSection({ homeMode = false }: { homeMode?: boolean 
     await globalMutate("career-os-goals");
   };
 
+  if (homeMode && visiblePanels.length === 0 && !composerOpen && !status && !error) {
+    return null;
+  }
+
   return (
     <section className="space-y-3" aria-label="我关注的数据面板" data-testid="dynamic-panels-section">
       <div className="flex flex-wrap items-center justify-between gap-2">

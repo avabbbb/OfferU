@@ -46,7 +46,7 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
   const [preview, setPreview] = useState<ResumeDiffPreviewView | null>(null);
   const [decisions, setDecisions] = useState<Record<string, HunkDecision>>({});
   const [expandedCite, setExpandedCite] = useState<Record<string, boolean>>({});
-  const [showIntel, setShowIntel] = useState(true);
+  const [showIntel, setShowIntel] = useState(false);
   const [intelTab, setIntelTab] = useState<"peer" | "senior" | "gaps">("senior");
   const [undoStack, setUndoStack] = useState<number[]>([]);
   const [status, setStatus] = useState("");
@@ -149,32 +149,22 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
 
   return (
     <section
-      className="ou-sheet ou-spiral-card space-y-3 p-4"
-      aria-label="原汤逐句红绿 Diff 与岗位情报工作台"
+      className="ou-sheet space-y-3 px-4 py-3"
+      aria-label="对照岗位逐句改写工作台"
       data-testid="grounded-diff-studio"
     >
-      <div className="ou-spiral-rings" aria-hidden>
-        <span className="ou-spiral-ring" />
-        <span className="ou-spiral-ring" />
-        <span className="ou-spiral-ring" />
-      </div>
-
-      {/* Studio Header Bar */}
+      {/* Layer 0: Slim hand-drawn bar so the A4 resume paper stays front and center */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="ou-nb-tape ou-nb-tape-lavender">
-            <Sparkles size={12} aria-hidden />
-            原汤逐句红绿 Diff
-          </span>
-          <span className="ou-nb-tape ou-nb-tape-mint">
-            <ShieldCheck size={12} aria-hidden />
-            出处可点击核对 · 零编造门控
-          </span>
-          {preview && (
-            <span className="text-xs font-bold tabular-nums text-[var(--ou-text-primary)]" data-testid="diff-score-live">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+          <Sparkles size={14} aria-hidden className="shrink-0 text-[var(--ou-text-secondary)]" />
+          <strong className="text-sm font-semibold text-[var(--ou-text-primary)]">逐句对照改写</strong>
+          {preview ? (
+            <span className="font-semibold tabular-nums text-[var(--ou-text-secondary)]" data-testid="diff-score-live">
               匹配分 {preview.score_before} → {currentScore}
-              {preview.score_after_all > currentScore ? `（全采纳可达 ${preview.score_after_all}）` : "（已拉满）"}
+              {preview.score_after_all > currentScore ? `（全采纳可达 ${preview.score_after_all}）` : "（已对齐）"}
             </span>
+          ) : (
+            <span className="text-[var(--ou-text-secondary)]">按目标岗位逐句对照本机档案，零编造、随时可撤销</span>
           )}
         </div>
 
@@ -197,17 +187,17 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
             />
           )}
           <Button
-            variant={open ? "secondary" : "primary"}
+            variant={open ? "ghost" : "secondary"}
             size="sm"
             disabled={disabled || loading || !targetJobId}
             onClick={() => void generateDiff()}
             data-testid="open-diff-studio-btn"
           >
             <Zap size={13} aria-hidden />
-            {loading ? "正在对标生成…" : open ? "重新生成 Diff" : "0-Token 逐句红绿 Diff"}
+            {loading ? "正在对照…" : open ? "重新对照" : "开始逐句体检"}
           </Button>
           {open && (
-            <Button variant="ghost" size="sm" onClick={() => setOpen(false)} aria-label="收起红绿 Diff 工作台">
+            <Button variant="ghost" size="sm" onClick={() => setOpen(false)} aria-label="收起逐句对照改写">
               <ChevronUp size={13} aria-hidden />
               收起
             </Button>
@@ -215,14 +205,8 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
         </div>
       </div>
 
-      {!open && (
-        <p className="text-xs text-[var(--ou-text-secondary)]">
-          无需配置 API Key 即可体验：自动对照目标岗位的「同级共性 / +1 资深标尺」，把简历里泛泛的句子逐条标成红绿 Diff，并给每个量化指标附上可点击的本机档案出处。
-        </p>
-      )}
-
       {open && preview && (
-        <div className="space-y-3" data-testid="diff-studio-body">
+        <div className="space-y-3 border-t border-[var(--ou-line-separator)] pt-3" data-testid="diff-studio-body">
           {/* Dynamic Match Score Meter + Bulk Actions + Real Undo */}
           <div className="ou-canvas-well space-y-2.5 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -280,16 +264,16 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
             )}
           </div>
 
-          {/* Peer / +1 / +2 Role Intelligence Strip */}
+          {/* Layer 2: Peer / +1 / +2 Role Intelligence Strip (collapsed by default) */}
           <div className="space-y-2">
             <button
               type="button"
               onClick={() => setShowIntel((v) => !v)}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--ou-color-purple)] hover:underline"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ou-text-secondary)] hover:text-[var(--ou-text-primary)] hover:underline"
               data-testid="diff-toggle-intel"
             >
               <Target size={13} aria-hidden />
-              <span>同级共性 / +1 资深标尺 / 诚实证据缺口（先看面试官标尺，再决定改哪句）</span>
+              <span>参考岗位三维标尺（同级共性 / +1 资深标准 / 证据缺口）</span>
               {showIntel ? <ChevronUp size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
             </button>
 
@@ -386,13 +370,13 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <Pill tone={hunk.quadrant === "full_match" ? "green" : hunk.quadrant === "partial_match" ? "blue" : "orange"}>
+                      <Pill tone={hunk.quadrant === "full_match" ? "green" : hunk.quadrant === "partial_match" ? "gray" : "orange"}>
                         {hunk.quadrant_label}
                       </Pill>
                       <span className="font-semibold text-[var(--ou-text-primary)]">
                         {hunk.section_title} · {hunk.item_title}
                       </span>
-                      <span className="ou-nb-tape ou-nb-tape-butter tabular-nums">+{hunk.score_gain} 分</span>
+                      <Pill tone="yellow">+{hunk.score_gain} 分</Pill>
                     </div>
                     <div className="flex items-center gap-1.5">
                       {state === "accepted" ? (

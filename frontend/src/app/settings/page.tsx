@@ -55,6 +55,7 @@ import { useConfig, updateConfig } from "@/lib/configApi";
 import { syncApi } from "@/lib/syncClient";
 import { isMailUnsupported, mailApi } from "@/lib/mailClient";
 import { AgentConnectionPanel } from "@/components/workbench/AgentConnectionPanel";
+import { InfraControlHud } from "@/components/workbench/InfraControlHud";
 import { SkillHubPanel } from "@/components/settings/SkillHubPanel";
 import { SchedulesPanel } from "@/components/settings/SchedulesPanel";
 import { DemoBridgeDialog } from "@/components/workbench/DemoBridgeDialog";
@@ -1418,6 +1419,13 @@ export default function SettingsPage() {
         return (
           <>
             <BuildIdentityPanel />
+            <div className="ou-sheet flex flex-wrap items-center justify-between gap-3 p-4">
+              <div className="space-y-0.5">
+                <p className="text-sm font-semibold text-[var(--ou-text-primary)]">引擎与本地缓存遥测</p>
+                <p className="text-xs text-[var(--ou-text-secondary)]">按需查看 KV 前缀缓存、ReCAP 压缩与本地数据主权状态。</p>
+              </div>
+              <InfraControlHud />
+            </div>
             <HintsSetting />
           </>
         );
