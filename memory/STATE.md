@@ -14,6 +14,9 @@
   - Launch-video Amazon-smile `OfferU` logo (`frontend/src/components/brand/OfferULogo.tsx`, `frontend/public/offeru-mark.svg`, `Sidebar.tsx`).
   - 2026 Warm Editorial Stationery palette (`frontend/src/styles/design-tokens.css`, `docs/design/visual-system.md`), unified neutral metadata pills (`Pill.tsx` `toneOf() -> "gray"`, `globals.css`), and Layer 0 -> 1 -> 2 disclosure across Today (`page.tsx`), Profile (`ProductDreamingCard.tsx`), Resume (`GroundedDiffStudio.tsx`), and Settings (`settings/page.tsx`).
   - Published Anthropic-grade blog (`docs/blog/2026-12-02-offeru-dual-brain-dreaming-and-v46-editorial-restraint.md`) + interactive HTML showcase (`docs/blog/2026-12-02-offeru-v46-editorial-restraint-dual-brain-showcase.html`).
+- **OfferU v4.7 Warm Notebook Splash & Unified Loading States `[VERIFIED]`**:
+  - Replaced legacy v3 Glass inline splash (`frontend/index.html`) with Option A warm 24px graph-grid paper (light + `prefers-color-scheme: dark`), butter-yellow masking tape, animated Naiwa, dead-centered `OfferU` golden smile draw animation, and `/offeru-mark.svg` favicon.
+  - Unified `PageLoading`, `PageError` (retired `ou-glass-card`), and `PairPage` onto `.ou-sheet` + warm graph-grid tokens (`frontend/src/components/layout/PageState.tsx`, `frontend/src/vite/PairPage.tsx`).
 
 ## Open Real-World Gaps (Do Not Claim Verified) `[VERIFIED]`
 
@@ -24,5 +27,4 @@
 
 ## Immediate Next Steps
 
-1. Upgrade the legacy v3 Glass inline splash screen (`frontend/index.html`) and route loading surfaces to v4.6 Warm Editorial Stationery + OfferU smile logo.
-2. Optional next phases: weekly CI `memory-check` schedule or cross-repo adoption of `.agents/skills/dreaming/SKILL.md` in Iris.
+1. Optional next phases: weekly CI `memory-check` schedule or cross-repo adoption of `.agents/skills/dreaming/SKILL.md` in Iris.

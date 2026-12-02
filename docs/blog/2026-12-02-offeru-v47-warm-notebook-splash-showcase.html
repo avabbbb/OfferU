@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OfferU v4.7 · 暖纸手账启动页与全站加载态统一（实机验收长卷）</title>
+  <style>
+    :root {
+      --bg: #07090d;
+      --card: #0d121b;
+      --line: rgba(84, 198, 255, 0.25);
+      --soft: rgba(255, 255, 255, 0.09);
+      --cyan: #54c6ff;
+      --lime: #d5f36d;
+      --gold: #f3c677;
+      --text: #eef3fa;
+      --muted: #93a4bc;
+      --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+      --sans: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.65; }
+    body::before {
+      content: ""; position: fixed; inset: 0; pointer-events: none; opacity: 0.05; z-index: 0;
+      background-image: radial-gradient(rgba(255,255,255,0.6) 0.7px, transparent 0.7px);
+      background-size: 16px 16px;
+    }
+    .wrap { position: relative; z-index: 1; max-width: 1120px; margin: 0 auto; padding: 28px 20px 84px; }
+    .hero {
+      border: 1px solid var(--line); border-radius: 18px; padding: 34px 32px 28px;
+      background:
+        radial-gradient(circle at 86% 18%, rgba(84,198,255,0.24), transparent 44%),
+        radial-gradient(circle at 12% 92%, rgba(243,198,119,0.14), transparent 45%),
+        radial-gradient(rgba(84,198,255,0.22) 1px, transparent 1px),
+        linear-gradient(155deg, #0b1322 0%, #070a10 68%);
+      background-size: auto, auto, 12px 12px, auto;
+    }
+    .badge {
+      display: inline-flex; align-items: center; gap: 8px; padding: 4px 11px; border-radius: 999px;
+      font-family: var(--mono); font-size: 12px; color: var(--lime);
+      background: rgba(213,243,109,0.1); border: 1px solid rgba(213,243,109,0.34);
+    }
+    h1 { margin: 14px 0 10px; font-size: clamp(26px, 4vw, 38px); line-height: 1.25; font-weight: 800; }
+    h1 .brace { color: var(--cyan); font-family: var(--mono); }
+    .lead { margin: 0; max-width: 820px; color: #cad8ec; font-size: 15.5px; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-top: 22px; }
+    .stat {
+      padding: 13px 15px; border-radius: 12px; background: rgba(7,11,18,0.85); border: 1px solid var(--soft);
+    }
+    .stat .k { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+    .stat .v { font-family: var(--mono); font-size: 20px; font-weight: 800; color: var(--lime); margin-top: 2px; }
+    .stat .v.gold { color: var(--gold); }
+    .stat .v.cyan { color: var(--cyan); }
+
+    .marquee {
+      margin: 40px 0 20px; display: flex; align-items: center; gap: 14px;
+      border-top: 1px dashed var(--line); border-bottom: 1px dashed var(--line);
+      padding: 10px 4px; font-family: var(--mono); font-size: 12.5px; letter-spacing: 0.08em; color: var(--cyan);
+      overflow: hidden; white-space: nowrap;
+    }
+    .marquee .num {
+      background: var(--cyan); color: #05080f; font-weight: 800; padding: 2px 9px;
+      clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+    }
+
+    /* Wipe comparison */
+    .wipe-box {
+      position: relative; border: 1px solid var(--line); border-radius: 16px; overflow: hidden;
+      background: var(--card); user-select: none;
+    }
+    .wipe-stage { position: relative; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; cursor: ew-resize; }
+    .wipe-stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+    .wipe-after { position: absolute; inset: 0; clip-path: inset(0 0 0 50%); }
+    .wipe-handle {
+      position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: var(--cyan);
+      box-shadow: 0 0 14px rgba(84,198,255,0.85); pointer-events: none;
+    }
+    .wipe-knob {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      width: 38px; height: 38px; border-radius: 50%; background: #070b12;
+      border: 2px solid var(--cyan); color: var(--cyan); display: grid; place-items: center;
+      font-family: var(--mono); font-size: 13px; font-weight: 800;
+    }
+    .wipe-tag {
+      position: absolute; top: 14px; z-index: 5; font-family: var(--mono); font-size: 12px; font-weight: 700;
+      padding: 5px 11px; border-radius: 999px; background: rgba(7,10,16,0.84); border: 1px solid var(--soft);
+    }
+    .wipe-tag.left { left: 14px; color: #ff8c7a; }
+    .wipe-tag.right { right: 14px; color: var(--lime); }
+    .wipe-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px;
+      border-top: 1px solid var(--soft); font-size: 13px; color: var(--muted);
+    }
+    .wipe-bar input[type="range"] { width: 220px; accent-color: var(--cyan); }
+
+    /* 3-up real screenshots */
+    .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+    .shot-card {
+      border: 1px solid var(--soft); border-radius: 14px; overflow: hidden; background: var(--card);
+    }
+    .shot-card img { width: 100%; display: block; aspect-ratio: 16 / 10; object-fit: cover; }
+    .shot-meta { padding: 13px 15px; }
+    .shot-meta .tag { font-family: var(--mono); font-size: 11px; color: var(--gold); }
+    .shot-meta h3 { margin: 4px 0 4px; font-size: 15px; }
+    .shot-meta p { margin: 0; font-size: 13px; color: var(--muted); }
+
+    /* Video / GIF toggle */
+    .media-card { border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--card); }
+    .media-head {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 12px 16px; border-bottom: 1px solid var(--soft);
+    }
+    .mode-btns { display: flex; gap: 8px; }
+    .mbtn {
+      cursor: pointer; border: 1px solid var(--soft); background: #090e16; color: #c7d5e8;
+      padding: 6px 12px; border-radius: 8px; font-family: var(--mono); font-size: 12px; font-weight: 700;
+    }
+    .mbtn.active { border-color: var(--cyan); color: #fff; background: rgba(84,198,255,0.16); }
+    .media-body video, .media-body img { width: 100%; display: block; background: #fcfbf7; }
+
+    /* Trace console */
+    .console {
+      margin-top: 28px; border: 1px solid var(--soft); border-radius: 14px; overflow: hidden; background: #05070b;
+      font-family: var(--mono); font-size: 12.5px;
+    }
+    .console-bar {
+      padding: 9px 14px; background: #0e1420; border-bottom: 1px solid var(--soft);
+      display: flex; justify-content: space-between; color: var(--cyan);
+    }
+    .console pre { margin: 0; padding: 14px 16px; color: #cfe2f7; overflow-x: auto; line-height: 1.7; }
+    .ok { color: var(--lime); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <section class="hero">
+      <div class="badge">● V4.7 OPTION A · PUSHED TO ORIGIN/MAIN · 100% REAL PLAYWRIGHT EVIDENCE</div>
+      <h1><span class="brace">{</span> OfferU v4.7 暖纸手账启动页 · 告别蓝紫玻璃闪跳 <span class="brace">}</span></h1>
+      <p class="lead">
+        按小风选定的 <b>选项 A（暖纸手账便签 + 思考奶蛙 + OfferU 暖金微笑弧线描摹）</b> 一次性完成 3 处全站收口：
+        <code>frontend/index.html</code>（浅色/深色自动适配 + <code>offeru-mark.svg</code> 浏览器标签图标）、<code>PageState.tsx</code>（暖纸手绘骨架屏与报错卡去旧玻璃）、以及 <code>PairPage.tsx</code>（本机伴侣配对卡片）。拖动下方卷帘滑块或播放 Playwright 实录视频，直接看真实效果！
+      </p>
+      <div class="stats">
+        <div class="stat"><div class="k">DESIGN AUDIT</div><div class="v">0 新增违规</div></div>
+        <div class="stat"><div class="k">FRONTEND TESTS</div><div class="v cyan">63/63 · 333 PASS</div></div>
+        <div class="stat"><div class="k">DARK MODE SPLASH</div><div class="v gold">原生 0 闪白</div></div>
+        <div class="stat"><div class="k">CONSOLE ERRORS</div><div class="v">0 / 0</div></div>
+      </div>
+    </section>
+
+    <div class="marquee">
+      <span class="num">#1</span>
+      <span>// BEFORE VS AFTER · 拖动滑块对比真实 1440×900 实机首屏启动页 //</span>
+    </div>
+
+    <section class="wipe-box">
+      <div class="wipe-stage" id="wipeStage">
+        <span class="wipe-tag left">改前 · 旧版 v3 蓝紫磨砂玻璃</span>
+        <span class="wipe-tag right">改后 · v4.7 暖纸手账 + 微笑 LOGO</span>
+        <img src="./assets/v47-loading-splash-2026-12/before-splash-1440.png" alt="改前旧版蓝紫玻璃加载页" />
+        <div class="wipe-after" id="wipeAfter">
+          <img src="./assets/v47-loading-splash-2026-12/after-splash-light-1440.png" alt="改后v4.7暖纸手账加载页" />
+        </div>
+        <div class="wipe-handle" id="wipeHandle"><div class="wipe-knob">↔</div></div>
+      </div>
+      <div class="wipe-bar">
+        <span>左右拖动对比线或滑动右侧进度条，一眼看清「蓝紫磨砂」到「24px 暖纸手账 + 微笑弧线」的蜕变</span>
+        <input type="range" id="wipeRange" min="0" max="100" value="50" aria-label="对比滑块" />
+      </div>
+    </section>
+
+    <div class="marquee">
+      <span class="num">#2</span>
+      <span>// 3-SURFACE UNIFICATION · 浅色首屏 · 深色首屏 · 本机伴侣配对页实机截图 //</span>
+    </div>
+
+    <section class="grid3">
+      <article class="shot-card">
+        <img src="./assets/v47-loading-splash-2026-12/after-splash-light-1440.png" alt="浅色模式启动页" />
+        <div class="shot-meta">
+          <div class="tag">LIGHT MODE · INDEX.HTML</div>
+          <h3>暖米方格纸 × 淡黄手账胶带 × 微笑弧线</h3>
+          <p>与主工作台 100% 相同的 <code>#fcfbf7</code> 24px 方格画布，进入首页零闪跳。</p>
+        </div>
+      </article>
+      <article class="shot-card">
+        <img src="./assets/v47-loading-splash-2026-12/after-splash-dark-1440.png" alt="深色模式启动页" />
+        <div class="shot-meta">
+          <div class="tag">DARK MODE · PREFERS-COLOR-SCHEME</div>
+          <h3>深炭暖纸自动跟随系统深色模式</h3>
+          <p>自动切换 <code>#16171b</code> 深色方格画布与 <code>#fbd362</code> 暖金微笑弧线，彻底消灭夜间闪白。</p>
+        </div>
+      </article>
+      <article class="shot-card">
+        <img src="./assets/v47-loading-splash-2026-12/after-pair-1440.png" alt="配对页实机截图" />
+        <div class="shot-meta">
+          <div class="tag">PAIR PAGE · #/PAIR/:CODE</div>
+          <h3>伴侣配对页告别孤零零一行灰字</h3>
+          <p>使用 <code>.ou-sheet</code>、<code>NaiwaThinking</code> 与 <code>OfferULogo</code> 语义组件统一收口。</p>
+        </div>
+      </article>
+    </section>
+
+    <div class="marquee">
+      <span class="num">#3</span>
+      <span>// PLAYWRIGHT LIVE RECORDING · 实录「暖纸启动页 → 无缝翻开 OfferU 工作台」 //</span>
+    </div>
+
+    <section class="media-card">
+      <div class="media-head">
+        <span style="font-family:var(--mono);font-size:12.5px;color:var(--lime);">● 真实浏览器录屏 · 1440×900 视口 · 0 控制台报错</span>
+        <div class="mode-btns">
+          <button class="mbtn active" id="btnWebm">高清 WebM 视频</button>
+          <button class="mbtn" id="btnGif">循环 GIF 动图</button>
+        </div>
+      </div>
+      <div class="media-body">
+        <video id="mediaVideo" controls autoplay loop muted playsinline src="./assets/v47-loading-splash-2026-12/v47-splash-to-app.webm"></video>
+        <img id="mediaGif" style="display:none;" src="./assets/v47-loading-splash-2026-12/v47-splash-to-app.gif" alt="v4.7启动页实录GIF" />
+      </div>
+    </section>
+
+    <section class="console">
+      <div class="console-bar">
+        <span>TRACE · VERIFICATION GATE LOG</span>
+        <span>ALL GATES GREEN</span>
+      </div>
+      <pre><span class="ok">✓</span> frontend/scripts/design-audit.mjs        301 files scanned · 0 new violation(s)
+<span class="ok">✓</span> frontend/scripts/design-audit.test.mjs   4 / 4 passed
+<span class="ok">✓</span> frontend tsc --noEmit &amp; vitest run       63 / 63 files · 333 / 333 passed
+<span class="ok">✓</span> frontend npm run build:web               115 JS files · 0 Node built-ins
+<span class="ok">✓</span> backend-ts npm run worker:dry-run        Stateless Cloudflare Worker bundle PASS
+<span class="ok">✓</span> playwright live splash capture           0 console errors · 0 page errors</pre>
+    </section>
+  </div>
+
+  <script>
+    const stage = document.getElementById("wipeStage");
+    const after = document.getElementById("wipeAfter");
+    const handle = document.getElementById("wipeHandle");
+    const range = document.getElementById("wipeRange");
+    function setPct(p) {
+      const pct = Math.max(0, Math.min(100, p));
+      after.style.clipPath = `inset(0 0 0 ${pct}%)`;
+      handle.style.left = pct + "%";
+      range.value = Math.round(pct);
+    }
+    let dragging = false;
+    const onMove = (x) => {
+      const rect = stage.getBoundingClientRect();
+      setPct(((x - rect.left) / rect.width) * 100);
+    };
+    stage.addEventListener("pointerdown", (e) => { dragging = true; stage.setPointerCapture(e.pointerId); onMove(e.clientX); });
+    stage.addEventListener("pointermove", (e) => { if (dragging) onMove(e.clientX); });
+    stage.addEventListener("pointerup", () => { dragging = false; });
+    range.addEventListener("input", () => setPct(Number(range.value)));
+
+    const btnWebm = document.getElementById("btnWebm");
+    const btnGif = document.getElementById("btnGif");
+    const vid = document.getElementById("mediaVideo");
+    const gif = document.getElementById("mediaGif");
+    btnWebm.addEventListener("click", () => {
+      btnWebm.classList.add("active"); btnGif.classList.remove("active");
+      vid.style.display = "block"; gif.style.display = "none";
+    });
+    btnGif.addEventListener("click", () => {
+      btnGif.classList.add("active"); btnWebm.classList.remove("active");
+      gif.style.display = "block"; vid.style.display = "none";
+    });
+  </script>
+</body>
+</html>

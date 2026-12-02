@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
+import { NaiwaThinking } from "@/components/brand/NaiwaThinking";
+import { OfferULogo } from "@/components/brand/OfferULogo";
 import { Button } from "@/components/ui";
 import { LOCAL_BRIDGE_BASE, bridgeActive, pairLocalBridgeWithCode } from "@/lib/bridge";
 import { refreshAll } from "@/lib/core";
@@ -46,17 +48,35 @@ export default function PairPage() {
   }, [code, crossOriginWebBridge, navigate]);
 
   return (
-    <div className="mx-auto flex max-w-md flex-col gap-3 p-10 text-sm text-[var(--ou-text-secondary)]">
-      <p role={error ? "alert" : "status"}>
-        {error || (crossOriginWebBridge ? "正在连接本机 OfferU…" : "正在打开 OfferU…")}
-      </p>
-      {error && (
-        <div>
-          <Button variant="secondary" size="sm" onClick={() => navigate(crossOriginWebBridge ? "/settings?section=agent" : "/", { replace: true })}>
-            返回工作台
-          </Button>
-        </div>
-      )}
-    </div>
+    <main
+      className="grid min-h-screen place-items-center bg-[var(--ou-bg-canvas)] px-4 py-10"
+      style={{ backgroundImage: "var(--ou-bg-wash)", backgroundSize: "var(--ou-grid-size)" }}
+    >
+      <section className="ou-sheet relative flex w-full max-w-sm flex-col items-center gap-3.5 px-8 py-7 text-center">
+        <span
+          aria-hidden="true"
+          className="absolute -top-2 h-3.5 w-12 -rotate-2 rounded-sm border border-[var(--ou-nb-butter-border)] bg-[var(--ou-nb-butter-bg)]"
+        />
+        {!error && <NaiwaThinking size={68} />}
+        <OfferULogo compact />
+        <p
+          role={error ? "alert" : "status"}
+          className="text-[length:var(--ou-type-body)] leading-relaxed text-[var(--ou-text-secondary)]"
+        >
+          {error || (crossOriginWebBridge ? "正在连接本机 OfferU 伴侣…" : "正在翻开你的求职手账…")}
+        </p>
+        {error && (
+          <div className="pt-1">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => navigate(crossOriginWebBridge ? "/settings?section=agent" : "/", { replace: true })}
+            >
+              返回工作台
+            </Button>
+          </div>
+        )}
+      </section>
+    </main>
   );
 }
