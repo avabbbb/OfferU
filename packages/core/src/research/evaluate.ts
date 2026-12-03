@@ -7,6 +7,7 @@ import { label } from "../labels";
 import { saveRecord, saveRecordInTx } from "../operations";
 import type { CoreContext, CoreStore, StoredRecord } from "../types";
 import { CoreError } from "../types";
+import { describeUngrounded, ungroundedClaims } from "./fact-guard";
 import { candidateText, evaluateJob, type JobEvaluation } from "./job-eval";
 import { truthy } from "./py";
 
@@ -112,6 +113,17 @@ async function persist(store: CoreStore, job: StoredRecord, result: JobEvaluatio
   });
 }
 
+/**
+ * The greeting goes out to HR in the candidate's name, so it may only say what the candidate's profile says.
+ * A greeting with an unsupported number or an upgraded ownership word is not written; the report says why.
+ */
+export function guardGreeting(result: JobEvaluation, profileText: string): JobEvaluation {
+  if (!result.greeting) return result;
+  const why = describeUngrounded(ungroundedClaims(result.greeting, profileText));
+  if (!why) return result;
+  return { ...result, greeting: "", markdown: `> 打招呼语没写入：${why}。补进档案后重新评估，或自己改写。\n\n${result.markdown}` };
+}
+
 /** Run a prepared evaluation. Throws CoreError when no job got a usable evaluation (nothing written). */
 export async function* runEvaluation(
   store: CoreStore,
@@ -152,8 +164,9 @@ export async function* runEvaluation(
     const existing = shared.get(key);
     if (existing) return { outcome: existing, owner: false };
     const outcome = (async (): Promise<Outcome> => {
-      const result = await evaluateJob(llm, profileText, job, options.signal);
-      if (!result) return null;
+      const raw = await evaluateJob(llm, profileText, job, options.signal);
+      if (!raw) return null;
+      const result = guardGreeting(raw, profileText);
       const { docId, changeIds: written } = await persist(store, job, result, options.context());
       return { result, docId, changeIds: written };
     })().finally(() => shared.delete(key));

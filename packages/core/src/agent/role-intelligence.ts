@@ -12,6 +12,7 @@
 //     - Unified with official Resume Editor (`runTailor` / `doc.resume`) + Socratic asks + Fact Veto Gate.
 
 import { label } from "../labels";
+import { ungroundedClaims } from "../research/fact-guard";
 import { saveRecord } from "../operations";
 import { fetchPage, PASTE_ONLY_DOMAINS, RESTRICTED_DOMAINS, webSearch, type HttpFetch, type SearchClient } from "../tools/net";
 import { CoreError, type CoreContext, type CoreStore, type StoredRecord } from "../types";
@@ -664,28 +665,23 @@ export function evaluateResumeRubricDeterministically(
   const aiFluffHits = AI_FLUFF_PATTERNS.filter((phrase) => joined.includes(phrase));
 
   const ungroundedMetrics: string[] = [];
+  const inflatedTerms: string[] = [];
   if (confirmedEvidenceText !== undefined && bullets.length > 0) {
-    const evidenceLower = confirmedEvidenceText.toLowerCase();
-    const evidenceNumTokens = new Set(
-      [...evidenceLower.matchAll(/(?<![0-9.])\d+(?:\.\d+)?(?![0-9.])/g)].map((x) => x[0]),
-    );
-    const metricRe = /(?<![0-9.])\d+(?:\.\d+)?(?:\s*%|[kKwW万亿]\+?)/g;
-    for (const m of joined.matchAll(metricRe)) {
-      const token = m[0].replace(/\s+/g, "").toLowerCase();
-      const bareNum = token.replace(/[%kw万亿+]/g, "");
-      if (!evidenceLower.includes(token) && !evidenceNumTokens.has(bareNum)) {
-        ungroundedMetrics.push(m[0]);
-      }
-    }
+    const found = ungroundedClaims(joined, confirmedEvidenceText);
+    ungroundedMetrics.push(...found.metrics);
+    inflatedTerms.push(...found.inflated);
   }
 
   const factVeto = fabricatedIds.length > 0
     || ungroundedMetrics.length > 0
+    || inflatedTerms.length > 0
     || (bullets.length > 0 && citedIds.length === 0 && confirmedMemoryIds.size > 0);
   const factVetoReason = fabricatedIds.length > 0
     ? `引用了不存在或未确认的记忆 ID：${fabricatedIds.join(", ")}`
     : ungroundedMetrics.length > 0
       ? `检测到无档案出处的量化指标：${[...new Set(ungroundedMetrics)].join("、")}`
+      : inflatedTerms.length > 0
+        ? `检测到档案里没有的拔高说法：${inflatedTerms.join("、")}（档案原文没有这些词，不能替用户升级）`
       : bullets.length > 0 && citedIds.length === 0 && confirmedMemoryIds.size > 0
         ? "生成要点未绑定任何已确认记忆证据，触发事实门控拦截"
         : null;

@@ -70,7 +70,7 @@ function trimMemoryBody(text: string, cap = 900): string {
   return `${clean}…`;
 }
 
-/** Candidate block for the prompt (profile keys + memories), capped at 12k code points. Also used by apply answers. */
+/** Candidate block for the prompt (profile keys + confirmed memories), capped at 12k code points. Also used by apply answers. */
 export function candidateText(profile: Rec | null | undefined, memories: Iterable<Rec>): string {
   const lines: string[] = [];
   if (truthy(profile)) {
@@ -78,6 +78,9 @@ export function candidateText(profile: Rec | null | undefined, memories: Iterabl
     lines.push(`档案：${PROFILE_KEYS.filter((key) => truthy(p[key])).map((key) => `${key}=${pyStr(p[key])}`).join("；")}`);
   }
   for (const memory of memories) {
+    // Agent-written memories the user has not confirmed are guesses, not facts: never feed them to a prompt that
+    // writes in the candidate's name (evaluation reasons, HR greeting, application answers).
+    if (memory.confirmed === false) continue;
     const kind = strOr(memory.kind) || "note";
     lines.push(`[${kind}] ${strOr(memory.title)} ${trimMemoryBody(strOr(memory.body), 900)}`.trim());
   }

@@ -407,7 +407,7 @@ describe("Hark+ Career OS core & HTTP routes", () => {
             quadrant: "full_match",
             matched_memory_ids: [m1.record.id],
             authentic_phrasing: "多 Agent 工作流编排与工具状态恢复",
-            scoped_bullet: "主导多 Agent 工作流编排与工具状态恢复引擎研发，开源获得 1.2k Star。",
+            scoped_bullet: "负责多 Agent 工作流编排与工具状态恢复引擎研发，开源获得 1.2k Star。",
           },
           {
             requirement: "线上商业化转化指标",
@@ -419,7 +419,7 @@ describe("Hark+ Career OS core & HTTP routes", () => {
           },
         ],
         tailored_bullets: [
-          "主导多 Agent 工作流编排与工具状态恢复引擎研发，开源获得 1.2k Star。",
+          "负责多 Agent 工作流编排与工具状态恢复引擎研发，开源获得 1.2k Star。",
           "结合目标岗位需求梳理 Eval 评测指标与状态机容错方案。",
           "跨模块推进工具注册表与自动化工作流验证落地。",
         ],

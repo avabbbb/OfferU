@@ -52,7 +52,7 @@ describe("grounded tailoring keeps the profile's real resume structure", () => {
         tailored_bullets: [
           "参与 3 次大促活动执行，整理每周销售数据",
           "访谈 20 名同学完成需求调研，输出需求文档",
-          "独立搭建电商数据看板",
+          "搭建电商数据看板",
         ],
         socratic_asks: [],
       });
@@ -85,6 +85,6 @@ describe("grounded tailoring keeps the profile's real resume structure", () => {
     // 3. 教育经历保留。
     expect(items.some((i) => i.type === "education" && i.title.includes("北京测试大学"))).toBe(true);
     // 4. 没有档案出处的要点不进简历正文。
-    expect(JSON.stringify(resume)).not.toContain("独立搭建电商数据看板");
+    expect(JSON.stringify(resume)).not.toContain("搭建电商数据看板");
   });
 });
