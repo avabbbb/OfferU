@@ -107,7 +107,24 @@ export async function extractBrowserPdfText(bytes: Uint8Array): Promise<string> 
         const text = layoutRunsToText(content.items as unknown as ReadonlyArray<Record<string, unknown>>, viewport.width);
         if (text) pages.push(text);
       }
-      const joined = pages.join("\n\n").trim();
+      const cjkSpace = /([\u4e00-\u9fff\u3000-\u303f\uff00-\uffef])[ \t]+([\u4e00-\u9fff\u3000-\u303f\uff00-\uffef])/g;
+      const supp: Record<string, string> = {
+        "⺟": "母", "⺠": "民", "⺫": "目", "⺬": "示", "⺮": "竹", "⺶": "羊", "⺷": "羊", "⺹": "老",
+        "⺼": "月", "⺽": "臼", "⻁": "虎", "⻂": "衣", "⻃": "西", "⻄": "西", "⻅": "见", "⻆": "角",
+        "⻇": "角", "⻉": "贝", "⻋": "车", "⻐": "金", "⻓": "长", "⻒": "长", "⻔": "门", "⻕": "谷",
+        "⻗": "雨", "⻘": "青", "⻙": "韦", "⻚": "页", "⻛": "风", "⻜": "飞", "⻝": "食", "⻠": "食",
+        "⻢": "马", "⻣": "骨", "⻤": "鬼", "⻥": "鱼", "⻦": "鸟", "⻧": "卤", "⻨": "麦", "⻩": "黄",
+        "⻪": "麦", "⻫": "齐", "⻬": "齐", "⻭": "齿", "⻮": "齿", "⻯": "龙", "⻰": "龙", "⻱": "龟", "⻳": "龟",
+      };
+      const suppRe = new RegExp(`[${Object.keys(supp).join("")}]`, "g");
+      const joined = pages
+        .join("\n\n")
+        .replace(/[\u2F00-\u2FDF]/g, (ch) => ch.normalize("NFKC"))
+        .replace(suppRe, (ch) => supp[ch] ?? ch)
+        .replace(cjkSpace, "$1$2")
+        .replace(cjkSpace, "$1$2")
+        .replace(/[ \t]+\n/g, "\n")
+        .trim();
       if (!joined) {
         throw new CoreError("这份 PDF 没有可提取的文字层（可能是纯扫描图片），建议截图发给 Agent 识图或另存为可选中文字的 PDF", "invalid");
       }

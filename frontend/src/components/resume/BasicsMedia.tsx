@@ -108,6 +108,21 @@ export function BasicsMedia({ style, onStyle, photo, school, onPhoto }: Props) {
           <input type="checkbox" checked={style.photo} disabled={!photo} onChange={(e) => set({ photo: e.target.checked })} />
           放到简历上
         </label>
+        {photo && style.photo && (
+          <div className="re-media-pills" role="group" aria-label="证件照造型">
+            {([["rounded", "微圆角"], ["rect", "直角"], ["circle", "圆形"]] as const).map(([shape, text]) => (
+              <button
+                key={shape}
+                type="button"
+                className="re-media-pill"
+                data-active={(style.photoShape ?? "rounded") === shape || undefined}
+                onClick={() => set({ photoShape: shape })}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
+        )}
         <input ref={photoInput} type="file" accept="image/png,image/jpeg,image/webp" hidden
           onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void uploadPhoto(f); }} />
       </div>
@@ -135,9 +150,27 @@ export function BasicsMedia({ style, onStyle, photo, school, onPhoto }: Props) {
                 </ul>
               )}
             </div>
-            <div className="flex gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <button type="button" className="rf-link" onClick={() => logoInput.current?.click()}>自己上传</button>
               {style.logo && <button type="button" className="rf-link" onClick={() => set({ logo: null })}>去掉</button>}
+              {style.logo && (
+                <div className="re-media-pills" role="group" aria-label="校徽位置">
+                  {([["left", "左上"], ["right", "右上"]] as const).map(([pos, text]) => {
+                    const currentPos = style.logoPosition ?? (style.template === "notion" ? "left" : "right");
+                    return (
+                      <button
+                        key={pos}
+                        type="button"
+                        className="re-media-pill"
+                        data-active={currentPos === pos || undefined}
+                        onClick={() => set({ logoPosition: pos })}
+                      >
+                        {text}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         </div>

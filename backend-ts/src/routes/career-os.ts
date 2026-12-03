@@ -918,7 +918,13 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
         after_text: String(e.after_text ?? ""),
       }));
     if (!edits.length) throw new CoreError("请至少勾选 1 条改动再写入简历", "invalid");
-    const result = await applyGroundedResumeDiff(deps.store, { docId, edits }, requestContext(c));
+    const jobId = body.job_id != null && body.job_id !== "" ? positiveIdParam(String(body.job_id), "job_id") : null;
+    const preserveOriginal = body.preserve_original === undefined ? true : Boolean(body.preserve_original);
+    const result = await applyGroundedResumeDiff(
+      deps.store,
+      { docId, edits, jobId, preserveOriginal },
+      requestContext(c),
+    );
     return c.json(result);
   });
 

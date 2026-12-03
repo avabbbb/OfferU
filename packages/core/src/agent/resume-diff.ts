@@ -133,16 +133,40 @@ const JD_SKILL_CATALOG: Array<{ pattern: RegExp; name: string; peerWhy: string; 
     phrasing: "基于核心技术栈完成端到端生产交付并覆盖契约测试",
   },
   {
-    pattern: /rag|检索|向量|召回/i,
-    name: "检索与知识库召回（RAG）",
-    peerWhy: "理解分块、召回排序与上下文拼装流程",
-    plusOne: "以真实召回率评测为先，避免盲目堆砌复杂组件",
-    phrasing: "围绕真实召回评测优化检索链路并控制上下文噪声",
+    pattern: /rag|检索|向量|召回|知识库|分块/i,
+    name: "知识库维护与检索召回（RAG）",
+    peerWhy: "理解知识库分层、分块召回排序与防幻觉校验流程",
+    plusOne: "以真实召回率与 Bad Case 评测为先，持续降低答非所问与幻觉",
+    phrasing: "围绕真实 Bad Case 评测优化知识库结构与检索召回策略",
+  },
+  {
+    pattern: /运营|策略|社区|二创|创作者|玩家|舆情|ooc|人设|小红书|reddit|tiktok/i,
+    name: "社区生态洞察与 Agent 策略运营",
+    peerWhy: "能把玩家/创作者社区信号转化为知识库热更与策略迭代",
+    plusOne: "建立社区反馈聚类、防 OOC 边界规则与上线应急兜底 SOP",
+    phrasing: "将社区热点与玩家反馈沉淀为评测样本与 Agent 运营兜底 SOP",
+  },
+  {
+    pattern: /产品|规划|立项|sop|workflow|增长|提效|交付|跨团队|协作/i,
+    name: "AI 产品规划与跨团队提效闭环",
+    peerWhy: "能独立拉通业务痛点、SOP 沉淀与研发/算法协同落地",
+    plusOne: "以端到端交付周期与真实采纳率验证 AI 产品商业价值",
+    phrasing: "沉淀标准化 AI 生产 SOP 并拉通跨团队实现交付周期成倍提效",
   },
 ];
 
 const WEAK_PHRASE_RE = /负责日常(?:功能|接口)?开发|参与了?部分|做了部分|完成了日常|赋能|抓手|闭环思维|深度理解/g;
-const METRIC_RE = /\d+(?:\.\d+)?(?:%|倍|x|×|ms|s|条|万|k|K)/g;
+const METRIC_RE = /\d+(?:\.\d+)?\s*(?:%|倍|x|×|ms|s|天|小时|分钟|周|个月|月|年|人|名|个|次|家|套|篇|场|份|条|万|千|亿|k|K|\+)/g;
+const STRUCTURED_HEAD_RE = /^\*{0,2}[^：:\n]{2,28}\*{0,2}[：:]/;
+
+function cleanWeakPhrases(text: string): string {
+  return text
+    .replace(/参与了?部分|做了部分/g, "负责推进")
+    .replace(/负责日常(?:功能|接口)?开发|完成了日常/g, "负责落地")
+    .replace(/赋能(?=工作|业务|团队|场景)/g, "落地")
+    .replace(/赋能/g, "支持")
+    .replace(/抓手|闭环思维|深度理解/g, "落地");
+}
 
 function extractMatchedCatalog(jdText: string) {
   const hits = JD_SKILL_CATALOG.filter((item) => item.pattern.test(jdText));
@@ -297,6 +321,7 @@ export async function buildGroundedResumeDiff(
         // unused memories so sibling bullets under one project NEVER duplicate rewrites.
         let bestMem: StoredRecord | null = null;
         let bestScore = -1;
+        let bestBulletOverlap = 0;
         const itemContext = `${itemTitle} ${String(item.subtitle ?? "")}`;
         for (const mem of confirmedFacts) {
           if (String(mem.kind ?? "") === "preference") continue;
@@ -308,16 +333,11 @@ export async function buildGroundedResumeDiff(
           const sc = bulletOverlap * 4 + itemOverlap + jdBonus + unusedBonus;
           if (sc > bestScore && (bulletOverlap > 0 || itemOverlap > 0)) {
             bestScore = sc;
+            bestBulletOverlap = bulletOverlap;
             bestMem = mem;
           }
         }
-        if (!bestMem) {
-          const fallbackUnused = confirmedFacts.find(
-            (m) => String(m.kind ?? "") !== "preference" && !usedMemoryIds.has(m.id),
-          );
-          if (fallbackUnused) bestMem = fallbackUnused;
-        }
-
+        const alreadyQuantifiedStructured = extractMetrics(beforeText).length > 0 && STRUCTURED_HEAD_RE.test(beforeText);
         // Detect weak phrases / AI fluff to clean
         const removedFluff = [
           ...AI_FLUFF_PATTERNS.filter((p) => beforeText.includes(p)),
@@ -325,6 +345,21 @@ export async function buildGroundedResumeDiff(
         ];
         const uniqueFluff = [...new Set(removedFluff)];
         fluffTotal += uniqueFluff.length;
+
+        // If a bullet is already cleanly structured with verified metrics and zero weak fluff,
+        // respect the author's original phrasing — never overwrite or stamp robotic prefixes!
+        if (alreadyQuantifiedStructured && uniqueFluff.length === 0) {
+          continue;
+        }
+        if (alreadyQuantifiedStructured && bestBulletOverlap === 0) {
+          bestMem = null;
+        }
+        if (!bestMem && !alreadyQuantifiedStructured) {
+          const fallbackUnused = confirmedFacts.find(
+            (m) => String(m.kind ?? "") !== "preference" && !usedMemoryIds.has(m.id),
+          );
+          if (fallbackUnused) bestMem = fallbackUnused;
+        }
 
         // Determine matching JD skills (prioritize bullet + matched memory terms)
         const combinedCtx = `${beforeText} ${bestMem ? `${String(bestMem.title ?? "")} ${String(bestMem.body ?? "")}` : itemContext}`;
@@ -356,7 +391,8 @@ export async function buildGroundedResumeDiff(
           });
 
           const cleanedMem = focusedClause.replace(/^在[^，,]+中/, "").trim();
-          const candidateFull = `针对「${topSkill}」场景：${cleanedMem}`;
+          const hasStructuredHead = STRUCTURED_HEAD_RE.test(beforeText);
+          const candidateFull = hasStructuredHead ? cleanedMem : `**${topSkill}**：${cleanedMem}`;
 
           if (
             !alreadyUsedMem
@@ -370,25 +406,39 @@ export async function buildGroundedResumeDiff(
             quadrantLabel = missingMetrics.length > 0 ? "高度匹配 · 补齐真实指标" : "高度匹配 · 精准对齐 JD";
             whyChanged = missingMetrics.length > 0
               ? `原句漏掉了你档案里已确认的硬核数据（${missingMetrics.slice(0, 3).join("、")}），直接对齐 ${company} +1 标尺。`
-              : `用档案记忆 #${bestMem.id} 的真实工程闭环替换泛泛表述，直击 ${company} 岗位关键词。`;
+              : `用档案记忆 #${bestMem.id} 的真实闭环表述替换泛泛措辞，直击 ${company} 岗位关键词。`;
             scoreGain = missingMetrics.length > 0 ? 8 : 6;
+          } else if (uniqueFluff.length > 0) {
+            // Only rewrite already-quantified bullets when genuine weak/fluff phrasing exists (avoid robotic repeated prefixes!)
+            afterText = cleanWeakPhrases(beforeText);
+            quadrant = "partial_match";
+            quadrantLabel = "去空泛词 · 更紧贴 JD";
+            whyChanged = `去除空泛套话（${uniqueFluff.join("、")}），保留原句已验证指标，避免机械改写。`;
+            scoreGain = 4;
           } else {
-            // Memory already cited or bullet already carries metrics: sharpen this bullet's own phrasing uniquely without inventing claims
-            const cleanedBefore = beforeText
-              .replace(WEAK_PHRASE_RE, "主导推进")
-              .replace(/^主导推进了?/, "主导设计并落地");
-            const distinctSkill = matchedSkills[1] ?? topSkill;
+            // Bullet already has clean structure, hard metrics, and zero fluff — skip emitting noisy mechanical rewrites
+            if (beforeMetrics.length > 0 && hasStructuredHead) {
+              usedMemoryIds.add(bestMem.id);
+              continue;
+            }
+            const cleanedBefore = cleanWeakPhrases(beforeText);
+            const distinctSkill = matchedSkills.find((s) => !usedAfterTexts.has(`__skill__:${s}`)) ?? topSkill;
+            usedAfterTexts.add(`__skill__:${distinctSkill}`);
             afterText = cleanedBefore.startsWith("围绕")
-              ? `${cleanedBefore}（对齐 ${distinctSkill} 生产标准）`
-              : `围绕「${distinctSkill}」落地：${cleanedBefore}`;
+              ? `${cleanedBefore}（对齐 ${distinctSkill} 标准）`
+              : `**${distinctSkill}**：${cleanedBefore}`;
             quadrant = "partial_match";
             quadrantLabel = "精准对齐 JD 关键词";
             scoreGain = 5;
           }
           usedMemoryIds.add(bestMem.id);
         } else {
-          // No confirmed memory yet: sharpen wording honestly WITHOUT adding any fabricated number
-          const cleanedBefore = beforeText.replace(WEAK_PHRASE_RE, "负责核心交付");
+          // No matching confirmed memory: if bullet is already cleanly structured with verified metrics and no fluff, leave it untouched!
+          if (extractMetrics(beforeText).length > 0 && STRUCTURED_HEAD_RE.test(beforeText) && uniqueFluff.length === 0) {
+            continue;
+          }
+          // Otherwise sharpen wording honestly WITHOUT adding any fabricated number
+          const cleanedBefore = cleanWeakPhrases(beforeText);
           afterText = `${cleanedBefore}（建议在档案补充可量化结果，系统绝不代编数字）`;
           quadrant = "gap_important";
           quadrantLabel = "待补充量化证据";
@@ -458,17 +508,27 @@ export async function buildGroundedResumeDiff(
 }
 
 /**
- * Surgically apply accepted Cursor-style Diff hunks directly into doc.resume,
- * returning the updated record and a real undoable change_id.
+ * Surgically apply accepted Cursor-style Diff hunks into a resume doc,
+ * protecting original master resumes (`!doc.job_id`) by cloning into a job-tailored copy
+ * whenever `jobId` is provided and `preserveOriginal !== false`.
  */
 export async function applyGroundedResumeDiff(
   store: CoreStore,
   input: {
     docId: number;
     edits: Array<{ section_id: string; item_id: string; bullet_index: number; after_text: string }>;
+    jobId?: number | null;
+    preserveOriginal?: boolean;
   },
   ctx: CoreContext,
-): Promise<{ doc_id: number; applied_count: number; change_id: number | null; resume: RawResume }> {
+): Promise<{
+  doc_id: number;
+  source_doc_id: number;
+  cloned: boolean;
+  applied_count: number;
+  change_id: number | null;
+  resume: RawResume;
+}> {
   const doc = await store.get("doc", input.docId);
   if (!doc || doc.kind !== "resume") {
     throw new CoreError(`找不到简历文档 #${input.docId}`, "not_found");
@@ -497,6 +557,37 @@ export async function applyGroundedResumeDiff(
     throw new CoreError("没有需要写入的新改动（可能已经应用过了）", "invalid");
   }
 
+  const targetJobId = typeof input.jobId === "number" && input.jobId > 0 ? input.jobId : null;
+  const shouldCloneOriginal = !doc.job_id && targetJobId !== null && input.preserveOriginal !== false;
+
+  if (shouldCloneOriginal) {
+    const [job, allDocs] = await Promise.all([store.get("job", targetJobId), store.all("doc")]);
+    const existingJobDoc = allDocs.find((d) => d.kind === "resume" && d.job_id === targetJobId);
+    const jobTag = job ? label(job) : `岗位 #${targetJobId}`;
+    const baseTitle = String(doc.title ?? "原版简历").trim() || "原版简历";
+    const cloneData: Record<string, unknown> = {
+      kind: "resume",
+      job_id: targetJobId,
+      title: existingJobDoc?.title ? String(existingJobDoc.title) : `${baseTitle} · ${jobTag}定制版`,
+      resume: raw as unknown as Record<string, unknown>,
+      ...(doc.style !== undefined ? { style: JSON.parse(JSON.stringify(doc.style)) } : {}),
+      ...(doc.template !== undefined ? { template: doc.template } : {}),
+    };
+    const saved = await saveRecord(
+      store,
+      { type: "doc", id: existingJobDoc?.id ?? null, data: cloneData },
+      ctx,
+    );
+    return {
+      doc_id: saved.record.id,
+      source_doc_id: doc.id,
+      cloned: true,
+      applied_count: applied,
+      change_id: saved.change_id,
+      resume: raw,
+    };
+  }
+
   const saved = await saveRecord(
     store,
     { type: "doc", id: doc.id, data: { resume: raw as unknown as Record<string, unknown> } },
@@ -504,6 +595,8 @@ export async function applyGroundedResumeDiff(
   );
   return {
     doc_id: saved.record.id,
+    source_doc_id: doc.id,
+    cloned: false,
     applied_count: applied,
     change_id: saved.change_id,
     resume: raw,

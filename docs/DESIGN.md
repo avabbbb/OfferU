@@ -109,7 +109,8 @@ changes(id, at, actor, summary, type, record_id, before JSON, after JSON, undone
 
 ## 6. 简历渲染
 
-- 简历是 doc（kind=resume）：结构化的 resume（basics + sections / items / bullets，见 `packages/core/src/resume/model.ts`）是唯一事实源，style 是排版（模板、字体、字号、行距、间距、边距、主题色、证件照、校徽）；body 由结构派生。
+- 简历是 doc（kind=resume）：结构化的 resume（basics + sections / items / bullets，见 `packages/core/src/resume/model.ts`）是唯一事实源，style 是排版（5 套内置模板 `classic / notion / clear / kami / compact`、字体、字号、行距、间距、边距、主题色、证件照位置/造型、校徽位置/高度、外链胶囊样式 `linkStyle`）；body 由结构派生。
+- 原版保留铁律：未绑岗位的原版主简历（尤其是刚导入的现有简历）在编辑器默认进入只读锁定状态，Agent 与红绿 Diff 绝不未经确认原地覆盖原版主简历——应用岗位改写前必须先确认并自动克隆为岗位定制副本，原版 100% 保持原样。
 - `packages/core/src/resume/render.ts` 从结构直接渲染 HTML，每个可编辑元素带 data-path（如 sections.1.items.0.bullets.2），预览里点哪儿就定位到左侧表单哪儿。
 - 正文和要点存轻量标记：双星号粗体、单星号斜体、方括号文字接圆括号链接、行首每 2 个空格缩进一级、{center} / {right} / {justify} 对齐、减号或「1.」开头的列表。前端 lib/richMarkup.ts 和后端渲染一一对应。
 - 预览（POST /api/resume/render）和 PDF（GET /api/resume/{id}/pdf、export_resume_pdf）用同一个渲染函数和同一份模板 CSS，所以纸面就是导出的样子。

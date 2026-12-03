@@ -483,13 +483,13 @@
     "x": 1,
     "a": 2
    },
-   "error": "doc.style 没有 a, x；可用：template, font, bodySize, lineHeight, sectionGap, itemGap, margin, accent, photo, logo"
+   "error": "doc.style 没有 a, x；可用：template, font, bodySize, lineHeight, sectionGap, itemGap, margin, accent, photo, logo, logoPosition, logoHeight, photoShape, photoWidth, linkStyle"
   },
   {
    "in": {
     "template": "nope"
    },
-   "error": "doc.style.template 只能是 classic, clear, kami, compact"
+   "error": "doc.style.template 只能是 classic, notion, clear, kami, compact"
   },
   {
    "in": {

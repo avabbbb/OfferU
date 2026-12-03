@@ -13,6 +13,7 @@ const A4_W = 794;
 const A4_H = 1123;
 
 const NOTE: Record<ResumeTemplate, string> = {
+  notion: "左上校徽 + 扁平链接胶囊 Tag + ▸ 列表，现代高密度一页",
   classic: "黑白、信息密，校招通用",
   clear: "标题分隔清楚，留白适中",
   kami: "宋体 + 大留白，适合内容精炼",

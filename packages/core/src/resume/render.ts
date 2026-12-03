@@ -169,7 +169,14 @@ export function renderResumeHtml(resume: Resume, style?: unknown, figures: Figur
   if (resolved.photo && figures.photo) shown.push(["photo", figures.photo]);
   if (figures.logo) shown.push(["logo", figures.logo]);
   const tags = shown.map(([cls, uri]) => `<img class="${cls}" src="${escapeHtml(uri, true)}" alt="">`).join("");
-  const classes = ["resume", `t-${resolved.template}`, ...shown.map(([cls]) => `${cls}-on`)].join(" ");
+  const classes = [
+    "resume",
+    `t-${resolved.template}`,
+    ...shown.map(([cls]) => `${cls}-on`),
+    ...(resolved.logoPosition ? [`ou-logo-${resolved.logoPosition}`] : []),
+    ...(resolved.photoShape ? [`ou-photo-${resolved.photoShape}`] : []),
+    ...(resolved.linkStyle ? [`ou-link-${resolved.linkStyle}`] : []),
+  ].join(" ");
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>`
     + `<style>@page { size: A4; margin: 0; } html, body { margin: 0; }${sheet(resolved)}</style></head>`
     + `<body><main class="${classes}">${tags}${resumeHtml(resume)}</main></body></html>`;

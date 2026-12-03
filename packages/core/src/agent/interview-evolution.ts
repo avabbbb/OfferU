@@ -98,9 +98,22 @@ export async function buildInterviewPrepPlan(store: CoreStore, jobId: number): P
     }
   }
 
+  const trimSentence = (body: string, maxLen = 140): string => {
+    const clean = body.replace(/\r\n/g, "\n").trim();
+    if (clean.length <= maxLen) return clean;
+    const firstLine = clean.split("\n")[0]?.trim() ?? clean;
+    if (firstLine.length >= 24 && firstLine.length <= maxLen) return firstLine;
+    const window = clean.slice(0, maxLen);
+    const cut = Math.max(window.lastIndexOf("。"), window.lastIndexOf("；"), window.lastIndexOf("！"), window.lastIndexOf(". "));
+    if (cut >= Math.floor(maxLen * 0.45)) return clean.slice(0, cut + 1).trim();
+    const commaCut = Math.max(window.lastIndexOf("，"), window.lastIndexOf(", "));
+    if (commaCut >= Math.floor(maxLen * 0.5)) return `${clean.slice(0, commaCut).trim()}…`;
+    return `${window.trim()}…`;
+  };
+
   const selfIntroPoints = confirmedFacts
     .slice(0, 4)
-    .map((m) => `[memory #${m.id}] ${String(m.title ?? "")}：${String(m.body ?? "").slice(0, 120)}`);
+    .map((m) => `[memory #${m.id}] ${String(m.title ?? "")}：${trimSentence(String(m.body ?? ""), 140)}`);
 
   const candidateQuestions = [
     `围绕「${String(job.title ?? "该岗位")}」前 90 天最重要的交付指标是什么？`,

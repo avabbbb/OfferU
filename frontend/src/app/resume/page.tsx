@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { ArrowLeft, FileText, Pencil, Sparkles } from "lucide-react";
+import { ArrowLeft, Copy, FileText, Lock, LockOpen, Pencil, ShieldCheck, Sparkles } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { mutate } from "swr";
 
@@ -18,7 +18,7 @@ import { hasTailorResult, TailorBar } from "@/components/resume/TailorBar";
 import { TemplateTab } from "@/components/resume/TemplateTab";
 import { VersionList } from "@/components/resume/VersionList";
 import { Disclosure, Reveal, SPRING } from "@/app/interview/kit";
-import { ActivePill, Button } from "@/components/ui";
+import { ActivePill, Button, Dialog } from "@/components/ui";
 import { type Doc, type Job, type Memory, type Profile, tool, useTool, write } from "@/lib/core";
 import { resumeFromProfile } from "@/lib/resumeDraft";
 import { emptyResume, locatePath, normalizeResume, type Resume } from "@/lib/resumeModel";
@@ -56,12 +56,21 @@ type Tab = (typeof TABS)[number][0];
 
 const refreshOverview = () => void mutate((k) => Array.isArray(k) && k[1] === "overview");
 
+// 当前会话里用户主动「复制副本」或「新建草稿」创建的文档直接进入可编辑态；
+// 其余未绑岗位的原版主简历（尤其是导入进来的原版简历）默认只读锁定，避免手误或未经确认的改动。
+const UNLOCKED_SESSION_DOCS = new Set<number>();
+
 function Editor({ doc, docs, jobs, photo, onCopy, onCreate }: {
   doc: Doc; docs: Doc[]; jobs: Job[]; photo?: string; onCopy: (doc: Doc) => void; onCreate: (fromProfile: boolean) => void;
 }) {
   const router = useRouter();
   const preview = useRef<PreviewHandle>(null);
   const shell = useFillViewport();
+  const isOriginalMaster = !doc.job_id;
+  const [originalLocked, setOriginalLocked] = useState<boolean>(
+    () => isOriginalMaster && !UNLOCKED_SESSION_DOCS.has(doc.id),
+  );
+  const [unlockDialogOpen, setUnlockDialogOpen] = useState(false);
   const [resume, setResume] = useState<Resume>(() => normalizeResume(doc.resume));
   const latest = useRef(resume);
   latest.current = resume;
@@ -121,8 +130,28 @@ function Editor({ doc, docs, jobs, photo, onCopy, onCreate }: {
     refreshOverview();
   };
 
-  const changeStyle = (next: ResumeStyle) => { setStyle(next); setStyleSaved(false); setNotice(null); };
-  const changeResume = (next: Resume) => { if (tailoring) return; setResume(next); setSaved(false); setNotice(null); };
+  const changeStyle = (next: ResumeStyle) => {
+    if (originalLocked) { setUnlockDialogOpen(true); return; }
+    setStyle(next);
+    setStyleSaved(false);
+    setNotice(null);
+  };
+  const changeResume = (next: Resume) => {
+    if (tailoring) return;
+    if (originalLocked) { setUnlockDialogOpen(true); return; }
+    setResume(next);
+    setSaved(false);
+    setNotice(null);
+  };
+  const unlockOriginal = () => {
+    UNLOCKED_SESSION_DOCS.add(doc.id);
+    setOriginalLocked(false);
+    setUnlockDialogOpen(false);
+  };
+  const lockOriginal = () => {
+    UNLOCKED_SESSION_DOCS.delete(doc.id);
+    setOriginalLocked(true);
+  };
 
   const fit = async () => {
     const measure = (s: ResumeStyle) => preview.current?.measure(s) ?? 0;
@@ -185,7 +214,27 @@ function Editor({ doc, docs, jobs, photo, onCopy, onCreate }: {
           </div>
           <p className="rz-meta">
             <span className="rs-saved" data-pending={allSaved ? undefined : ""} aria-live="polite">{allSaved ? "已保存" : "保存中…"}</span>
-            {job ? <Link href={"/jobs/" + job.id} className="rz-joblink">为「{job.label}」定制</Link> : <span>通用版，按岗位复制一份再改</span>}
+            {isOriginalMaster ? (
+              <>
+                <span className="rz-lock-badge" data-locked={originalLocked ? "true" : "false"} data-testid="original-lock-badge">
+                  {originalLocked ? <Lock size={12} aria-hidden /> : <LockOpen size={12} aria-hidden />}
+                  {originalLocked ? "原版已锁定 · 只读预览" : "原版已解锁 · 编辑中"}
+                </span>
+                {originalLocked ? (
+                  <button type="button" className="rz-lock-link" onClick={() => setUnlockDialogOpen(true)} data-testid="header-unlock-btn">
+                    解锁编辑原版
+                  </button>
+                ) : (
+                  <button type="button" className="rz-lock-link" onClick={lockOriginal} data-testid="header-lock-btn">
+                    重新锁定原版
+                  </button>
+                )}
+              </>
+            ) : job ? (
+              <Link href={"/jobs/" + job.id} className="rz-joblink">为「{job.label}」定制</Link>
+            ) : (
+              <span>岗位定制版</span>
+            )}
           </p>
         </div>
         <ResumeActions docId={doc.id} dirty={!allSaved} saveNow={saveNow} plainText={() => resumeToText(latest.current)} />
@@ -205,7 +254,13 @@ function Editor({ doc, docs, jobs, photo, onCopy, onCreate }: {
               jobId={doc.job_id}
               jobs={jobs}
               disabled={!allSaved || tailoring}
-              onApplied={async (nextResume) => {
+              onApplied={async (nextResume, targetDocId) => {
+                if (targetDocId && targetDocId !== doc.id) {
+                  await mutate((k) => Array.isArray(k) && k[0] === "tool");
+                  refreshOverview();
+                  router.push("/resume/" + targetDocId);
+                  return;
+                }
                 if (nextResume) {
                   setResume(normalizeResume(nextResume));
                   setSaved(true);
@@ -241,22 +296,67 @@ function Editor({ doc, docs, jobs, photo, onCopy, onCreate }: {
             ))}
           </div>
           <div id="re-tabpanel" role="tabpanel" className="re-tabpanel" aria-labelledby={"re-tab-" + tab}>
-            {tab === "content" && (
-              <div className="rz-modules">
-                <ModuleList resume={resume} onChange={changeResume} selected={selected} onSelect={toggle}
-                  renderBody={(id) => (
-                    <ModuleEditor bare resume={resume} onChange={changeResume} selected={id} focus={focus} readOnly={tailoring}
-                      doc={{ id: doc.id, title }} canPolish={allSaved && !tailoring}
-                      basicsExtra={<BasicsMedia style={style} onStyle={changeStyle} photo={photo} school={school}
-                        onPhoto={() => void mutate((k) => Array.isArray(k) && k[0] === "tool")} />} />
-                  )} />
+            {originalLocked && (
+              <div className="rz-lock-banner" data-testid="original-lock-banner">
+                <div className="rz-lock-banner-head">
+                  <ShieldCheck size={15} aria-hidden />
+                  <strong>原版简历原样保留中（默认只读）</strong>
+                </div>
+                <p className="rz-lock-banner-desc">
+                  导入或保存的原版简历默认锁定，防止误改或被擅自覆盖。你可以直接导出、按岗位另存定制副本，或先复制一份再自由打磨。
+                </p>
+                <div className="rz-lock-actions">
+                  <Button size="sm" variant="primary" onClick={() => copy(doc)} data-testid="lock-copy-btn">
+                    <Copy size={13} aria-hidden />
+                    复制一份再改（推荐）
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setUnlockDialogOpen(true)} data-testid="lock-unlock-btn">
+                    <LockOpen size={13} aria-hidden />
+                    解锁编辑原版
+                  </Button>
+                </div>
               </div>
             )}
-            {tab === "style" && <StyleTab style={style} onChange={changeStyle} onFit={() => void fit()} fitting={fitting} notice={notice} />}
-            {tab === "template" && <TemplateTab resume={resume} style={style} onChange={changeStyle} />}
+            <div className={originalLocked ? "rz-locked-fields" : undefined} aria-disabled={originalLocked || undefined}>
+              {tab === "content" && (
+                <div className="rz-modules">
+                  <ModuleList resume={resume} onChange={changeResume} selected={selected} onSelect={toggle}
+                    renderBody={(id) => (
+                      <ModuleEditor bare resume={resume} onChange={changeResume} selected={id} focus={focus} readOnly={tailoring || originalLocked}
+                        doc={{ id: doc.id, title }} canPolish={allSaved && !tailoring && !originalLocked}
+                        basicsExtra={<BasicsMedia style={style} onStyle={changeStyle} photo={photo} school={school}
+                          onPhoto={() => void mutate((k) => Array.isArray(k) && k[0] === "tool")} />} />
+                    )} />
+                </div>
+              )}
+              {tab === "style" && <StyleTab style={style} onChange={changeStyle} onFit={() => void fit()} fitting={fitting} notice={notice} />}
+              {tab === "template" && <TemplateTab resume={resume} style={style} onChange={changeStyle} />}
+            </div>
           </div>
         </section>
       </div>
+
+      <Dialog
+        open={unlockDialogOpen}
+        onOpenChange={setUnlockDialogOpen}
+        title="确认解锁编辑原版简历？"
+        description="这份是你的原版主简历，默认只读保留原貌。如果你要针对某个岗位改写或尝试新模板，推荐先「复制一份再改」，让原版完整留底。"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setUnlockDialogOpen(false)} data-testid="unlock-dialog-cancel">
+              保持只读锁定
+            </Button>
+            <Button variant="secondary" onClick={() => { setUnlockDialogOpen(false); copy(doc); }} data-testid="unlock-dialog-copy">
+              <Copy size={14} aria-hidden />
+              复制一份再改（推荐）
+            </Button>
+            <Button variant="primary" onClick={unlockOriginal} data-testid="unlock-dialog-confirm">
+              <LockOpen size={14} aria-hidden />
+              确认解锁原版
+            </Button>
+          </>
+        }
+      />
     </div>
   );
 }
@@ -274,8 +374,9 @@ export default function ResumePage() {
   const jobs = jobData?.items ?? [];
   const current = docs.find((d) => d.id === Number(params.id)) ?? docs[0];
 
-  const open = async (data: Record<string, unknown>) => {
+  const open = async (data: Record<string, unknown>, unlockInSession = false) => {
     const { record } = await write<{ record: Doc }>("save", { type: "doc", data: { kind: "resume", ...data } });
+    if (unlockInSession) UNLOCKED_SESSION_DOCS.add(record.id);
     router.push("/resume/" + record.id);
   };
 
@@ -289,10 +390,10 @@ export default function ResumePage() {
       resume = resumeFromProfile(profile.record ?? {}, [...memories.items].sort((a, b) => a.id - b.id));
     }
     // 新建的简历默认用 kami；没存 style 的旧简历仍按 classic 显示，不变样。
-    await open({ title: docs.length ? "新简历" : "主简历", resume, style: { template: "kami" } });
+    await open({ title: docs.length ? "新简历" : "主简历", resume, style: { template: "kami" } }, true);
   };
 
-  const copy = (doc: Doc) => void open({ title: (doc.title || "简历") + " 副本", resume: doc.resume, style: doc.style, job_id: doc.job_id ?? null });
+  const copy = (doc: Doc) => void open({ title: (doc.title || "简历") + " 副本", resume: doc.resume, style: doc.style, job_id: doc.job_id ?? null }, true);
 
   if (!current) {
     // 空状态：一张卡、一个墨黑主操作；「空白开始」是安静的文字钮。

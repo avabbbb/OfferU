@@ -1,0 +1,952 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{ OfferU v5.0 } Phase 1 · Resume Studio 与原版保留保护锁实机验收</title>
+<style>
+  :root {
+    --bg: #07090d;
+    --bg-panel: #0c1018;
+    --bg-card: #101622;
+    --ink: #f3f7fc;
+    --ink-2: #b4c2d4;
+    --ink-3: #71839b;
+    --cyan: #54c6ff;
+    --cyan-soft: rgba(84, 198, 255, 0.14);
+    --cyan-line: rgba(84, 198, 255, 0.42);
+    --lime: #d5f36d;
+    --lime-soft: rgba(213, 243, 109, 0.14);
+    --lime-line: rgba(213, 243, 109, 0.45);
+    --amber: #f3c677;
+    --amber-soft: rgba(243, 198, 119, 0.16);
+    --mono: "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, monospace;
+    --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; background: #040508; }
+  [id] { scroll-margin-top: 66px; }
+  body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--sans);
+    color: var(--ink);
+    background: #040508;
+    -webkit-font-smoothing: antialiased;
+    line-height: 1.65;
+  }
+
+  .dossier {
+    position: relative;
+    max-width: 980px;
+    margin: 0 auto;
+    background-color: var(--bg);
+    background-image: radial-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 0);
+    background-size: 4px 4px;
+    border-left: 1px solid rgba(84, 198, 255, 0.14);
+    border-right: 1px solid rgba(84, 198, 255, 0.14);
+    overflow-x: clip;
+  }
+
+  .hud-nav {
+    position: sticky;
+    top: 0;
+    z-index: 60;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 28px;
+    background: rgba(7, 9, 13, 0.88);
+    backdrop-filter: blur(14px);
+    border-bottom: 1px solid rgba(84, 198, 255, 0.24);
+    font-family: var(--mono);
+    font-size: 11.5px;
+  }
+  .hud-brand { display: flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 700; }
+  .hud-brand .brace { color: var(--cyan); }
+  .hud-brand .phase { color: var(--lime); font-weight: 800; }
+  .hud-links { display: flex; flex-wrap: wrap; gap: 6px; }
+  .hud-links a {
+    color: var(--ink-2);
+    text-decoration: none;
+    padding: 4px 10px;
+    border: 1px solid rgba(84, 198, 255, 0.24);
+    border-radius: 3px;
+    transition: all 140ms ease;
+  }
+  .hud-links a:hover { color: #07090d; background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
+
+  /* HERO */
+  .hero {
+    position: relative;
+    padding: 44px 42px 50px;
+    min-height: 500px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow: hidden;
+    background:
+      radial-gradient(85% 60% at 50% 0%, rgba(16, 118, 232, 0.86) 0%, rgba(11, 66, 152, 0.44) 42%, rgba(7, 9, 13, 0) 78%),
+      radial-gradient(28% 28% at 92% 62%, rgba(84, 198, 255, 0.22) 0%, rgba(213, 243, 109, 0.14) 40%, rgba(243, 198, 119, 0.12) 66%, transparent 100%),
+      linear-gradient(180deg, #0b3c8a 0%, #091833 38%, #07090d 84%);
+  }
+  .hero::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 42% 0;
+    background-image: radial-gradient(rgba(145, 214, 255, 0.34) 1.3px, transparent 1.3px);
+    background-size: 9px 9px;
+    mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0) 100%);
+    -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0) 100%);
+    pointer-events: none;
+  }
+  .hero-top { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; flex-wrap: wrap; }
+  .boot-code {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.65;
+    color: rgba(190, 230, 255, 0.86);
+    white-space: pre;
+  }
+  .boot-code .cm { color: rgba(154, 206, 255, 0.58); }
+  .boot-code .kw { color: var(--lime); font-weight: 700; }
+  .boot-code .am { color: var(--amber); font-weight: 700; }
+  .hero-logo { text-align: right; }
+  .hero-logo-mark { font-size: 30px; font-weight: 900; letter-spacing: -0.04em; color: #fff; line-height: 1; }
+  .hero-logo-sub { margin-top: 5px; font-family: var(--mono); font-size: 10px; letter-spacing: 0.22em; color: rgba(214, 237, 255, 0.85); }
+
+  .hero-center { position: relative; z-index: 2; margin: 30px 0 24px; }
+  .hero-braced { margin: 0; font-size: clamp(32px, 4.6vw, 52px); font-weight: 800; letter-spacing: -0.02em; line-height: 1.12; color: #fff; }
+  .hero-braced .b { color: var(--cyan); font-weight: 400; }
+  .hero-second { margin: 12px 0 0 42px; font-size: clamp(24px, 3.6vw, 38px); font-weight: 700; color: #fff; line-height: 1.2; }
+  .hero-subline { margin-top: 10px; font-family: var(--mono); font-size: 13px; color: rgba(226, 240, 255, 0.8); }
+  .hero-metrics {
+    position: relative;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 22px;
+  }
+  .hero-metric {
+    padding: 12px 14px;
+    border: 1px solid rgba(84, 198, 255, 0.3);
+    background: rgba(8, 13, 22, 0.72);
+    border-radius: 4px;
+  }
+  .hero-metric .v { font-family: var(--mono); font-size: 22px; font-weight: 800; color: var(--lime); }
+  .hero-metric .v.c { color: var(--cyan); }
+  .hero-metric .v.a { color: var(--amber); }
+  .hero-metric .k { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+
+  .section-pad { padding: 34px 42px; }
+  .editorial-lead { font-size: 16px; line-height: 1.9; color: #e6eef8; max-width: 820px; margin: 0; }
+  .hl-c { color: var(--cyan); font-weight: 700; }
+  .hl-l { color: var(--lime); font-weight: 700; }
+  .hl-a { color: var(--amber); font-weight: 700; }
+
+  /* RIBBON CHAPTER */
+  .ribbon-wrap { margin: 28px 0 24px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 14px; }
+  .ribbon-strip {
+    height: 26px; overflow: hidden; display: flex; align-items: center; transform: skewX(-16deg);
+    font-family: var(--mono); font-size: 11.5px; font-weight: 700; font-style: italic; color: #07090d; white-space: nowrap;
+  }
+  .ribbon-cyan .ribbon-strip { background: var(--cyan); }
+  .ribbon-lime .ribbon-strip { background: var(--lime); }
+  .ribbon-amber .ribbon-strip { background: var(--amber); }
+  .ribbon-track { display: inline-block; padding-left: 14px; letter-spacing: 0.04em; }
+  .ribbon-center { text-align: center; padding: 0 6px; }
+  .ribbon-title { display: inline-flex; align-items: center; gap: 10px; font-size: 24px; font-weight: 800; color: #fff; white-space: nowrap; }
+  .ribbon-slash { font-weight: 300; font-size: 28px; color: var(--cyan); }
+  .ribbon-lime .ribbon-slash { color: var(--lime); }
+  .ribbon-amber .ribbon-slash { color: var(--amber); }
+  .ribbon-en { margin-top: 2px; font-family: var(--mono); font-size: 10.5px; color: var(--ink-3); letter-spacing: 0.08em; }
+
+  /* DASHED CALLOUT WITH CORNER NOTCH */
+  .position-box {
+    position: relative;
+    margin: 0 42px 28px;
+    padding: 18px 24px;
+    border: 1px dashed var(--cyan-line);
+    background: rgba(16, 22, 34, 0.6);
+    display: grid;
+    grid-template-columns: 120px minmax(0, 1fr);
+    gap: 18px;
+    align-items: center;
+  }
+  .position-box.pos-lime { border-color: var(--lime-line); }
+  .position-box.pos-amber { border-color: rgba(243, 198, 119, 0.48); }
+  .pos-left { text-align: center; border-right: 1px dashed rgba(255, 255, 255, 0.14); padding-right: 14px; }
+  .pos-star { display: block; font-size: 15px; color: var(--cyan); }
+  .pos-lime .pos-star { color: var(--lime); }
+  .pos-amber .pos-star { color: var(--amber); }
+  .pos-cn { font-size: 17px; font-weight: 800; color: var(--ink); }
+  .pos-en { font-family: var(--mono); font-size: 10px; color: var(--ink-3); letter-spacing: 0.14em; }
+  .pos-body { font-size: 14.5px; line-height: 1.75; color: #eaf2fb; }
+  .corner-notch {
+    position: absolute; top: 4px; right: 4px; width: 18px; height: 18px;
+    background: repeating-linear-gradient(-45deg, rgba(84, 198, 255, 0.55) 0 2px, transparent 2px 5px);
+    clip-path: polygon(0 0, 100% 0, 100% 100%);
+    pointer-events: none;
+  }
+  .pos-lime .corner-notch { background: repeating-linear-gradient(-45deg, rgba(213, 243, 109, 0.6) 0 2px, transparent 2px 5px); }
+  .pos-amber .corner-notch { background: repeating-linear-gradient(-45deg, rgba(243, 198, 119, 0.6) 0 2px, transparent 2px 5px); }
+
+  /* #1 / #2 HEADERS */
+  .block-list { display: flex; flex-direction: column; gap: 36px; padding: 0 42px; }
+  .num-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; margin-bottom: 14px; }
+  .num-badge-wrap { position: relative; padding-top: 14px; flex: none; }
+  .num-giant { position: absolute; top: -4px; left: -2px; font-family: var(--mono); font-size: 26px; font-weight: 900; color: var(--cyan); font-style: italic; }
+  .num-lime .num-giant { color: var(--lime); }
+  .num-amber .num-giant { color: var(--amber); }
+  .num-box {
+    display: inline-block; padding: 9px 16px 6px; border: 1.2px solid var(--cyan); color: var(--cyan);
+    font-size: 15px; font-weight: 800; clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+    background: rgba(84, 198, 255, 0.06);
+  }
+  .num-lime .num-box { border-color: var(--lime); color: var(--lime); background: rgba(213, 243, 109, 0.06); }
+  .num-amber .num-box { border-color: var(--amber); color: var(--amber); background: rgba(243, 198, 119, 0.08); }
+  .num-head-right { min-width: 0; flex: 1; }
+  .num-headline { margin: 0 0 6px; font-size: 18.5px; font-weight: 800; color: #fff; }
+  .chip-row { display: flex; flex-wrap: wrap; gap: 7px; }
+  .solid-chip { display: inline-flex; align-items: center; padding: 3px 10px; font-size: 12px; font-weight: 800; color: #07090d; border-radius: 2px; background: var(--cyan); }
+  .solid-chip.l { background: var(--lime); }
+  .solid-chip.a { background: var(--amber); }
+
+  /* INTERACTIVE BEFORE/AFTER WIPE SLIDER */
+  .wipe-stage {
+    position: relative;
+    border: 1px solid var(--cyan-line);
+    background: #0b1019;
+    border-radius: 6px;
+    padding: 16px;
+  }
+  .wipe-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .wipe-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .cy-btn {
+    border: 1px solid rgba(84, 198, 255, 0.36);
+    background: rgba(16, 22, 34, 0.9);
+    color: var(--ink-2);
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 12px;
+    border-radius: 3px;
+    cursor: pointer;
+    transition: all 140ms ease;
+  }
+  .cy-btn:hover, .cy-btn[aria-pressed="true"], .cy-btn.active {
+    background: var(--cyan);
+    border-color: var(--cyan);
+    color: #07090d;
+    font-weight: 800;
+  }
+  .cy-btn.lime:hover, .cy-btn.lime.active {
+    background: var(--lime);
+    border-color: var(--lime);
+    color: #07090d;
+  }
+  .wipe-viewport {
+    position: relative;
+    width: 100%;
+    max-width: 720px;
+    margin: 0 auto;
+    aspect-ratio: 794 / 1123;
+    overflow: hidden;
+    border-radius: 4px;
+    background: #ffffff;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
+    user-select: none;
+    touch-action: none;
+    cursor: ew-resize;
+  }
+  .wipe-viewport img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    pointer-events: none;
+    display: block;
+  }
+  .wipe-after-wrap {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    clip-path: inset(0 0 0 50%);
+  }
+  .wipe-handle {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 2px;
+    background: var(--cyan);
+    box-shadow: 0 0 14px var(--cyan);
+    transform: translateX(-1px);
+    pointer-events: none;
+  }
+  .wipe-knob {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 42px;
+    height: 42px;
+    border-radius: 999px;
+    background: #07090d;
+    border: 2px solid var(--cyan);
+    color: var(--cyan);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 800;
+    box-shadow: 0 0 18px rgba(84, 198, 255, 0.55);
+  }
+  .wipe-pill {
+    position: absolute;
+    top: 12px;
+    padding: 4px 10px;
+    border-radius: 3px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 800;
+    pointer-events: none;
+  }
+  .wipe-pill.before { left: 12px; background: rgba(7, 9, 13, 0.86); color: var(--amber); border: 1px solid rgba(243, 198, 119, 0.5); }
+  .wipe-pill.after { right: 12px; background: rgba(7, 9, 13, 0.86); color: var(--lime); border: 1px solid rgba(213, 243, 109, 0.5); }
+  .wipe-range {
+    display: block;
+    width: 100%;
+    max-width: 720px;
+    margin: 12px auto 0;
+    accent-color: var(--cyan);
+  }
+
+  /* CALLOUT GRID */
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+  .info-card {
+    padding: 14px 16px;
+    border: 1px solid rgba(84, 198, 255, 0.22);
+    background: rgba(16, 22, 34, 0.72);
+    border-radius: 4px;
+  }
+  .info-card h4 { margin: 0 0 6px; font-size: 14.5px; color: var(--cyan); }
+  .info-card.lime h4 { color: var(--lime); }
+  .info-card.amber h4 { color: var(--amber); }
+  .info-card p { margin: 0; font-size: 13.5px; color: var(--ink-2); }
+
+  /* INTERACTIVE SCREENSHOT TABS */
+  .tab-stage {
+    border: 1px solid rgba(84, 198, 255, 0.3);
+    background: var(--bg-panel);
+    border-radius: 6px;
+    padding: 16px;
+  }
+  .tab-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .tab-caption {
+    margin: 0 0 12px;
+    padding: 10px 14px;
+    background: rgba(84, 198, 255, 0.08);
+    border-left: 3px solid var(--cyan);
+    font-size: 13.5px;
+    color: #e8f2fc;
+  }
+  .tab-caption.lime { background: rgba(213, 243, 109, 0.08); border-left-color: var(--lime); }
+  .tab-frame img, .tab-frame video {
+    width: 100%;
+    height: auto;
+    display: block;
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: #05070b;
+  }
+
+  /* THREE-RING SVG */
+  .svg-wrap {
+    margin: 22px 42px 8px;
+    padding: 16px;
+    border: 1px solid rgba(84, 198, 255, 0.24);
+    background: rgba(10, 14, 22, 0.85);
+    border-radius: 6px;
+  }
+  .svg-wrap svg { width: 100%; height: auto; display: block; }
+
+  /* TRACE CONSOLE */
+  .console-box {
+    margin: 0 42px;
+    border: 1px solid rgba(213, 243, 109, 0.38);
+    border-radius: 6px;
+    overflow: hidden;
+    background: #06090f;
+    font-family: var(--mono);
+  }
+  .console-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 9px 14px;
+    background: #0e1522;
+    border-bottom: 1px solid rgba(213, 243, 109, 0.24);
+    font-size: 11.5px;
+    color: var(--lime);
+  }
+  .console-body {
+    padding: 14px 16px;
+    font-size: 12px;
+    line-height: 1.75;
+    color: #d6e4f5;
+    overflow-x: auto;
+  }
+  .log-ok { color: var(--lime); font-weight: 700; }
+  .log-c { color: var(--cyan); }
+  .log-a { color: var(--amber); }
+
+  /* DECISION SIMULATOR */
+  .opt-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .opt-card {
+    text-align: left;
+    padding: 16px;
+    border: 1px solid rgba(84, 198, 255, 0.28);
+    background: var(--bg-card);
+    color: var(--ink);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 150ms ease;
+  }
+  .opt-card:hover { border-color: var(--cyan); transform: translateY(-2px); }
+  .opt-card.selected {
+    border-color: var(--lime);
+    background: rgba(213, 243, 109, 0.08);
+    box-shadow: 0 0 0 1px var(--lime);
+  }
+  .opt-tag { display: inline-block; font-family: var(--mono); font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 2px; background: var(--cyan); color: #07090d; margin-bottom: 8px; }
+  .opt-card.selected .opt-tag { background: var(--lime); }
+  .opt-card h4 { margin: 0 0 6px; font-size: 15px; }
+  .opt-card p { margin: 0; font-size: 12.5px; color: var(--ink-2); }
+  .opt-detail {
+    margin-top: 14px;
+    padding: 16px 18px;
+    border: 1px dashed var(--lime-line);
+    background: rgba(16, 22, 34, 0.85);
+    border-radius: 6px;
+    font-size: 14px;
+    color: #eaf2fb;
+  }
+  .footer-note {
+    padding: 28px 42px 44px;
+    text-align: center;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--ink-3);
+  }
+
+  @media (max-width: 780px) {
+    .hero, .section-pad, .block-list { padding-left: 20px; padding-right: 20px; }
+    .position-box, .svg-wrap, .console-box { margin-left: 20px; margin-right: 20px; }
+    .position-box { grid-template-columns: 1fr; }
+    .pos-left { border-right: 0; border-bottom: 1px dashed rgba(255, 255, 255, 0.14); padding: 0 0 10px; }
+    .hero-metrics, .grid-2, .opt-grid { grid-template-columns: 1fr; }
+    .hero-second { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<main class="dossier">
+  <nav class="hud-nav" aria-label="快捷章节导航">
+    <div class="hud-brand">
+      <span class="brace">{</span> OfferU v5.0 <span class="brace">}</span>
+      <span class="phase">PHASE 1 · RESUME STUDIO</span>
+    </div>
+    <div class="hud-links">
+      <a href="#paper-wipe">A4 拉帘对比</a>
+      <a href="#original-lock">原版保护锁</a>
+      <a href="#link-tag-media">链接胶囊 & 精调</a>
+      <a href="#studio-walkthrough">真机实录</a>
+      <a href="#console">工程门禁</a>
+      <a href="#decision">下一步</a>
+    </div>
+  </nav>
+
+  <!-- 1. HERO -->
+  <header class="hero">
+    <div class="hero-top">
+      <pre class="boot-code"><span class="cm">// OFFERU RESUME STUDIO v5.0 — PHASE 1 LIVE VERIFICATION</span>
+<span class="kw">pdf.decode</span>        = <span class="kw">"0 Kangxi · 0 CJK-Radicals · lossless"</span>
+<span class="kw">resume.template</span>   = <span class="kw">"notion"</span> <span class="cm">// 扁平 Tag · 左上校徽 · 淡蓝胶囊 · ▸ 列表</span>
+<span class="am">original.guard</span>    = <span class="am">"LOCKED_BY_DEFAULT + CLONE_ON_DIFF"</span>
+<span class="kw">editor.a4_scale</span>   = <span class="kw">"90% (716px @ 1440×900)"</span> <span class="cm">// was 58%</span></pre>
+      <div class="hero-logo">
+        <div class="hero-logo-mark">OfferU</div>
+        <div class="hero-logo-sub">HARK FOR CAREER · V5.0</div>
+      </div>
+    </div>
+
+    <div class="hero-center">
+      <h1 class="hero-braced"><span class="b">{</span> Resume Studio v5.0 <span class="b">}</span></h1>
+      <div class="hero-second">Notion 扁平 Tag 质感 + 导入原版 100% 保护锁</div>
+      <div class="hero-subline">100% 脱敏虚构样本「林沐」实机录制 · 零个人隐私 · 真实 Playwright 导出 + 真实前端交互</div>
+    </div>
+
+    <div class="hero-metrics">
+      <div class="hero-metric">
+        <div class="v">1 页 A4</div>
+        <div class="k">Notion 扁平 Tag 导出实测</div>
+      </div>
+      <div class="hero-metric">
+        <div class="v c">58% → 90%</div>
+        <div class="k">1440×900 实时 A4 画布视野</div>
+      </div>
+      <div class="hero-metric">
+        <div class="v a">0 乱码字形</div>
+        <div class="k">康熙部首 + ⻆→角 完整还原</div>
+      </div>
+      <div class="hero-metric">
+        <div class="v">100% 原样</div>
+        <div class="k">原版主简历默认锁定绝不覆盖</div>
+      </div>
+    </div>
+  </header>
+
+  <section class="section-pad">
+    <p class="editorial-lead">
+      这一期 Phase 1 把你刚指出的两件最关键的事一次性打磨到位：第一，用纯简历编辑器就能做出媲美 <span class="hl-c">Notion 扁平 Tag</span> 的高密度单页简历（左上校徽、可调证件照造型、可视化<span class="hl-l">封装链接胶囊 Tag</span> 告别丑陋直链、90% 大视野实时预览）；第二，把你刚强调的产品底线<span class="hl-a">「导入的简历必须最开始先 100% 原样保留、不问不改」</span>从 Agent 铁律、后端克隆接口到前端锁标和确认弹窗全链路焊死。
+    </p>
+  </section>
+
+  <!-- SVG THREE-RING ARCHITECTURE -->
+  <div class="svg-wrap" aria-label="Phase 1 三环技术全景图">
+    <svg viewBox="0 0 860 220" xmlns="http://www.w3.org/2000/svg" role="img">
+      <defs>
+        <linearGradient id="gC" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#54c6ff" stop-opacity="0.28"/>
+          <stop offset="100%" stop-color="#54c6ff" stop-opacity="0.04"/>
+        </linearGradient>
+        <linearGradient id="gL" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#d5f36d" stop-opacity="0.28"/>
+          <stop offset="100%" stop-color="#d5f36d" stop-opacity="0.04"/>
+        </linearGradient>
+        <linearGradient id="gA" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#f3c677" stop-opacity="0.28"/>
+          <stop offset="100%" stop-color="#f3c677" stop-opacity="0.04"/>
+        </linearGradient>
+      </defs>
+      <rect x="0" y="0" width="860" height="220" fill="#090d14" rx="4"/>
+      <!-- Ring 1 -->
+      <rect x="24" y="28" width="248" height="164" rx="8" fill="url(#gA)" stroke="#f3c677" stroke-dasharray="5 3"/>
+      <text x="42" y="58" fill="#f3c677" font-size="13" font-family="monospace" font-weight="800">RING 01 · 原样保留铁律</text>
+      <text x="42" y="84" fill="#f3f7fc" font-size="13.5" font-weight="700">无损读取 + 默认只读保护</text>
+      <text x="42" y="108" fill="#b4c2d4" font-size="12">• PDF 康熙部首 / ⻆→角 精准还原</text>
+      <text x="42" y="128" fill="#b4c2d4" font-size="12">• 顶栏「原版已锁定」+ 解锁确认弹窗</text>
+      <text x="42" y="148" fill="#b4c2d4" font-size="12">• Diff 应用自动克隆岗位副本</text>
+      <text x="42" y="168" fill="#b4c2d4" font-size="12">• CORE_RULES 硬约束不问不改</text>
+
+      <!-- Arrow 1 -->
+      <path d="M276 110 L304 110" stroke="#54c6ff" stroke-width="2" stroke-dasharray="3 2"/>
+      <polygon points="304,105 314,110 304,115" fill="#54c6ff"/>
+
+      <!-- Ring 2 -->
+      <rect x="318" y="28" width="248" height="164" rx="8" fill="url(#gC)" stroke="#54c6ff"/>
+      <text x="336" y="58" fill="#54c6ff" font-size="13" font-family="monospace" font-weight="800">RING 02 · Notion 扁平 Tag</text>
+      <text x="336" y="84" fill="#f3f7fc" font-size="13.5" font-weight="700">所见即所得 · 1 页 A4 质感</text>
+      <text x="336" y="108" fill="#b4c2d4" font-size="12">• 第 5 套内置模板「扁平 Tag」</text>
+      <text x="336" y="128" fill="#b4c2d4" font-size="12">• 可视化「封装链接 Tag」蓝色胶囊</text>
+      <text x="336" y="148" fill="#b4c2d4" font-size="12">• 校徽位置/高度 + 证件照 3 造型</text>
+      <text x="336" y="168" fill="#b4c2d4" font-size="12">• 1440px A4 预览从 58% 扩至 90%</text>
+
+      <!-- Arrow 2 -->
+      <path d="M570 110 L598 110" stroke="#d5f36d" stroke-width="2" stroke-dasharray="3 2"/>
+      <polygon points="598,105 608,110 598,115" fill="#d5f36d"/>
+
+      <!-- Ring 3 -->
+      <rect x="612" y="28" width="224" height="164" rx="8" fill="url(#gL)" stroke="#d5f36d"/>
+      <text x="630" y="58" fill="#d5f36d" font-size="13" font-family="monospace" font-weight="800">RING 03 · 精准零胡编</text>
+      <text x="630" y="84" fill="#f3f7fc" font-size="13.5" font-weight="700">只改弱句 · 零机械前缀</text>
+      <text x="630" y="108" fill="#b4c2d4" font-size="12">• 补齐社区/策略/产品运营词库</text>
+      <text x="630" y="128" fill="#b4c2d4" font-size="12">• 已量化结构句原封不动跳过</text>
+      <text x="630" y="148" fill="#b4c2d4" font-size="12">• 识别 60 天 / 4400+ 中文指标</text>
+      <text x="630" y="168" fill="#b4c2d4" font-size="12">• 面试自我介绍按整句截断</text>
+    </svg>
+  </div>
+
+  <!-- SECTION 01: BEFORE / AFTER WIPE SLIDER -->
+  <div id="paper-wipe" class="ribbon-wrap ribbon-cyan">
+    <div class="ribbon-strip"><span class="ribbon-track">PLAYWRIGHT 2X EXPORT /// CLASSIC VS NOTION FLAT-TAG /// 1 PAGE A4 ///</span></div>
+    <div class="ribbon-center">
+      <div class="ribbon-title"><span class="ribbon-slash">/</span> 01 · A4 简历导出拉帘对比 <span class="ribbon-slash">/</span></div>
+      <div class="ribbon-en">REAL PLAYWRIGHT PNG RENDER · BEFORE VS AFTER</div>
+    </div>
+    <div class="ribbon-strip"><span class="ribbon-track">ZERO RAW URLS /// PILL LINK TAGS /// LEFT SCHOOL CREST ///</span></div>
+  </div>
+
+  <div class="position-box">
+    <span class="corner-notch"></span>
+    <div class="pos-left">
+      <span class="pos-star">✦</span>
+      <div class="pos-cn">1:1 实出图</div>
+      <div class="pos-en">BEFORE / AFTER</div>
+    </div>
+    <div class="pos-body">
+      同一份脱敏虚构简历（林沐），左右直接对比 OfferU 真实 Playwright 导出图：左侧是旧版 <code>classic</code> + 裸网址，右侧是全新 <strong><code>notion</code>（扁平 Tag）</strong>模板 + 胶囊封装链接。拖动中间滑块即可逐像素检阅！
+    </div>
+  </div>
+
+  <div class="block-list">
+    <div class="block-item">
+      <div class="wipe-stage">
+        <div class="wipe-toolbar">
+          <span>拖动画面中线或下方滑条对比（当前位置：<strong id="wipePctLabel" style="color:var(--cyan)">50%</strong>）</span>
+          <div class="wipe-btns">
+            <button type="button" class="cy-btn" onclick="setWipe(12)">看新版为主 (12%)</button>
+            <button type="button" class="cy-btn active" onclick="setWipe(50)">对半对比 (50%)</button>
+            <button type="button" class="cy-btn" onclick="setWipe(88)">看旧版为主 (88%)</button>
+          </div>
+        </div>
+        <div class="wipe-viewport" id="wipeViewport" role="group" aria-label="旧版与新版 A4 简历对比滑块">
+          <img src="assets/v50-resume-studio-2026-12/resume-before-classic.png" alt="改前旧版 classic 导出简历（裸网址与标题换行挤压）" />
+          <div class="wipe-after-wrap" id="wipeAfterWrap">
+            <img src="assets/v50-resume-studio-2026-12/resume-after-notion.png" alt="改后新版 notion 扁平 Tag 导出简历（左上校徽、蓝色胶囊链接、▸ 列表一页成稿）" />
+          </div>
+          <span class="wipe-pill before">改前 · 旧版 classic + 裸网址</span>
+          <span class="wipe-pill after">改后 · Notion 扁平 Tag（1 页 A4）</span>
+          <div class="wipe-handle" id="wipeHandle"><div class="wipe-knob">⇄</div></div>
+        </div>
+        <input class="wipe-range" id="wipeRange" type="range" min="0" max="100" value="50" aria-label="拉帘位置百分比" />
+      </div>
+
+      <div class="grid-2">
+        <div class="info-card">
+          <h4>① 彻底消灭「-上 / 海」挤压断行</h4>
+          <p>旧版 <code>h3</code> 在副标题含长网址时会把城市名挤成竖排；新版 <code>notion</code> 改为安全自动换行 + 浅灰 <code>|</code> 分隔，日期稳稳贴右。</p>
+        </div>
+        <div class="info-card lime">
+          <h4>② 丑陋直链一键变身「淡蓝胶囊 Tag」</h4>
+          <p><code>https://demo.offeru.example/...</code> 封装为紧凑不折行的 <strong style="color:#60a5fa">[产品主页 ↗]</strong> <strong style="color:#60a5fa">[项目仓库 ↗]</strong>，导出 PDF 后依然保持可点击超链接。</p>
+        </div>
+        <div class="info-card">
+          <h4>③ 左上校徽 + 证件照并列透气眉部</h4>
+          <p>照片与上海交通大学校徽自然居左，姓名与联系方式右对齐，支持自定义校徽左/右位置、高度（mm）以及证件照微圆角/直角/圆形。</p>
+        </div>
+        <div class="info-card amber">
+          <h4>④ 利落 ▸ 小三角 + 高对比加粗数字</h4>
+          <p>实测 289 KB <strong>严格 1 页 A4</strong>，重点指标（<code>320 条</code>、<code>64%</code>、<code>18 天 → 3 天</code>）一眼抓人。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SECTION 02: ORIGINAL RESUME PROTECTION LOCK -->
+  <div id="original-lock" class="ribbon-wrap ribbon-amber">
+    <div class="ribbon-strip"><span class="ribbon-track">PRESERVE ORIGINAL FIRST /// READ-ONLY LOCK /// CLONE ON TAILOR ///</span></div>
+    <div class="ribbon-center">
+      <div class="ribbon-title"><span class="ribbon-slash">/</span> 02 · 原版主简历 100% 保护锁 <span class="ribbon-slash">/</span></div>
+      <div class="ribbon-en">NO SILENT OVERWRITE · ASK BEFORE MUTATING</div>
+    </div>
+    <div class="ribbon-strip"><span class="ribbon-track">CORE_RULES GUARD /// CONFIRMATION DIALOG /// ZERO MASTER DRIFT ///</span></div>
+  </div>
+
+  <div class="position-box pos-amber">
+    <span class="corner-notch"></span>
+    <div class="pos-left">
+      <span class="pos-star">🔒</span>
+      <div class="pos-cn">不问不改</div>
+      <div class="pos-en">ORIGINAL LOCK</div>
+    </div>
+    <div class="pos-body">
+      完全按你刚刚点出的产品底线落地：<strong>导入的简历最开始必须 100% 原样保留</strong>。打开原版主简历默认进入只读保护态；想按岗位改写时先弹窗让你过目确认，确认后自动<strong>另存岗位定制副本</strong>，原版主简历一字不动。
+    </div>
+  </div>
+
+  <div class="block-list">
+    <div class="block-item">
+      <div class="num-head num-amber">
+        <div class="num-badge-wrap">
+          <span class="num-giant">#1</span>
+          <span class="num-box">原版锁定 · 三步实机证明</span>
+        </div>
+        <div class="num-head-right">
+          <h3 class="num-headline">默认只读预览 → 改写前确认弹窗 → 克隆岗位副本（原版零改动）</h3>
+          <div class="chip-row">
+            <span class="solid-chip a">顶栏原版锁标</span>
+            <span class="solid-chip">Radix 确认弹窗</span>
+            <span class="solid-chip l">SQLite 验证原版 100% 未动</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="tab-stage" id="lockTabs">
+        <div class="tab-bar">
+          <button type="button" class="cy-btn active" data-tab="lock-1">① 打开原版：默认只读锁定 + 90% 画布</button>
+          <button type="button" class="cy-btn" data-tab="lock-2">② 点应用改写：先弹窗说明另存副本</button>
+          <button type="button" class="cy-btn" data-tab="lock-3">③ 确认后：自动跳到岗位副本自由编辑</button>
+        </div>
+        <p class="tab-caption" id="lockCaption">
+          打开原版主简历时，顶栏显示奶油黄锁标「原版已锁定 · 只读预览」，右栏浮现原版保护卡，推荐先「复制一份再改」；同时 A4 视野已从 58% 扩到 90%。
+        </p>
+        <div class="tab-frame">
+          <img id="lockImg" src="assets/v50-resume-studio-2026-12/editor-original-locked.png" alt="原版简历默认只读锁定界面" />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SECTION 03: LINK TAG COMPOSER + TEMPLATE + STYLE -->
+  <div id="link-tag-media" class="ribbon-wrap ribbon-lime">
+    <div class="ribbon-strip"><span class="ribbon-track">LINK TAG COMPOSER /// 5 TEMPLATES /// LOGO & PHOTO TUNER ///</span></div>
+    <div class="ribbon-center">
+      <div class="ribbon-title"><span class="ribbon-slash">/</span> 03 · 链接胶囊与校徽证件照精调 <span class="ribbon-slash">/</span></div>
+      <div class="ribbon-en">ZERO MARKDOWN TYPING · VISUAL STUDIO CONTROLS</div>
+    </div>
+    <div class="ribbon-strip"><span class="ribbon-track">ONE-CLICK CAPSULE /// LIVE THUMBNAILS /// RADIX CONTROLS ///</span></div>
+  </div>
+
+  <div class="block-list">
+    <div class="block-item">
+      <div class="num-head num-lime">
+        <div class="num-badge-wrap">
+          <span class="num-giant">#2</span>
+          <span class="num-box">编辑器深度打磨</span>
+        </div>
+        <div class="num-head-right">
+          <h3 class="num-headline">点一下「封装链接 Tag」，不用背 Markdown 语法，淡蓝胶囊立刻上纸</h3>
+          <div class="chip-row">
+            <span class="solid-chip l">预设标签一键填</span>
+            <span class="solid-chip">扁平 Tag 缩略图实时预览</span>
+            <span class="solid-chip a">校徽位置/高度 · 证件照 3 造型</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="tab-stage" id="studioTabs">
+        <div class="tab-bar">
+          <button type="button" class="cy-btn lime active" data-tab="st-1">① 可视化「封装链接 Tag」浮层</button>
+          <button type="button" class="cy-btn lime" data-tab="st-2">② 「更换模版」新增 扁平 Tag 实景缩略图</button>
+          <button type="button" class="cy-btn lime" data-tab="st-3">③ 「排版美化」链接胶囊 · 校徽与证件照精调</button>
+        </div>
+        <p class="tab-caption lime" id="studioCaption">
+          在任意经历条目下点「封装链接 Tag」，挑一个预设标签（产品主页 / 开源仓库 / 作品集）粘进网址，点「插入胶囊」即可在编辑器和左侧 A4 纸面同步生成淡蓝胶囊。
+        </p>
+        <div class="tab-frame">
+          <img id="studioImg" src="assets/v50-resume-studio-2026-12/editor-link-tag-composer.png" alt="可视化封装链接 Tag 面板" />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SECTION 04: REAL VIDEO / GIF WALKTHROUGH -->
+  <div id="studio-walkthrough" class="ribbon-wrap ribbon-cyan">
+    <div class="ribbon-strip"><span class="ribbon-track">1440×900 PLAYWRIGHT RECORDING /// ZERO CONSOLE ERRORS ///</span></div>
+    <div class="ribbon-center">
+      <div class="ribbon-title"><span class="ribbon-slash">/</span> 04 · 真实浏览器全流程交互实录 <span class="ribbon-slash">/</span></div>
+      <div class="ribbon-en">LIVE RECORDING · LOCK → CONFIRM → CLONE → CAPSULE TAG</div>
+    </div>
+    <div class="ribbon-strip"><span class="ribbon-track">WEBM + GIF SWITCHABLE /// LIVE COMPANION PAIRED ///</span></div>
+  </div>
+
+  <div class="block-list">
+    <div class="block-item">
+      <div class="tab-stage">
+        <div class="wipe-toolbar">
+          <span>完整录制：旧版预览 → 原版锁定 → 弹窗保护克隆岗位副本 → 切模板 / 调排版 → 现场插入蓝色「开源仓库 ↗」胶囊</span>
+          <div class="wipe-btns">
+            <button type="button" class="cy-btn active" id="btnVideo" onclick="switchMedia('video')">高清 WebM 视频 (1.9MB)</button>
+            <button type="button" class="cy-btn" id="btnGif" onclick="switchMedia('gif')">动图 GIF 模式 (5.5MB)</button>
+          </div>
+        </div>
+        <div class="tab-frame">
+          <video id="walkthroughVideo" controls autoplay muted loop playsinline src="assets/v50-resume-studio-2026-12/walkthrough-v50-resume-studio.webm"></video>
+          <img id="walkthroughGif" style="display:none" src="assets/v50-resume-studio-2026-12/walkthrough-v50-resume-studio.gif" alt="Phase 1 全流程交互动图" />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SECTION 05: TRACE VERIFICATION CONSOLE -->
+  <div id="console" class="ribbon-wrap ribbon-lime">
+    <div class="ribbon-strip"><span class="ribbon-track">ENGINEERING TRACE CONSOLE /// ALL GATES GREEN ///</span></div>
+    <div class="ribbon-center">
+      <div class="ribbon-title"><span class="ribbon-slash">/</span> 05 · 工程验证与门禁控制台 <span class="ribbon-slash">/</span></div>
+      <div class="ribbon-en">REAL COMMAND OUTPUT · ZERO MOCKING · ZERO NEW DEBT</div>
+    </div>
+    <div class="ribbon-strip"><span class="ribbon-track">56/56 BACKEND /// 64/64 FRONTEND /// 0 AUDIT VIOLATIONS ///</span></div>
+  </div>
+
+  <div class="console-box">
+    <div class="console-head">
+      <span>OFFERU-V50-PHASE1 :: VERIFICATION TRACE</span>
+      <span>STATUS: ALL PASS (0 ERRORS)</span>
+    </div>
+    <div class="console-body">
+      <div><span class="log-ok">[PASS]</span> <span class="log-c">backend-ts vitest</span> ............ 56 / 56 test files (378 passed, 1 skipped) · incl. resume-studio-v5.test.ts (4/4)</div>
+      <div><span class="log-ok">[PASS]</span> <span class="log-c">backend-ts typecheck</span> ......... tsc --noEmit · 0 errors</div>
+      <div><span class="log-ok">[PASS]</span> <span class="log-c">cloudflare worker dry-run</span> .... 115.62 KiB / gzip 27.78 KiB · stateless clean</div>
+      <div><span class="log-ok">[PASS]</span> <span class="log-c">frontend design:audit</span> ........ 302 files scanned · <span class="log-ok">0 new violations</span> (literal-color debt 55 → 50)</div>
+      <div><span class="log-ok">[PASS]</span> <span class="log-c">frontend design:audit:test</span> ... 4 / 4 passed</div>
+      <div><span class="log-ok">[PASS]</span> <span class="log-c">frontend vitest</span> .............. 64 / 64 test files (334 passed) · incl. GroundedDiffStudio.test.tsx</div>
+      <div><span class="log-ok">[PASS]</span> <span class="log-c">frontend build:web</span> ........... 116 JS files · 0 Node built-ins</div>
+      <div><span class="log-ok">[PASS]</span> <span class="log-c">dreaming memory-check</span> ........ MEMORY 1166/2000 tok · STATE 957/1500 tok · PASS</div>
+      <div><span class="log-ok">[PASS]</span> <span class="log-a">live companion PDF check</span> ..... chars=2328 · kangxiCount=0 · cjkSuppCount=0 · 米哈游/绝区零/个人网站=true</div>
+      <div><span class="log-ok">[PASS]</span> <span class="log-a">live Playwright E2E</span> .......... scale=90% (716px) · pdfPages=1 · masterUntouched=true · consoleErrors=0 · pageErrors=0</div>
+    </div>
+  </div>
+
+  <!-- SECTION 06: DECISION SIMULATOR -->
+  <div id="decision" class="ribbon-wrap ribbon-cyan">
+    <div class="ribbon-strip"><span class="ribbon-track">NEXT STEP DECISION /// PHASE 1 → PHASE 2 ///</span></div>
+    <div class="ribbon-center">
+      <div class="ribbon-title"><span class="ribbon-slash">/</span> 06 · 验收确认与下一步推演 <span class="ribbon-slash">/</span></div>
+      <div class="ribbon-en">CLICK AN OPTION TO PREVIEW EXECUTION PLAN</div>
+    </div>
+    <div class="ribbon-strip"><span class="ribbon-track">PHASE 2: HARK MULTIMODAL BYOA + SHARED CHAT ///</span></div>
+  </div>
+
+  <section class="section-pad" style="padding-top: 8px;">
+    <div class="opt-grid" role="radiogroup" aria-label="下一步推进方案">
+      <button type="button" class="opt-card selected" data-opt="A" onclick="selectOpt('A')">
+        <span class="opt-tag">OPTION A · 推荐</span>
+        <h4>提交推送 Phase 1，并立刻启动 Phase 2</h4>
+        <p>先把 Resume Studio v5.0 + 原版保护锁推上 main 上线，紧接着做 Hark 多模态 BYOA 资产回传、共享对话流与工具卡片 UI。</p>
+      </button>
+      <button type="button" class="opt-card" data-opt="B" onclick="selectOpt('B')">
+        <span class="opt-tag">OPTION B</span>
+        <h4>先提交推送 Phase 1，暂缓 Phase 2</h4>
+        <p>只把 Phase 1 代码与可视化验收成果整理提交并推到线上，让你先亲自在正式站体验后再开 Phase 2。</p>
+      </button>
+      <button type="button" class="opt-card" data-opt="C" onclick="selectOpt('C')">
+        <span class="opt-tag">OPTION C</span>
+        <h4>先微调 Phase 1 某个视觉/交互细节</h4>
+        <p>暂不提交，先按你刚才看到的任何细节（如 Notion 模板字号间距、胶囊配色、锁定交互）再精修一轮。</p>
+      </button>
+    </div>
+    <div class="opt-detail" id="optDetail">
+      <strong>选择 Option A 后将立刻执行：</strong>① 自查现行 docs/ 一致性并按规提交 Phase 1（仅含干净代码、测试与脱敏验收页，绝不混入任何私密临时文件）推送至 <code>origin/main</code>；② 立刻切入 <strong>Phase 2（Hark 多模态 BYOA + 共享对话流）</strong>：补齐 <code>import_media_asset / set_resume_media / search_school_logos / measure_resume_page / share_byoa_turn</code> 工具（全部记入 <code>changes</code>，人可编辑、可一键撤销）并在 <code>/chat</code> 落地 Hark 风格单行工具卡与图片连接器预览。
+    </div>
+  </section>
+
+  <footer class="footer-note">
+    OFFERU v5.0 PHASE 1 SHOWCASE · 100% SYNTHETIC DEMO DATA (林沐 / 190-0000-8901) · ZERO PII · GENERATED 2026-12-03
+  </footer>
+</main>
+
+<script>
+  const viewport = document.getElementById("wipeViewport");
+  const afterWrap = document.getElementById("wipeAfterWrap");
+  const handle = document.getElementById("wipeHandle");
+  const range = document.getElementById("wipeRange");
+  const pctLabel = document.getElementById("wipePctLabel");
+
+  function setWipe(pct) {
+    const v = Math.max(0, Math.min(100, Math.round(pct)));
+    afterWrap.style.clipPath = "inset(0 0 0 " + v + "%)";
+    handle.style.left = v + "%";
+    range.value = String(v);
+    pctLabel.textContent = v + "%";
+  }
+  range.addEventListener("input", () => setWipe(Number(range.value)));
+
+  let dragging = false;
+  function updateFromClientX(x) {
+    const rect = viewport.getBoundingClientRect();
+    setWipe(((x - rect.left) / rect.width) * 100);
+  }
+  viewport.addEventListener("pointerdown", (e) => {
+    dragging = true;
+    viewport.setPointerCapture(e.pointerId);
+    updateFromClientX(e.clientX);
+  });
+  viewport.addEventListener("pointermove", (e) => {
+    if (dragging) updateFromClientX(e.clientX);
+  });
+  viewport.addEventListener("pointerup", () => { dragging = false; });
+
+  const LOCK_TABS = {
+    "lock-1": {
+      img: "assets/v50-resume-studio-2026-12/editor-original-locked.png",
+      caption: "打开原版主简历时，顶栏显示奶油黄锁标「原版已锁定 · 只读预览」，右栏浮现原版保护卡，推荐先「复制一份再改」；同时 A4 视野已从 58% 扩到 90%。"
+    },
+    "lock-2": {
+      img: "assets/v50-resume-studio-2026-12/editor-diff-confirm-dialog.png",
+      caption: "点击「全部采纳」绝不会直接改原版：精准保留 2 条已经写得很扎实的量化原句，仅针对 1 条弱句给出来自本机记忆的改写建议，并弹出 Radix 确认框明确说明「另存岗位副本，原版 100% 保持原样」。"
+    },
+    "lock-3": {
+      img: "assets/v50-resume-studio-2026-12/editor-after-notion-82pct.png",
+      caption: "确认后自动新建并跳转到「星穹工作室 · Agent 策略运营定制版」，解锁自由打磨；经 SQLite 实测验证，原版主简历（doc #4）内容一字未变。"
+    }
+  };
+  document.querySelectorAll("#lockTabs [data-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#lockTabs [data-tab]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      const item = LOCK_TABS[btn.dataset.tab];
+      document.getElementById("lockImg").src = item.img;
+      document.getElementById("lockCaption").textContent = item.caption;
+    });
+  });
+
+  const STUDIO_TABS = {
+    "st-1": {
+      img: "assets/v50-resume-studio-2026-12/editor-link-tag-composer.png",
+      caption: "在任意经历条目下点「封装链接 Tag」，挑一个预设标签（产品主页 / 开源仓库 / 作品集）粘进网址，点「插入胶囊」即可在编辑器和左侧 A4 纸面同步生成淡蓝胶囊。"
+    },
+    "st-2": {
+      img: "assets/v50-resume-studio-2026-12/editor-template-tab.png",
+      caption: "「更换模版」画廊新增第 5 套内置模板「扁平 Tag」，用用户自己的简历数据实时渲染缩略图，点一下即可切换且保留已选校徽和证件照。"
+    },
+    "st-3": {
+      img: "assets/v50-resume-studio-2026-12/editor-style-tab.png",
+      caption: "「排版美化」新增「链接胶囊 · 校徽与证件照」分组：支持一键切换外链样式（扁平胶囊 Tag / 下划线 / 纯文字）、校徽左上/右上与高度、以及证件照微圆角/直角/圆形和宽度。"
+    }
+  };
+  document.querySelectorAll("#studioTabs [data-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#studioTabs [data-tab]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      const item = STUDIO_TABS[btn.dataset.tab];
+      document.getElementById("studioImg").src = item.img;
+      document.getElementById("studioCaption").textContent = item.caption;
+    });
+  });
+
+  function switchMedia(mode) {
+    const vid = document.getElementById("walkthroughVideo");
+    const gif = document.getElementById("walkthroughGif");
+    document.getElementById("btnVideo").classList.toggle("active", mode === "video");
+    document.getElementById("btnGif").classList.toggle("active", mode === "gif");
+    if (mode === "video") {
+      vid.style.display = "block";
+      gif.style.display = "none";
+      vid.play().catch(() => {});
+    } else {
+      vid.pause();
+      vid.style.display = "none";
+      gif.style.display = "block";
+    }
+  }
+
+  const OPT_TEXT = {
+    A: "<strong>选择 Option A 后将立刻执行：</strong>① 自查现行 docs/ 一致性并按规提交 Phase 1（仅含干净代码、测试与脱敏验收页，绝不混入任何私密临时文件）推送至 <code>origin/main</code>；② 立刻切入 <strong>Phase 2（Hark 多模态 BYOA + 共享对话流）</strong>：补齐 <code>import_media_asset / set_resume_media / search_school_logos / measure_resume_page / share_byoa_turn</code> 工具（全部记入 <code>changes</code>，人可编辑、可一键撤销）并在 <code>/chat</code> 落地 Hark 风格单行工具卡与图片连接器预览。",
+    B: "<strong>选择 Option B 后将立刻执行：</strong>清理并核对本次 Phase 1 改动，按提交规范合入 <code>main</code> 并推送到远程触发线上部署；等你在 <code>https://offeru.avabbbb.com</code> 亲测满意后，我们再启动 Phase 2。",
+    C: "<strong>选择 Option C 后将立刻执行：</strong>暂不 commit / push，请你直接告诉我刚才验收页里哪一处细节（比如扁平 Tag 的字号、行距、胶囊颜色、锁定按钮文案或交互逻辑）还想再微调，我马上改到你完全满意！"
+  };
+  function selectOpt(key) {
+    document.querySelectorAll(".opt-card").forEach((el) => el.classList.toggle("selected", el.dataset.opt === key));
+    document.getElementById("optDetail").innerHTML = OPT_TEXT[key];
+  }
+</script>
+</body>
+</html>

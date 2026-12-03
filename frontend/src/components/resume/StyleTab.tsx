@@ -6,7 +6,16 @@ import { Minus, Plus, Wand2 } from "lucide-react";
 import { useState } from "react";
 
 import { Button, Field, Input, Select } from "@/components/ui";
-import { ACCENTS, RANGE, RESUME_FONTS, type ResumeFont, type ResumeStyle } from "@/lib/resumeStyle";
+import {
+  ACCENTS,
+  RANGE,
+  RESUME_FONTS,
+  type LinkStyle,
+  type LogoPosition,
+  type PhotoShape,
+  type ResumeFont,
+  type ResumeStyle,
+} from "@/lib/resumeStyle";
 
 type Props = { style: ResumeStyle; onChange: (next: ResumeStyle) => void; onFit: () => void; fitting: boolean; notice: string | null };
 
@@ -43,10 +52,31 @@ function Stepper({ label, value, min, max, step, unit, onChange }: {
 }
 
 // 和 resumeStyle.ACCENTS 一一对应（按顺序）。
-const ACCENT_NAMES = ["墨黑", "藏蓝", "墨绿", "酒红", "黛紫"];
+const ACCENT_NAMES = ["墨黑", "品牌蓝", "藏蓝", "墨绿", "酒红", "黛紫"];
+const LINK_STYLE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "__default", label: "跟随模板默认" },
+  { value: "pill", label: "扁平胶囊 Tag（推荐）" },
+  { value: "underline", label: "蓝色下划线" },
+  { value: "plain", label: "纯文字无修饰" },
+];
+const LOGO_POS_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "__default", label: "跟随模板默认" },
+  { value: "left", label: "左上（Notion 横排风）" },
+  { value: "right", label: "右上" },
+];
+const PHOTO_SHAPE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "rounded", label: "微圆角（默认）" },
+  { value: "rect", label: "标准直角" },
+  { value: "circle", label: "圆形头像" },
+];
 
 export function StyleTab({ style, onChange, onFit, fitting, notice }: Props) {
   const set = (patch: Partial<ResumeStyle>) => onChange({ ...style, ...patch });
+  const omit = (key: keyof ResumeStyle) => {
+    const next = { ...style };
+    delete next[key];
+    onChange(next);
+  };
   return (
     <div className="re-module re-style">
       <section className="re-style-group">
@@ -75,6 +105,62 @@ export function StyleTab({ style, onChange, onFit, fitting, notice }: Props) {
             onChange={(v) => set({ margin: { ...style.margin, top: v, bottom: v } })} />
           <Stepper label="左右边距" value={style.margin.left} min={RANGE.margin[0]} max={RANGE.margin[1]} step={0.5} unit="mm"
             onChange={(v) => set({ margin: { ...style.margin, left: v, right: v } })} />
+        </div>
+      </section>
+      <section className="re-style-group" aria-label="链接与视觉细节">
+        <h3 className="re-style-heading">链接胶囊 · 校徽与证件照</h3>
+        <Field label="作品集与外链样式" hint="在模块里封装为链接 Tag 后可一键切换纸面观感">
+          {(id) => (
+            <Select
+              id={id}
+              aria-label="作品集与外链样式"
+              value={style.linkStyle ?? "__default"}
+              onValueChange={(v) => (v === "__default" ? omit("linkStyle") : set({ linkStyle: v as LinkStyle }))}
+              options={LINK_STYLE_OPTIONS}
+            />
+          )}
+        </Field>
+        <div className="re-fields">
+          <Field label="校徽位置">
+            {(id) => (
+              <Select
+                id={id}
+                aria-label="校徽位置"
+                value={style.logoPosition ?? "__default"}
+                onValueChange={(v) => (v === "__default" ? omit("logoPosition") : set({ logoPosition: v as LogoPosition }))}
+                options={LOGO_POS_OPTIONS}
+              />
+            )}
+          </Field>
+          <Stepper
+            label="校徽高度"
+            value={style.logoHeight ?? (style.template === "notion" ? 13.5 : 14)}
+            min={RANGE.logoHeight[0]}
+            max={RANGE.logoHeight[1]}
+            step={0.5}
+            unit="mm"
+            onChange={(logoHeight) => set({ logoHeight })}
+          />
+          <Field label="证件照造型">
+            {(id) => (
+              <Select
+                id={id}
+                aria-label="证件照造型"
+                value={style.photoShape ?? "rounded"}
+                onValueChange={(v) => set({ photoShape: v as PhotoShape })}
+                options={PHOTO_SHAPE_OPTIONS}
+              />
+            )}
+          </Field>
+          <Stepper
+            label="照片宽度"
+            value={style.photoWidth ?? 24}
+            min={RANGE.photoWidth[0]}
+            max={RANGE.photoWidth[1]}
+            step={1}
+            unit="mm"
+            onChange={(photoWidth) => set({ photoWidth })}
+          />
         </div>
       </section>
       <section className="re-style-group" aria-label="主题色">

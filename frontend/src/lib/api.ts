@@ -1271,12 +1271,25 @@ export const careerOsApi = {
   applyResumeDiff: (
     docId: number,
     edits: Array<{ section_id: string; item_id: string; bullet_index: number; after_text: string }>,
+    options?: { jobId?: number | null; preserveOriginal?: boolean },
   ) =>
-    request<{ doc_id: number; applied_count: number; change_id: number | null; resume: unknown }>(
+    request<{
+      doc_id: number;
+      source_doc_id?: number;
+      cloned?: boolean;
+      applied_count: number;
+      change_id: number | null;
+      resume: unknown;
+    }>(
       "/api/agent/resume/apply-diff",
       {
         method: "POST",
-        body: JSON.stringify({ doc_id: docId, edits }),
+        body: JSON.stringify({
+          doc_id: docId,
+          edits,
+          ...(options?.jobId ? { job_id: options.jobId } : {}),
+          ...(options?.preserveOriginal !== undefined ? { preserve_original: options.preserveOriginal } : {}),
+        }),
       },
     ),
   profileDreamPreview: () =>

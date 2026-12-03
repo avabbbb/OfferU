@@ -4,7 +4,7 @@
 // 顶上是模块名（可改）；每个条目一块：「教育经历 1」+ 删除 / 上移 / 下移，两列表单（学校、专业、学历下拉、开始 / 结束时间，结束不填即至今），
 // 带常驻格式条的描述、要点，底部「AI 润色」交给右侧 OfferU Agent；最后「+ 添加条目」。
 // 字段换算见 lib/resumeFields（不加新字段，后端和 PDF 不变）。
-import { ArrowDown, ArrowUp, Pencil, Plus, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Link2, Pencil, Plus, Sparkles, Trash2, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { Button, Field, Input, Select } from "@/components/ui";
@@ -78,6 +78,109 @@ function ItemFields({ type, item, onPatch }: { type: SectionType; item: ResumeIt
   );
 }
 
+const MD_LINK_RE = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+
+function normalizeHttpUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
+
+/** 封装链接为扁平胶囊 Tag（如 `[产品主页 ↗](https://...)`），避免把裸露直链直接糊在纸面上。 */
+function LinkTagTray({
+  value,
+  onChange,
+  presets = ["产品主页", "个人作品集", "开源仓库", "报道/文章"],
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  presets?: string[];
+}) {
+  const [open, setOpen] = useState(false);
+  const [tagLabel, setTagLabel] = useState("");
+  const [tagUrl, setTagUrl] = useState("");
+
+  const links = [...value.matchAll(MD_LINK_RE)].map((m) => ({ raw: m[0], label: m[1], url: m[2] }));
+
+  const addTag = () => {
+    const cleanLabel = tagLabel.trim();
+    const cleanUrl = normalizeHttpUrl(tagUrl);
+    if (!cleanLabel || !cleanUrl) return;
+    const displayLabel = cleanLabel.endsWith("↗") ? cleanLabel : `${cleanLabel} ↗`;
+    const token = `[${displayLabel}](${cleanUrl})`;
+    const next = value.trim() ? `${value.trim()} ${token}` : token;
+    onChange(next);
+    setTagLabel("");
+    setTagUrl("");
+    setOpen(false);
+  };
+
+  const removeTag = (raw: string) => {
+    const next = value.replace(raw, "").replace(/\s{2,}/g, " ").trim();
+    onChange(next);
+  };
+
+  return (
+    <div className="re-linktag">
+      <div className="re-linktag-row">
+        {links.map((item, idx) => (
+          <span key={`${item.url}-${idx}`} className="re-linktag-chip" title={item.url}>
+            <Link2 size={11} aria-hidden />
+            <span className="truncate">{item.label}</span>
+            <button
+              type="button"
+              className="re-linktag-del"
+              aria-label={`移除链接标签 ${item.label}`}
+              onClick={() => removeTag(item.raw)}
+            >
+              <X size={11} aria-hidden />
+            </button>
+          </span>
+        ))}
+        <button
+          type="button"
+          className="ou-chip re-linktag-trigger"
+          onClick={() => setOpen((v) => !v)}
+          data-testid="add-link-tag-btn"
+        >
+          <Link2 size={12} aria-hidden />
+          {open ? "收起链接封装" : "封装链接 Tag"}
+        </button>
+      </div>
+      {open && (
+        <div className="re-linktag-form" data-testid="link-tag-form">
+          <div className="re-linktag-presets">
+            {presets.map((p) => (
+              <button key={p} type="button" className="re-media-pill" onClick={() => setTagLabel(p)}>
+                {p}
+              </button>
+            ))}
+          </div>
+          <div className="re-linktag-inputs">
+            <Input
+              value={tagLabel}
+              placeholder="标签名（如：产品主页）"
+              aria-label="链接标签名称"
+              onChange={(e) => setTagLabel(e.target.value)}
+            />
+            <Input
+              value={tagUrl}
+              placeholder="链接地址（如：example.com/portfolio）"
+              aria-label="链接地址"
+              onChange={(e) => setTagUrl(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addTag(); } }}
+            />
+            <Button size="sm" variant="primary" disabled={!tagLabel.trim() || !tagUrl.trim()} onClick={addTag}>
+              插入胶囊
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // 交给右侧 OfferU Agent 润色这一条：说清是哪份简历的哪一条、只用已有事实、改完直接存回（一条改动，可撤销）。
 function polishPrompt(doc: { id: number; title: string }, section: ResumeSection, index: number, item: ResumeItem) {
   const where = "「" + (section.title || SECTION_LABEL[section.type]) + "」第 " + (index + 1) + " 条" + (item.title.trim() ? "（" + item.title.trim() + "）" : "");
@@ -113,6 +216,9 @@ function ItemBlock({ section, item, index, count, single, doc, canPolish, flash,
         </header>
       )}
       <ItemFields type={section.type} item={item} onPatch={onPatch} />
+      {fields && section.type !== "education" && (
+        <LinkTagTray value={item.subtitle} onChange={(subtitle) => onPatch({ subtitle })} />
+      )}
       <div className="re-rich">
         <span className="ou-field-label">{fields ? "描述" : "内容"}</span>
         <RichText value={item.text} rows={fields ? 3 : 6} toolbar label={fields ? label + " 描述" : section.title || SECTION_LABEL[section.type]}
@@ -135,15 +241,55 @@ function ItemBlock({ section, item, index, count, single, doc, canPolish, flash,
 }
 
 function ContactRow({ contact, onChange, onDelete }: { contact: ResumeContact; onChange: (next: ResumeContact) => void; onDelete: () => void }) {
+  const [packOpen, setPackOpen] = useState(false);
+  const [tagName, setTagName] = useState("");
+  const [tagUrl, setTagUrl] = useState("");
+  const looksLinkable = /网站|作品|主页|github|博客|链接|主页/i.test(contact.label) || /https?:\/\/|www\./i.test(contact.value);
+
+  const applyPack = () => {
+    const l = tagName.trim() || contact.label.trim() || "作品集";
+    const u = normalizeHttpUrl(tagUrl || contact.value);
+    if (!u) return;
+    const display = l.endsWith("↗") ? l : `${l} ↗`;
+    onChange({ ...contact, value: `[${display}](${u})` });
+    setPackOpen(false);
+    setTagName("");
+    setTagUrl("");
+  };
+
   return (
-    <div className="re-contact">
-      <Input value={contact.label} placeholder="字段名" aria-label="字段名" className="re-contact-label"
-        onChange={(e) => onChange({ ...contact, label: e.target.value })} />
-      <Input value={contact.value} placeholder="内容" aria-label={(contact.label || "联系方式") + " 内容"}
-        onChange={(e) => onChange({ ...contact, value: e.target.value })} />
-      <button type="button" className="ou-icon-button re-icon-danger" aria-label={"删除" + (contact.label || "这一项")} title="删除" onClick={onDelete}>
-        <X size={15} aria-hidden />
-      </button>
+    <div className="re-contact-wrap">
+      <div className="re-contact">
+        <Input value={contact.label} placeholder="字段名" aria-label="字段名" className="re-contact-label"
+          onChange={(e) => onChange({ ...contact, label: e.target.value })} />
+        <Input value={contact.value} placeholder="内容" aria-label={(contact.label || "联系方式") + " 内容"}
+          onChange={(e) => onChange({ ...contact, value: e.target.value })} />
+        {looksLinkable && (
+          <button
+            type="button"
+            className="ou-icon-button"
+            aria-label="封装为链接胶囊 Tag"
+            title="把网址封装成好看的链接胶囊 Tag"
+            onClick={() => {
+              setPackOpen((v) => !v);
+              if (!tagName) setTagName(contact.label || "个人作品集");
+              if (!tagUrl && !contact.value.includes("](")) setTagUrl(contact.value);
+            }}
+          >
+            <Link2 size={14} aria-hidden />
+          </button>
+        )}
+        <button type="button" className="ou-icon-button re-icon-danger" aria-label={"删除" + (contact.label || "这一项")} title="删除" onClick={onDelete}>
+          <X size={15} aria-hidden />
+        </button>
+      </div>
+      {packOpen && (
+        <div className="re-linktag-inputs re-contact-pack">
+          <Input value={tagName} placeholder="展示胶囊名（如：作品集）" aria-label="胶囊展示名" onChange={(e) => setTagName(e.target.value)} />
+          <Input value={tagUrl} placeholder="https://..." aria-label="胶囊网址" onChange={(e) => setTagUrl(e.target.value)} />
+          <Button size="sm" variant="primary" onClick={applyPack}>封装</Button>
+        </div>
+      )}
     </div>
   );
 }

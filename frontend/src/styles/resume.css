@@ -33,6 +33,35 @@
   color: var(--ou-text-primary); font: inherit; font-size: var(--ou-type-section); font-weight: 600;
 }
 .rz-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ou-space-1) var(--ou-space-3); min-width: 0; color: var(--ou-text-tertiary); font-size: var(--ou-type-xs); }
+.rz-lock-badge {
+  display: inline-flex; align-items: center; gap: var(--ou-space-1);
+  padding: 0.125rem var(--ou-space-2); border-radius: var(--ou-radius-pill);
+  border: 1px solid var(--ou-nb-butter-border); background: var(--ou-nb-butter-bg);
+  color: var(--ou-nb-butter-text); font-weight: 600;
+}
+.rz-lock-badge[data-locked="false"] {
+  border-color: var(--ou-line-separator); background: var(--ou-bg-surface); color: var(--ou-text-secondary);
+}
+.rz-lock-link {
+  border: 0; background: transparent; padding: 0; color: var(--ou-text-secondary); font: inherit; font-weight: 600;
+  text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
+}
+.rz-lock-link:hover { color: var(--ou-text-primary); }
+.rz-lock-banner {
+  display: flex; flex-direction: column; gap: var(--ou-space-2);
+  margin: var(--ou-space-3) var(--ou-space-3) 0; padding: var(--ou-space-3);
+  border: 1px solid var(--ou-nb-butter-border); border-radius: var(--ou-radius-card);
+  background: var(--ou-nb-note-bg);
+}
+.rz-lock-banner-head {
+  display: flex; align-items: center; gap: var(--ou-space-2);
+  color: var(--ou-nb-butter-text); font-size: var(--ou-type-sm);
+}
+.rz-lock-banner-desc {
+  margin: 0; color: var(--ou-text-secondary); font-size: var(--ou-type-xs); line-height: 1.5;
+}
+.rz-lock-actions { display: flex; flex-wrap: wrap; gap: var(--ou-space-2); }
+.rz-locked-fields { opacity: 0.72; }
 .rz-joblink { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ou-text-secondary); }
 .rz-joblink:hover { color: var(--ou-text-primary); text-decoration: underline; text-underline-offset: 2px; }
 .re-actions { gap: var(--ou-space-1); }
@@ -194,10 +223,10 @@
 /* 触屏没有悬停：行尾的「…」常显。 */
 @media (hover: none) { .rv-more, .rm-more, .rz-rename { opacity: 1; } }
 
-/* ── 中档（40–68rem，约 1024–1280 视口）：版本变成顶上一排胶囊；文档 + 编辑两栏 ── */
-@container re (max-width: 68rem) {
+/* ── 中档（40–84rem，覆盖 1024–1536 主流宽屏）：版本收为顶部紧凑切换胶囊；A4 文档画布享受 80%+ 大视野 ── */
+@container re (max-width: 84rem) {
   .rz-body {
-    grid-template-columns: minmax(0, 1fr) minmax(19rem, 23rem);
+    grid-template-columns: minmax(0, 1.35fr) minmax(19.5rem, 23rem);
     grid-template-rows: auto minmax(0, 1fr);
     grid-template-areas: "versions versions" "doc inspector";
   }

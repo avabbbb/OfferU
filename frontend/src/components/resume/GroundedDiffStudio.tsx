@@ -14,7 +14,7 @@ import {
   Zap,
 } from "lucide-react";
 
-import { Button, Pill, Select } from "@/components/ui";
+import { Button, Dialog, Pill, Select } from "@/components/ui";
 import { careerOsApi, type ResumeDiffHunkView, type ResumeDiffPreviewView } from "@/lib/api";
 import { type Job, refreshAll, write } from "@/lib/core";
 
@@ -23,7 +23,7 @@ interface Props {
   jobId: number | null;
   jobs: Job[];
   disabled: boolean;
-  onApplied: (nextResume: unknown) => Promise<void> | void;
+  onApplied: (nextResume: unknown, targetDocId?: number) => Promise<void> | void;
 }
 
 type HunkDecision = "pending" | "accepted" | "rejected";
@@ -49,6 +49,7 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
   const [showIntel, setShowIntel] = useState(false);
   const [intelTab, setIntelTab] = useState<"peer" | "senior" | "gaps">("senior");
   const [undoStack, setUndoStack] = useState<number[]>([]);
+  const [pendingConfirm, setPendingConfirm] = useState<{ hunks: ResumeDiffHunkView[]; key: string } | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
 
@@ -84,8 +85,14 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
     }
   };
 
+  const requestApplyHunks = (hunksToApply: ResumeDiffHunkView[], key: string) => {
+    if (!hunksToApply.length) return;
+    setPendingConfirm({ hunks: hunksToApply, key });
+  };
+
   const applyHunks = async (hunksToApply: ResumeDiffHunkView[], key: string) => {
     if (!hunksToApply.length) return;
+    setPendingConfirm(null);
     setApplyingId(key);
     setError("");
     try {
@@ -97,6 +104,7 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
           bullet_index: h.bullet_index,
           after_text: h.after_text,
         })),
+        { jobId: targetJobId, preserveOriginal: jobId == null },
       );
       setDecisions((prev) => {
         const next = { ...prev };
@@ -106,9 +114,13 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
       if (res.change_id != null) {
         setUndoStack((prev) => [...prev, res.change_id!]);
       }
-      await onApplied(res.resume);
+      await onApplied(res.resume, res.doc_id);
       void refreshAll();
-      setStatus(`已将 ${res.applied_count} 处原汤改写实时写入下方 A4 简历！不满意可随时点「一键撤销」。`);
+      setStatus(
+        res.cloned
+          ? `原版主简历已原样保留！已另存为「${preview?.company ?? "目标岗位"}」定制副本并写入 ${res.applied_count} 处改写。`
+          : `已将 ${res.applied_count} 处原汤改写实时写入下方 A4 简历！不满意可随时点「一键撤销」。`,
+      );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "写入失败，简历未改动。");
     } finally {
@@ -238,7 +250,7 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
                     variant="primary"
                     size="sm"
                     disabled={applyingId !== null}
-                    onClick={() => void applyHunks(pendingHunks, "all")}
+                    onClick={() => requestApplyHunks(pendingHunks, "all")}
                     data-testid="diff-accept-all-btn"
                   >
                     <CheckCheck size={13} aria-hidden />
@@ -408,7 +420,7 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
                             variant="secondary"
                             size="sm"
                             disabled={isBusy}
-                            onClick={() => void applyHunks([hunk], hunk.id)}
+                            onClick={() => requestApplyHunks([hunk], hunk.id)}
                             data-testid={`diff-accept-${idx}`}
                           >
                             <Check size={12} aria-hidden />
@@ -464,6 +476,48 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
           </div>
         </div>
       )}
+
+      <Dialog
+        open={pendingConfirm !== null}
+        onOpenChange={(next) => { if (!next) setPendingConfirm(null); }}
+        title={jobId == null ? "先保护原版：另存岗位定制副本再写入" : `确认写入 ${pendingConfirm?.hunks.length ?? 0} 处逐句改写`}
+        description={
+          jobId == null
+            ? `当前打开的是你的「原版主简历」。OfferU 默认绝不原地修改原版，将为你另存一份「${preview?.company ?? "目标岗位"} · ${preview?.role_title ?? ""}定制版」再应用以下 ${pendingConfirm?.hunks.length ?? 0} 处改写，原版 100% 保持原样。`
+            : `即将把已选的 ${pendingConfirm?.hunks.length ?? 0} 处原汤改写写入这份岗位定制简历（原版主简历不受影响，写入后随时可一键撤销）。`
+        }
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setPendingConfirm(null)} data-testid="diff-confirm-cancel">
+              取消，先不改
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                if (pendingConfirm) void applyHunks(pendingConfirm.hunks, pendingConfirm.key);
+              }}
+              data-testid="diff-confirm-apply"
+            >
+              {jobId == null ? "确认另存岗位副本并应用" : "确认写入"}
+            </Button>
+          </>
+        }
+      >
+        {pendingConfirm && (
+          <div className="space-y-2 py-2 text-xs text-[var(--ou-text-secondary)]">
+            {pendingConfirm.hunks.slice(0, 3).map((h) => (
+              <div key={h.id} className="ou-canvas-well space-y-1 p-2.5">
+                <p className="font-semibold text-[var(--ou-text-primary)]">{h.section_title} · {h.item_title}</p>
+                <p className="line-through opacity-75">{h.before_text}</p>
+                <p className="text-[var(--ou-text-primary)]">→ {h.after_text}</p>
+              </div>
+            ))}
+            {pendingConfirm.hunks.length > 3 && (
+              <p className="text-[var(--ou-text-tertiary)]">……及其他 {pendingConfirm.hunks.length - 3} 处改写</p>
+            )}
+          </div>
+        )}
+      </Dialog>
     </section>
   );
 }

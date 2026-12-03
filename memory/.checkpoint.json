@@ -1,12 +1,16 @@
 {
   "version": 1,
-  "last_commit": "f15bcdea",
-  "last_run_at": "2026-12-02T17:00:00+08:00",
-  "last_status": "INITIALIZED",
-  "runs_count": 0,
+  "last_commit": "f3244d0b",
+  "last_run_at": "2026-12-02T16:07:02.309Z",
+  "last_status": "PUBLISHED",
+  "runs_count": 1,
   "processed_journals": [
-    "2026-12-02-v45-shipped.md",
-    "2026-12-02-dreaming-audit.md"
+    "2026-12-02-dreaming-audit.md",
+    "2026-12-02-v45-shipped.md"
   ],
-  "core_hashes": {}
+  "core_hashes": {
+    "memory/MEMORY.md": "97c40ca3dc76c965",
+    "memory/STATE.md": "2218819379dc66e9",
+    "memory/LESSONS.md": "0da3a7c95303de30"
+  }
 }
