@@ -238,17 +238,23 @@ describe("Companion E2E over real Node TCP + disk SQLite", () => {
     expect((await boot2.instance.store.all("memory")).some((m) => m.title === "普通新建")).toBe(true);
     expect(await boot2.instance.store.get("memory", memEdit.body.record.id)).not.toBeNull();
 
-    // 3) full mode (inherited from persisted global default without initial_permission_mode): deletes directly without card
+    // 3) full mode (inherited from persisted global default without initial_permission_mode): a delete still asks once
     boot2.llm.pushTurns(
       { calls: [{ id: "fu_del", name: "delete", args: { type: "memory", id: memFull.body.record.id } }] },
-      { text: "完全权限已直接删除。" },
+      { text: "完全权限下确认后已删除。" },
     );
     const fullRes = await httpJson(boot2.instance.baseUrl, "POST", "/api/agent/runtime/runs", {
       message: "继承全局 full 删除",
     });
     expect(fullRes.status).toBe(200);
     expect(fullRes.body.run.llm_runtime).toMatchObject({ permission_mode: "full", sandbox: "workspace_write" });
-    expect(fullRes.body.input_request).toBeNull();
+    expect(fullRes.body.input_request).toMatchObject({ kind: "approval", approval: [expect.objectContaining({ tool_call_id: "fu_del" })] });
+    expect(await boot2.instance.store.get("memory", memFull.body.record.id)).not.toBeNull();
+    const fullAllow = await httpJson(boot2.instance.baseUrl, "POST", `/api/agent/runtime/runs/${fullRes.body.run.id}/input-requests/${fullRes.body.input_request.request_id}/answer`, {
+      answer_id: "ans_full_del",
+      decisions: { fu_del: "allow" },
+    });
+    expect(fullAllow.body.continuation.assistant_message).toBe("完全权限下确认后已删除。");
     expect(await boot2.instance.store.get("memory", memFull.body.record.id)).toBeNull();
 
     // 4) P2-022 combined regression: legacy conversation without permission_mode entry + global "full" + request "full"
@@ -281,7 +287,7 @@ describe("Companion E2E over real Node TCP + disk SQLite", () => {
     });
   });
 
-  it("Case 2: executes mixed allow/deny approval batch and keeps edit frozen during /answer and direct-message redirect after mid-card PUT full (P2-022)", async () => {
+  it("Case 2: mixed allow/deny batch after a mid-card PUT full continues under full; a direct message after PUT read_only redirects the same run read-only", async () => {
     const { dbFile, configFile } = createIsolatedWorkspace();
     const { instance, llm } = await startCompanion({ dbFile, configFile });
 
@@ -293,24 +299,26 @@ describe("Companion E2E over real Node TCP + disk SQLite", () => {
       type: "doc",
       data: { kind: "note", title: "保留文档", body: "不要删" },
     });
+    const keepRes = await httpJson(instance.baseUrl, "POST", "/api/tools/save", {
+      type: "doc",
+      data: { kind: "note", title: "只读时不能删", body: "留着" },
+    });
     const jobId = jobRes.body.record.id as number;
     const docId = docRes.body.record.id as number;
+    const keepId = keepRes.body.record.id as number;
 
-    // Turn 1: high-risk allow + high-risk deny
-    // Turn 2 (/answer continuation): calls delete(doc) again -> must STILL trigger approval card because run is frozen at "edit"!
-    // Turn 3 (direct message while card 2 pending): calls delete(doc) again -> STILL same run & frozen "edit", pops card 3!
-    // Turn 4 (next brand new run): inherits switched "full", executes delete(doc) directly without card!
+    // Turn 1: high-risk allow + high-risk deny (card 1)
+    // Turn 2 (/answer continuation, user switched to full while card 1 waited): the model re-issues the denied delete,
+    // and full still asks once before deleting
     llm.pushTurns(
       {
         calls: [
-          { id: "c_allow_job", name: "save", args: { type: "job", id: jobId, data: { status: "interview" } } },
+          { id: "c_allow_job", name: "save", args: { type: "job", id: jobId, data: { status: "rejected" } } },
           { id: "c_deny_doc", name: "delete", args: { type: "doc", id: docId } },
         ],
       },
       { calls: [{ id: "c_cont_del", name: "delete", args: { type: "doc", id: docId } }] },
-      { calls: [{ id: "c_redirect_del", name: "delete", args: { type: "doc", id: docId } }] },
-      { calls: [{ id: "c_next_run_del", name: "delete", args: { type: "doc", id: docId } }] },
-      { text: "新 Run 已按完全权限直接删除文档。" },
+      { text: "确认后已删除文档。" },
     );
 
     const startRes = await httpJson(instance.baseUrl, "POST", "/api/agent/runtime/runs", {
@@ -323,61 +331,61 @@ describe("Companion E2E over real Node TCP + disk SQLite", () => {
     const req1Id = startRes.body.input_request.request_id as string;
     expect(startRes.body.input_request.kind).toBe("approval");
 
-    // P2-022: Switch conversation permission mode to "full" while approval card is pending
     const switchRes = await httpJson(instance.baseUrl, "PUT", `/api/agent/conversations/${convId}/permission-mode`, {
       permission_mode: "full",
     });
     expect(switchRes.status).toBe(200);
     expect(switchRes.body).toMatchObject({ ok: true, permission_mode: "full", persisted: true });
+    // The switch runs nothing on its own: card 1 still decides.
+    expect((await instance.store.get("job", jobId))?.status).toBe("applied");
 
-    // A) Answer card 1 (allow job status change + deny doc deletion); continuation must stay frozen at "edit"
     const answerRes = await httpJson(instance.baseUrl, "POST", `/api/agent/runtime/runs/${runId}/input-requests/${req1Id}/answer`, {
       answer_id: "ans_e2e_mixed",
       decisions: { c_allow_job: "allow", c_deny_doc: "deny" },
     });
     expect(answerRes.status).toBe(200);
     expect(answerRes.body.ok).toBe(true);
-    expect((await instance.store.get("job", jobId))?.status).toBe("interview");
+    expect((await instance.store.get("job", jobId))?.status).toBe("rejected");
+    const batchLine = String(llm.seen[1].messages.at(-1)?.content).split("\n").find((line) => line.startsWith("{"));
+    expect(JSON.parse(batchLine!).batch_results.map((r: { tool_call_id: string; status: string }) => [r.tool_call_id, r.status])).toEqual([
+      ["c_allow_job", "executed"],
+      ["c_deny_doc", "denied"],
+    ]);
+    expect(answerRes.body.continuation.run.llm_runtime.permission_mode).toBe("full");
+    expect(answerRes.body.continuation.input_request).toMatchObject({ kind: "approval", approval: [expect.objectContaining({ tool_call_id: "c_cont_del" })] });
     expect(await instance.store.get("doc", docId)).not.toBeNull();
-
-    const card2 = answerRes.body.continuation.input_request;
-    expect(answerRes.body.continuation.run.llm_runtime.permission_mode).toBe("edit");
-    expect(card2).toMatchObject({
-      kind: "approval",
-      approval: [expect.objectContaining({ tool_call_id: "c_cont_del", tool: "delete" })],
+    const delAllow = await httpJson(instance.baseUrl, "POST", `/api/agent/runtime/runs/${runId}/input-requests/${answerRes.body.continuation.input_request.request_id}/answer`, {
+      answer_id: "ans_e2e_full_del",
+      decisions: { c_cont_del: "allow" },
     });
+    expect(delAllow.body.continuation.assistant_message).toBe("确认后已删除文档。");
+    expect(await instance.store.get("doc", docId)).toBeNull();
 
-    // B) While card 2 is pending, send direct message over SSE -> redirects on same run, STILL frozen at "edit"
+    // Card 2 in edit, then the user drops to read_only and types a message while the card waits:
+    // same run continues, read-only, and its delete is refused.
+    await httpJson(instance.baseUrl, "PUT", `/api/agent/conversations/${convId}/permission-mode`, { permission_mode: "edit" });
+    llm.pushTurns(
+      { calls: [{ id: "c_card2_del", name: "delete", args: { type: "doc", id: keepId } }] },
+      { calls: [{ id: "c_redirect_del", name: "delete", args: { type: "doc", id: keepId } }] },
+      { text: "只读下没有删除。" },
+    );
+    const run2 = await httpJson(instance.baseUrl, "POST", "/api/agent/runtime/runs", {
+      message: "把另一份也删了",
+      conversation_id: convId,
+    });
+    expect(run2.body.input_request).toMatchObject({ kind: "approval" });
+    await httpJson(instance.baseUrl, "PUT", `/api/agent/conversations/${convId}/permission-mode`, { permission_mode: "read_only" });
     const sseDirect = await httpSse(instance.baseUrl, "/api/agent/runtime/runs/stream", {
-      message: "先再试试直接操作",
+      message: "先别删了，换个做法",
       conversation_id: convId,
     });
     expect(sseDirect.status).toBe(200);
     const msgFrame = sseDirect.events.find((e) => e.event === "message");
-    expect(msgFrame?.data.response.run.id).toBe(runId);
-    expect(msgFrame?.data.response.run.llm_runtime.permission_mode).toBe("edit");
-    expect(msgFrame?.data.response.input_request).toMatchObject({
-      kind: "approval",
-      approval: [expect.objectContaining({ tool_call_id: "c_redirect_del", tool: "delete" })],
-    });
-    expect(await instance.store.get("doc", docId)).not.toBeNull();
-
-    // Abort card 3 cleanly by conversationId so next run can start
-    const abortRes = await httpJson(instance.baseUrl, "POST", `/api/agent/runtime/conversations/${convId}/abort`);
-    expect(abortRes.status).toBe(200);
-    expect(abortRes.body).toMatchObject({ ok: true, aborted: true, expired_input_requests: 1 });
-
-    // Next brand new run picks up switched "full" mode and deletes without approval card
-    const nextRun = await httpJson(instance.baseUrl, "POST", "/api/agent/runtime/runs", {
-      message: "现在请删除文档",
-      conversation_id: convId,
-    });
-    expect(nextRun.status).toBe(200);
-    expect(nextRun.body.run.id).not.toBe(runId);
-    expect(nextRun.body.run.llm_runtime.permission_mode).toBe("full");
-    expect(nextRun.body.input_request).toBeNull();
-    expect(nextRun.body.assistant_message).toBe("新 Run 已按完全权限直接删除文档。");
-    expect(await instance.store.get("doc", docId)).toBeNull();
+    expect(msgFrame?.data.response.run.id).toBe(run2.body.run.id);
+    expect(msgFrame?.data.response.run.llm_runtime.permission_mode).toBe("read_only");
+    expect(msgFrame?.data.response.input_request).toBeNull();
+    expect(msgFrame?.data.response.assistant_message).toBe("只读下没有删除。");
+    expect(await instance.store.get("doc", keepId)).not.toBeNull();
   });
 
   it("Case 3: reconciles approval_exec_start crash on disk SQLite restart after recoverInterrupted() without duplicate writes", async () => {
@@ -391,7 +399,8 @@ describe("Companion E2E over real Node TCP + disk SQLite", () => {
       extraDeps: {
         companion: {
           readFile: async () => { throw new Error("unused"); },
-          handlers: { read_file: crashTool.handler },
+          // A write held behind the card (a read would already have run while the card waited).
+          handlers: { add_job: crashTool.handler },
         },
       },
     });
@@ -405,8 +414,8 @@ describe("Companion E2E over real Node TCP + disk SQLite", () => {
     // 1) Start crash conversation and reach approval card
     boot1.llm.pushTurns({
       calls: [
-        { id: "call_disk_ok", name: "save", args: { type: "job", id: jobId, data: { status: "interview" } } },
-        { id: "call_disk_lost", name: "read_file", args: { path: "crash.txt" } },
+        { id: "call_disk_ok", name: "save", args: { type: "job", id: jobId, data: { status: "rejected" } } },
+        { id: "call_disk_lost", name: "add_job", args: { text: "小红书 前端 二面岗" } },
       ],
     });
     const first = await httpJson(boot1.instance.baseUrl, "POST", "/api/agent/runtime/runs", {
@@ -445,7 +454,7 @@ describe("Companion E2E over real Node TCP + disk SQLite", () => {
     ).catch(() => undefined);
     await crashTool.gate.waitEntered();
 
-    expect((await boot1.instance.store.get("job", jobId))?.status).toBe("interview");
+    expect((await boot1.instance.store.get("job", jobId))?.status).toBe("rejected");
     const preRunsStore = new SqliteAgentRunStore(boot1.instance.store);
     const preEntries = await preRunsStore.listConversationEntries(convId);
     expect(
@@ -500,6 +509,6 @@ describe("Companion E2E over real Node TCP + disk SQLite", () => {
       (c) => c.type === "job" && c.record_id === jobId && c.op === `${runId}:call_disk_ok`,
     );
     expect(jobChanges).toHaveLength(1);
-    expect((await boot2.instance.store.get("job", jobId))?.status).toBe("interview");
+    expect((await boot2.instance.store.get("job", jobId))?.status).toBe("rejected");
   });
 });

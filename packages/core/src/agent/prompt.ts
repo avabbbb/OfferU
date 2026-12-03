@@ -108,9 +108,9 @@ export function permissionRules(mode: PermissionMode): string {
     return "- 当前权限档位：只读模式（read_only）。只允许读取与查证，不提供写工具；可结合 request_user_input 澄清问题，并把分析或建议文本直接放在回复里，等用户切到可修改权限后再执行写入。\n";
   }
   if (mode === "full") {
-    return "- 当前权限档位：完全权限（full）。普通写入与高风险操作（包括删除记录、修改岗位投递状态、覆盖主简历）均可直接生效，用户可在「最近改动」里撤销，无需等待确认卡；做完告诉用户改了什么。但仍须遵守用户个人偏好规则（记忆待确认等）与对外发信门禁（不替用户直接对外发送邮件或提交网申）。\n";
+    return "- 当前权限档位：完全权限（full）。普通写入、修改岗位投递状态、覆盖主简历都直接生效，用户可在「最近改动」里撤销，无需等待确认卡；删除记录仍会弹确认卡，等用户批准后才执行；做完告诉用户改了什么。但仍须遵守用户个人偏好规则（记忆待确认等）与对外发信门禁（不替用户直接对外发送邮件或提交网申）。\n";
   }
-  return "- 当前权限档位：可修改（edit）。普通写入会直接生效，用户可在「最近改动」里撤销，做完告诉用户改了什么；高风险操作（删除记录、修改岗位投递状态、覆盖主简历）会弹出确认卡等待用户批准后才执行。\n";
+  return "- 当前权限档位：可修改（edit）。普通写入会直接生效，用户可在「最近改动」里撤销，做完告诉用户改了什么；高风险操作（删除记录、把投递状态改成未通过 / 不投了或往回改、覆盖主简历）会弹出确认卡等待用户批准后才执行；投递状态往前推（想投→已投递→笔试 / 测评→面试中→offer）直接生效。\n";
 }
 
 async function projectContextBlock(store: CoreStore, jobId: number | null | undefined): Promise<string> {
@@ -262,7 +262,8 @@ export async function agentSystemPromptCompiled(
   });
 
   // Match skills in-memory (pure RegExp test over small skill list — ~5us) to derive exact L3 key.
-  const matched = permissionMode === "read_only" ? [] : matchSkills(options.skillTexts ?? [], shared.allSkills);
+  // 只读也照常匹配注入技能（方法论照用）；写入由 runtime 的只读沙箱拦，技能块里注明当前只读。
+  const matched = matchSkills(options.skillTexts ?? [], shared.allSkills);
   const matchedIds = matched.map((s) => s.id).join(",");
   const jobId = options.activeJobId ?? null;
   const queryTexts = options.skillTexts?.filter(Boolean) ?? [];
@@ -284,7 +285,7 @@ export async function agentSystemPromptCompiled(
   return cache.getOrCompile(store, version, compiledKey, async () => {
     const project = await projectContextBlock(store, jobId);
     const supplementBlock = formatMemorySupplementBlock(supplement.records, shared.jobLabels);
-    const skillsBlock = skillPrompt(matched, shared.allSkills);
+    const skillsBlock = skillPrompt(matched, shared.allSkills, permissionMode === "read_only");
     const text = `${staticBlock.text}${PROMPT_CACHE_BOUNDARY}${shared.sharedBlock}${project}${supplementBlock}${skillsBlock}`;
     const staticChars = staticBlock.text.length;
     const sharedChars = staticChars + PROMPT_CACHE_BOUNDARY.length + shared.sharedBlock.length;

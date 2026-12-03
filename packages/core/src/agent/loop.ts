@@ -67,6 +67,13 @@ export interface LoopOptions {
   /** The session so far, ending with the new user message. */
   messages: ChatMessage[];
   tools: AgentTool[];
+  /**
+   * Live tool set, read at every turn (model-visible specs) and at every tool call (execution).
+   * Lets a permission switch take effect at the next tool-call boundary; absent = `tools`.
+   */
+  currentTools?: () => AgentTool[];
+  /** Messages to add before sampling a turn (e.g. "the user switched permission mode"); never forces a turn. */
+  beforeTurn?: () => ChatMessage[];
   softLimit: number;
   hardLimit: number;
   emit?: (event: LoopEvent) => void | Promise<void>;
@@ -79,8 +86,12 @@ export interface LoopOptions {
   closeSteer?: () => void;
   /** Called immediately when a durable user (steering), assistant, or tool message is appended. */
   onMessageAppend?: (message: ChatMessage) => void | Promise<void>;
-  /** Optional host hook run before each remaining unexecuted tool call in a batch. */
-  beforeToolBatch?: (remainingCalls: Array<{ id: string; name: string; args: Record<string, unknown> }>) => Promise<{ suspend: true; placeholderText?: string } | { suspend: false } | null | undefined>;
+  /**
+   * Optional host hook run before each unexecuted non-parallel tool call. `remainingCalls` is that call
+   * followed by the later calls that would be held if it suspends (read-only calls are left out: they
+   * still run while the approval is pending). `approvalCallIds` names the calls that wait on the user.
+   */
+  beforeToolBatch?: (remainingCalls: Array<{ id: string; name: string; args: Record<string, unknown> }>) => Promise<{ suspend: true; placeholderText?: string; approvalCallIds?: string[] } | { suspend: false } | null | undefined>;
   /**
    * Called with the full session at every point a resume must not lose: after the assistant
    * message that asks for tools (before any runs), after each tool batch / write, and at turn end.
@@ -177,16 +188,37 @@ function isParallelSafeCall(call: ParsedToolCall): boolean {
   return call.name !== "request_user_input" && isReadOnlyCall(call.name, call.args);
 }
 
+function callLabel(call: ParsedToolCall): string {
+  return `${call.id}（${call.name}）`;
+}
+
+/** Placeholder for a call held by an approval card: says which calls wait, which already ran, which are held. */
+function heldResult(call: ParsedToolCall, awaiting: ParsedToolCall[], ran: ParsedToolCall[], held: ParsedToolCall[], placeholderText: string): AgentToolResult {
+  const waiting = awaiting.some((item) => item.id === call.id);
+  const parts = [
+    `待用户确认、尚未执行：${awaiting.map(callLabel).join("、") || "无"}`,
+    `已执行（只读，读到的是确认前的数据）：${ran.map(callLabel).join("、") || "无"}`,
+    `排在待确认写入之后、为保持写入顺序一起挂起：${held.map(callLabel).join("、") || "无"}`,
+  ];
+  return {
+    text: JSON.stringify({
+      ok: true,
+      pending_approval: true,
+      status: waiting ? "awaiting_approval" : "held_for_order",
+      message: placeholderText,
+      batch: parts.join("；"),
+    }),
+    isError: false,
+  };
+}
+
 export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
   const emit = async (event: LoopEvent) => { await options.emit?.(event); };
   const session: ChatMessage[] = [...options.messages];
-  const toolsByName = new Map(options.tools.map((tool) => [tool.name, tool]));
-  const visibleTools = options.tools.filter((tool) => !tool.hiddenFromModel);
-  const { specs, tokens: specTokens } = sharedSpecsAndTokens(visibleTools);
+  const liveTools = () => options.currentTools?.() ?? options.tools;
   const mask = options.maskPii !== false;
   const piiVault = mask ? new PiiSessionVault() : null;
   const compaction = options.compaction === false ? null : options.compaction ?? DEFAULT_COMPACTION;
-  const fixedTokens = cachedPromptTokens(options.systemPrompt) + specTokens;
   let ledger = "";
   let turns = 0;
   let softInjected = false;
@@ -209,8 +241,9 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
   };
 
   const executeOneCall = async (call: ParsedToolCall): Promise<AgentToolResult> => {
-    const tool = toolsByName.get(call.name);
-    if (!tool) return failureResult(unknownToolFailure(call.name, [...toolsByName.keys()]));
+    const tools = liveTools();
+    const tool = tools.find((item) => item.name === call.name);
+    if (!tool) return failureResult(unknownToolFailure(call.name, tools.map((item) => item.name)));
     if (options.signal?.aborted) return failureResult(toolFailure("aborted", "已中止"));
     if ("_raw" in call.args && Object.keys(call.args).length === 1) {
       return failureResult(toolFailure("invalid_args", `工具参数不是合法 JSON：${String(call.args._raw).slice(0, 200)}`, { tool: call.name, suggestedAction: "重新生成一个合法的 JSON 对象作为参数，再调一次。" }));
@@ -232,11 +265,14 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
       pending = [{ role: "user", content: SOFT_LIMIT_REMINDER }, ...pending];
       softInjected = true;
     }
+    pending = [...(options.beforeTurn?.() ?? []), ...pending];
     for (const msg of pending) {
       session.push(msg);
       await options.onMessageAppend?.(msg);
     }
     pending = [];
+    const { specs, tokens: specTokens } = sharedSpecsAndTokens(liveTools().filter((tool) => !tool.hiddenFromModel));
+    const fixedTokens = cachedPromptTokens(options.systemPrompt) + specTokens;
 
     if (options.signal?.aborted) {
       lastFinish = "aborted";
@@ -339,6 +375,9 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
       let steeredSkip = false;
       let suspended = false;
       let placeholderText = "等待用户确认，结果会在后续消息中给出。";
+      let awaiting: ParsedToolCall[] = [];
+      let ranWhilePending: ParsedToolCall[] = [];
+      let heldForOrder: ParsedToolCall[] = [];
       for (let index = 0; index < toolCalls.length; ) {
         const call = toolCalls[index];
         if (!terminate && !steeredSkip && options.hasPendingSteering?.() && !toolCalls.some((item) => item.name === "request_user_input")) {
@@ -372,8 +411,11 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
         }
 
         if (!terminate && !suspended && !steeredSkip) {
+          // Read-only calls after this one keep running while an approval is pending, so they are not part of the held batch.
+          const later = toolCalls.slice(index + 1);
+          const blocked = [call, ...later.filter((item) => !isParallelSafeCall(item))];
           const hook = options.beforeToolBatch
-            ? await options.beforeToolBatch(toolCalls.slice(index).map((item) => ({ id: item.id, name: item.name, args: item.args })))
+            ? await options.beforeToolBatch(blocked.map((item) => ({ id: item.id, name: item.name, args: item.args })))
             : null;
           if (hook?.suspend) {
             suspended = true;
@@ -381,15 +423,18 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
             terminated = true;
             closeSteer();
             if (hook.placeholderText) placeholderText = hook.placeholderText;
+            const approvalIds = new Set(hook.approvalCallIds ?? [call.id]);
+            awaiting = blocked.filter((item) => approvalIds.has(item.id));
+            heldForOrder = blocked.filter((item) => !approvalIds.has(item.id));
+            ranWhilePending = later.filter((item) => isParallelSafeCall(item));
           }
         }
 
         await emit({ type: "tool_execution_start", tool_call_id: call.id, tool_name: call.name, args: call.args });
-        const result = suspended
-          ? {
-            text: JSON.stringify({ ok: true, pending_approval: true, message: placeholderText }),
-            isError: false,
-          }
+        const result = suspended && isParallelSafeCall(call)
+          ? await executeOneCall(call)
+          : suspended
+          ? heldResult(call, awaiting, ranWhilePending, heldForOrder, placeholderText)
           : terminate
             ? failureResult(toolFailure("aborted", "这一轮已暂停等用户回答，后面的工具没有执行", { suggestedAction: "等用户回答后再调。" }), true)
             : steeredSkip

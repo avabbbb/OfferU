@@ -13,7 +13,7 @@
 | [数据文件夹格式](./vault.md) | 导出全部数据 / 从导出恢复：存了什么、落到哪、目录、frontmatter、uid、密钥文件、导入规则 |
 | [视觉系统](./design/visual-system.md) | 新 UI 的视觉与交互 |
 | [DOGFOOD](./DOGFOOD.md) | 真实使用中的卡点和偏好 |
-| [工程博客](./blog/README.md) | 仅在达到 Anthropic / OpenAI Engineering Blog 水准的里程碑演进时沉淀产品与架构复盘（最新：[双大脑 Dreaming 与 v4.6 暖纸克制重构复盘](./blog/2026-12-02-offeru-dual-brain-dreaming-and-v46-editorial-restraint.md) · [HTML 交互式验收长卷](./blog/2026-12-02-offeru-v46-editorial-restraint-dual-brain-showcase.html)） |
+| [工程博客](./blog/README.md) | 仅在达到 Anthropic / OpenAI Engineering Blog 水准的里程碑演进时沉淀产品与架构复盘（最新：[内置 Agent 权限与确认卡的一次收口](./blog/2026-12-03-agent-permission-switch-and-fewer-confirmations.md)） |
 | [V3 验收与证据矩阵](./eval/v3-goal-matrix.md) | Self-Evolving Personal Career Agent V3 唯一执行状态、基线对照、文档审计与复现证据索引 |
 | [开发者记忆与 Dreaming](../memory/MEMORY.md) | Agent 跨会话精炼认知（`MEMORY.md` ≤ 2K Tokens、`STATE.md`、`LESSONS.md`、`journal/`、`proposals/`）与可复用 [Dreaming Skill](../.agents/skills/dreaming/SKILL.md) |
 

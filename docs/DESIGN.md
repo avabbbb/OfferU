@@ -12,7 +12,8 @@
 
 **非目标**
 
-- 不做权限审批流、提案队列、Run 生命周期、Operation Registry。旧版的这些设计已归档。
+- 内置 Agent 只有三档权限和少量确认卡，不做通用审批流：只读不写；可修改下删除、把投递状态改成未通过 / 不投了或往回改、覆盖主简历先弹卡确认（状态往前推直接生效）；完全权限下只有删除仍确认。见 [ARCHITECTURE §5.2](./ARCHITECTURE.md)。
+- 不做提案队列、Run 生命周期、Operation Registry。旧版的这些设计已归档。
 - 不做多用户；不在服务器上存用户数据。网页版部署在 Cloudflare Worker 上，但 Worker 只发静态文件和转发模型请求（见 [DEPLOY-CLOUDFLARE](./DEPLOY-CLOUDFLARE.md)）。跨设备同步只用用户自己的 S3 / R2 存储桶，端到端加密（见 10.1 和 [sync.md](./sync.md)）。
 - 不为每种 Agent 宿主写独立适配层，也不引入重型 MCP SDK 依赖。旧版 stdio MCP 于 2026-11-24 移除；外置 Agent 默认走渐进披露命令行（`offeru tool`）+ Skill，v4.5 同时在桌面伴侣提供一个**零外部依赖、无状态纯 TS 的 Streamable HTTP MCP 端点（`/mcp`，2025-03-26 JSON-RPC 2.0）**，与 CLI 复用同一份 core 工具表。
 

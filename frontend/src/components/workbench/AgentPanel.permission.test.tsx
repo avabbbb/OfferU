@@ -419,7 +419,7 @@ describe("AgentPanel permission mode sync and slash commands", () => {
     await Promise.resolve();
     expect(screen.getByTestId("agent-mode-trigger").getAttribute("data-permission-mode")).toBe("read_only");
 
-    // 已有对话运行时切档：调 PUT 落盘，且提示不打断当前 Run、下一轮生效
+    // 已有对话运行时切档：调 PUT 落盘，提示当前运行从下一次工具调用起按新权限执行
     const input = screen.getByLabelText("问 OfferU");
     fireEvent.change(input, { target: { value: "运行中消息" } });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -433,7 +433,7 @@ describe("AgentPanel permission mode sync and slash commands", () => {
 
     await waitFor(() => expect(setPermSpy).toHaveBeenCalledWith("conv_b", "edit"));
     await waitFor(() => expect(screen.getByTestId("agent-mode-trigger").getAttribute("data-permission-mode")).toBe("edit"));
-    expect(screen.getByText(/下一轮生效/)).toBeTruthy();
+    expect(screen.getByText(/从下一次工具调用起按新权限执行/)).toBeTruthy();
 
     resolveRun(
       makeRunResponse({

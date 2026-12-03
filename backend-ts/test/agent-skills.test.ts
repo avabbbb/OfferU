@@ -70,6 +70,15 @@ describe("progressive skills", () => {
     expect(system(seen[1])).toContain(MOCK_RULE);
   });
 
+  it("tailoring asks only when the target role or approach is unclear, and always keeps the original resume", () => {
+    const tailoring = AGENT_SKILLS.find((skill) => skill.id === "resume-tailoring")!.body;
+    for (const text of [CORE_RULES, tailoring]) {
+      expect(text).not.toMatch(/必须先询问用户确认目标岗位|先问清楚要不要按目标岗位/);
+      expect(text).toMatch(/原版主简历/);
+    }
+    expect(CORE_RULES).toContain("目标岗位或改法不明确时才先问一句");
+  });
+
   it("skill_read returns the full method; an unknown id says which exist", async () => {
     const { send, seen } = setup([
       { calls: [{ name: "skill_read", args: { id: "role-research" } }, { name: "skill_read", args: { id: "salary" } }] },

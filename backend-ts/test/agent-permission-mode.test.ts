@@ -306,10 +306,16 @@ describe("Part 1 Ask continuation preserves permission_mode", () => {
     const nextTurn = seam.seen[1];
     expect(nextTurn.tools.map((tool) => tool.name)).not.toContain("save");
     expect(nextTurn.tools.map((tool) => tool.name)).toContain("overview");
-    expect(String(nextTurn.messages[0].content)).toContain("只读");
+    const systemText = String(nextTurn.messages[0].content);
+    expect(systemText).toContain("只读");
+    // Rules and tool index stay free of write tools; matched skills are still injected (P1-1),
+    // with a note that their write steps are blocked by the read-only runtime.
+    const [rulesPart, skillsPart] = systemText.split("技能索引");
     for (const writeName of PURE_WRITE_TOOLS) {
-      expect(String(nextTurn.messages[0].content)).not.toMatch(new RegExp(`\\b${writeName}\\b`));
+      expect(rulesPart).not.toMatch(new RegExp(`\\b${writeName}\\b`));
     }
+    expect(skillsPart).toContain("## 技能 job-evaluation");
+    expect(skillsPart).toContain("当前是只读模式");
 
     // Even in continuation, calling save fails with read_only and DB stays untouched.
     const thirdTurnToolReply = JSON.parse(String(seam.seen[2].messages.findLast((m) => m.role === "tool")?.content));

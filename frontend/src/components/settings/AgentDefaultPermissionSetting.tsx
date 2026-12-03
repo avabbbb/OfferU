@@ -24,7 +24,7 @@ const PERMISSION_OPTIONS: SelectOption[] = [
   {
     value: "full",
     label: "完全权限",
-    description: "全部操作直接执行，删除、改状态与覆盖主简历不再确认",
+    description: "改状态与覆盖主简历直接执行，删除仍会确认",
     icon: <ShieldAlert size={15} aria-hidden />,
   },
 ];
@@ -125,7 +125,7 @@ export function AgentDefaultPermissionSetting({
           if (!nextOpen) closeConfirmDialog();
         }}
         title="确认将默认权限设为完全权限？"
-        description="开启后，所有新建对话默认跳过确认卡；仅对新建对话生效，不影响已有历史对话。"
+        description="开启后，所有新建对话除删除外默认跳过确认卡；仅对新建对话生效，不影响已有历史对话。"
         footer={
           <>
             <Button variant="secondary" disabled={saving} onClick={closeConfirmDialog}>
@@ -143,10 +143,9 @@ export function AgentDefaultPermissionSetting({
         }
       >
         <div className="mt-3 space-y-2 rounded-lg border border-[var(--ou-tone-red-border)] bg-[var(--ou-tone-red-bg)] px-3 py-2.5 text-sm text-[var(--ou-tone-red-text)]">
-          <p className="font-semibold">以下高风险操作将直接执行且不可撤回：</p>
+          <p className="font-semibold">以下高风险操作将直接执行，只能在「最近改动」里撤销（删除记录仍会先弹卡确认）：</p>
           <ul className="list-disc space-y-1 pl-5 text-xs">
-            <li>删除任何记录（档案、记忆、岗位、事项、文档）</li>
-            <li>修改岗位投递状态</li>
+            <li>修改岗位投递状态（包括改成未通过 / 不投了）</li>
             <li>覆盖主简历内容</li>
           </ul>
         </div>
@@ -158,7 +157,7 @@ export function AgentDefaultPermissionSetting({
             disabled={saving}
             onChange={(event) => setAgreed(event.target.checked)}
           />
-          <span>我已了解上述高风险操作将直接执行且不再确认，确认将新建对话默认权限设为完全权限。</span>
+          <span>我已了解上述高风险操作将直接执行且不再确认（删除除外），确认将新建对话默认权限设为完全权限。</span>
         </label>
         {confirmFullOpen && error && (
           <p role="alert" className="ou-settings-error mt-2">

@@ -1,6 +1,6 @@
 // Acceptance tests for Part 5: global default permission mode in config,
 // conversation-level permission mode persistence & switching, legacy conversation
-// anti-escalation migration, and mid-run switch deferred to next run.
+// anti-escalation migration, and mid-run switches that the current run follows.
 
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -273,7 +273,7 @@ describe("Part 5 legacy conversation migration without silent escalation (AC 3)"
 });
 
 describe("Part 5 conversation permission-mode HTTP routes & mid-run switch (AC 4)", () => {
-  it("validates 400/404 on conversation permission-mode endpoints and applies mid-run switch only to the next run", async () => {
+  it("validates 400/404 on conversation permission-mode endpoints and applies a mid-run upgrade to the same run's continuation", async () => {
     const sampleGate = createGate();
     const { runtime } = memoryConfigRuntime({ agent_default_permission_mode: "edit" });
     const seam = openSeam({
@@ -284,9 +284,9 @@ describe("Part 5 conversation permission-mode HTTP routes & mid-run switch (AC 4
           calls: [{ name: "request_user_input", args: { question: "先确认方向？", options: [{ option_id: "a", label: "A" }] } }],
         },
         {
-          calls: [{ name: "save", args: { type: "memory", data: { kind: "note", title: "只读期间不得写", body: "blocked" } } }],
+          calls: [{ name: "save", args: { type: "memory", data: { kind: "note", title: "升级后续跑写入", body: "saved" } } }],
         },
-        { text: "同 Run Ask 续跑仍保持 read_only。" },
+        { text: "同 Run Ask 续跑已按 full 执行。" },
         {
           calls: [{ name: "save", args: { type: "memory", data: { kind: "note", title: "新 Run 已切 full", body: "saved" } } }],
         },
@@ -337,25 +337,26 @@ describe("Part 5 conversation permission-mode HTTP routes & mid-run switch (AC 4
     sampleGate.open();
     const run1Ask = await run1Promise;
     expect(run1Ask.status).toBe(200);
-    expect(run1Ask.body.run.llm_runtime.permission_mode).toBe("read_only");
+    // The run records the mode it ended in (the user's switch), not the one it started with.
+    expect(run1Ask.body.run.llm_runtime.permission_mode).toBe("full");
     const runId = run1Ask.body.run.id as string;
     const requestId = run1Ask.body.input_request.request_id as string;
 
-    // Answering Ask continues Run 1 — must stay frozen at "read_only", NOT switch to "full" yet
+    // Answering Ask continues Run 1 with its context, now under the user's explicit "full".
     const continued = await seam.call("POST", `/api/agent/runtime/runs/${runId}/input-requests/${requestId}/answer`, {
-      answer_id: "ans_keep_ro",
+      answer_id: "ans_upgraded",
       selected_option_ids: ["a"],
     });
     expect(continued.status).toBe(200);
     expect(continued.body.continuation).toMatchObject({
       ok: true,
-      assistant_message: "同 Run Ask 续跑仍保持 read_only。",
+      assistant_message: "同 Run Ask 续跑已按 full 执行。",
     });
-    expect(continued.body.continuation.run.llm_runtime.permission_mode).toBe("read_only");
-    expect(seam.seen[1].tools.map((t) => t.name)).not.toContain("save");
-    const blockedReply = JSON.parse(String(seam.seen[2].messages.findLast((m) => m.role === "tool")?.content));
-    expect(blockedReply).toMatchObject({ ok: false, error: { code: "read_only" } });
-    expect(await seam.store.all("memory")).toHaveLength(0);
+    expect(continued.body.continuation.run.id).toBe(runId);
+    expect(continued.body.continuation.run.llm_runtime.permission_mode).toBe("full");
+    expect(seam.seen[1].tools.map((t) => t.name)).toContain("save");
+    expect(String(seam.seen[1].messages.at(-1)?.content)).toContain("先确认方向？");
+    expect(await seam.store.all("memory")).toHaveLength(1);
 
     // Next new Run in the same conversation picks up "full"
     const run2 = await seam.call("POST", "/api/agent/runtime/runs", {
@@ -366,14 +367,14 @@ describe("Part 5 conversation permission-mode HTTP routes & mid-run switch (AC 4
     expect(run2.body).toMatchObject({ ok: true, assistant_message: "新 Run 已按 full 执行完成。" });
     expect(run2.body.run.llm_runtime.permission_mode).toBe("full");
     expect(seam.seen[3].tools.map((t) => t.name)).toContain("save");
-    expect(await seam.store.all("memory")).toHaveLength(1);
+    expect(await seam.store.all("memory")).toHaveLength(2);
   });
 
-  it("lets explicit PUT permission-mode override legacy migration and preserves frozen mode across interrupted resumeRun", async () => {
+  it("lets explicit PUT permission-mode override legacy migration and applies it when an interrupted run resumes", async () => {
     const seam = openSeam({
       turns: [
         { text: "老对话经显式切档后按 full 运行" },
-        { text: "中断恢复依然保持 read_only" },
+        { text: "中断恢复按用户切到的 full 继续" },
       ],
     });
 
@@ -397,7 +398,7 @@ describe("Part 5 conversation permission-mode HTTP routes & mid-run switch (AC 4
     expect(legacySwitchedTurn.status).toBe(200);
     expect(legacySwitchedTurn.body.run.llm_runtime.permission_mode).toBe("full");
 
-    // 2) Interrupted run resumed via /resume stays frozen on its original mode despite a mid-way PUT switch
+    // 2) Interrupted run resumed via /resume follows the user's explicit switch made while it was interrupted
     await seam.agentRuns.putConversation({
       id: "conv_resume_frozen",
       title: "中断恢复保持原档",
@@ -440,7 +441,7 @@ describe("Part 5 conversation permission-mode HTTP routes & mid-run switch (AC 4
 
     const resumed = await seam.call("POST", "/api/agent/runtime/runs/run_aaaaaaaaaaaaaaaa/resume");
     expect(resumed.status).toBe(200);
-    expect(resumed.body.run.llm_runtime).toMatchObject({ permission_mode: "read_only", sandbox: "read_only" });
-    expect(seam.seen[1].tools.map((t) => t.name)).not.toContain("save");
+    expect(resumed.body.run.llm_runtime).toMatchObject({ permission_mode: "full", sandbox: "workspace_write" });
+    expect(seam.seen[1].tools.map((t) => t.name)).toContain("save");
   });
 });

@@ -94,6 +94,13 @@ frontend/src/lib/demo/    展示站 demo 的 BrowserDemoStore（网页版复用�
 - 事项（event）可带 `url`（只收 http/https），用于笔试测评或面试链接。邀约邮件：桌面版连了邮箱时 Agent 用 `mail`（list / read）读，没连就由用户贴给 Agent；然后用 `search` + `save` 推进岗位状态并记事项。
 - `mail` 是一个带 action 的工具：list / read 只读（只读沙箱放行），draft 写邮箱草稿箱和 email 文档，send 只有 actor=「你」（工作台的「确认发送」）才真发，其他调用者（内置 Agent、`offeru tool` 默认的 agent）拿到 `{status: "needs_confirmation"}`，什么都不发也不写。网页版和 Worker 回 `unsupported`，桌面版没连邮箱回 `not_configured`。
 
+### 5.2 内置 Agent 的权限档位与确认卡
+
+- 三档（`packages/core/src/agent/sandbox.ts`、`host.ts`）：`read_only` 只放行读类工具（写工具对模型隐藏，调用也回 `read_only`）；`edit` 写入直接生效可撤销，删除、把投递状态改成 rejected / closed 或往回改、覆盖主简历先弹确认卡（`approval.ts` 的 `classifyHighRisk`）；投递状态沿 saved → applied → test → interview → offer 往前推不弹卡，与 `sync_inbox_emails` 直接前推的口径一致；`full` 只有删除仍弹卡（`needsApproval`），包括等卡时切到 `full` 后模型重新发起的同一删除。档位记在对话上（`permission_mode` 条目）。另外 Agent 本来就不能把状态往回改或改出 offer / rejected / closed（`operations.ts` 的 `statusMoveError`），这类调用即使在卡上批准也会被拒。
+- 切档在当前 Run 里从下一次工具调用起生效：降级立刻拦写入，升级让后续调用按新档走（模型在下一轮收到一条「[权限变更]」说明，工具列表随之变化）；回答确认卡 / Ask、中断恢复都按对话当前档位续跑，并沿用原 Run 的 `model` / `llm_config_id` / `reasoning_effort` / `max_steps`（建 Run 时记在 `llm_runtime.run_options`，续跑时请求里显式给的值优先）。已在确认卡上等着的操作不会因切档自动执行，仍由用户在卡上决定；卡在 `read_only` 下被批准，写入回 `read_only` 不执行。
+- 确认卡只挂起需要确认的调用和排在它后面的写入（保持写入顺序，确认后按原顺序执行）；同批里的只读调用照常执行，不进确认批次。占位结果写明哪些待确认、哪些已执行、哪些因顺序挂起。挂起后这一轮结束，模型在用户处理卡之后才继续。
+- 只读模式照常匹配并注入 Skill，技能块注明当前只读，写入由 runtime 拦。
+
 ## 6. Python 后端（已删除）
 
 `backend/`（FastAPI）和只给它用的 `agent-runtime/`（外置 Claude 执行器）已删除，最后一版在 tag `python-backend-final`。157 条旧路由中 135 条由 TS 提供，其余 22 条（`/api/research/*`、`/api/bridge/proposals/*`、`/api/agent/runtime/skill`）按决定不迁，见 [route-coverage](./route-coverage.md)。没迁的能力：系统钥匙串。邮箱 2026-11 以 `mail` 工具重做（桌面版，IMAP/SMTP + 授权码），不是 Python 版的自动同步。旧版重型 SDK/stdio MCP 已于 2026-11-24 退役；v4.5 在桌面伴侣以零外部依赖的纯 TS Streamable HTTP（`/mcp`）重新开放，与 CLI 共用同一份 core 工具表。

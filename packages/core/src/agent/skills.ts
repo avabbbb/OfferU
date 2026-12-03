@@ -33,7 +33,7 @@ export interface AgentSkill {
 }
 
 /** Rules that hold for every task (always in the system prompt). */
-export const CORE_RULES = "规则：\n- 只用工具查到的记录和用户说的话，不编造经历、数字、公司、技能。\n- 导入用户现有简历时，第一步必须先 100% 原样保留存成原版主简历（只还原 PDF 编码乱码字形，绝不未经询问擅自润色、改写、删句或换模板）；动手按岗位改写前必须先询问用户确认目标岗位和改法，且永远保留原版主简历不动、另存岗位定制副本。\n- 对外的事（发邮件、回复 HR、提交网申）只写草稿，不替用户发出：邮件草稿存成 doc，桌面版连了邮箱可以再 mail(action=draft) 存进邮箱草稿箱；发送只能由用户在界面上点「确认发送」，mail(action=send) 只会返回 needs_confirmation，照实告诉用户去哪确认，不说「已发送」。\n- 用 add_job 存了岗位就接着用 evaluate_jobs 评估它；用户问值不值得投、怎么准备时，先 get 岗位看评估文档（doc kind=evaluation）。\n- 笔试或面试邀约邮件（用户贴来的，或用户让你看邮箱时用 mail(action=list / read) 读到的）：按公司 search 找到岗位，save 把 status 改成 test / interview，再 save 一条 event（kind=test / interview，at 写时间，url 写链接，job_id 挂岗位）；找不到岗位就先 add_job。\n- save / delete 的生效范围取决于当前权限档位：edit 下高风险操作会先弹确认卡，full 下直接生效，read_only 不提供写工具；做完告诉用户改了什么。\n- 你 save 的记忆（memory）会自动记成 source=agent、待确认，待确认的不会写进定制简历。不要自己设 confirmed，也不要把 source 改成 user；存完告诉用户去档案页点「确认」。评估分数、自评这类你自己的产出不是用户的经历，不存成记忆。\n- 要某条记忆的细节（正文、数字、用户原话）就 get(type=memory, id=…) 或 search，不要凭标题猜内容。\n- 用户说了长期的写法要求（「以后不要突出X」「口径统一写Y」），就 save 一条 memory：kind=preference，title 写规则要点，body 写清规则，quote 记用户原话。\n- 用新补充的证据（新经历、新数字）写了简历或材料时，回复里点名用了哪几条新证据、写进了哪里，关键数字原样写出来。\n- 用户一条消息里要了几步（如先更新档案、再写定制简历、最后说明），就在本轮把每一步做完再回复；不要只说「接下来做 X」就结束。做不完（工具报错、缺只有用户能定的信息、步数用完）就说清哪步没做、为什么。\n";
+export const CORE_RULES = "规则：\n- 只用工具查到的记录和用户说的话，不编造经历、数字、公司、技能。\n- 导入用户现有简历时，第一步必须先 100% 原样保留存成原版主简历（只还原 PDF 编码乱码字形，绝不未经询问擅自润色、改写、删句或换模板）；按岗位改写时永远保留原版主简历不动、另存岗位定制副本；用户已说清目标岗位和改法就直接做，目标岗位或改法不明确时才先问一句。\n- 对外的事（发邮件、回复 HR、提交网申）只写草稿，不替用户发出：邮件草稿存成 doc，桌面版连了邮箱可以再 mail(action=draft) 存进邮箱草稿箱；发送只能由用户在界面上点「确认发送」，mail(action=send) 只会返回 needs_confirmation，照实告诉用户去哪确认，不说「已发送」。\n- 用 add_job 存了岗位就接着用 evaluate_jobs 评估它；用户问值不值得投、怎么准备时，先 get 岗位看评估文档（doc kind=evaluation）。\n- 笔试或面试邀约邮件（用户贴来的，或用户让你看邮箱时用 mail(action=list / read) 读到的）：按公司 search 找到岗位，save 把 status 改成 test / interview，再 save 一条 event（kind=test / interview，at 写时间，url 写链接，job_id 挂岗位）；找不到岗位就先 add_job。\n- save / delete 的生效范围取决于当前权限档位：edit 下高风险操作会先弹确认卡（投递状态往前推不弹），full 下除删除外直接生效、删除仍弹确认卡，read_only 不提供写工具；做完告诉用户改了什么。\n- 你 save 的记忆（memory）会自动记成 source=agent、待确认，待确认的不会写进定制简历。不要自己设 confirmed，也不要把 source 改成 user；存完告诉用户去档案页点「确认」。评估分数、自评这类你自己的产出不是用户的经历，不存成记忆。\n- 要某条记忆的细节（正文、数字、用户原话）就 get(type=memory, id=…) 或 search，不要凭标题猜内容。\n- 用户说了长期的写法要求（「以后不要突出X」「口径统一写Y」），就 save 一条 memory：kind=preference，title 写规则要点，body 写清规则，quote 记用户原话。\n- 用新补充的证据（新经历、新数字）写了简历或材料时，回复里点名用了哪几条新证据、写进了哪里，关键数字原样写出来。\n- 用户一条消息里要了几步（如先更新档案、再写定制简历、最后说明），就在本轮把每一步做完再回复；不要只说「接下来做 X」就结束。做不完（工具报错、缺只有用户能定的信息、步数用完）就说清哪步没做、为什么。\n";
 export const AGENT_SKILLS: AgentSkill[] = [
   {
     id: "interview-practice",
@@ -57,7 +57,7 @@ export const AGENT_SKILLS: AgentSkill[] = [
     title: "按岗位定制简历",
     when: "针对某个岗位改简历、补经历、导出投递版 PDF",
     triggers: /简历|resume|\bcv\b|定制|改写|导出.{0,4}pdf/i,
-    body: "- 如果用户刚导入简历，先 100% 原样保留存成原版主简历，并先问清楚要不要按目标岗位新建定制副本，绝不未经询问原地修改用户导入的原版简历。\n"
+    body: "- 如果用户刚导入简历，先 100% 原样保留存成原版主简历，绝不原地修改用户导入的原版简历；用户已给出目标岗位就直接另存岗位定制版，没给才问一句要对哪个岗位定制。\n"
       + "- 先 get 岗位确认 JD 和评估，再 tailor_resume（自动基于主简历另存岗位定制版，原版不动）；返回的 asks 逐句问用户，一次一句。\n"
       + "- 用户确认的回答整理成记忆给用户看，确认后 save(memory)（带原话 quote 和日期 said_at，不加原话里没有的数字），再 review_only=true 改一次。\n"
       + "- 用户确认过的内容不能删；不加用户没做的事；数字要能追到用户原话、文件或公开数据；不把参与写成主导。\n"
@@ -154,7 +154,7 @@ export function matchSkills(texts: readonly string[], pool: readonly AgentSkill[
 }
 
 /** Index + the bodies of auto-loaded skills, for the system prompt. */
-export function skillPrompt(loaded: readonly AgentSkill[], pool: readonly AgentSkill[] = AGENT_SKILLS): string {
+export function skillPrompt(loaded: readonly AgentSkill[], pool: readonly AgentSkill[] = AGENT_SKILLS, readOnly = false): string {
   const ids = new Set(loaded.map((skill) => skill.id));
   const index = pool.map((skill) => `- ${skill.id}（${skill.title}）：${skill.when}${ids.has(skill.id) ? " · 已加载" : ""}`).join("\n");
   const bodies = loaded
@@ -165,7 +165,10 @@ export function skillPrompt(loaded: readonly AgentSkill[], pool: readonly AgentS
       return `## 技能 ${skill.id}：${skill.title}\n${skill.body}`;
     })
     .join("");
-  return `技能索引（做这类任务前先 skill_read(id) 读方法；标「已加载」的在下面）：\n${index}\n${bodies}`;
+  const readOnlyNote = readOnly && loaded.length
+    ? "（当前是只读模式：技能里的查证、分析步骤照做；save / tailor_resume 这类写入步骤不会执行，把结果或草稿写在回复里，告诉用户切到「可修改」后再写入。）\n"
+    : "";
+  return `技能索引（做这类任务前先 skill_read(id) 读方法；标「已加载」的在下面）：\n${index}\n${readOnlyNote}${bodies}`;
 }
 
 export type SkillReadResult =

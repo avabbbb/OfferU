@@ -83,15 +83,21 @@ export function resolvePermissionMode(explicit: unknown, stored: unknown): Permi
   return DEFAULT_PERMISSION_MODE;
 }
 
-/** 综合 Run 初始化/续跑状态与旧 sandbox 字段定档；续跑固定沿用 Run 已冻结档位。 */
+/**
+ * 综合 Run 初始化/续跑状态与旧 sandbox 字段定档。
+ * 续跑（中断恢复、回答 Ask / 确认卡后继续）以对话当前档位为准：用户在等待期间切了档，
+ * 降级立刻拦写入，升级让后续调用按新档走；对话没记过档位（老对话）才退回 Run 记下的档位。
+ */
 export function resolveRunPermissionMode(input: {
   explicitMode?: unknown;
   storedMode?: unknown;
   explicitSandbox?: unknown;
   storedSandbox?: unknown;
+  conversationMode?: unknown;
   isResume?: boolean;
 }): PermissionMode {
   if (input.isResume) {
+    if (isPermissionMode(input.conversationMode)) return input.conversationMode;
     if (isPermissionMode(input.storedMode)) return input.storedMode;
     return input.storedSandbox === "read_only" ? "read_only" : DEFAULT_PERMISSION_MODE;
   }

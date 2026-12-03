@@ -489,7 +489,9 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
       const savedMode: PermissionMode = isPermissionMode(res?.permission_mode) ? res.permission_mode : nextMode;
       setConversationPermissionMode(savedMode);
       if (busyRef.current) {
-        setPermissionNotice(`权限已切换为「${PERMISSION_MODE_META[savedMode].label}」：不打断当前运行，将在下一轮生效。`);
+        setPermissionNotice(savedMode === "read_only"
+          ? `权限已切换为「${PERMISSION_MODE_META[savedMode].label}」：当前运行从下一次工具调用起不再写入。`
+          : `权限已切换为「${PERMISSION_MODE_META[savedMode].label}」：当前运行从下一次工具调用起按新权限执行；已在等你确认的操作仍需你在确认卡上处理。`);
       }
     } catch (err: any) {
       setError(safeClientErrorMessage(err, "切换对话权限失败"));
@@ -502,7 +504,7 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
     { id: "model", label: "切换模型", description: "服务 › 模型 › 思考强度", group: "输入", hint: "/model", keywords: ["model", "模型", "思考", "强度", "effort"], icon: <Sparkles size={15} />, run: () => setModelMenuOpen(true) },
     { id: "readonly", label: "权限 · 只读", description: "只查、只给建议，任何修改数据的操作都会被拦下", group: "输入", hint: "/readonly", keywords: ["permission", "权限", "sandbox", "沙箱", "只读", "read"], icon: <Lock size={15} />, run: () => { void applyPermissionModeChange("read_only"); } },
     { id: "edit", label: "权限 · 可修改", description: "常规写入直接生效并可撤销；高风险操作先弹确认卡", group: "输入", hint: "/edit", keywords: ["permission", "权限", "可修改", "edit", "write"], icon: <PenLine size={15} />, run: () => { void applyPermissionModeChange("edit"); } },
-    { id: "full", label: "权限 · 完全权限", description: "所有操作直接执行，删除记录、改状态与覆盖主简历不再确认", group: "输入", hint: "/full", keywords: ["permission", "权限", "完全权限", "full"], icon: <ShieldAlert size={15} />, run: () => { if (effectivePermissionModeRef.current !== "full") setFullPermissionDialogOpen(true); } },
+    { id: "full", label: "权限 · 完全权限", description: "改状态与覆盖主简历直接执行，删除记录仍会确认", group: "输入", hint: "/full", keywords: ["permission", "权限", "完全权限", "full"], icon: <ShieldAlert size={15} />, run: () => { if (effectivePermissionModeRef.current !== "full") setFullPermissionDialogOpen(true); } },
     { id: "skills", label: "Skill Hub", description: "看 OfferU 的技能和权限设置", group: "输入", hint: "/skills", keywords: ["skill", "技能", "方法", "hub", "权限", "sandbox"], icon: <Library size={15} />, run: () => setSkillHubOpen(true) },
     { id: "memory", label: "记忆与偏好", description: "查看、确认或忘记 Agent 的长期记忆与偏好", group: "输入", hint: "/memory", keywords: ["memory", "记忆", "偏好", "确认", "忘记"], icon: <Brain size={15} />, run: () => setMemoryOpen(true) },
     { id: "attach", label: "添加附件", description: "图片、PDF 或 PPT", group: "输入", hint: "/attach", keywords: ["file", "image", "附件", "图片", "文件"], icon: <Paperclip size={15} />, run: () => attachmentInputRef.current?.click() },

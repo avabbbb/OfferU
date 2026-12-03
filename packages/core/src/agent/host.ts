@@ -12,13 +12,13 @@ import type { ChatContentPart, ChatMessage, LlmClient } from "../llm";
 import { sanitizeLlmError } from "../llm";
 import { runAgentLoop, type LoopEvent } from "./loop";
 import type { AgentTool, AgentToolResult } from "./tools";
-import { buildApprovalPreview, checkApprovalFreshness, classifyHighRisk } from "./approval";
+import { buildApprovalPreview, checkApprovalFreshness, classifyHighRisk, needsApproval } from "./approval";
 import { reconcileApprovalExecEntries, reconcileToolBatch } from "./reconcile";
 import { delegateTool } from "./subagent";
 import { compactionPolicyFor, type CompactionPolicy } from "./compaction";
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, resolveContextWindow } from "../llm-context";
 import type { StreamGuardPolicy } from "./stream-guard";
-import { MAX_STEPS } from "./prompt";
+import { MAX_STEPS, permissionRules } from "./prompt";
 import { globalPromptCache, type CompiledPrompt } from "./prompt-cache";
 import { CanvasAgentScheduler, MAX_CONCURRENT_AGENT_RUNS, RunEventBus } from "./concurrency";
 import {
@@ -154,6 +154,19 @@ interface ActiveRun {
   conversationId: string;
   steerClosed: boolean;
   pendingSteerWrites: Set<Promise<unknown>>;
+  /** The conversation's permission mode right now; a user switch mid-run updates it, the loop reads it per tool call. */
+  permissionMode: PermissionMode;
+}
+
+const PERMISSION_LABEL: Record<PermissionMode, string> = { read_only: "只读", edit: "可修改", full: "完全权限" };
+
+/** Told to the model at the next turn after the user switches permission mode mid-run. */
+function permissionSwitchNote(from: PermissionMode, to: PermissionMode): ChatMessage {
+  return {
+    role: "user",
+    content: `[权限变更] 用户刚把这个对话的权限从「${PERMISSION_LABEL[from]}」切到「${PERMISSION_LABEL[to]}」，从下一次工具调用起按新档位执行，系统提示里关于旧档位的说明以这条为准：\n${permissionRules(to)}`
+      + "已经在确认卡上等用户处理的操作不会因为切档自动执行，仍由用户在卡上决定。",
+  };
 }
 
 /** A reserved run slot: taken synchronously before any await, released once (idempotent). */
@@ -251,7 +264,7 @@ function buildApprovalRedirectMessage(request: AgentInputRequest, freeText: stri
     ? request.approval_batch.map((item) => ({ tool_call_id: item.tool_call_id, tool: item.tool, status: "not_executed_user_redirected" }))
     : (request.approval ?? []).map((item) => ({ tool_call_id: item.tool_call_id, tool: item.tool, status: "not_executed_user_redirected" }));
   return [
-    "用户在确认卡选择了「其他」并给出新指示。此前等待确认的整批工具调用（上一轮占位结果仅作挂起标记）全部未执行，不要以为它们已完成；请基于用户新指示继续：",
+    "用户在确认卡选择了「其他」并给出新指示。此前等待确认和因顺序挂起的工具调用（上一轮占位结果仅作挂起标记）全部未执行，不要以为它们已完成；同批里的只读调用当时已执行，结果在上一轮。请基于用户新指示继续：",
     `用户新指示：${freeText}`,
     `未执行批次明细：${JSON.stringify(skippedItems)}`,
     `Original goal:\n${goal}`,
@@ -392,6 +405,31 @@ const REQUEST_USER_INPUT_DESCRIPTION = "向用户提出一个结构化问题（A
   + "互斥选项用 selection_mode=single（默认）；只有可同时成立的"
   + "选项才用 multiple。最可能的选项标 recommended=true。";
 
+const RUN_OPTION_KEYS = ["llm_config_id", "model", "reasoning_effort", "max_steps"] as const;
+/** Routes send "" / 0 for "not chosen"; those never override what the Run started with. */
+const isSetOption = (value: unknown): boolean => value !== undefined && value !== null && value !== "" && value !== 0;
+
+/** The Run-level choices a continuation must keep (stored as llm_runtime.run_options). */
+function pickRunOptions(options: RunOptions): Json {
+  const picked: Json = {};
+  for (const key of RUN_OPTION_KEYS) {
+    const value = options[key];
+    if (isSetOption(value)) picked[key] = value;
+  }
+  return picked;
+}
+
+function withRunOptions(llmRuntime: Json | undefined, explicit: RunOptions | undefined): RunOptions {
+  const stored = isPlainObject(llmRuntime?.run_options) ? llmRuntime.run_options : {};
+  const merged: RunOptions = { ...(stored as RunOptions) };
+  // Runs that predate run_options still kept their effective step budget in llm_runtime.max_steps.
+  if (merged.max_steps === undefined && typeof llmRuntime?.max_steps === "number") merged.max_steps = llmRuntime.max_steps;
+  for (const [key, value] of Object.entries(explicit || {})) {
+    if (isSetOption(value)) (merged as Record<string, unknown>)[key] = value;
+  }
+  return merged;
+}
+
 export class AgentHost {
   private readonly active = new Map<string, ActiveRun>();
   private readonly continuationLocks = new Map<string, Promise<unknown>>();
@@ -412,6 +450,18 @@ export class AgentHost {
   private readonly idempotencyInFlight = new Map<string, Promise<RunResult>>();
   /** Shared cached tool sets per sandbox mode (avoids duplicating 30 tool schemas across 100 concurrent runs). */
   private readonly cachedSandboxTools = new Map<SandboxMode, { tools: AgentTool[]; describe: Map<string, string>; activeToolNames: readonly string[] }>();
+
+  private toolSetFor(mode: PermissionMode): { tools: AgentTool[]; describe: Map<string, string>; activeToolNames: readonly string[] } {
+    const sandbox = sandboxFromPermissionMode(mode);
+    let set = this.cachedSandboxTools.get(sandbox);
+    if (!set) {
+      const builtTools = applyPermissionMode(this.deps.tools(), mode);
+      const names = [...builtTools.map((tool) => tool.name), ...(this.deps.subagents === false ? [] : ["delegate_research"]), "request_user_input"];
+      set = { tools: builtTools, describe: new Map(builtTools.map((tool) => [tool.name, tool.description])), activeToolNames: Object.freeze(names) };
+      this.cachedSandboxTools.set(sandbox, set);
+    }
+    return set;
+  }
   /** Sub-millisecond Pub/Sub event bus for SSE followers (replaces 250ms polling). */
   readonly eventBus = new RunEventBus();
   /** High-concurrency 100-agent Canvas orchestrator (Vegas/AIMD + DRR + SingleFlight). */
@@ -546,6 +596,13 @@ export class AgentHost {
       kind: "permission_mode",
       data: { mode, source: "user_switch" },
     });
+    const runId = this.activeRunByConversation.get(id);
+    const active = runId ? this.active.get(runId) : undefined;
+    if (runId && active && active.permissionMode !== mode) {
+      const from = active.permissionMode;
+      active.permissionMode = mode;
+      await this.deps.state.appendEvent(runId, "runtime.permission_changed", { from, to: mode });
+    }
     return { ok: true, conversation_id: id, permission_mode: mode, persisted: true };
   }
 
@@ -793,13 +850,16 @@ export class AgentHost {
     phaseOwnedByConversation?: boolean;
   }): Promise<RunResult> {
     const state = this.deps.state;
-    const options = input.options || {};
+    // A resumed / continued Run keeps the model, effort and step budget it started with; explicit options still win.
+    const options = input.resumeRunId
+      ? withRunOptions((await state.loadRun(input.resumeRunId))?.llm_runtime, input.options)
+      : input.options || {};
     const maxSteps = options.max_steps || await this.deps.defaultMaxSteps?.() || MAX_STEPS;
     let goal = String(input.message || "").trim();
     if (!goal && !input.resumeRunId) throw new CoreError("Agent Run 需要非空消息。", "invalid");
     const ticket = input.ticket ?? await this.admit(input.resumeRunId || "");
     try {
-      return await this.admittedRun(input, goal, maxSteps, ticket);
+      return await this.admittedRun({ ...input, options }, goal, maxSteps, ticket);
     } finally {
       ticket.release();
     }
@@ -848,12 +908,13 @@ export class AgentHost {
         await state.appendEvent(existing.id, "recovery.tool_batch_reconciled", { committed: reconciled.committed, interrupted: reconciled.interrupted });
       }
       run = existing;
+      const targetConvId = String(existing.conversation_id || convIdHint).trim();
       permissionMode = resolveRunPermissionMode({
         storedMode: existing.llm_runtime?.permission_mode,
         storedSandbox: existing.llm_runtime?.sandbox,
+        conversationMode: targetConvId ? latestConversationPermissionMode(await state.store.listConversationEntries(targetConvId)) : null,
         isResume: true,
       });
-      const targetConvId = String(existing.conversation_id || convIdHint).trim();
       if (reconciled.committed.length || reconciled.interrupted.length) {
         for (const extraMsg of reconciled.messages.slice(stored.length)) {
           await appendEntryFor(targetConvId, extraMsg);
@@ -910,6 +971,7 @@ export class AgentHost {
           status: "configuring",
           permission_mode: permissionMode,
           sandbox: sandboxFromPermissionMode(permissionMode),
+          run_options: pickRunOptions(options),
         },
         run_id: input.requestedRunId,
       });
@@ -966,6 +1028,7 @@ export class AgentHost {
       conversationId: convId,
       steerClosed: false,
       pendingSteerWrites: new Set(),
+      permissionMode,
     };
     if (input.abortSignal) {
       if (input.abortSignal.aborted) activeRun.controller.abort();
@@ -975,6 +1038,9 @@ export class AgentHost {
     if (convId) {
       this.activeRunByConversation.set(convId, runId);
       this.conversationPhase.set(convId, "running");
+      // A switch that landed while this run was being set up (before it was findable) still counts.
+      const switched = latestConversationPermissionMode(await state.store.listConversationEntries(convId));
+      if (switched) activeRun.permissionMode = switched;
     }
     ticket.activate();
 
@@ -1047,15 +1113,10 @@ export class AgentHost {
     };
 
     const turnState: { inputRequest: AgentInputRequest | null } = { inputRequest: null };
+    permissionMode = activeRun.permissionMode;
     const sandbox = sandboxFromPermissionMode(permissionMode);
-    let sharedToolSet = this.cachedSandboxTools.get(sandbox);
-    if (!sharedToolSet) {
-      const builtTools = applyPermissionMode(this.deps.tools(), permissionMode);
-      const names = [...builtTools.map((tool) => tool.name), ...(this.deps.subagents === false ? [] : ["delegate_research"]), "request_user_input"];
-      sharedToolSet = { tools: builtTools, describe: new Map(builtTools.map((tool) => [tool.name, tool.description])), activeToolNames: Object.freeze(names) };
-      this.cachedSandboxTools.set(sandbox, sharedToolSet);
-    }
-    const { tools, describe, activeToolNames } = sharedToolSet;
+    const { tools, activeToolNames } = this.toolSetFor(permissionMode);
+    const describe = (name: string) => this.toolSetFor(activeRun.permissionMode).describe.get(name);
     const askTool: AgentTool = {
       name: "request_user_input",
       description: REQUEST_USER_INPUT_DESCRIPTION,
@@ -1139,6 +1200,17 @@ export class AgentHost {
         onEvent: (type, payload) => persistWorkerEvent(type, payload, type),
       })];
       const allTools = [...tools, ...delegate, askTool];
+      const allToolsByMode = new Map<SandboxMode, AgentTool[]>([[sandbox, allTools]]);
+      const currentTools = () => {
+        const mode = sandboxFromPermissionMode(activeRun.permissionMode);
+        let set = allToolsByMode.get(mode);
+        if (!set) {
+          set = [...this.toolSetFor(activeRun.permissionMode).tools, ...delegate, askTool];
+          allToolsByMode.set(mode, set);
+        }
+        return set;
+      };
+      let announcedMode = permissionMode;
       const current = await state.loadRun(runId) || run;
       run = await state.saveRun({
         ...current,
@@ -1176,13 +1248,20 @@ export class AgentHost {
         : null;
       const systemPrompt = compiledPrompt ? compiledPrompt.text : await this.deps.systemPrompt(promptReq);
       const consumedSteering = new Set<ChatMessage>();
-      const approvalStore = permissionMode === "edit" ? this.deps.store : undefined;
+      const approvalStore = this.deps.store;
       const result = await runAgentLoop({
         client: llm.client,
         systemPrompt,
         cacheHints: compiledPrompt?.cacheHints,
         messages: session,
         tools: allTools,
+        currentTools,
+        beforeTurn: () => {
+          if (activeRun.permissionMode === announcedMode) return [];
+          const note = permissionSwitchNote(announcedMode, activeRun.permissionMode);
+          announcedMode = activeRun.permissionMode;
+          return [note];
+        },
         softLimit: maxSteps,
         hardLimit: maxSteps + 1,
         signal: activeRun.controller.signal,
@@ -1207,11 +1286,12 @@ export class AgentHost {
         },
         beforeToolBatch: approvalStore
           ? async (remainingCalls) => {
-            if (!remainingCalls.length) return { suspend: false };
+            const hookMode = activeRun.permissionMode;
+            if (!remainingCalls.length || hookMode === "read_only") return { suspend: false };
             const first = remainingCalls[0];
             const firstArgs = isPlainObject(first.args) ? first.args : {};
             const firstClass = await classifyHighRisk(approvalStore, first.name, firstArgs);
-            if (!firstClass.highRisk) return { suspend: false };
+            if (!needsApproval(hookMode, firstClass)) return { suspend: false };
 
             const items: ApprovalCardItem[] = [];
             const batchCalls: ApprovalBatchCall[] = [];
@@ -1219,7 +1299,7 @@ export class AgentHost {
               const call = remainingCalls[index];
               const callArgs = isPlainObject(call.args) ? call.args : {};
               const classified = index === 0 ? firstClass : await classifyHighRisk(approvalStore, call.name, callArgs);
-              if (classified.highRisk) {
+              if (needsApproval(hookMode, classified)) {
                 const preview = await buildApprovalPreview(approvalStore, call.name, callArgs);
                 items.push({
                   tool_call_id: call.id,
@@ -1260,7 +1340,7 @@ export class AgentHost {
             await persistAndPublish("input.required", { request, run_id: runId });
             const latest = await state.loadRun(runId);
             if (latest) await publish("stream.cursor", { cursor_for: "input.required" }, { sequence: latest.event_sequence });
-            return { suspend: true };
+            return { suspend: true, approvalCallIds: items.map((item) => item.tool_call_id) };
           }
           : undefined,
         streamGuard: this.deps.streamGuard,
@@ -1302,7 +1382,7 @@ export class AgentHost {
                 tool_call_id: event.tool_call_id,
                 operation: event.tool_name,
                 args: event.args,
-                description: describe.get(event.tool_name) || (event.tool_name === askTool.name ? askTool.description : ""),
+                description: describe(event.tool_name) || (event.tool_name === askTool.name ? askTool.description : ""),
                 result: started ? null : event.result,
                 is_error: started ? false : event.is_error,
               }, started ? "tool.started" : "tool.completed");
@@ -1349,6 +1429,7 @@ export class AgentHost {
       latest = await state.saveRun({
         ...latest,
         status: "completed",
+        llm_runtime: { ...latest.llm_runtime, permission_mode: activeRun.permissionMode, sandbox: sandboxFromPermissionMode(activeRun.permissionMode) },
         final_result: {
           ...latest.final_result,
           assistant_message: assistant,
@@ -1548,12 +1629,14 @@ export class AgentHost {
   ): Promise<Array<Record<string, unknown>>> {
     const state = this.deps.state;
     const convId = String(run.conversation_id || "").trim();
-    const frozenMode = resolveRunPermissionMode({
+    // The user's current mode decides: switched to read_only while the card waited → approved writes are refused, not run.
+    const mode = resolveRunPermissionMode({
       storedMode: run.llm_runtime?.permission_mode,
       storedSandbox: run.llm_runtime?.sandbox,
+      conversationMode: convId ? latestConversationPermissionMode(await state.store.listConversationEntries(convId)) : null,
       isResume: true,
     });
-    const tools = applyPermissionMode(this.deps.tools(), frozenMode);
+    const tools = applyPermissionMode(this.deps.tools(), mode);
     const toolsByName = new Map(tools.map((tool) => [tool.name, tool]));
     const decisions = isPlainObject(answer.decisions) ? answer.decisions : {};
     const batchCalls: ApprovalBatchCall[] = request.approval_batch?.length
@@ -1664,9 +1747,9 @@ export class AgentHost {
         }
         results.push(await executeCheckedTool(item, args));
       } else {
-        if (store) {
+        if (store && mode !== "read_only") {
           const reclassified = await classifyHighRisk(store, item.tool, args);
-          if (reclassified.highRisk) {
+          if (needsApproval(mode, reclassified)) {
             results.push({
               tool_call_id: item.tool_call_id,
               tool: item.tool,

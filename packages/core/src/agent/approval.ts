@@ -1,8 +1,9 @@
 // Pure host-side high-risk classification and DB-authoritative approval preview.
 // No node:*, React, or DOM imports: runs identically in Node companion and browser local-web.
 
-import { DOC_KIND, EVENT_KIND, JOB_STATUS, MEMORY_KIND, TYPE_LABEL, isRecordType, label } from "../labels";
+import { DOC_KIND, EVENT_KIND, JOB_ORDER, JOB_STATUS, MEMORY_KIND, TYPE_LABEL, isRecordType, label } from "../labels";
 import type { CoreStore, DocKind, EventKind, JobStatus, MemoryKind, RecordType, StoredRecord } from "../types";
+import type { PermissionMode } from "./permission-mode";
 
 export type HighRiskRule = "delete" | "job_status" | "main_resume";
 
@@ -83,11 +84,33 @@ async function lookupTarget(store: CoreStore, type: unknown, id: unknown): Promi
   return null;
 }
 
+/** saved → applied → test → interview → offer, strictly forward; a job with no status counts as before saved. */
+export function isForwardJobStatus(current: unknown, next: unknown): boolean {
+  const nextIdx = JOB_ORDER.indexOf(next as JobStatus);
+  if (nextIdx < 0) return false;
+  if (current === undefined || current === null || current === "") return true;
+  const curIdx = JOB_ORDER.indexOf(current as JobStatus);
+  return curIdx >= 0 && nextIdx > curIdx;
+}
+
 /**
- * Determine whether a tool call requires explicit user approval in `edit` mode.
+ * Whether a classified call waits for a card under this permission mode:
+ * edit asks for every high-risk rule; full still asks before any delete; read_only never reaches a write.
+ */
+export function needsApproval(mode: PermissionMode, classified: HighRiskClassification): boolean {
+  if (!classified.highRisk) return false;
+  if (mode === "edit") return true;
+  if (mode === "full") return classified.rule === "delete";
+  return false;
+}
+
+/**
+ * Determine whether a tool call is high risk (asks in `edit`; only `delete` still asks in `full`).
  * Only three host rules trigger confirmation:
  * 1. `delete` on any record type.
- * 2. `save` updating an existing `job` where `data.status` is explicitly provided and differs from the stored status.
+ * 2. `save` updating an existing `job` where `data.status` changes the stored status, except a forward move along
+ *    saved → applied → test → interview → offer (the same direction inbox sync applies without a card).
+ *    Moving to rejected / closed, moving backwards, or leaving offer / rejected / closed still asks.
  * 3. `save` overwriting an existing master resume (`doc` with `kind === "resume"` and no `job_id`, `id` provided).
  */
 export async function classifyHighRisk(
@@ -114,7 +137,7 @@ export async function classifyHighRisk(
       return { highRisk: false };
     }
     const target = await store.get("job", id);
-    if (!target || data.status === target.status) {
+    if (!target || data.status === target.status || isForwardJobStatus(target.status, data.status)) {
       return { highRisk: false };
     }
     return { highRisk: true, rule: "job_status", target };
