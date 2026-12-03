@@ -594,7 +594,7 @@ export const TOOL_SPECS: ToolSpec[] = [
   },
   {
     "name": "evaluate_jobs",
-    "description": "评估岗位值不值得投：每个岗位出一份评估报告（结论、JD 逐条要求对档案的命中和差距、来源真假、职级薪资、简历怎么改、面试准备、反问），存成岗位下的 evaluation 文档（重评覆盖同一份），0–100 分和三句理由写回 job.score / reasons，每步一条改动可撤销。不联网：公司、竞品、面经调研另存 research。add_job 存完就传 ids 评这一个；不传 ids 按顺序评没评过的，一次最多 limit 个（默认 3）。返回的 remaining 大于 0 就再调一次。会调模型，每个岗位几十秒。",
+    "description": "评估岗位值不值得投：每个岗位出一份评估报告（结论、JD 逐条要求对档案的命中和差距、来源真假、职级薪资、简历怎么改、面试准备、反问），存成岗位下的 evaluation 文档（重评覆盖同一份），0–100 分和三句理由写回 job.score / reasons，每步一条改动可撤销。不联网：公司、竞品、面经调研另存 research。add_job 存完就传 ids 评这一个；不传 ids 按顺序评没评过的，一次最多 limit 个（默认 3）。返回的 remaining 大于 0 就再调一次。会调模型，每个岗位几十秒。没配模型时你自己评：用 save 给 job 写 score（0–100）和 reasons（三句）。",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -635,7 +635,7 @@ export const TOOL_SPECS: ToolSpec[] = [
   },
   {
     "name": "apply_answer",
-    "description": "回答招聘官网的网申问题：用岗位 JD、这个岗位的定制简历、档案和记忆作答，问答追加到岗位下的 apply_chat 文档（一条改动，可撤销），返回回答。会调模型。",
+    "description": "回答招聘官网的网申问题：用岗位 JD、这个岗位的定制简历、档案和记忆作答，问答追加到岗位下的 apply_chat 文档（一条改动，可撤销），返回回答。会调模型。没配模型时你自己写好，用 save 存成 kind=apply_chat 的文档。",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

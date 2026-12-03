@@ -26,7 +26,7 @@ export async function applyAnswer(deps: ToolDeps, jobId: number, rawQuestion: st
   if (!job) throw new CoreError(`岗位 #${jobId} 不存在`, "not_found");
   const question = rawQuestion.trim();
   if (!question) throw new CoreError("问题是空的");
-  if (!deps.llm) throw new CoreError("没配模型，没法自动回答。你自己写好就用 save 存成 kind=apply_chat 的文档", "unsupported");
+  if (!deps.llm) throw new CoreError("没配模型，没法自动回答。去「设置 › 模型服务」填好模型，或在「设置 › 我的 Agent」接上你自己的 Agent", "unsupported");
   const docs = await store.all("doc", job.id);
   const resume = [...docs].sort((a, b) => b.id - a.id).find((doc) => doc.kind === "resume");
   const chat = docs.find((doc) => doc.kind === "apply_chat");
@@ -195,7 +195,7 @@ export async function splitResume(deps: ToolDeps, rawText?: string | null, path?
     source = (await deps.readFile(path)).text;
   }
   if (!source.trim()) throw new CoreError("要给简历原文 text 或文件 path");
-  if (!deps.llm) throw new CoreError("没配模型，没法自动拆。你自己拆就用 save 把每段经历存成一条 memory", "unsupported");
+  if (!deps.llm) throw new CoreError("没配模型，没法自动拆简历。去「设置 › 模型服务」填好模型，或在「设置 › 我的 Agent」接上你自己的 Agent；也可以在「档案」里手动添加经历", "unsupported");
   const llm = deps.llm;
   const items = await extractResumeItems(llm, source, deps.signal);
   if (!items.length) throw new CoreError("没从原文里拆出经历，档案没动");

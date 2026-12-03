@@ -53,7 +53,7 @@ function inputKey(job: StoredRecord, profileText: string): string {
   return `${job.id}:${String(job.updated_at ?? "")}:${profileText.length}:${hash}`;
 }
 
-export const NO_MODEL_MESSAGE = "没配模型，没法自动评估。你自己评就用 save 给 job 写 score（0–100）和 reasons（三句）";
+export const NO_MODEL_MESSAGE = "没配模型，没法自动评估。去「设置 › 模型服务」填好模型，或在「设置 › 我的 Agent」接上你自己的 Agent 再评估";
 
 const hasJd = (job: StoredRecord): boolean => String(job.jd ?? "").trim() !== "";
 

@@ -6,7 +6,7 @@ import { findJobByUrl, knownTags, mergeAutoTags, saveRecord } from "../operation
 import { CoreError, isCoreError, type Json, type StoredRecord } from "../types";
 import { autoTags, extractIntake, guessIntake, hireFromUrl } from "./job-intake";
 import { officialKind } from "../research/official-sources";
-import { API_COMPANIES, findViaApi, hostOf, splitName, type OfficialPosting } from "./job-sources";
+import { API_COMPANIES, findViaApi, hostOf, parseWant, splitName, type OfficialPosting } from "./job-sources";
 import { fetchPage, hostIn, NO_SEARCH, PASTE_ONLY_DOMAINS, RESTRICTED_DOMAINS, type FetchPageResult, type SearchResult } from "./net";
 import { guard as runGuard, guardCounts, guardWarning, type GuardCounts } from "./posting-guard";
 import type { ToolDeps } from "./deps";
@@ -90,6 +90,20 @@ async function findOfficialPosting(deps: ToolDeps, name: string): Promise<[strin
 }
 
 /**
+ * 没配模型时从第一行认出「公司 岗位（城市）」：认得的公司（官方招聘域名表 + 别名）才拆，
+ * 认不出就不填，岗位名仍由 guessIntake 给。guessIntake 本身和 Python 版逐字节对齐，这里不改它。
+ */
+function guessHead(source: string): Json {
+  const first = source.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
+  if ([...first].length > 60) return {};
+  const [company, rest] = splitName(first);
+  if (!company || !rest) return {};
+  const [title, city] = parseWant(rest.replace(/[（(]\s*[）)]/g, ""));
+  const cleanTitle = title.replace(/[（(]\s*[）)]/g, "").trim();
+  return compact({ company, title: cleanTitle || null, city: city || null });
+}
+
+/**
  * 贴链接、JD 或只写「公司 岗位」建岗位。sourceUrl 是贴来的 JD 文字原本所在的页面：
  * 只记成 job.url（来源和按链接去重都靠它），不抓取、不联网找。
  */
@@ -118,7 +132,7 @@ export async function addJob(deps: ToolDeps, rawText: string, sourceUrl?: string
   }
   url = url ?? sourceUrl ?? null;
   const known = await knownTags(store);
-  const fields: Json = deps.llm ? await extractIntake(deps.llm, source, known) : guessIntake(source);
+  const fields: Json = deps.llm ? await extractIntake(deps.llm, source, known) : { ...guessIntake(source), ...guessHead(source) };
   const posting = (fields.posting ?? {}) as Json;
   const hire = url && !posting.hire_type ? hireFromUrl(url) : "";
   if (hire) fields.posting = { ...posting, hire_type: hire };
