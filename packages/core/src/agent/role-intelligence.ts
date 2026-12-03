@@ -891,10 +891,44 @@ export async function runGroundedResumeWorkflow(
   };
 }
 
+type GroundedSectionType = "education" | "work" | "internship" | "project" | "skills" | "awards";
+const GROUNDED_SECTION_TITLE: Record<GroundedSectionType, string> = {
+  education: "教育经历", work: "工作经历", internship: "实习经历", project: "项目经历", skills: "专业技能", awards: "荣誉奖项",
+};
+const GROUNDED_SECTION_ORDER: GroundedSectionType[] = ["education", "work", "internship", "project", "awards", "skills"];
+
+function groundedSectionOf(m: StoredRecord): GroundedSectionType | null {
+  switch (String(m.kind ?? "")) {
+    case "education": return "education";
+    case "experience": return m.mode === "全职" || m.mode === "兼职" ? "work" : "internship";
+    case "project": return "project";
+    case "award": return "awards";
+    case "skill": return "skills";
+    default: return null;
+  }
+}
+
+const memoryPoints = (body: unknown): string[] =>
+  String(body ?? "").split(/\n+/).map((x) => x.replace(/^[-•·*\s]+/, "").trim()).filter(Boolean);
+const normBullet = (b: string): string => b.replace(/^[-•*]\s*/, "").trim();
+/** bullet 的双字组（去空白、标点）有多大比例出现在 source 里。 */
+function bigramCoverage(bullet: string, source: string): number {
+  const clean = (t: string) => t.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
+  const a = [...clean(bullet)];
+  const src = clean(source);
+  if (a.length < 2) return 0;
+  let hit = 0;
+  for (let i = 0; i < a.length - 1; i++) if (src.includes(a[i] + a[i + 1])) hit++;
+  return hit / (a.length - 1);
+}
+
 /**
- * Materialize a passing grounded tailoring output into the single official editable Resume doc
- * (`doc kind=resume`) so both the HTTP route and the built-in Agent `tailor_resume_grounded` tool
- * write identical, undoable output.
+ * Materialize a passing grounded tailoring output into the job's editable Resume doc (`doc kind=resume`),
+ * shared by the HTTP route and the `tailor_resume_grounded` tool so both write identical, undoable output.
+ *
+ * Every item comes from a confirmed memory: its title, subtitle and dates are the memory's own, and its bullets are
+ * the scoped bullets the mapping attributes to that memory. The target job never becomes an item, and a bullet no
+ * memory backs is not written — it goes back to the user as a pending ask instead.
  */
 export async function materializeGroundedResumeDoc(
   store: CoreStore,
@@ -904,18 +938,73 @@ export async function materializeGroundedResumeDoc(
   if (result.rubric.fact_veto_triggered || result.tailored_bullets.length === 0) {
     return { resume_doc_id: null, change_id: null };
   }
-  const [profile, allDocs] = await Promise.all([store.first("profile"), store.all("doc")]);
+  const [profile, allDocs, allMemories] = await Promise.all([store.first("profile"), store.all("doc"), store.all("memory")]);
+  const memories = allMemories.filter(isConfirmedFactMemory);
+  const byId = new Map(memories.map((m) => [m.id, m]));
+
+  // 每条最终要点找它的出处：先看映射里逐字对上的 scoped_bullet，再看被映射引用的经历里字面重合最高的一段（≥40% 双字组）。
+  const cited = new Map<number, string[]>();
+  for (const row of result.quadrant_mapping) {
+    if (row.quadrant !== "full_match" && row.quadrant !== "partial_match") continue;
+    const owner = (row.matched_memory_ids ?? []).find((id) => byId.has(id));
+    if (owner === undefined) continue;
+    const scoped = cited.get(owner) ?? [];
+    const bullet = normBullet(String(row.scoped_bullet ?? ""));
+    if (bullet) scoped.push(bullet);
+    cited.set(owner, scoped);
+  }
+  const bulletsFor = new Map<number, string[]>();
+  const unsourced: string[] = [];
+  for (const bullet of result.tailored_bullets.map(normBullet).filter(Boolean)) {
+    let owner = [...cited].find(([, scoped]) => scoped.includes(bullet))?.[0];
+    if (owner === undefined) {
+      let best = 0;
+      for (const id of cited.keys()) {
+        const m = byId.get(id)!;
+        const score = bigramCoverage(bullet, [m.title, m.body, m.quote].filter(Boolean).join("\n"));
+        if (score > best) { best = score; owner = id; }
+      }
+      if (best < 0.4) owner = undefined;
+    }
+    if (owner === undefined) { unsourced.push(bullet); continue; }
+    const list = bulletsFor.get(owner) ?? [];
+    if (!list.includes(bullet)) list.push(bullet);
+    bulletsFor.set(owner, list);
+  }
+
+  const sections = GROUNDED_SECTION_ORDER.map((type) => {
+    const found = memories.filter((m) => groundedSectionOf(m) === type);
+    const keep = type === "education" || type === "skills" ? found : found.filter((m) => bulletsFor.has(m.id));
+    if (!keep.length) return null;
+    const items = type === "skills"
+      ? [{ title: "", subtitle: "", date: "", location: "", text: "", bullets: keep.map((m) => [m.title, m.body].filter(Boolean).join("：")) }]
+      : keep.map((m) => {
+        const [title = "", ...rest] = String(m.title ?? "").split(/\s*(?:·|\||｜)\s*/u);
+        const subtitle = [...rest, type === "education" && m.mode ? String(m.mode) : ""].filter(Boolean).join(" · ");
+        return {
+          title,
+          subtitle,
+          date: [m.start, m.end].filter(Boolean).join(" – "),
+          location: "",
+          text: "",
+          bullets: type === "education" ? memoryPoints(m.body) : bulletsFor.get(m.id) ?? [],
+        };
+      });
+    return { type, title: GROUNDED_SECTION_TITLE[type], hidden: false, items };
+  }).filter((s): s is NonNullable<typeof s> => s !== null);
+
+  const contacts = ([["电话", profile?.phone], ["邮箱", profile?.email], ["城市", profile?.city]] as Array<[string, unknown]>)
+    .filter(([, v]) => typeof v === "string" && v !== "").map(([label, value]) => ({ label, value: String(value) }));
+  const resume = {
+    version: 1,
+    basics: { name: String(profile?.name ?? "").trim() || "候选人", target: String(profile?.target ?? ""), contacts },
+    sections,
+  };
+  const asks = [
+    ...unsourced.map((b) => ({ old: b, why: "这条要点在档案里找不到出处，没写进简历", question: `「${b}」对应你的哪段经历？有的话补进档案再改一次。` })),
+    ...result.socratic_asks.slice(0, 3).map((q) => ({ old: result.job_label, why: "岗位对标证据缺口", question: q })),
+  ];
   const existingResume = allDocs.find((d) => d.kind === "resume" && d.job_id === result.job_id);
-  const name = String(profile?.name ?? "候选人").trim() || "候选人";
-  const contact = [profile?.phone, profile?.email, profile?.city].filter(Boolean).join(" | ");
-  const markdown = [
-    `# ${name}`,
-    ...(contact ? [contact] : []),
-    "",
-    `## 面向「${result.job_label}」核心匹配经历`,
-    `### ${result.job_label} · 证据约束定制要点`,
-    ...result.tailored_bullets.map((b) => `- ${b.replace(/^[-•*]\s*/, "")}`),
-  ].join("\n") + "\n";
   const savedDoc = await saveRecord(store, {
     type: "doc",
     id: existingResume?.id ?? null,
@@ -923,9 +1012,9 @@ export async function materializeGroundedResumeDoc(
       kind: "resume",
       job_id: result.job_id,
       title: existingResume?.title ? String(existingResume.title) : `简历 · ${result.job_label}`,
-      body: markdown,
+      resume,
       role_intelligence_doc_id: result.role_intelligence_doc_id,
-      pending_asks: result.socratic_asks.slice(0, 3).map((q) => ({ old: result.job_label, why: "岗位对标证据缺口", question: q })),
+      pending_asks: asks,
     },
   }, ctx);
   result.resume_doc_id = savedDoc.record.id;
