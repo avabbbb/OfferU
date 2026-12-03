@@ -31,10 +31,16 @@ export type ToolRuntime = {
     handlers: Record<string, ToolHandler>;
     readFile?: ToolDeps["readFile"];
   };
-  /** Uploads for resume HTML (photo / logos); tailor_resume measures with them. */
+  /** Uploads for resume HTML & BYOA multimodal assets (photo / logos / images). */
   files?: ToolDeps["files"];
+  /** Bundled school-emblem PNG loader so BYOA tools can materialize official logos in 1 call. */
+  schoolLogos?: ToolDeps["schoolLogos"];
   /** A4 page count of resume HTML (companion renderer). */
   measure?: ToolDeps["measure"];
+  /** Shared chat conversations store (share_byoa_turn). */
+  conversations?: ToolDeps["conversations"];
+  /** 100-node concurrent Canvas batch runner (run_canvas_batch). */
+  runCanvasBatch?: ToolDeps["runCanvasBatch"];
   /** Resume → PDF file (companion): export_resume_pdf and draft_email's attachment. */
   exportResumePdf?: ToolDeps["exportResumePdf"];
   /** The connected mailbox (companion), read per call; absent = no mail on this runtime (web / Worker). */
@@ -61,7 +67,10 @@ export function toolDeps(runtime: ToolRuntime, actor: string, signal?: AbortSign
     fetch: runtime.fetch,
     readFile: runtime.companion?.readFile,
     files: runtime.files ?? null,
+    schoolLogos: runtime.schoolLogos ?? null,
     measure: runtime.measure ?? null,
+    conversations: runtime.conversations ?? null,
+    runCanvasBatch: runtime.runCanvasBatch ?? null,
     exportResumePdf: runtime.exportResumePdf,
     mail: runtime.mail ? runtime.mail() : undefined,
     signal,

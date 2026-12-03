@@ -100,6 +100,27 @@ export interface AgentInputRequest {
   consumed_at: string;
 }
 
+export interface SharedByoaMediaAsset {
+  file_name: string;
+  url: string;
+  title: string;
+  kind: "photo" | "school_logo" | "portfolio" | "image";
+  source_agent?: string;
+  mime?: string;
+  doc_id?: number | null;
+  change_id?: number | null;
+}
+
+export interface SharedByoaToolStep {
+  name: string;
+  summary: string;
+  status: "done" | "error";
+  change_id?: number | null;
+  edit_href?: string;
+  record_type?: string;
+  record_id?: number | null;
+}
+
 export interface ConversationMessage {
   role: "user" | "assistant";
   content: string;
@@ -108,6 +129,14 @@ export interface ConversationMessage {
   reply_to_preview?: string;
   /** Marks a user message injected as a mid-turn steering instruction. */
   steered?: boolean;
+  /** External BYOA client attribution (e.g. Claude Code / Codex / Antigravity). */
+  source_agent?: string;
+  /** Auditable tool steps synced from an external BYOA agent turn (with change_id & human edit route). */
+  tool_calls?: SharedByoaToolStep[];
+  /** Multimodal GenAI assets synced from an external BYOA agent turn. */
+  media_assets?: SharedByoaMediaAsset[];
+  /** True when this message was synced via share_byoa_turn. */
+  shared_byoa?: boolean;
 }
 
 export interface Conversation {
@@ -610,22 +639,83 @@ function cleanAttachments(raw: unknown): ConversationMessage["attachments"] {
   return out;
 }
 
+function cleanSharedMedia(raw: unknown): SharedByoaMediaAsset[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SharedByoaMediaAsset[] = [];
+  for (const item of raw.slice(0, 8)) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Json;
+    const fileName = String(obj.file_name || "").trim().slice(0, 160);
+    const url = String(obj.url || "").trim().slice(0, 400);
+    if (!fileName && !url) continue;
+    const rawKind = String(obj.kind || "image").trim();
+    const kind: SharedByoaMediaAsset["kind"] = rawKind === "photo" || rawKind === "school_logo" || rawKind === "portfolio" ? rawKind : "image";
+    const entry: SharedByoaMediaAsset = {
+      file_name: fileName || url.split("/").pop() || "asset.png",
+      url: url || `/api/files/${encodeURIComponent(fileName)}`,
+      title: String(obj.title || fileName || "素材").trim().slice(0, 120),
+      kind,
+    };
+    const source = typeof obj.source_agent === "string" ? obj.source_agent.trim().slice(0, 64) : "";
+    if (source) entry.source_agent = source;
+    const mime = typeof obj.mime === "string" ? obj.mime.trim().slice(0, 80) : "";
+    if (mime) entry.mime = mime;
+    if (typeof obj.doc_id === "number" && Number.isInteger(obj.doc_id) && obj.doc_id > 0) entry.doc_id = obj.doc_id;
+    if (typeof obj.change_id === "number" && Number.isInteger(obj.change_id) && obj.change_id > 0) entry.change_id = obj.change_id;
+    out.push(entry);
+  }
+  return out;
+}
+
+function cleanSharedTools(raw: unknown): SharedByoaToolStep[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SharedByoaToolStep[] = [];
+  for (const item of raw.slice(0, 16)) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Json;
+    const name = String(obj.name || "").trim().slice(0, 64);
+    const summary = String(obj.summary || "").trim().slice(0, 240);
+    if (!name && !summary) continue;
+    const entry: SharedByoaToolStep = {
+      name: name || "tool",
+      summary: summary || name,
+      status: obj.status === "error" ? "error" : "done",
+    };
+    if (typeof obj.change_id === "number" && Number.isInteger(obj.change_id) && obj.change_id > 0) entry.change_id = obj.change_id;
+    const editHref = typeof obj.edit_href === "string" ? obj.edit_href.trim().slice(0, 200) : "";
+    if (editHref.startsWith("/")) entry.edit_href = editHref;
+    const recType = typeof obj.record_type === "string" ? obj.record_type.trim().slice(0, 32) : "";
+    if (recType) entry.record_type = recType;
+    if (typeof obj.record_id === "number" && Number.isInteger(obj.record_id) && obj.record_id > 0) entry.record_id = obj.record_id;
+    out.push(entry);
+  }
+  return out;
+}
+
 export function cleanConversationMessages(messages: unknown): ConversationMessage[] {
   if (!Array.isArray(messages)) return [];
   const out: ConversationMessage[] = [];
   for (const message of messages) {
     if (!message || typeof message !== "object") continue;
-    const role = String((message as Json).role || "").trim();
-    const content = String((message as Json).content ?? "").trim();
+    const obj = message as Json;
+    const role = String(obj.role || "").trim();
+    const content = String(obj.content ?? "").trim();
     if ((role !== "user" && role !== "assistant") || !content) continue;
     const cleaned: ConversationMessage = { role, content: content.slice(0, 8000) };
-    const attachments = role === "user" ? cleanAttachments((message as Json).attachments) : [];
+    const attachments = cleanAttachments(obj.attachments);
     if (attachments?.length) cleaned.attachments = attachments;
-    if (role === "user" && (message as Json).steered === true) cleaned.steered = true;
-    const replyPreview = role === "assistant" && typeof (message as Json).reply_to_preview === "string"
-      ? String((message as Json).reply_to_preview).replace(/\s+/g, " ").trim().slice(0, 120)
+    if (role === "user" && obj.steered === true) cleaned.steered = true;
+    const replyPreview = role === "assistant" && typeof obj.reply_to_preview === "string"
+      ? String(obj.reply_to_preview).replace(/\s+/g, " ").trim().slice(0, 120)
       : "";
     if (replyPreview) cleaned.reply_to_preview = replyPreview;
+    const sourceAgent = typeof obj.source_agent === "string" ? obj.source_agent.trim().slice(0, 64) : "";
+    if (sourceAgent) cleaned.source_agent = sourceAgent;
+    if (obj.shared_byoa === true) cleaned.shared_byoa = true;
+    const toolCalls = cleanSharedTools(obj.tool_calls);
+    if (toolCalls.length) cleaned.tool_calls = toolCalls;
+    const mediaAssets = cleanSharedMedia(obj.media_assets);
+    if (mediaAssets.length) cleaned.media_assets = mediaAssets;
     out.push(cleaned);
   }
   return out.slice(-MAX_MESSAGES_PER_CONVERSATION);

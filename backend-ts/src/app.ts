@@ -1,8 +1,9 @@
 import { Hono } from "hono";
-import { isCoreError, USER_ACTOR, withHotCache, ModelCallLimiter, limitLlm } from "@offeru/core";
+import { isCoreError, USER_ACTOR, withHotCache, ModelCallLimiter, limitLlm, MemoryAgentRunStore } from "@offeru/core";
 
 import { BodyTooLarge, STATUS_OF, jsonBody, type AppDeps, type AppEnv } from "./app-context";
 import { registerRoutes } from "./routes";
+import { executeCanvasBatch } from "./routes/agent-canvas";
 import { TOOL_NAMES } from "./tools";
 
 export { STATUS_OF, jsonBody, type AppDeps, type AppEnv };
@@ -63,6 +64,10 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   // Transparent L1 hot-memory cache for both SQLite (Node) and IndexedDB (Browser); skipped on stateless Worker.
   if (deps.storage !== "none" && deps.store) {
     deps.store = withHotCache(deps.store);
+  }
+  if (deps.storage !== "none") {
+    deps.agentRuns ??= new MemoryAgentRunStore();
+    deps.canvasBatch ??= (input) => executeCanvasBatch(deps, input);
   }
   limitModelCalls(deps);
 

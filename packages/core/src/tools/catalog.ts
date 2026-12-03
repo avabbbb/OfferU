@@ -48,6 +48,12 @@ export const TOOL_BRIEFS: Record<string, string> = {
   career_vault: "Obsidian 风格 Career Vault 只读检索与阅读（list/search/read），带双链引用。",
   career_specialty: "管理个人求职专长（Specialties）：list 查看、draft 建改草案、export 导出 Markdown。",
   career_schedule: "管理周期求职定时任务（Schedules）：list 查看、create 自然语言建任务、toggle 启停、run_now 立即运行。",
+  import_media_asset: "导入外部多模态 GenAI 图片（base64 / URL / 内置校徽）到本地文件库，可选同步为头像或绑定到简历副本。",
+  set_resume_media: "为简历设置证件照、高校校徽、照片形状/尺寸、校徽位置与扁平链接样式；命中未解锁原版简历时自动新建副本保护原版。",
+  search_school_logos: "检索内置高校校徽库与本地已上传校徽文件（只读）。",
+  measure_resume_page: "测算简历 A4 单页高度、填充率与溢出风险（伴侣走 Playwright 实测，离线回退确定性估算）。",
+  share_byoa_turn: "把外部 BYOA Agent 的对话回合、工具轨迹与多模态素材同步写入 OfferU 共享对话（零表迁移，可继续人工编辑）。",
+  run_canvas_batch: "纯 BYOA 一键驱动 OfferU 100 并发画布批量执行多岗评估或核查，支持自动同步摘要进对话。",
 };
 
 /** Capability index groups, in the order the system prompt lists them. */
@@ -55,11 +61,11 @@ export const TOOL_GROUPS: Array<{ id: string; title: string; tools: string[] }> 
   { id: "records", title: "记录读写与 Vault 知识库", tools: ["overview", "search", "list", "get", "save", "delete", "undo", "changes", "career_vault"] },
   { id: "workflows", title: "核心求职工作流（强门控复合工具）", tools: ["discover_opportunities", "triage_jobs", "run_role_intelligence", "tailor_resume_grounded", "prepare_interview", "debrief_interview", "sync_inbox_emails"] },
   { id: "jobs", title: "岗位", tools: ["add_job", "evaluate_jobs"] },
-  { id: "resume", title: "简历与材料", tools: ["find_files", "read_file", "split_resume", "tailor_resume", "export_resume_pdf"] },
+  { id: "resume", title: "简历与多模态材料", tools: ["find_files", "read_file", "split_resume", "tailor_resume", "export_resume_pdf", "import_media_asset", "set_resume_media", "search_school_logos", "measure_resume_page"] },
   { id: "research", title: "联网调研", tools: ["web_search", "fetch_page"] },
   { id: "apply", title: "投递与邮件", tools: ["apply_answer", "draft_email", "mail"] },
   { id: "memory", title: "记忆核对与备份", tools: ["reconcile_memory", "promote_memory", "export_data"] },
-  { id: "career_os", title: "长期目标、面板、专长与定时任务", tools: ["career_goal", "dynamic_panel", "career_specialty", "career_schedule"] },
+  { id: "career_os", title: "长期目标、面板、专长、定时任务与 BYOA 协同", tools: ["career_goal", "dynamic_panel", "career_specialty", "career_schedule", "share_byoa_turn", "run_canvas_batch"] },
 ];
 
 export interface Capability {

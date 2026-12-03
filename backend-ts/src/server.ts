@@ -11,6 +11,7 @@ import { createApp, type AppDeps } from "./app";
 import { SqliteAgentRunStore } from "./agent-store";
 import { mailAccountPath, nodeConfigRuntime, nodeToolRuntime } from "./node-runtime";
 import { agentHost } from "./routes/agent";
+import { toolRuntime } from "./routes/tools";
 import { registerCompanionRoutes } from "./routes/companion";
 import { nodeAttachmentFiles, popplerPdfText } from "./routes/companion/attachments";
 import { NodeAgentBoard } from "./routes/companion/agent-board";
@@ -104,16 +105,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
   }
   // Runs that were executing when the last process died become resumable.
   void agentHost(deps).state.recoverInterrupted().catch((cause) => console.error("agent recovery failed", cause));
-  const mcp = createMcpHttpHandler({
-    store: hotStore,
-    llm: deps.llm,
-    search: deps.search,
-    fetch: deps.fetch,
-    companion: deps.companion,
-    files: deps.files,
-    exportResumePdf: deps.exportResumePdf,
-    mail: () => deps.mail?.client() ?? null,
-  });
+  const mcp = createMcpHttpHandler(toolRuntime(deps));
   const server = createAdaptorServer({ fetch: app.fetch }) as Server & { offeruRuntime?: AppDeps["runtimeInfo"] };
   const honoListeners = server.listeners("request").slice();
   server.removeAllListeners("request");

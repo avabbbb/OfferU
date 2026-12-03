@@ -54,7 +54,7 @@ function parseCanvasBatch(raw: unknown): { tasks: CanvasTaskInput[]; maxConcurre
   const simulation = Boolean(body.simulation);
   const tasks: CanvasTaskInput[] = list.map((item, idx) => {
     const obj = item && typeof item === "object" && !Array.isArray(item) ? item as Json : {};
-    const message = str(obj.message).trim();
+    const message = str(obj.message ?? obj.prompt).trim();
     if (!message || message.length > 4000) throw new CoreError(`tasks[${idx}].message 需要 1–4000 字符`, "invalid");
     const rawPri = str(obj.priority || "canvas");
     const priority: SchedulerPriority = rawPri === "interactive" || rawPri === "background" ? rawPri : "canvas";
@@ -214,6 +214,39 @@ function promptCacheDelta(before: ReturnType<typeof globalPromptCache.stats>, af
   };
 }
 
+export async function executeCanvasBatch(deps: AppDeps, raw: unknown): Promise<Record<string, unknown>> {
+  requireRunStorage(deps);
+  const { tasks, maxConcurrency, simulation } = parseCanvasBatch(raw);
+  const runner = createCanvasRunner(deps, maxConcurrency, simulation);
+  const cacheBefore = globalPromptCache.stats();
+
+  const batch = await runner.canvasScheduler.runBatch(buildCanvasTasks(runner, tasks, simulation));
+
+  const cacheAfter = globalPromptCache.stats();
+  const succeeded = batch.outcomes.filter((o) => o.status === "completed" && o.value?.ok).length;
+  const failed = batch.outcomes.length - succeeded;
+
+  return {
+    ok: failed === 0,
+    total: batch.outcomes.length,
+    succeeded,
+    failed,
+    simulation,
+    wall_clock_ms: batch.wallClockMs,
+    scheduler: batch.metrics,
+    prompt_cache: cacheAfter,
+    prompt_cache_delta: promptCacheDelta(cacheBefore, cacheAfter),
+    results: batch.outcomes.map((o) => ({
+      id: o.id,
+      status: o.status,
+      queued_ms: Number(o.queuedMs.toFixed(3)),
+      duration_ms: Number(o.durationMs.toFixed(3)),
+      ...(o.value ? o.value : {}),
+      ...(o.error ? { error: o.error } : {}),
+    })),
+  };
+}
+
 export function registerAgentCanvas(app: Hono<AppEnv>): void {
   app.get("/api/agent/canvas/metrics", (c) => {
     const host = agentHost(c.get("deps"));
@@ -234,37 +267,8 @@ export function registerAgentCanvas(app: Hono<AppEnv>): void {
   });
 
   app.post("/api/agent/canvas/batch", async (c) => {
-    const deps = c.get("deps");
-    requireRunStorage(deps);
-    const { tasks, maxConcurrency, simulation } = parseCanvasBatch(await jsonBody(c));
-    const runner = createCanvasRunner(deps, maxConcurrency, simulation);
-    const cacheBefore = globalPromptCache.stats();
-
-    const batch = await runner.canvasScheduler.runBatch(buildCanvasTasks(runner, tasks, simulation));
-
-    const cacheAfter = globalPromptCache.stats();
-    const succeeded = batch.outcomes.filter((o) => o.status === "completed" && o.value?.ok).length;
-    const failed = batch.outcomes.length - succeeded;
-
-    return c.json({
-      ok: failed === 0,
-      total: batch.outcomes.length,
-      succeeded,
-      failed,
-      simulation,
-      wall_clock_ms: batch.wallClockMs,
-      scheduler: batch.metrics,
-      prompt_cache: cacheAfter,
-      prompt_cache_delta: promptCacheDelta(cacheBefore, cacheAfter),
-      results: batch.outcomes.map((o) => ({
-        id: o.id,
-        status: o.status,
-        queued_ms: Number(o.queuedMs.toFixed(3)),
-        duration_ms: Number(o.durationMs.toFixed(3)),
-        ...(o.value ? o.value : {}),
-        ...(o.error ? { error: o.error } : {}),
-      })),
-    });
+    const result = await executeCanvasBatch(c.get("deps"), await jsonBody(c));
+    return c.json(result);
   });
 
   app.post("/api/agent/canvas/stream", async (c) => {

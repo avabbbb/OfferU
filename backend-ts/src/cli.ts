@@ -11,6 +11,8 @@ import { startHttpServer } from "./server";
 import { AGENT_TOOL_SPECS, ALL_TOOL_SPECS, CAPABILITIES, CoreError, buildByoaContextPack, executeByoaBatch, isCoreError, nowIso, todayIso, TOOL_GROUPS, TOOL_INSTRUCTIONS, toolBrief, toolManual, withHotCache } from "@offeru/core";
 
 import { nodeConfigRuntime, nodeDataDeps, nodeToolRuntime } from "./node-runtime";
+import { SqliteAgentRunStore } from "./agent-store";
+import { executeCanvasBatch } from "./routes/agent-canvas";
 import { CompanionSync } from "./sync";
 import { HANDOFF_HOW, HandoffLlm } from "./handoff";
 import { callTool, TOOL_NAMES } from "./tools";
@@ -230,7 +232,19 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
   // The model the workbench saved (设置 → 模型), loaded before the first call; OFFERU_LLM_* env is the fallback.
   const config = nodeConfigRuntime();
   await config.get().catch(() => undefined);
-  const runtime = nodeToolRuntime(store, config);
+  const agentRuns = new SqliteAgentRunStore(rawStore);
+  const runtime = nodeToolRuntime(store, config, {
+    agentRuns,
+    runCanvasBatch: (input) => executeCanvasBatch({
+      store,
+      runtime: "node",
+      storage: "sqlite",
+      agentRuns,
+      llm: () => config.llm(),
+      search: () => config.search(),
+      fetch: (u, init) => globalThis.fetch(u, init),
+    }, input),
+  });
   try {
     if (command === "context") {
       try {

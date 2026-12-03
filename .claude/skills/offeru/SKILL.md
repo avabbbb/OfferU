@@ -54,8 +54,9 @@ profile 档案；memory 职业记忆（一条一件事；挂 job_id 为岗位项
 2. 旧简历：find_files → read_file → split_resume。
 3. 用户贴链接、JD 或「公司 岗位」：add_job；贴的是文字又知道出处，把出处链接传 source_url（只记录不抓取）。抓不到（要登录、在图片里）就让用户贴正文或用插件存，不存空壳。add_job 会自动打标签（招聘类型、城市、方向、公司属性），用户要加或去标签就 save 改 tags。
 4. 存完马上 evaluate_jobs：分数、三句理由、打招呼语。打招呼语里每个事实都要在档案里找得到。
-5. 改简历：tailor_resume。asks 逐句问用户；用户确认的回答 save 成 memory（带原话和日期），再 review_only=true 改一次。导出 export_resume_pdf。
-6. 网申 apply_answer；邮件 draft_email。用户在桌面版「设置 → 邮箱」用授权码连了邮箱时：
+5. 改简历：先原样保留用户导入的母简历，绝不未经同意覆盖原版。改写用 tailor_resume 或 tailor_resume_grounded；asks 逐句问用户，用户确认的回答 save 成 memory（带原话和日期），再 review_only=true 改一次。多模态 GenAI 产出的证件照、校徽或作品图用 import_media_asset（支持 data_base64 / url / school_query）入本地库；查校徽用 search_school_logos；调简历照片/校徽/扁平链接样式用 set_resume_media（命中未解锁原版简历时自动新建副本，不改原版）；单页排版校验用 measure_resume_page；最后导出 export_resume_pdf。
+6. 共享 BYOA 对话与并发画布：外部 Agent 完成关键步骤后，可用 share_byoa_turn（传 assistant_message、source_agent、tool_calls、media_assets 及可选 job_id / conversation_id）把本轮总结、改动 change_id 与图片同步进工作台共享对话，方便用户随时继续追问、人工修改或一键撤销；需要并行评估/核查多个岗位时，可用 run_canvas_batch 驱动 100 并发画布。
+7. 网申 apply_answer；邮件 draft_email。用户在桌面版「设置 → 邮箱」用授权码连了邮箱时：
    - 读邀约：`mail` 的 list（最近几天或上次的 cursor 之后，query 按公司或「笔试 面试」筛）、read（正文和链接）。没连邮箱就让用户把回执或邀约邮件贴进来。
    - 回写看板：按公司 search 找到岗位，save 改 status（applied / test / interview，只前进），再 save 一条 event（kind=test / interview，at 写时间，url 写笔试或面试链接，job_id 挂岗位）；改期就改已有事项。
    - 存草稿：`mail` 的 draft（doc_id 给 draft_email 写好的文档，或直接给 to / subject / body）存进邮箱草稿箱。

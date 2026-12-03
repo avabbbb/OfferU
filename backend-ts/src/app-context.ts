@@ -249,6 +249,8 @@ export interface AppDeps {
   llmFetch?: HttpFetch;
   /** Agent run rows (SQLite on the companion, IndexedDB in the browser); absent = in-memory. */
   agentRuns?: AgentRunStore;
+  /** 100-node concurrent Canvas batch runner (wired by createApp unless storage="none"). */
+  canvasBatch?: ToolDeps["runCanvasBatch"];
   /** Logged-in platform collection consent (/api/consent; companion: <data>/platform-consent.json, web: IndexedDB). Absent = 501. */
   consent?: ConsentStore | null;
   /** Build / instance identity and lite pairing (companion). Absent = web identity, /api/ui/pair 403. */
@@ -277,11 +279,11 @@ export const STATUS_OF: Record<CoreErrorCode, number> = {
   upstream: 502,
 };
 
-const MAX_BODY = 2 * 1024 * 1024;
+const MAX_BODY = 8 * 1024 * 1024;
 
 export class BodyTooLarge extends Error {
   constructor() {
-    super("请求体超过 2 MB");
+    super("请求体超过 8 MB");
   }
 }
 

@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 
-import { createSearchClient, type CoreStore, type FileStore, type PageRenderer, type SearchClient } from "@offeru/core";
+import { AgentConversations, createSearchClient, type AgentRunStore, type CoreStore, type FileStore, type PageRenderer, type SearchClient } from "@offeru/core";
 
 import type { MailRuntime } from "./app-context";
 import { llmFromEnv } from "./llm-env";
@@ -9,7 +9,7 @@ import { nodeConfigFile } from "./routes/companion/config-file";
 import { dbPath } from "./paths";
 import { createLocalFiles } from "./routes/companion/files";
 import { nodeMail } from "./routes/companion/mail";
-import { exportResumePdf, exportsDirFor, filesDirFor, nodeFileStore, playwrightRenderer } from "./routes/companion/resume";
+import { exportResumePdf, exportsDirFor, filesDirFor, nodeFileStore, nodeSchoolLogos, playwrightRenderer } from "./routes/companion/resume";
 import type { ToolRuntime } from "./tools";
 import { SqliteAgentRunStore } from "./agent-store";
 import type { DataBundleDeps } from "./data-bundle";
@@ -57,6 +57,9 @@ export interface NodeToolRuntimeOptions {
   files?: FileStore | null;
   renderer?: PageRenderer | null;
   mailRuntime?: MailRuntime | null;
+  agentRuns?: AgentRunStore | null;
+  schoolLogos?: ToolRuntime["schoolLogos"];
+  runCanvasBatch?: ToolRuntime["runCanvasBatch"];
 }
 
 /** Everything the shared tools get on the Node companion: model, search, network, local files, mailbox. */
@@ -64,15 +67,19 @@ export function nodeToolRuntime(
   store: CoreStore,
   config?: ConfigRuntime,
   options: NodeToolRuntimeOptions = {},
-): Required<Pick<ToolRuntime, "store" | "llm" | "search" | "fetch" | "companion">> & Pick<ToolRuntime, "files" | "measure" | "exportResumePdf" | "mail"> {
+): Required<Pick<ToolRuntime, "store" | "llm" | "search" | "fetch" | "companion">> & Pick<ToolRuntime, "files" | "schoolLogos" | "measure" | "conversations" | "runCanvasBatch" | "exportResumePdf" | "mail"> {
   const uploadsDir = filesDirFor(dbPath());
   const files = createLocalFiles(uploadsDir);
   const uploads = "files" in options ? options.files : nodeFileStore(uploadsDir);
   const renderer = "renderer" in options ? options.renderer : playwrightRenderer();
   const mailRuntime = "mailRuntime" in options ? options.mailRuntime : nodeMail(mailAccountPath());
+  const schoolLogos = "schoolLogos" in options ? options.schoolLogos : nodeSchoolLogos();
   return {
     files: uploads,
+    schoolLogos,
     measure: renderer ? (html) => renderer.pageCount(html) : null,
+    conversations: options.agentRuns ? new AgentConversations(options.agentRuns) : null,
+    runCanvasBatch: options.runCanvasBatch ?? null,
     exportResumePdf: (docId, name) => exportResumePdf({ store, files: uploads, renderer }, exportsDirFor(dbPath()), docId, name),
     store,
     llm: () => config?.llm() ?? llmFromEnv(),

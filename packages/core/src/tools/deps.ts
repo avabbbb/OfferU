@@ -1,6 +1,7 @@
+import type { AgentConversations } from "../agent/run-state";
 import type { LlmClient } from "../llm";
 import type { MailClient } from "../mail/account";
-import type { FileSource } from "../resume/render";
+import type { FileSource, FileStore } from "../resume/render";
 import type { CoreContext, CoreStore } from "../types";
 import type { HttpFetch, SearchClient } from "./net";
 
@@ -23,10 +24,16 @@ export type ToolDeps = {
   readFile?: (path: string) => Promise<{ path: string; text: string; truncated: boolean }>;
   /** Resume PDF export (resume domain): draft_email attaches it when present. */
   exportResumePdf?: (docId: number, name: string) => Promise<{ path: string }>;
-  /** Uploaded files (photos / school logos in the resume HTML): tailor_resume measures with them. */
-  files?: FileSource | null;
-  /** A4 page count of resume HTML (companion Playwright): tailor_resume tells the reviewer the length. */
+  /** Uploaded files (photos / school logos / BYOA multimodal assets). FileStore enables writes. */
+  files?: FileStore | FileSource | null;
+  /** Bundled school-emblem PNG loader (0001.png …) so BYOA agents can bind official logos in 1 call. */
+  schoolLogos?: ((file: string) => Promise<Uint8Array | null>) | null;
+  /** A4 page count of resume HTML (companion Playwright): tailor_resume & measure_resume_page use it. */
   measure?: ((html: string) => Promise<number | null>) | null;
+  /** Shared chat conversation store (SQLite / IndexedDB): share_byoa_turn writes directly into /chat. */
+  conversations?: AgentConversations | null;
+  /** 100-node concurrent Canvas batch runner injected by backend-ts (zero circular deps). */
+  runCanvasBatch?: ((input: Record<string, unknown>) => Promise<Record<string, unknown>>) | null;
   /**
    * The connected mailbox (mail tool). undefined = this runtime has no mail (web / Worker → unsupported);
    * null = desktop, but no account connected yet (not_configured).

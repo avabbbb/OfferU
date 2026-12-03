@@ -15,6 +15,14 @@ import {
 } from "../operations";
 import { CoreError } from "../types";
 import { applyAnswer, draftEmail, reconcileMemory, splitResume } from "./apply";
+import {
+  importMediaAsset,
+  measureResumePageTool,
+  runCanvasBatchTool,
+  searchSchoolLogosTool,
+  setResumeMedia,
+  shareByoaTurnTool,
+} from "./byoa-multimodal";
 import { exportResumePdfTool, tailorResume } from "./resume";
 import type { ToolDeps } from "./deps";
 import { evaluateJobs } from "../research/evaluate";
@@ -362,6 +370,144 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
     },
     agent: true,
   },
+  {
+    name: "import_media_asset",
+    description: "导入外部多模态 GenAI 产出或抓取的图片素材（支持 data_base64 / data URI / http(s) url / 内置校徽 school_query 或 school_logo_file，体积上限 6 MB）到 OfferU 本地文件库。kind=photo 时默认更新 profile.photo（可撤销）；传入 doc_id 可顺带绑定到简历（命中未解锁原版简历时自动新建副本，不破坏原版）。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        data_base64: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "图片 base64 或 data:image/...;base64,... 字符串", title: "Data Base64" },
+        url: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "公开 http(s) 图片链接", title: "Url" },
+        school_query: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "学校简称或全称（从内置校徽库提取 PNG）", title: "School Query" },
+        school_logo_file: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "内置校徽库文件名（如 0001.png）", title: "School Logo File" },
+        file_name: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "自定义保存文件名（仅文件名，不含路径）", title: "File Name" },
+        kind: { default: "image", description: "photo / school_logo / portfolio / image", enum: ["photo", "school_logo", "portfolio", "image"], title: "Kind", type: "string" },
+        title: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "素材中文标题（展示与溯源用）", title: "Title" },
+        mime: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "可选 MIME 提示（默认自动嗅探文件头）", title: "Mime" },
+        source_agent: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "产出该素材的外部 Agent / 模型名（如 Gemini Imagen / Claude Code）", title: "Source Agent" },
+        apply_to_profile: { anyOf: [{ type: "boolean" }, { type: "null" }], default: null, description: "kind=photo 时是否同步写入 profile.photo（默认 true）", title: "Apply To Profile" },
+        doc_id: { anyOf: [{ type: "integer" }, { type: "null" }], default: null, description: "可选：顺带绑定到指定简历 doc id", title: "Doc Id" },
+        allow_original_edit: { default: false, description: "是否允许直接修改原版母简历（默认 false，自动克隆副本保护原版）", title: "Allow Original Edit", type: "boolean" },
+        clone_title: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "自动克隆副本时的标题", title: "Clone Title" },
+      },
+      title: "ImportMediaAssetIn",
+      type: "object",
+    },
+    agent: true,
+  },
+  {
+    name: "set_resume_media",
+    description: "设置简历的证件照、高校校徽、模板与排版视觉（photo / photo_file / photo_shape / photo_width / logo / school_query / logo_position / logo_height / template / link_style）。默认开启原版简历保护锁：命中未绑定岗位的原版母简历且 allow_original_edit!=true 时，自动克隆一份新副本再写入，原版 100% 保持原样；改动均记录 change_id 可随时人工编辑或一键撤销。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        doc_id: { description: "目标简历文档 id", title: "Doc Id", type: "integer" },
+        photo: { anyOf: [{ type: "boolean" }, { type: "null" }], default: null, description: "是否显示证件照", title: "Photo" },
+        photo_file: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "已上传照片文件名（同时更新 profile.photo 并开启 photo）", title: "Photo File" },
+        photo_shape: { anyOf: [{ enum: ["rect", "rounded", "circle"], type: "string" }, { type: "null" }], default: null, description: "照片裁切形状：rect / rounded / circle", title: "Photo Shape" },
+        photo_width: { anyOf: [{ maximum: 34, minimum: 16, type: "number" }, { type: "null" }], default: null, description: "照片宽度 mm（16–34）", title: "Photo Width" },
+        logo: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "已上传校徽文件名或内置文件名（传空字符串移除校徽）", title: "Logo" },
+        school_query: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "按学校简称/全称自动从内置库提取校徽并绑定", title: "School Query" },
+        logo_position: { anyOf: [{ enum: ["left", "right"], type: "string" }, { type: "null" }], default: null, description: "校徽位置：left / right", title: "Logo Position" },
+        logo_height: { anyOf: [{ maximum: 28, minimum: 8, type: "number" }, { type: "null" }], default: null, description: "校徽高度 mm（8–28）", title: "Logo Height" },
+        template: { anyOf: [{ enum: ["classic", "notion", "clear", "kami", "compact"], type: "string" }, { type: "null" }], default: null, description: "简历模板：classic / notion / clear / kami / compact", title: "Template" },
+        link_style: { anyOf: [{ enum: ["pill", "underline", "plain"], type: "string" }, { type: "null" }], default: null, description: "链接封装样式：pill（扁平 Tag）/ underline / plain", title: "Link Style" },
+        allow_original_edit: { default: false, description: "是否允许直接修改原版母简历（默认 false，自动克隆副本）", title: "Allow Original Edit", type: "boolean" },
+        clone_title: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "自动克隆副本时的标题", title: "Clone Title" },
+      },
+      required: ["doc_id"],
+      title: "SetResumeMediaIn",
+      type: "object",
+    },
+    agent: true,
+  },
+  {
+    name: "search_school_logos",
+    description: "按高校简称或全称检索 OfferU 内置校徽库及用户已上传的自定义校徽图片（只读）。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        query: { description: "学校名或简称（如 复旦 / 上交 / 清华）", title: "Query", type: "string" },
+        limit: { default: 10, description: "最多返回几条（1–30）", maximum: 30, minimum: 1, title: "Limit", type: "integer" },
+      },
+      required: ["query"],
+      title: "SearchSchoolLogosIn",
+      type: "object",
+    },
+    agent: true,
+  },
+  {
+    name: "measure_resume_page",
+    description: "测算简历（doc kind=resume）的 A4 单页高度、填充比例与溢出风险（桌面伴侣走 Playwright 精准测量，离线/网页版自动给确定性估算与精简建议）。只读。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        doc_id: { description: "简历文档 id", title: "Doc Id", type: "integer" },
+        include_html_preview: { default: false, description: "是否附带渲染 HTML 字节统计", title: "Include Html Preview", type: "boolean" },
+      },
+      required: ["doc_id"],
+      title: "MeasureResumePageIn",
+      type: "object",
+    },
+    agent: true,
+  },
+  {
+    name: "share_byoa_turn",
+    description: "把外部 BYOA Agent（Claude Code / Codex / Antigravity / Cursor 等）的本轮对话、工具执行轨迹（含 change_id 与人工编辑入口）以及多模态图片素材同步写入 OfferU 共享对话，方便用户随时在工作台查看、继续追问、修改或一键撤销。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        conversation_id: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "要追加的对话 id（不传则按 job_id 复用或新建对话）", title: "Conversation Id" },
+        job_id: { anyOf: [{ type: "integer" }, { type: "null" }], default: null, description: "可选：归属到某个岗位项目对话", title: "Job Id" },
+        source_agent: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "外部 Agent 名称（如 Claude Code / Codex）", title: "Source Agent" },
+        user_prompt: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "可选：用户原始提问（写入 user 消息）", title: "User Prompt" },
+        assistant_message: { description: "外部 Agent 本轮总结与交付说明", title: "Assistant Message", type: "string" },
+        reply_to_preview: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "可选：引用回复摘要", title: "Reply To Preview" },
+        tool_calls: {
+          anyOf: [{ items: { type: "object" }, type: "array" }, { type: "null" }],
+          default: null,
+          description: "本轮已执行的工具轨迹数组（name / summary / status / change_id / edit_href）",
+          title: "Tool Calls",
+        },
+        media_assets: {
+          anyOf: [{ items: { type: "object" }, type: "array" }, { type: "null" }],
+          default: null,
+          description: "本轮导入或生成的多模态素材数组（file_name / url / title / kind / source_agent）",
+          title: "Media Assets",
+        },
+      },
+      required: ["assistant_message"],
+      title: "ShareByoaTurnIn",
+      type: "object",
+    },
+    agent: true,
+  },
+  {
+    name: "run_canvas_batch",
+    description: "纯 BYOA 驱动 OfferU 100 并发画布批量执行多岗位评估、调研或核查任务（支持 read_only / workspace_write、离线确定性 simulation 模式与自动同步摘要到共享对话），所有产出均保留人工可编辑入口。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        tasks: {
+          description: "1–100 个并发任务，每项含 prompt 或 message，以及可选 id / label / category / job_id / sandbox / max_steps",
+          items: { type: "object" },
+          maxItems: 100,
+          minItems: 1,
+          title: "Tasks",
+          type: "array",
+        },
+        max_concurrency: { default: 10, description: "并发上限（1–100）", maximum: 100, minimum: 1, title: "Max Concurrency", type: "integer" },
+        simulation: { default: false, description: "离线确定性回放模式（压测/无外部模型时设为 true）", title: "Simulation", type: "boolean" },
+        share_to_chat: { default: false, description: "跑完后是否自动把结果摘要同步进共享对话", title: "Share To Chat", type: "boolean" },
+        conversation_id: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "share_to_chat=true 时的目标对话 id", title: "Conversation Id" },
+        source_agent: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "外部 Agent 名称", title: "Source Agent" },
+      },
+      required: ["tasks"],
+      title: "RunCanvasBatchIn",
+      type: "object",
+    },
+    agent: true,
+  },
 ];
 
 /** The ported tools (TOOL_SPECS), then the TS-only ones: what HTTP /api/tools and the CLI list. */
@@ -387,6 +533,14 @@ export { reconcileScan } from "./reconcile";
 export type { Finding } from "./reconcile";
 export { extractResumeItems, normalizeSplitItem, SPLIT_PROMPT } from "./resume-split";
 export { sequenceRatio } from "./difflib";
+export {
+  importMediaAsset,
+  measureResumePageTool,
+  runCanvasBatchTool,
+  searchSchoolLogosTool,
+  setResumeMedia,
+  shareByoaTurnTool,
+} from "./byoa-multimodal";
 
 type Args = Record<string, unknown>;
 export type ToolHandler = (args: Args, deps: ToolDeps) => Promise<unknown>;
@@ -596,6 +750,12 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
     if (action === "run_now") return runCareerScheduleNow(d.store, id, d.ctx, { engine: llmClientToReasoningEngine(d.llm) });
     throw new CoreError(`不支持的定时任务操作：${action}`, "invalid");
   },
+  import_media_asset: (a, d) => importMediaAsset(d, a),
+  set_resume_media: (a, d) => setResumeMedia(d, a),
+  search_school_logos: (a, d) => searchSchoolLogosTool(d, a),
+  measure_resume_page: (a, d) => measureResumePageTool(d, a),
+  share_byoa_turn: (a, d) => shareByoaTurnTool(d, a),
+  run_canvas_batch: (a, d) => runCanvasBatchTool(d, a),
 };
 
 /** Who owns the tools core does not implement, for the "unsupported" message. */

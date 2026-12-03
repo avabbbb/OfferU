@@ -10,7 +10,7 @@ import { ALL_TOOL_SPECS, isCoreError, nowIso, overview, todayIso, type CoreStore
 import type { SqliteCoreStore } from "./store";
 import { callTool, type ToolRuntime } from "./tools";
 
-const MAX_BODY = 2 * 1024 * 1024;
+const MAX_BODY = 8 * 1024 * 1024;
 const MCP_PATH = "/mcp";
 const MCP_PROTOCOL_VERSION = "2025-03-26";
 const SERVER_INFO = { name: "offeru-mcp", version: "0.2.0" };
