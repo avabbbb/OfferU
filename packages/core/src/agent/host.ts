@@ -7,12 +7,13 @@
 // Runtime-agnostic: LLM, tools, prompt and storage are injected.
 
 import { LruCache } from "../concurrency";
-import { CoreError } from "../types";
+import { CoreError, type CoreStore, type Json } from "../types";
 import type { ChatContentPart, ChatMessage, LlmClient } from "../llm";
 import { sanitizeLlmError } from "../llm";
 import { runAgentLoop, type LoopEvent } from "./loop";
-import type { AgentTool } from "./tools";
-import { reconcileToolBatch } from "./reconcile";
+import type { AgentTool, AgentToolResult } from "./tools";
+import { buildApprovalPreview, checkApprovalFreshness, classifyHighRisk } from "./approval";
+import { reconcileApprovalExecEntries, reconcileToolBatch } from "./reconcile";
 import { delegateTool } from "./subagent";
 import { compactionPolicyFor, type CompactionPolicy } from "./compaction";
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, resolveContextWindow } from "../llm-context";
@@ -20,18 +21,34 @@ import type { StreamGuardPolicy } from "./stream-guard";
 import { MAX_STEPS } from "./prompt";
 import { globalPromptCache, type CompiledPrompt } from "./prompt-cache";
 import { CanvasAgentScheduler, MAX_CONCURRENT_AGENT_RUNS, RunEventBus } from "./concurrency";
-import { applySandbox, resolveSandbox, type SandboxMode } from "./sandbox";
+import {
+  applyPermissionMode,
+  DEFAULT_PERMISSION_MODE,
+  isPermissionMode,
+  resolveRunPermissionMode,
+  sandboxFromPermissionMode,
+  type PermissionMode,
+  type SandboxMode,
+} from "./sandbox";
 import {
   AgentConversations,
   AgentRunState,
+  latestConversationPermissionMode,
   TERMINAL_STATUSES,
+  canonicalJsonDigest,
+  randomHex,
+  redactSecrets,
+  validateInputAnswer,
   type AgentInputRequest,
   type AgentRun,
   type AgentRunEvent,
+  type ApprovalBatchCall,
+  type ApprovalCardItem,
+  type ConversationEntry,
 } from "./run-state";
-import type { Json } from "../types";
 import type { ReasoningEffort } from "../llm-reasoning";
 import type { RawRunEvent } from "./events";
+import { classifyToolError, unknownToolFailure } from "../tools/preflight";
 
 export const PROTOCOL_VERSION = "offeru.ts-agent.v1";
 export const RUNTIME_ID = "ts_agent";
@@ -48,7 +65,9 @@ export interface RunOptions {
   model?: string;
   reasoning_effort?: ReasoningEffort;
   approval_mode?: "auto" | "ask";
-  /** read_only：写类工具不执行，回 read_only 错误（agent/sandbox.ts）。不给就沿用这个 Run 记下的，默认可写。 */
+  /** 三档权限：read_only（只读）/ edit（可修改，默认）/ full（完全权限）。 */
+  initial_permission_mode?: PermissionMode;
+  /** 兼容旧字段：read_only 映射为 permission_mode="read_only"；显式 initial_permission_mode 优先。 */
   sandbox?: SandboxMode;
   max_steps?: number;
   journey_id?: string;
@@ -70,6 +89,8 @@ export interface PreparedAttachments {
 }
 
 export interface AgentHostDeps {
+  /** CoreStore is required for DB-authoritative approval previews and freshness checks. */
+  store?: CoreStore;
   state: AgentRunState;
   conversations: AgentConversations;
   resolveLlm(options: RunOptions): Promise<ResolvedLlm>;
@@ -83,9 +104,9 @@ export interface AgentHostDeps {
   /** Offer delegate_research (read-only sub-agents) to the model. Default true. */
   subagents?: boolean;
   /** `texts`: the user's message + recent conversation, for auto-loading matching skills. */
-  systemPrompt(options: { maxSteps: number; texts?: string[]; conversationId?: string }): Promise<string>;
+  systemPrompt(options: { maxSteps: number; texts?: string[]; conversationId?: string; permissionMode?: PermissionMode }): Promise<string>;
   /** Optional compiled prompt with KV-cache breakpoints & routing key (prompt-cache.ts). */
-  systemPromptCompiled?(options: { maxSteps: number; texts?: string[]; conversationId?: string }): Promise<CompiledPrompt>;
+  systemPromptCompiled?(options: { maxSteps: number; texts?: string[]; conversationId?: string; permissionMode?: PermissionMode }): Promise<CompiledPrompt>;
   /** Read uploaded attachments; absent means attachments are unsupported here. */
   prepareAttachments?(message: string, ids: string[]): Promise<PreparedAttachments>;
   /** User decisions on queued actions the Agent has not heard about (action_gate.take_decisions_for_agent). */
@@ -106,6 +127,8 @@ export interface AgentHostDeps {
   contextWindow?(llm: ResolvedLlm, options: RunOptions): number | Promise<number>;
   /** Default tool-step budget when the request gives none (config agent_max_steps); absent = MAX_STEPS. */
   defaultMaxSteps?(): number | undefined | Promise<number | undefined>;
+  /** Global default permission mode for brand-new conversations; absent = DEFAULT_PERMISSION_MODE ("edit"). */
+  defaultPermissionMode?(): PermissionMode | undefined | Promise<PermissionMode | undefined>;
 }
 
 export type StreamListener = (event: RawRunEvent) => void | Promise<void>;
@@ -129,6 +152,8 @@ interface ActiveRun {
   promptActive: boolean;
   loopEnded: boolean;
   conversationId: string;
+  steerClosed: boolean;
+  pendingSteerWrites: Set<Promise<unknown>>;
 }
 
 /** A reserved run slot: taken synchronously before any await, released once (idempotent). */
@@ -182,6 +207,156 @@ function contextUsage(event: Extract<LoopEvent, { type: "turn_end" }>): Json {
   return { used, window: CONTEXT_WINDOW_TOKENS, compact_at: CONTEXT_WINDOW_TOKENS - CONTEXT_RESERVE_TOKENS, estimated: true };
 }
 
+async function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) throw new CoreError("Run 已由使用者取消。", "conflict");
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new CoreError("Run 已由使用者取消。", "conflict"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (cause) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(cause);
+      },
+    );
+  });
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function parseJsonOrText(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+function buildAskContinuationMessage(request: AgentInputRequest, effective: Json, goal: string): string {
+  return "The user answered your earlier question (persisted answer, the only "
+    + "authoritative content). Continue the original goal; do not ask the "
+    + "same question again.\n"
+    + (effective.skipped ? "The user skipped this question: proceed with the most reasonable default and state that assumption briefly.\n" : "")
+    + JSON.stringify({ question: request.question, answer: effective })
+    + "\nOriginal goal:\n" + goal;
+}
+
+function buildApprovalRedirectMessage(request: AgentInputRequest, freeText: string, goal: string): string {
+  const skippedItems = request.approval_batch?.length
+    ? request.approval_batch.map((item) => ({ tool_call_id: item.tool_call_id, tool: item.tool, status: "not_executed_user_redirected" }))
+    : (request.approval ?? []).map((item) => ({ tool_call_id: item.tool_call_id, tool: item.tool, status: "not_executed_user_redirected" }));
+  return [
+    "用户在确认卡选择了「其他」并给出新指示。此前等待确认的整批工具调用（上一轮占位结果仅作挂起标记）全部未执行，不要以为它们已完成；请基于用户新指示继续：",
+    `用户新指示：${freeText}`,
+    `未执行批次明细：${JSON.stringify(skippedItems)}`,
+    `Original goal:\n${goal}`,
+  ].join("\n");
+}
+
+function buildApprovalBatchMessage(requestId: string, results: unknown[], goal: string): string {
+  return [
+    "用户已处理确认卡，宿主已按原批次顺序完成待确认调用的处理。以下真实执行结果取代上一轮对应的占位结果（pending_approval）；不要重复执行已成功的调用，也不要把拒绝或未执行的调用当成已完成：",
+    JSON.stringify({ request_id: requestId, batch_results: results }),
+    `Original goal:\n${goal}`,
+  ].join("\n");
+}
+
+function entryToChatMessage(entry: ConversationEntry): ChatMessage | null {
+  if (entry.kind !== "message" || !entry.data || typeof entry.data !== "object" || Array.isArray(entry.data)) return null;
+  const raw = entry.data as Record<string, unknown>;
+  const role = raw.role;
+  if (role !== "user" && role !== "assistant" && role !== "tool" && role !== "system") return null;
+  const msg: ChatMessage = {
+    role,
+    content: raw.content === null || typeof raw.content === "string" || Array.isArray(raw.content)
+      ? raw.content as ChatMessage["content"]
+      : String(raw.content ?? ""),
+  };
+  if (Array.isArray(raw.tool_calls) && raw.tool_calls.length) {
+    msg.tool_calls = raw.tool_calls as ChatMessage["tool_calls"];
+  }
+  if (typeof raw.tool_call_id === "string" && raw.tool_call_id) {
+    msg.tool_call_id = raw.tool_call_id;
+  }
+  if (typeof raw.name === "string" && raw.name) {
+    msg.name = raw.name;
+  }
+  return msg;
+}
+
+type PermissionPersistSource = "legacy_migration" | "initial" | "sandbox_compat" | "global_default" | "default";
+
+function decideNewConversationPermissionMode(input: {
+  persistedMode: PermissionMode | null;
+  hasLegacyHistory: boolean;
+  explicitMode?: unknown;
+  explicitSandbox?: unknown;
+  globalDefault?: unknown;
+}): { mode: PermissionMode; persistSource?: PermissionPersistSource } {
+  if (input.persistedMode) {
+    return { mode: input.persistedMode };
+  }
+  if (input.hasLegacyHistory) {
+    return { mode: DEFAULT_PERMISSION_MODE, persistSource: "legacy_migration" };
+  }
+  if (isPermissionMode(input.explicitMode)) {
+    return { mode: input.explicitMode, persistSource: "initial" };
+  }
+  if (input.explicitSandbox === "read_only") {
+    return { mode: "read_only", persistSource: "sandbox_compat" };
+  }
+  if (isPermissionMode(input.globalDefault)) {
+    return { mode: input.globalDefault, persistSource: "global_default" };
+  }
+  return { mode: DEFAULT_PERMISSION_MODE, persistSource: "default" };
+}
+
+/**
+ * Repair any open assistant(tool_calls) batches anywhere in a conversation history
+ * (both mid-history before user messages and at the tail) so providers never reject
+ * missing tool_call_id pairs.
+ */
+async function reconcileHistoryToolBatches(
+  messages: ChatMessage[],
+  committedChanges: (callId: string) => Promise<number[]>,
+): Promise<{ messages: ChatMessage[]; tailExtra: ChatMessage[] }> {
+  const out: ChatMessage[] = [];
+  const tailExtra: ChatMessage[] = [];
+  let index = 0;
+  while (index < messages.length) {
+    const msg = messages[index];
+    out.push(msg);
+    index += 1;
+    if (msg.role !== "assistant" || !msg.tool_calls?.length) continue;
+
+    const answered = new Set<string>();
+    let toolCount = 0;
+    while (index < messages.length && messages[index].role === "tool") {
+      const toolMsg = messages[index];
+      if (toolMsg.tool_call_id) answered.add(toolMsg.tool_call_id);
+      out.push(toolMsg);
+      toolCount += 1;
+      index += 1;
+    }
+
+    const missing = msg.tool_calls.filter((call) => !answered.has(call.id));
+    if (!missing.length) continue;
+    const isTail = index === messages.length;
+    const repaired = await reconcileToolBatch([msg, ...out.slice(out.length - toolCount)], committedChanges);
+    const synthesized = repaired.messages.slice(1 + toolCount);
+    for (const extra of synthesized) {
+      out.push(extra);
+      if (isTail) tailExtra.push(extra);
+    }
+  }
+  return { messages: out, tailExtra };
+}
+
 const REQUEST_USER_INPUT_SCHEMA = {
   type: "object",
   properties: {
@@ -230,6 +405,8 @@ export class AgentHost {
   private readonly activeRunByConversation = new Map<string, string>();
   /** Pre-dispatch coalescing buffer: steers sent during admit/prepare before activeRun registers. */
   private readonly pendingSteersByConversation = new Map<string, string[]>();
+  /** Controllers for turns that are still admitting/preparing, so conversation abort also covers pre-run.created. */
+  private readonly conversationAbortControllers = new Map<string, AbortController>();
   /** Hark-style client idempotency key deduplication (5 min TTL, bounded to 256 entries) + in-flight singleflight. */
   private readonly idempotencyCache = new LruCache<string, RunResult>({ maxEntries: 256, ttlMs: 5 * 60_000 });
   private readonly idempotencyInFlight = new Map<string, Promise<RunResult>>();
@@ -293,6 +470,14 @@ export class AgentHost {
     };
   }
 
+  /** Throwing pre-check used by the SSE route before it writes a 200 response. */
+  assertConversationAvailable(conversationId: string | null | undefined): void {
+    const id = conversationId ? String(conversationId).trim() : "";
+    if (id && this.conversationPhase.has(id)) {
+      throw new CoreError("这个对话还有一轮在运行：可以插话引导当前这轮、排队发下一条，或开一个新对话。", "conflict");
+    }
+  }
+
   /** GET /api/agent/runtime — EmbeddedAgentRuntimeProvider.status(). */
   status(): Json {
     return {
@@ -321,6 +506,49 @@ export class AgentHost {
    * save the user message, run, append the assistant reply to the latest
    * conversation copy, and tag the result with the conversation id / title.
    */
+  private async requireExistingConversation(conversationId: string): Promise<{ id: string; entries: ConversationEntry[] }> {
+    const id = String(conversationId || "").trim();
+    if (!id) throw new CoreError("Conversation not found", "not_found");
+    const [conversation, entries] = await Promise.all([
+      this.conversations.get(id),
+      this.deps.state.store.listConversationEntries(id),
+    ]);
+    if (!conversation && entries.length === 0) {
+      throw new CoreError("Conversation not found", "not_found");
+    }
+    return { id, entries };
+  }
+
+  async getConversationPermissionMode(conversationId: string): Promise<{
+    conversation_id: string;
+    permission_mode: PermissionMode;
+    persisted: boolean;
+  }> {
+    const { id, entries } = await this.requireExistingConversation(conversationId);
+    const latest = latestConversationPermissionMode(entries);
+    if (latest !== null) {
+      return { conversation_id: id, permission_mode: latest, persisted: true };
+    }
+    return { conversation_id: id, permission_mode: DEFAULT_PERMISSION_MODE, persisted: false };
+  }
+
+  async setConversationPermissionMode(conversationId: string, mode: unknown): Promise<{
+    ok: true;
+    conversation_id: string;
+    permission_mode: PermissionMode;
+    persisted: true;
+  }> {
+    if (!isPermissionMode(mode)) {
+      throw new CoreError("permission_mode 只能是 read_only / edit / full", "invalid");
+    }
+    const { id } = await this.requireExistingConversation(conversationId);
+    await this.deps.state.store.appendConversationEntry(id, {
+      kind: "permission_mode",
+      data: { mode, source: "user_switch" },
+    });
+    return { ok: true, conversation_id: id, permission_mode: mode, persisted: true };
+  }
+
   async conversationTurn(input: {
     message: string;
     conversation_id?: string | null;
@@ -408,15 +636,83 @@ export class AgentHost {
         }
         throw new CoreError("这个对话还有一轮在运行：可以插话引导当前这轮、排队发下一条，或开一个新对话。", "conflict");
       }
-      if (claimed) this.conversationPhase.set(claimed, "admitting");
+      const abortController = claimed ? new AbortController() : null;
+      if (claimed && abortController) this.conversationAbortControllers.set(claimed, abortController);
       let ticket: AdmissionTicket | null = null;
       let conversationId = claimed;
       try {
+        if (claimed) { this.conversationPhase.set(claimed, "admitting"); }
         // Admit before writing anything, so a refused turn leaves no orphan user message.
         ticket = await this.admit();
-        const prepared = await this.prepare(input.message, input.attachments || []);
+        if (abortController?.signal.aborted) throw new CoreError("Run 已由使用者取消。", "conflict");
+        const prepared = await raceAbort(this.prepare(input.message, input.attachments || []), abortController?.signal);
+        if (abortController?.signal.aborted) throw new CoreError("Run 已由使用者取消。", "conflict");
+
+        // A message sent while the last Run waits for approval/Ask becomes the card's "other"
+        // answer and continues that same Run, never a new Run and never a second user message.
+        if (claimed && prepared.modelMessage.trim()) {
+          const [latestRun] = await this.state.listRuns({ conversation_id: claimed, limit: 1 });
+          if (latestRun && latestRun.status !== "cancelled" && latestRun.status !== "failed") {
+            const pendingReq = (await this.state.pendingInputRequests(latestRun.id))[0];
+            if (pendingReq && (pendingReq.kind === "approval" || pendingReq.allow_free_text)) {
+              const conversation = await this.conversations.append(claimed, {
+                role: "user",
+                content: prepared.historyMessage,
+                attachments: prepared.attachments,
+              });
+              let completed = conversation;
+              const freeAnswer: Json = {
+                answer_id: `turn_${randomHex(12)}`,
+                selected_option_ids: [],
+                free_text: prepared.modelMessage.slice(0, 4000),
+              };
+              const stored = await this.state.answerInputRequest(latestRun.id, pendingReq.request_id, freeAnswer);
+              if (!stored.ok) {
+                throw new CoreError((stored.errors || []).join("; ") || "无法以新消息回答当前等待请求", stored.error);
+              }
+              await this.state.appendEvent(latestRun.id, "input.answered", {
+                request_id: pendingReq.request_id,
+                answer_id: freeAnswer.answer_id,
+              });
+              if (!await this.state.consumeInputRequest(pendingReq.request_id)) {
+                throw new CoreError("当前等待请求已被消费，请重试。", "conflict");
+              }
+              const continued = await this.continueInputRequest({
+                runId: latestRun.id,
+                request: stored.request,
+                answer: stored.request.answer || freeAnswer,
+                run: latestRun,
+                options: input.options || {},
+                abortSignal: abortController?.signal,
+                ticket,
+                listener: input.listener,
+                images: prepared.images,
+                onAssistantCommitted: async (assistant) => {
+                  if (assistant) {
+                    completed = await this.conversations.append(conversation.id, { role: "assistant", content: assistant });
+                  }
+                },
+              });
+              const latestConv = await this.conversations.get(conversation.id) || completed;
+              const continuedResult: RunResult = continued.continuation ?? {
+                ok: false,
+                run: continued.run ?? latestRun,
+                assistant_message: "",
+                pending_actions: [],
+                errors: ["Run 已由使用者取消。"],
+              };
+              continuedResult.conversation_id = latestConv.id;
+              continuedResult.conversation_title = latestConv.title;
+              conversationId = latestConv.id;
+              return continuedResult;
+            }
+          }
+        }
+
         const previous = claimed ? await this.conversations.get(claimed) : null;
         const previousMessages = previous?.messages || [];
+        const previousEntries = claimed ? await this.deps.state.store.listConversationEntries(claimed) : [];
+        const conversationHadHistory = previousMessages.length > 0 || previousEntries.some((entry) => entry.kind === "message");
         const conversation = await this.conversations.append(claimed || null, { role: "user", content: prepared.historyMessage, attachments: prepared.attachments });
         conversationId = conversation.id;
         if (!claimed) this.conversationPhase.set(conversationId, "admitting");
@@ -426,10 +722,13 @@ export class AgentHost {
           conversationId: conversation.id,
           taskId: String(input.task_id || ""),
           contextMessages: previousMessages.map((item) => ({ role: item.role, content: item.content })),
+          conversationHadHistory,
           requestedRunId: String(input.run_id || ""),
           options: input.options || {},
           listener: input.listener,
           ticket,
+          abortSignal: abortController?.signal,
+          phaseOwnedByConversation: true,
         });
         let completed = conversation;
         const assistant = String(result.assistant_message || "").trim();
@@ -451,6 +750,9 @@ export class AgentHost {
         if (conversationId) {
           this.conversationPhase.delete(conversationId);
           this.pendingSteersByConversation.delete(conversationId);
+        }
+        if (claimed && abortController && this.conversationAbortControllers.get(claimed) === abortController) {
+          this.conversationAbortControllers.delete(claimed);
         }
       }
     };
@@ -477,6 +779,7 @@ export class AgentHost {
     conversationId?: string;
     taskId?: string;
     contextMessages?: Array<{ role: string; content: string }>;
+    conversationHadHistory?: boolean;
     requestedRunId?: string;
     options?: RunOptions;
     listener?: StreamListener;
@@ -484,6 +787,10 @@ export class AgentHost {
     continuation?: boolean;
     /** A slot already reserved by the caller (conversationTurn); otherwise startRun admits itself. */
     ticket?: AdmissionTicket;
+    abortSignal?: AbortSignal;
+    onAssistantCommitted?: (assistant: string) => void | Promise<void>;
+    /** conversationTurn owns phase cleanup after it persists the assistant reply. */
+    phaseOwnedByConversation?: boolean;
   }): Promise<RunResult> {
     const state = this.deps.state;
     const options = input.options || {};
@@ -504,6 +811,23 @@ export class AgentHost {
     let goal = goalText;
     let run: AgentRun;
     let session: ChatMessage[] = [];
+    const convIdHint = String(input.conversationId || "").trim();
+    const appendEntryFor = async (targetConvId: string, msg: ChatMessage) => {
+      if (!targetConvId) return;
+      const clean: ChatMessage = {
+        role: msg.role,
+        content: msg.content,
+        ...(msg.tool_calls?.length ? { tool_calls: msg.tool_calls } : {}),
+        ...(msg.tool_call_id ? { tool_call_id: msg.tool_call_id } : {}),
+        ...(msg.name ? { name: msg.name } : {}),
+      };
+      await state.store.appendConversationEntry(targetConvId, {
+        kind: "message",
+        data: clean as unknown as Json,
+      });
+    };
+    let permissionMode: PermissionMode;
+    let pendingPermissionEntrySource: PermissionPersistSource | undefined;
     if (input.resumeRunId) {
       const existing = await state.loadRun(input.resumeRunId);
       if (!existing) throw new CoreError(`Agent Run ${input.resumeRunId} 不存在。`, "not_found");
@@ -524,7 +848,51 @@ export class AgentHost {
         await state.appendEvent(existing.id, "recovery.tool_batch_reconciled", { committed: reconciled.committed, interrupted: reconciled.interrupted });
       }
       run = existing;
+      permissionMode = resolveRunPermissionMode({
+        storedMode: existing.llm_runtime?.permission_mode,
+        storedSandbox: existing.llm_runtime?.sandbox,
+        isResume: true,
+      });
+      const targetConvId = String(existing.conversation_id || convIdHint).trim();
+      if (reconciled.committed.length || reconciled.interrupted.length) {
+        for (const extraMsg of reconciled.messages.slice(stored.length)) {
+          await appendEntryFor(targetConvId, extraMsg);
+        }
+      }
+      if (!input.continuation && targetConvId) {
+        const approvalRec = await this.reconcileTailApprovalEntries(targetConvId);
+        if (approvalRec.reconciledMessage) {
+          session = [...session, approvalRec.reconciledMessage];
+          await state.store.putSession(existing.id, session);
+          await appendEntryFor(targetConvId, approvalRec.reconciledMessage);
+          await state.appendEvent(existing.id, "recovery.approval_exec_reconciled", {
+            committed: approvalRec.committed,
+            interrupted: approvalRec.interrupted,
+          });
+        }
+      }
     } else {
+      const existingEntries = convIdHint ? await state.store.listConversationEntries(convIdHint) : [];
+      const persistedMode = latestConversationPermissionMode(existingEntries);
+      const hasHistory = input.conversationHadHistory !== undefined
+        ? input.conversationHadHistory
+        : Boolean(
+            existingEntries.some((item) => item.kind === "message")
+            || (input.contextMessages && input.contextMessages.length > 0)
+            || (convIdHint && ((await this.conversations.get(convIdHint))?.messages.length ?? 0) > 0),
+          );
+      const globalDefault = persistedMode === null && !hasHistory
+        ? await this.deps.defaultPermissionMode?.()
+        : undefined;
+      const decision = decideNewConversationPermissionMode({
+        persistedMode,
+        hasLegacyHistory: hasHistory,
+        explicitMode: options.initial_permission_mode,
+        explicitSandbox: options.sandbox,
+        globalDefault,
+      });
+      permissionMode = decision.mode;
+      pendingPermissionEntrySource = convIdHint ? decision.persistSource : undefined;
       run = await state.createRun({
         conversation_id: input.conversationId || "",
         task_id: input.taskId,
@@ -534,13 +902,59 @@ export class AgentHost {
         skill_version: "core",
         skill_snapshot: SKILL_SNAPSHOT_FROZEN,
         exit_criteria: DEFAULT_EXIT_CRITERIA as string[],
-        llm_runtime: { runtime: RUNTIME_ID, provider_id: "embedded", protocol_version: PROTOCOL_VERSION, stream_protocol: "cursor_v1", status: "configuring" },
+        llm_runtime: {
+          runtime: RUNTIME_ID,
+          provider_id: "embedded",
+          protocol_version: PROTOCOL_VERSION,
+          stream_protocol: "cursor_v1",
+          status: "configuring",
+          permission_mode: permissionMode,
+          sandbox: sandboxFromPermissionMode(permissionMode),
+        },
         run_id: input.requestedRunId,
       });
     }
     const runId = run.id;
     const listener = input.listener;
     const convId = String(run.conversation_id || input.conversationId || "");
+    if (pendingPermissionEntrySource && convId) {
+      await state.store.appendConversationEntry(convId, {
+        kind: "permission_mode",
+        data: { mode: permissionMode, source: pendingPermissionEntrySource },
+      });
+    }
+    if (!input.resumeRunId && convId) {
+      const entries = await state.store.listConversationEntries(convId);
+      const restored = entries.map(entryToChatMessage).filter((item): item is ChatMessage => item !== null);
+      if (restored.length > 0) {
+        const reconciled = await reconcileHistoryToolBatches(
+          restored,
+          (callId) => (this.deps.committedChanges ? this.deps.committedChanges(runId, callId) : Promise.resolve([])),
+        );
+        for (const extraMsg of reconciled.tailExtra) {
+          await appendEntryFor(convId, extraMsg);
+        }
+        session = reconciled.messages;
+        const approvalRec = await this.reconcileTailApprovalEntries(convId, entries);
+        if (approvalRec.reconciledMessage) {
+          session.push(approvalRec.reconciledMessage);
+          await appendEntryFor(convId, approvalRec.reconciledMessage);
+          await state.appendEvent(runId, "recovery.approval_exec_reconciled", {
+            committed: approvalRec.committed,
+            interrupted: approvalRec.interrupted,
+          });
+        }
+      } else if (input.contextMessages?.length) {
+        for (const item of input.contextMessages) {
+          const role = item.role === "assistant" ? "assistant" : item.role === "user" ? "user" : null;
+          const content = String(item.content || "").trim();
+          if (!role || !content) continue;
+          const migrated: ChatMessage = { role, content };
+          session.push(migrated);
+          await appendEntryFor(convId, migrated);
+        }
+      }
+    }
     const preCoalesced = convId ? (this.pendingSteersByConversation.get(convId) ?? []) : [];
     if (convId && preCoalesced.length) this.pendingSteersByConversation.delete(convId);
     const activeRun: ActiveRun = {
@@ -550,13 +964,44 @@ export class AgentHost {
       promptActive: false,
       loopEnded: false,
       conversationId: convId,
+      steerClosed: false,
+      pendingSteerWrites: new Set(),
     };
+    if (input.abortSignal) {
+      if (input.abortSignal.aborted) activeRun.controller.abort();
+      else input.abortSignal.addEventListener("abort", () => activeRun.controller.abort(), { once: true });
+    }
     this.active.set(runId, activeRun);
     if (convId) {
       this.activeRunByConversation.set(convId, runId);
       this.conversationPhase.set(convId, "running");
     }
     ticket.activate();
+
+    const appendEntryMessage = (msg: ChatMessage) => appendEntryFor(convId, msg);
+    const ensureTailToolBatchesClosed = async () => {
+      if (!convId) return;
+      const entries = await state.store.listConversationEntries(convId);
+      const restored = entries.map(entryToChatMessage).filter((item): item is ChatMessage => item !== null);
+      if (!restored.length) return;
+      const reconciled = await reconcileToolBatch(
+        restored,
+        (callId) => (this.deps.committedChanges ? this.deps.committedChanges(runId, callId) : Promise.resolve([])),
+      );
+      for (const extraMsg of reconciled.messages.slice(restored.length)) {
+        await appendEntryMessage(extraMsg);
+      }
+    };
+    const flushUnconsumedSteering = async () => {
+      await ensureTailToolBatchesClosed();
+      const leftover = activeRun.steering.splice(0, activeRun.steering.length);
+      for (const msg of leftover) {
+        await appendEntryMessage(msg);
+        if (convId && typeof msg.content === "string" && msg.content.trim()) {
+          await this.conversations.append(convId, { role: "user", content: msg.content });
+        }
+      }
+    };
 
     const publish = async (type: string, payload: Json, extra: Partial<AgentRunEvent> & { durable?: boolean } = {}) => {
       if (!listener) return;
@@ -602,10 +1047,10 @@ export class AgentHost {
     };
 
     const turnState: { inputRequest: AgentInputRequest | null } = { inputRequest: null };
-    const sandbox = resolveSandbox(options.sandbox, run.llm_runtime?.sandbox);
+    const sandbox = sandboxFromPermissionMode(permissionMode);
     let sharedToolSet = this.cachedSandboxTools.get(sandbox);
     if (!sharedToolSet) {
-      const builtTools = applySandbox(this.deps.tools(), sandbox);
+      const builtTools = applyPermissionMode(this.deps.tools(), permissionMode);
       const names = [...builtTools.map((tool) => tool.name), ...(this.deps.subagents === false ? [] : ["delegate_research"]), "request_user_input"];
       sharedToolSet = { tools: builtTools, describe: new Map(builtTools.map((tool) => [tool.name, tool.description])), activeToolNames: Object.freeze(names) };
       this.cachedSandboxTools.set(sandbox, sharedToolSet);
@@ -643,12 +1088,17 @@ export class AgentHost {
     };
 
     const failRun = async (cause: unknown): Promise<RunResult> => {
+      activeRun.steerClosed = true;
+      activeRun.promptActive = false;
       const message = sanitizeLlmError(cause instanceof Error ? cause.message : String(cause), 1000);
       await flushDeltas().catch(() => undefined);
+      await Promise.allSettled(activeRun.pendingSteerWrites);
       const latest = await state.loadRun(runId);
       if (latest?.status === "cancelled") {
+        await flushUnconsumedSteering().catch(() => undefined);
         return { ok: false, run: latest, assistant_message: String(latest.final_result?.assistant_message || ""), pending_actions: [], errors: ["Run 已由使用者取消。"] };
       }
+      await flushUnconsumedSteering().catch(() => undefined);
       await state.expirePendingInputRequests(runId, "run_failed").catch(() => 0);
       let failed = latest || run;
       failed = await state.saveRun({
@@ -690,11 +1140,22 @@ export class AgentHost {
       })];
       const allTools = [...tools, ...delegate, askTool];
       const current = await state.loadRun(runId) || run;
-      run = await state.saveRun({ ...current, llm_runtime: { ...current.llm_runtime, ...metadata, status: "active", session_id: runId, sandbox, active_tools: activeToolNames as string[] } });
+      run = await state.saveRun({
+        ...current,
+        llm_runtime: {
+          ...current.llm_runtime,
+          ...metadata,
+          status: "active",
+          session_id: runId,
+          permission_mode: permissionMode,
+          sandbox,
+          active_tools: activeToolNames as string[],
+        },
+      });
 
       let promptMessage = input.resumeRunId && !input.continuation
         ? `Resume this interrupted OfferU Agent Run from the persisted Agent Session. Do not claim interrupted work completed. Original goal:\n${goal}`
-        : input.resumeRunId ? goal : promptWithContext(goal, input.contextMessages);
+        : (input.resumeRunId || convId) ? goal : promptWithContext(goal, input.contextMessages);
       const decisions = this.deps.takeDecisions ? await this.deps.takeDecisions(runId, String(run.conversation_id || "")) : "";
       const coalescedNotes = preCoalesced.length
         ? preCoalesced.map((text) => `[用户补充转向] ${text}`).join("\n")
@@ -705,14 +1166,17 @@ export class AgentHost {
         : promptMessage;
       session = [...session, { role: "user", content: userContent }];
       await state.store.putSession(runId, session);
+      await appendEntryFor(convId, { role: "user", content: userContent } as ChatMessage);
 
       activeRun.promptActive = true;
       const recent = (input.contextMessages || []).slice(-6).map((item) => String(item.content || ""));
-      const promptReq = { maxSteps, texts: [goal, ...recent], conversationId: run.conversation_id };
+      const promptReq = { maxSteps, texts: [goal, ...recent], conversationId: run.conversation_id, permissionMode };
       const compiledPrompt = this.deps.systemPromptCompiled
         ? await this.deps.systemPromptCompiled(promptReq)
         : null;
       const systemPrompt = compiledPrompt ? compiledPrompt.text : await this.deps.systemPrompt(promptReq);
+      const consumedSteering = new Set<ChatMessage>();
+      const approvalStore = permissionMode === "edit" ? this.deps.store : undefined;
       const result = await runAgentLoop({
         client: llm.client,
         systemPrompt,
@@ -723,8 +1187,82 @@ export class AgentHost {
         hardLimit: maxSteps + 1,
         signal: activeRun.controller.signal,
         reasoningEffort: options.reasoning_effort || "",
-        takeSteering: () => activeRun.steering.splice(0, activeRun.steering.length),
+        takeSteering: () => {
+          const taken = activeRun.steering.splice(0, activeRun.steering.length);
+          for (const msg of taken) consumedSteering.add(msg);
+          return taken;
+        },
         hasPendingSteering: () => activeRun.steering.length > 0,
+        closeSteer: () => {
+          activeRun.steerClosed = true;
+        },
+        onMessageAppend: async (msg) => {
+          await appendEntryMessage(msg);
+          if (consumedSteering.has(msg)) {
+            consumedSteering.delete(msg);
+            if (convId && typeof msg.content === "string" && msg.content.trim()) {
+              await this.conversations.append(convId, { role: "user", content: msg.content });
+            }
+          }
+        },
+        beforeToolBatch: approvalStore
+          ? async (remainingCalls) => {
+            if (!remainingCalls.length) return { suspend: false };
+            const first = remainingCalls[0];
+            const firstArgs = isPlainObject(first.args) ? first.args : {};
+            const firstClass = await classifyHighRisk(approvalStore, first.name, firstArgs);
+            if (!firstClass.highRisk) return { suspend: false };
+
+            const items: ApprovalCardItem[] = [];
+            const batchCalls: ApprovalBatchCall[] = [];
+            for (let index = 0; index < remainingCalls.length; index += 1) {
+              const call = remainingCalls[index];
+              const callArgs = isPlainObject(call.args) ? call.args : {};
+              const classified = index === 0 ? firstClass : await classifyHighRisk(approvalStore, call.name, callArgs);
+              if (classified.highRisk) {
+                const preview = await buildApprovalPreview(approvalStore, call.name, callArgs);
+                items.push({
+                  tool_call_id: call.id,
+                  tool: call.name,
+                  args: callArgs as Json,
+                  rule: preview.rule,
+                  action_label: preview.action_label,
+                  preview_lines: preview.preview_lines,
+                  record_updated_at: preview.record_updated_at,
+                  ...(preview.reason !== undefined ? { reason: preview.reason } : {}),
+                });
+                batchCalls.push({
+                  tool_call_id: call.id,
+                  tool: call.name,
+                  args: callArgs as Json,
+                  high_risk: true,
+                  rule: preview.rule,
+                  record_updated_at: preview.record_updated_at,
+                });
+              } else {
+                batchCalls.push({
+                  tool_call_id: call.id,
+                  tool: call.name,
+                  args: callArgs as Json,
+                  high_risk: false,
+                });
+              }
+            }
+
+            const request = await state.createInputRequest(runId, {
+              kind: "approval",
+              question: "这一步需要你确认",
+              approval: items,
+              approval_batch: batchCalls,
+            });
+            turnState.inputRequest = request;
+            await flushDeltas();
+            await persistAndPublish("input.required", { request, run_id: runId });
+            const latest = await state.loadRun(runId);
+            if (latest) await publish("stream.cursor", { cursor_for: "input.required" }, { sequence: latest.event_sequence });
+            return { suspend: true };
+          }
+          : undefined,
         streamGuard: this.deps.streamGuard,
         compaction: this.deps.compaction ?? compactionPolicyFor(contextWindow),
         onSavePoint: (messages) => state.store.putSession(runId, messages),
@@ -774,7 +1312,9 @@ export class AgentHost {
       });
       activeRun.promptActive = false;
       activeRun.loopEnded = true;
+      activeRun.steerClosed = true;
       if (convId && this.conversationPhase.has(convId)) this.conversationPhase.set(convId, "finalizing");
+      await Promise.allSettled(activeRun.pendingSteerWrites);
       await state.store.putSession(runId, result.messages);
       await flushDeltas();
       if (result.stopReason === "error" || result.stopReason === "aborted") {
@@ -821,6 +1361,8 @@ export class AgentHost {
           steps_used: result.turns,
         },
       });
+      await input.onAssistantCommitted?.(assistant);
+      await flushUnconsumedSteering();
       if (inputRequest) await publish("run.waiting_input", { input_request: inputRequest });
       await publish("run.completed", { status: "completed" });
       await persistWorkerEvent("runtime.disposed", {}, "run.disposed");
@@ -849,6 +1391,9 @@ export class AgentHost {
       if (convId && this.activeRunByConversation.get(convId) === runId) {
         this.activeRunByConversation.delete(convId);
       }
+      if (convId && !input.phaseOwnedByConversation) {
+        this.conversationPhase.delete(convId);
+      }
     }
   }
 
@@ -870,10 +1415,44 @@ export class AgentHost {
     const state = this.deps.state;
     let run = await state.loadRun(runId);
     if (!run) throw new CoreError(`Agent Run ${runId} 不存在。`, "not_found");
-    if (TERMINAL_STATUSES.has(run.status)) return { ok: true, run, warnings: ["Run 已经结束。"] };
+    if (TERMINAL_STATUSES.has(run.status)) {
+      const pendingBefore = await state.pendingInputRequests(runId);
+      const expired = await state.expirePendingInputRequests(runId, "run_cancelled");
+      if (expired > 0) {
+        run = await state.saveRun({
+          ...run,
+          final_result: {
+            ...run.final_result,
+            requires_input: false,
+            input_request: null,
+            approval_cancelled: true,
+          },
+        });
+        await state.appendEvent(runId, "input.expired", {
+          expired_count: expired,
+          reason: "run_cancelled",
+          request_ids: pendingBefore.map((req) => req.request_id),
+        });
+        run = await state.loadRun(runId) || run;
+        if (run.conversation_id) {
+          const hasApproval = pendingBefore.some((req) => req.kind === "approval");
+          const cancelledCalls = pendingBefore.flatMap((req) => (req.approval_batch ?? req.approval ?? []).map((item) => item.tool_call_id));
+          const note = hasApproval
+            ? `用户取消了当前待确认的操作批次（确认卡已过期，等同整批拒绝，以下调用均未执行：${cancelledCalls.join("、") || "全部待确认项"}）。`
+            : "用户取消了当前待回答的提问（提问已过期，未继续执行）。";
+          await state.store.appendConversationEntry(run.conversation_id, {
+            kind: "message",
+            data: { role: "user", content: note },
+          });
+        }
+        return { ok: true, run, expired_input_requests: expired };
+      }
+      return { ok: true, run, warnings: ["Run 已经结束。"] };
+    }
     // Persist cancelled first so the running turn's error path ends as "cancelled", not "failed".
-    run = await state.saveRun({ ...run, status: "cancelled", failure_reason: "cancelled_by_user" });
     const active = this.active.get(runId);
+    if (active) active.steerClosed = true;
+    run = await state.saveRun({ ...run, status: "cancelled", failure_reason: "cancelled_by_user" });
     if (active) {
       active.controller.abort();
       await state.appendEvent(runId, "runtime.aborted", { runtime: RUNTIME_ID, provider_id: "embedded", source_event: "run.aborted" });
@@ -893,16 +1472,303 @@ export class AgentHost {
     const run = await this.deps.state.loadRun(runId);
     if (!run) throw new CoreError(`Agent Run ${runId} 不存在。`, "not_found");
     const active = this.active.get(runId);
-    if (!active || active.loopEnded) return { ok: true, disposition: "not_running", run };
+    if (!active || active.loopEnded || active.steerClosed) return { ok: true, disposition: "not_running", run };
     const clipped = text.slice(0, 4000);
     active.steering.push({ role: "user", content: clipped });
     active.steeredPrompts.push(clipped);
-    await this.deps.state.appendEvent(runId, "input.steered", { characters: text.length, preview: clipped.slice(0, 120), pre_dispatch: !active.promptActive });
+    const eventWrite = this.deps.state.appendEvent(runId, "input.steered", { characters: text.length, preview: clipped.slice(0, 120), pre_dispatch: !active.promptActive });
+    active.pendingSteerWrites.add(eventWrite);
+    try {
+      await eventWrite;
+    } finally {
+      active.pendingSteerWrites.delete(eventWrite);
+    }
     return { ok: true, disposition: "steered", run };
   }
 
+  private readonly inflightAnswers = new Map<string, { digest: string; persisted: Promise<AgentInputRequest | null> }>();
+
+  private async reconcileTailApprovalEntries(convId: string, existingEntries?: ConversationEntry[]) {
+    const entries = existingEntries ?? await this.deps.state.store.listConversationEntries(convId);
+    return reconcileApprovalExecEntries(
+      entries,
+      (targetRunId, callId) => (this.deps.committedChanges ? this.deps.committedChanges(targetRunId, callId) : Promise.resolve([])),
+    );
+  }
+
+  /** Abort an active conversation turn (including pre-run.created preparation), waiting until it releases. */
+  async abortConversation(conversationId: string): Promise<Json> {
+    const id = String(conversationId || "").trim();
+    if (!id) throw new CoreError("conversation_id 不能为空", "invalid");
+    const activeRunId = this.activeRunByConversation.get(id);
+    if (activeRunId) {
+      const abortedRes = await this.abortRun(activeRunId) as { run?: AgentRun; expired_input_requests?: number };
+      const deadline = Date.now() + 5000;
+      while (this.conversationPhase.has(id) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      return {
+        ok: true,
+        aborted: true,
+        expired_input_requests: abortedRes.expired_input_requests ?? 0,
+        ...(abortedRes.run ? { run: abortedRes.run } : {}),
+      };
+    }
+    const pendingController = this.conversationAbortControllers.get(id);
+    if (pendingController) {
+      pendingController.abort();
+      const deadline = Date.now() + 5000;
+      while (this.conversationPhase.has(id) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      return { ok: true, aborted: true };
+    }
+    const [latestRun] = await this.deps.state.listRuns({ conversation_id: id, limit: 1 });
+    if (latestRun) {
+      const pending = await this.deps.state.pendingInputRequests(latestRun.id);
+      if (pending.length > 0) {
+        const abortedRes = await this.abortRun(latestRun.id) as { run?: AgentRun; expired_input_requests?: number };
+        return {
+          ok: true,
+          aborted: true,
+          expired_input_requests: abortedRes.expired_input_requests ?? pending.length,
+          ...(abortedRes.run ? { run: abortedRes.run } : {}),
+        };
+      }
+    }
+    return { ok: true, aborted: false };
+  }
+
+  private async executeApprovalBatch(
+    runId: string,
+    request: AgentInputRequest,
+    answer: Json,
+    run: AgentRun,
+    signal?: AbortSignal,
+  ): Promise<Array<Record<string, unknown>>> {
+    const state = this.deps.state;
+    const convId = String(run.conversation_id || "").trim();
+    const frozenMode = resolveRunPermissionMode({
+      storedMode: run.llm_runtime?.permission_mode,
+      storedSandbox: run.llm_runtime?.sandbox,
+      isResume: true,
+    });
+    const tools = applyPermissionMode(this.deps.tools(), frozenMode);
+    const toolsByName = new Map(tools.map((tool) => [tool.name, tool]));
+    const decisions = isPlainObject(answer.decisions) ? answer.decisions : {};
+    const batchCalls: ApprovalBatchCall[] = request.approval_batch?.length
+      ? request.approval_batch
+      : (request.approval ?? []).map((item) => ({
+        tool_call_id: item.tool_call_id,
+        tool: item.tool,
+        args: item.args,
+        high_risk: true,
+        rule: item.rule,
+        record_updated_at: item.record_updated_at,
+      }));
+    const store = this.deps.store;
+
+    const executeCheckedTool = async (item: ApprovalBatchCall, args: Record<string, unknown>) => {
+      if (item.tool === "request_user_input") {
+        return {
+          tool_call_id: item.tool_call_id,
+          tool: item.tool,
+          status: "deferred",
+          ok: false,
+          message: "确认批处理期间未自动发起提问，如需询问用户请在后续轮次重新调用 request_user_input。",
+        };
+      }
+      if (convId) {
+        await state.store.appendConversationEntry(convId, {
+          kind: "approval_exec_start",
+          data: {
+            run_id: runId,
+            request_id: request.request_id,
+            tool_call_id: item.tool_call_id,
+            tool: item.tool,
+          },
+        });
+      }
+      const tool = toolsByName.get(item.tool);
+      if (!tool) {
+        return {
+          tool_call_id: item.tool_call_id,
+          tool: item.tool,
+          status: "error",
+          ok: false,
+          result: unknownToolFailure(item.tool, [...toolsByName.keys()]),
+        };
+      }
+      let execRes: AgentToolResult;
+      try {
+        execRes = await tool.execute(args, { callId: item.tool_call_id, runId, signal });
+      } catch (cause) {
+        const failure = classifyToolError(cause, item.tool);
+        execRes = { text: JSON.stringify(failure), isError: true, details: failure };
+      }
+      return {
+        tool_call_id: item.tool_call_id,
+        tool: item.tool,
+        status: execRes.isError ? "error" : "executed",
+        ok: !execRes.isError,
+        result: parseJsonOrText(execRes.text),
+      };
+    };
+
+    const results: Array<Record<string, unknown>> = [];
+    for (const item of batchCalls) {
+      if (signal?.aborted) {
+        results.push({
+          tool_call_id: item.tool_call_id,
+          tool: item.tool,
+          status: "aborted",
+          ok: false,
+          message: "Run 已中止，未执行。",
+        });
+        continue;
+      }
+      const args = isPlainObject(item.args) ? item.args : {};
+      if (item.high_risk) {
+        if (decisions[item.tool_call_id] !== "allow") {
+          results.push({
+            tool_call_id: item.tool_call_id,
+            tool: item.tool,
+            status: "denied",
+            ok: false,
+            message: "用户拒绝了此项高风险操作，未执行。",
+          });
+          continue;
+        }
+        if (!store) {
+          results.push({
+            tool_call_id: item.tool_call_id,
+            tool: item.tool,
+            status: "error",
+            ok: false,
+            message: "缺少 CoreStore，无法校验记录新鲜度，未执行。",
+          });
+          continue;
+        }
+        const freshness = await checkApprovalFreshness(store, item.tool, args, item.record_updated_at ?? null);
+        if (!freshness.fresh) {
+          results.push({
+            tool_call_id: item.tool_call_id,
+            tool: item.tool,
+            status: "stale_record",
+            ok: false,
+            expected_updated_at: item.record_updated_at ?? null,
+            current_updated_at: freshness.currentUpdatedAt,
+            message: freshness.reason,
+          });
+          continue;
+        }
+        results.push(await executeCheckedTool(item, args));
+      } else {
+        if (store) {
+          const reclassified = await classifyHighRisk(store, item.tool, args);
+          if (reclassified.highRisk) {
+            results.push({
+              tool_call_id: item.tool_call_id,
+              tool: item.tool,
+              status: "needs_approval",
+              ok: false,
+              rule: reclassified.rule ?? null,
+              message: "前置操作已改变目标记录状态，该调用已升级为高风险操作需重新确认，本次未执行。",
+            });
+            continue;
+          }
+        }
+        results.push(await executeCheckedTool(item, args));
+      }
+    }
+    return results;
+  }
+
+  private async continueInputRequest(params: {
+    runId: string;
+    request: AgentInputRequest;
+    answer: Json;
+    run: AgentRun | null;
+    options: RunOptions;
+    abortSignal?: AbortSignal;
+    ticket: AdmissionTicket | null;
+    listener?: StreamListener;
+    images?: string[];
+    onAssistantCommitted?: (assistant: string) => void | Promise<void>;
+  }): Promise<{ abortedBeforeStart?: boolean; run: AgentRun | null; continuation?: RunResult }> {
+    const state = this.deps.state;
+    const { runId, request, answer, run, options, abortSignal, ticket, listener, images, onAssistantCommitted } = params;
+    const previous = this.continuationLocks.get(runId) || Promise.resolve();
+    const work = previous.catch(() => undefined).then(async () => {
+      const latest = await state.loadRun(runId);
+      if (!latest || latest.status === "cancelled" || abortSignal?.aborted) {
+        return { abortedBeforeStart: true, run: latest || run };
+      }
+
+      let continued: RunResult;
+      try {
+        const goal = String(latest.goal || "");
+        let continuationText: string;
+        if (request.kind === "approval") {
+          const freeText = String(answer.free_text || "").trim();
+          if (freeText) {
+            continuationText = buildApprovalRedirectMessage(request, freeText, goal);
+          } else {
+            const batchResults = await this.executeApprovalBatch(runId, request, answer, latest, abortSignal);
+            if (abortSignal?.aborted) {
+              return { abortedBeforeStart: true, run: await state.loadRun(runId) || latest };
+            }
+            continuationText = buildApprovalBatchMessage(request.request_id, batchResults, goal);
+          }
+        } else {
+          continuationText = buildAskContinuationMessage(request, answer, goal);
+        }
+
+        continued = await this.startRun({
+          message: continuationText,
+          images,
+          resumeRunId: runId,
+          continuation: true,
+          options,
+          ticket: ticket ?? undefined,
+          abortSignal,
+          listener,
+          onAssistantCommitted,
+        });
+      } catch (cause) {
+        const failedMessage = cause instanceof Error ? cause.message : String(cause);
+        const current = await state.loadRun(runId);
+        const saved = current && current.status !== "cancelled"
+          ? await state.saveRun(
+            { ...current, status: "failed", failure_reason: failedMessage },
+            { type: "runtime.failed", payload: { phase: "input_continuation", error: failedMessage } },
+          )
+          : current;
+        continued = { ok: false, run: saved as AgentRun, assistant_message: "", pending_actions: [], errors: [failedMessage] };
+      }
+      return { run: continued.run || latest, continuation: continued };
+    });
+    this.continuationLocks.set(runId, work);
+    try {
+      return await work;
+    } finally {
+      if (this.continuationLocks.get(runId) === work) this.continuationLocks.delete(runId);
+    }
+  }
+
   /** embedded_agent_host.answer_agent_input: persist one answer, continue the same run exactly once. */
-  async answerInput(runId: string, requestId: string, body: { answer_id: string; selected_option_ids?: string[]; free_text?: string; skipped?: boolean }, options: RunOptions = {}): Promise<Json> {
+  async answerInput(
+    runId: string,
+    requestId: string,
+    body: {
+      answer_id: string;
+      selected_option_ids?: string[];
+      free_text?: string;
+      skipped?: boolean;
+      decisions?: Record<string, "allow" | "deny">;
+    },
+    options: RunOptions = {},
+  ): Promise<Json> {
     const state = this.deps.state;
     const answer: Json = {
       answer_id: String(body.answer_id || "").trim(),
@@ -910,53 +1776,120 @@ export class AgentHost {
       free_text: String(body.free_text || "").slice(0, 4000),
     };
     if (body.skipped) answer.skipped = true;
-    const stored = await state.answerInputRequest(runId, requestId, answer);
-    if (!stored.ok) {
-      const errors = stored.error === "invalid" ? stored.errors || [] : stored.error === "not_found" ? ["input request 不存在于该 Run。"] : ["input request 已有不同的回答；拒绝覆盖。"];
-      return { ok: false, error_code: stored.error, errors, ...(stored.request ? { request: stored.request } : {}) };
+    if (body.decisions !== undefined) answer.decisions = body.decisions as Json;
+
+    const clean = redactSecrets(answer);
+    const digest = await canonicalJsonDigest(clean);
+
+    const existingRun = await state.loadRun(runId);
+    const existingReq = await state.store.getInputRequest(requestId);
+    if (!existingReq || existingReq.run_id !== runId) {
+      return { ok: false, error_code: "not_found", errors: ["input request 不存在于该 Run。"] };
     }
-    const request = stored.request;
-    const run = await state.loadRun(runId);
-    const result: Json = { ok: true, request, duplicate: stored.duplicate, run };
-    if (stored.duplicate) return { ...result, warnings: ["相同回答已持久化；没有重复续跑。"] };
-    await state.appendEvent(runId, "input.answered", { request_id: requestId, answer_id: answer.answer_id });
-    if (!await state.consumeInputRequest(requestId)) {
-      return { ...result, run: await state.loadRun(runId) || run, warnings: ["该回答已触发过续跑；返回当前持久化状态。"] };
+    if (existingReq.status === "answered") {
+      if (existingReq.answer_digest === digest) {
+        return { ok: true, request: existingReq, duplicate: true, run: existingRun, warnings: ["相同回答已持久化；没有重复续跑。"] };
+      }
+      return { ok: false, error_code: "conflict", errors: ["input request 已有不同的回答；拒绝覆盖。"], request: existingReq };
     }
-    const effective = request.answer || answer;
-    const answerText = "The user answered your earlier question (persisted answer, the only "
-      + "authoritative content). Continue the original goal; do not ask the "
-      + "same question again.\n"
-      + (effective.skipped ? "The user skipped this question: proceed with the most reasonable default and state that assumption briefly.\n" : "")
-      + JSON.stringify({ question: request.question, answer: effective })
-      + "\nOriginal goal:\n" + String(run?.goal || "");
-    const previous = this.continuationLocks.get(runId) || Promise.resolve();
-    const work = previous.catch(() => undefined).then(async () => {
-      const latest = await state.loadRun(runId);
-      if (!latest || latest.status === "cancelled") return { ...result, run: latest || run, warnings: ["Run 已取消；回答已持久化但未续跑。"] };
-      let continued: RunResult;
-      try {
-        continued = await this.startRun({ message: answerText, resumeRunId: runId, continuation: true, options });
-      } catch (cause) {
-        const failedMessage = cause instanceof Error ? cause.message : String(cause);
-        const current = await state.loadRun(runId);
-        const saved = current
-          ? await state.saveRun({ ...current, status: "failed", failure_reason: failedMessage }, { type: "runtime.failed", payload: { phase: "input_continuation", error: failedMessage } })
-          : null;
-        continued = { ok: false, run: saved as AgentRun, assistant_message: "", pending_actions: [], errors: [failedMessage] };
+    if (existingReq.status !== "pending") {
+      return { ok: false, error_code: "conflict", errors: ["input request 已过期或已有不同的回答；拒绝覆盖。"], request: existingReq };
+    }
+    const preViolations = validateInputAnswer(existingReq, clean);
+    if (preViolations.length) {
+      return { ok: false, error_code: "invalid", errors: preViolations, request: existingReq };
+    }
+
+    const inflight = this.inflightAnswers.get(requestId);
+    if (inflight) {
+      if (inflight.digest === digest) {
+        const saved = await inflight.persisted;
+        const latestRun = await state.loadRun(runId) || existingRun;
+        if (saved && saved.status === "answered" && saved.answer_digest === digest) {
+          return { ok: true, request: saved, duplicate: true, run: latestRun, warnings: ["相同回答已持久化；没有重复续跑。"] };
+        }
+      }
+      throw new CoreError("这个对话还有一轮在运行：请等待当前这轮结束。", "conflict");
+    }
+
+    const convId = String(existingRun?.conversation_id || "").trim();
+    let resolvePersisted!: (req: AgentInputRequest | null) => void;
+    const persisted = new Promise<AgentInputRequest | null>((resolve) => { resolvePersisted = resolve; });
+    const inflightEntry = { digest, persisted };
+    this.inflightAnswers.set(requestId, inflightEntry);
+
+    let abortController: AbortController | null = null;
+    let ticket: AdmissionTicket | null = null;
+    try {
+      if (convId) {
+        if (this.conversationPhase.has(convId)) {
+          throw new CoreError("这个对话还有一轮在运行：请等待当前这轮结束。", "conflict");
+        }
+        abortController = new AbortController();
+        this.conversationAbortControllers.set(convId, abortController);
+        this.conversationPhase.set(convId, "admitting");
+      }
+      ticket = await this.admit(runId);
+
+      const stored = await state.answerInputRequest(runId, requestId, answer);
+      if (!stored.ok) {
+        resolvePersisted(stored.request ?? null);
+        const errors = stored.error === "invalid" ? stored.errors || [] : stored.error === "not_found" ? ["input request 不存在于该 Run。"] : ["input request 已有不同的回答；拒绝覆盖。"];
+        return { ok: false, error_code: stored.error, errors, ...(stored.request ? { request: stored.request } : {}) };
+      }
+      resolvePersisted(stored.request);
+      if (this.inflightAnswers.get(requestId) === inflightEntry) this.inflightAnswers.delete(requestId);
+
+      const request = stored.request;
+      const run = await state.loadRun(runId);
+      const result: Json = { ok: true, request, duplicate: stored.duplicate, run };
+      if (stored.duplicate) return { ...result, warnings: ["相同回答已持久化；没有重复续跑。"] };
+
+      await state.appendEvent(runId, "input.answered", { request_id: requestId, answer_id: answer.answer_id });
+      if (!await state.consumeInputRequest(requestId)) {
+        return { ...result, run: await state.loadRun(runId) || run, warnings: ["该回答已触发过续跑；返回当前持久化状态。"] };
+      }
+
+      const freeText = String(clean.free_text || "").trim();
+      if (convId && request.kind === "approval" && freeText) {
+        await this.conversations.append(convId, { role: "user", content: freeText });
+      }
+
+      const continued = await this.continueInputRequest({
+        runId,
+        request,
+        answer: request.answer || clean,
+        run,
+        options,
+        abortSignal: abortController?.signal,
+        ticket,
+        onAssistantCommitted: convId
+          ? async (assistant) => {
+            if (assistant) {
+              await this.conversations.append(convId, { role: "assistant", content: assistant });
+            }
+          }
+          : undefined,
+      });
+      if (continued.abortedBeforeStart) {
+        return { ...result, run: continued.run, warnings: ["Run 已取消；回答已持久化但未续跑。"] };
       }
       return {
         ...result,
-        run: continued.run || result.run,
-        continuation: continued,
-        ...(continued.ok ? {} : { warnings: ["回答已持久化；Agent 续跑失败，请查看 Run 的失败原因。"] }),
+        run: continued.continuation?.run || continued.run,
+        continuation: continued.continuation,
+        ...(continued.continuation?.ok ? {} : { warnings: ["回答已持久化；Agent 续跑失败，请查看 Run 的失败原因。"] }),
       };
-    });
-    this.continuationLocks.set(runId, work);
-    try {
-      return await work;
+    } catch (cause) {
+      resolvePersisted(null);
+      throw cause;
     } finally {
-      if (this.continuationLocks.get(runId) === work) this.continuationLocks.delete(runId);
+      if (this.inflightAnswers.get(requestId) === inflightEntry) this.inflightAnswers.delete(requestId);
+      ticket?.release();
+      if (convId && this.conversationAbortControllers.get(convId) === abortController) {
+        this.conversationAbortControllers.delete(convId);
+        this.conversationPhase.delete(convId);
+      }
     }
   }
 }

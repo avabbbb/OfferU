@@ -246,6 +246,54 @@ export function statusMoveError(current: JobStatus | undefined, next: JobStatus)
   return null;
 }
 
+const ISO_OFFSET_RE = /([Zz]|[+-]\d{2}:?\d{2})$/;
+
+function formatEpochWithOffset(epochMs: number, offsetSuffix: string | null): string {
+  const pad2 = (value: number) => String(value).padStart(2, "0");
+  const pad3 = (value: number) => String(value).padStart(3, "0");
+  if (offsetSuffix === null) {
+    const date = new Date(epochMs);
+    return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}.${pad3(date.getMilliseconds())}`;
+  }
+  if (offsetSuffix === "Z" || offsetSuffix === "z") {
+    return new Date(epochMs).toISOString();
+  }
+  const match = /^([+-])(\d{2}):?(\d{2})$/.exec(offsetSuffix);
+  if (!match) return new Date(epochMs).toISOString();
+  const sign = match[1] === "-" ? -1 : 1;
+  const offsetMinutes = sign * (Number(match[2]) * 60 + Number(match[3]));
+  const shifted = new Date(epochMs + offsetMinutes * 60_000);
+  const normSuffix = offsetSuffix.includes(":") ? offsetSuffix : `${offsetSuffix.slice(0, 3)}:${offsetSuffix.slice(3)}`;
+  return `${shifted.getUTCFullYear()}-${pad2(shifted.getUTCMonth() + 1)}-${pad2(shifted.getUTCDate())}T${pad2(shifted.getUTCHours())}:${pad2(shifted.getUTCMinutes())}:${pad2(shifted.getUTCSeconds())}.${pad3(shifted.getUTCMilliseconds())}${normSuffix}`;
+}
+
+/**
+ * Ensure `updated_at` strictly increases in ISO string order on consecutive writes
+ * to the same record, even within the same second or millisecond.
+ */
+function monotonicUpdatedAt(previousUpdatedAt: string | undefined, now: string): string {
+  if (!previousUpdatedAt || now > previousUpdatedAt) return now;
+  const prevMs = Date.parse(previousUpdatedAt);
+  if (Number.isNaN(prevMs)) return `${previousUpdatedAt}.1`;
+  const nowMs = Date.parse(now);
+  const baseMs = Number.isNaN(nowMs) ? prevMs : Math.max(prevMs, nowMs);
+  const offsetSuffix = ISO_OFFSET_RE.exec(previousUpdatedAt)?.[1] ?? null;
+
+  let candidateMs = baseMs + 1;
+  let candidate = formatEpochWithOffset(candidateMs, offsetSuffix);
+  if (candidate > previousUpdatedAt) return candidate;
+
+  // Unsigned-Z strings without milliseconds ("...SSZ") sort after "...SS.mmmZ" because 'Z' > '.';
+  // advance to the next whole second so lexicographic order and epoch time both strictly increase.
+  candidateMs = Math.floor(baseMs / 1000) * 1000 + 1000;
+  for (let step = 0; step < 10; step += 1) {
+    candidate = formatEpochWithOffset(candidateMs, offsetSuffix);
+    if (candidate > previousUpdatedAt && Date.parse(candidate) > prevMs) return candidate;
+    candidateMs += 1000;
+  }
+  return `${previousUpdatedAt}.1`;
+}
+
 async function logChange(
   store: CoreStore,
   data: { actor: string; summary: string; type: RecordType; record_id: number; before: PlainRecord | null; after: PlainRecord | null; now: string; op?: string },
@@ -386,7 +434,8 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
   const jobId = typeof data.job_id === "number" || data.job_id === null
     ? (data.job_id as number | null)
     : existing?.job_id ?? null;
-  const record = await store.put(type, data, { id, jobId, now: ctx.now, createdAt: existing?.created_at ?? options.createdAt });
+  const writeNow = existing ? monotonicUpdatedAt(existing.updated_at, ctx.now) : ctx.now;
+  const record = await store.put(type, data, { id, jobId, now: writeNow, createdAt: existing?.created_at ?? options.createdAt });
   const changeId = await logChange(store, {
     actor: ctx.actor,
     summary,
@@ -394,7 +443,7 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
     record_id: record.id,
     before,
     after: plain(record),
-    now: ctx.now,
+    now: writeNow,
     op: ctx.op,
   });
   bumpStoreEpoch(store);
@@ -484,10 +533,11 @@ async function undoChangeUnsafe(store: CoreStore, args: Args, ctx: CoreContext):
     await store.remove(row.type, row.record_id);
   } else {
     const { job_id: jobId = null, ...data } = row.before;
+    const undoNow = monotonicUpdatedAt(current?.updated_at ?? (row.after === null ? row.at : undefined), ctx.now);
     await store.put(row.type, data, {
       id: row.record_id,
       jobId: typeof jobId === "number" || jobId === null ? jobId : null,
-      now: ctx.now,
+      now: undoNow,
       createdAt: current?.created_at,
       replace: true,
       restore: true,

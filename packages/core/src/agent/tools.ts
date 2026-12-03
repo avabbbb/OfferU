@@ -23,6 +23,8 @@ export interface AgentToolResult {
 }
 
 export interface AgentTool extends LlmToolSpec {
+  /** Keep the tool registered for runtime enforcement while hiding it from model tool specs. */
+  hiddenFromModel?: boolean;
   execute(args: Record<string, unknown>, context: AgentToolContext): Promise<AgentToolResult>;
 }
 

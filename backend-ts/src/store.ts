@@ -369,6 +369,10 @@ export class SqliteCoreStore implements CoreStore {
     return run;
   }
 
+  inTransaction(): boolean {
+    return Boolean(this.txContext.getStore());
+  }
+
   async changeStats(actor: string, since: string): Promise<{ count: number; last: string | null }> {
     this.syncExternal();
     const key = `${actor}|${since}`;

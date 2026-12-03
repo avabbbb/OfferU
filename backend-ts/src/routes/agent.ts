@@ -80,6 +80,7 @@ export function agentHost(deps: AppDeps): AgentHost {
       // Settings page「并发数」: read on every admission, so a change applies without a restart.
       maxConcurrentRuns: async () => (deps.config ? (await deps.config.get()).max_concurrent_agent_runs : 3),
       defaultMaxSteps: async () => (deps.config ? normalizeMaxSteps((await deps.config.get()).agent_max_steps) : undefined),
+      defaultPermissionMode: async () => (deps.config ? (await deps.config.get()).agent_default_permission_mode : undefined),
       prepareAttachments: deps.attachmentFiles
         ? (message, ids) => prepareAttachmentMessage(attachmentDeps(deps), message, ids)
         : undefined,
@@ -114,6 +115,7 @@ export interface RunRequest {
   reasoning_effort: ReasoningEffort;
   approval_mode: "auto" | "ask";
   sandbox?: "read_only" | "workspace_write";
+  initial_permission_mode?: "read_only" | "edit" | "full";
   attachments: string[];
   steer_if_busy?: boolean;
   idempotency_key?: string;
@@ -138,6 +140,12 @@ export function parseRunRequest(raw: unknown): RunRequest {
   if (approval !== "auto" && approval !== "ask") throw new CoreError("approval_mode 只能是 auto / ask", "invalid");
   const sandbox = body.sandbox === undefined || body.sandbox === null || body.sandbox === "" ? undefined : str(body.sandbox);
   if (sandbox !== undefined && sandbox !== "read_only" && sandbox !== "workspace_write") throw new CoreError("sandbox 只能是 read_only / workspace_write", "invalid");
+  const initialPermission = body.initial_permission_mode === undefined || body.initial_permission_mode === null || body.initial_permission_mode === ""
+    ? undefined
+    : str(body.initial_permission_mode);
+  if (initialPermission !== undefined && initialPermission !== "read_only" && initialPermission !== "edit" && initialPermission !== "full") {
+    throw new CoreError("initial_permission_mode 只能是 read_only / edit / full", "invalid");
+  }
   const attachments = body.attachments === undefined ? [] : body.attachments;
   if (!Array.isArray(attachments) || attachments.length > 8) throw new CoreError("attachments 最多 8 个", "invalid");
   const skill = str(body.skill_id || "auto");
@@ -160,6 +168,7 @@ export function parseRunRequest(raw: unknown): RunRequest {
     reasoning_effort: effort,
     approval_mode: approval as RunRequest["approval_mode"],
     ...(sandbox ? { sandbox: sandbox as NonNullable<RunRequest["sandbox"]> } : {}),
+    ...(initialPermission ? { initial_permission_mode: initialPermission as NonNullable<RunRequest["initial_permission_mode"]> } : {}),
     attachments: attachments.map(String),
     ...(body.steer_if_busy === true ? { steer_if_busy: true } : {}),
     ...(typeof body.idempotency_key === "string" && body.idempotency_key.trim() ? { idempotency_key: body.idempotency_key.trim().slice(0, 128) } : {}),
@@ -173,6 +182,7 @@ function runOptions(body: RunRequest): RunOptions {
     reasoning_effort: body.reasoning_effort,
     approval_mode: body.approval_mode,
     sandbox: body.sandbox,
+    initial_permission_mode: body.initial_permission_mode,
     max_steps: body.max_steps,
     journey_id: body.journey_id,
   };
@@ -237,14 +247,21 @@ function followResponse(c: Context<AppEnv>, host: AgentHost, runId: string, afte
 function eventQueue() {
   const items = new RingDeque<RawRunEvent>(64, 1024);
   let wake: (() => void) | null = null;
+  let closed = false;
   return {
     push(event: RawRunEvent) {
+      if (closed) return;
       if (!items.push(event)) return; // durable log stays authoritative
+      wake?.();
+    },
+    close() {
+      closed = true;
       wake?.();
     },
     async next(timeoutMs: number): Promise<RawRunEvent | null> {
       const first = items.shift();
       if (first !== undefined) return first;
+      if (closed) return null;
       await Promise.race([new Promise<void>((resolve) => { wake = resolve; }), sleep(timeoutMs)]);
       wake = null;
       return items.shift() ?? null;
@@ -359,6 +376,8 @@ export function registerAgent(app: Hono<AppEnv>): void {
     const host = agentHost(deps);
     if (body.run_id && await host.state.loadRun(body.run_id)) return followResponse(c, host, body.run_id, 0);
 
+    if (!body.steer_if_busy) host.assertConversationAvailable(body.conversation_id);
+
     return streamSSE(c, async (stream) => {
       const queue = eventQueue();
       let activeRunId = body.run_id || "";
@@ -377,8 +396,11 @@ export function registerAgent(app: Hono<AppEnv>): void {
           queue.push(event);
         },
       }).finally(() => { done = true; });
+      // The route awaits `task` below; attach a no-op handler so a preparation failure
+      // that is reported as the SSE `error` frame is not also an unhandled rejection.
+      task.catch(() => undefined);
       stream.onAbort(() => {
-        if (activeRunId) void host.markInterrupted(activeRunId).catch(() => undefined);
+        queue.close();
       });
       try {
         while (!done || queue.size) {
@@ -392,8 +414,6 @@ export function registerAgent(app: Hono<AppEnv>): void {
           event: "error",
           data: JSON.stringify(streamErrorPayload(cause, { run_id: activeRunId, task_id: body.task_id || "", provider_id: body.runtime_provider })),
         });
-      } finally {
-        if (stream.aborted && activeRunId) await host.markInterrupted(activeRunId).catch(() => undefined);
       }
     });
   });
@@ -432,18 +452,17 @@ export function registerAgent(app: Hono<AppEnv>): void {
     const message = str(raw?.message);
     if (!message || message.length > 4000) throw new CoreError("message 需要 1–4000 个字符", "invalid");
     const result = await host.steerRun(c.req.param("runId"), message);
-    if (result.disposition === "steered") {
-      const conversationId = String((result.run as Json | undefined)?.conversation_id || "");
-      if (conversationId) {
-        await host.conversations.append(conversationId, { role: "user", content: message, steered: true });
-      }
-    }
     return c.json({ ok: true, disposition: result.disposition || "not_running" });
   });
 
   app.post("/api/agent/runtime/runs/:runId/abort", async (c) => {
     const host = agentHost(c.get("deps"));
     return c.json(await host.abortRun(c.req.param("runId")));
+  });
+
+  app.post("/api/agent/runtime/conversations/:conversationId/abort", async (c) => {
+    const host = agentHost(c.get("deps"));
+    return c.json(await host.abortConversation(c.req.param("conversationId")));
   });
 
   app.get("/api/agent/runtime/runs/:runId/input-requests/pending", async (c) => {
@@ -458,11 +477,21 @@ export function registerAgent(app: Hono<AppEnv>): void {
     if (!answerId) throw new CoreError("answer_id 不能为空", "invalid");
     const selected = raw.selected_option_ids;
     if (selected !== undefined && selected !== null && !Array.isArray(selected)) throw new CoreError("selected_option_ids 必须是数组", "invalid");
+    const decisions = raw.decisions === undefined || raw.decisions === null
+      ? undefined
+      : raw.decisions;
+    if (decisions !== undefined) {
+      if (!decisions || typeof decisions !== "object" || Array.isArray(decisions)) throw new CoreError("decisions 必须是对象", "invalid");
+      for (const value of Object.values(decisions as Record<string, unknown>)) {
+        if (value !== "allow" && value !== "deny") throw new CoreError("decisions 的值只能是 allow / deny", "invalid");
+      }
+    }
     const result = await host.answerInput(c.req.param("runId"), c.req.param("requestId"), {
       answer_id: answerId,
       selected_option_ids: (selected as unknown[] | undefined || []).map(String),
       free_text: str(raw.free_text),
       skipped: Boolean(raw.skipped),
+      ...(decisions ? { decisions: decisions as Record<string, "allow" | "deny"> } : {}),
     });
     if (!result.ok) {
       const errors = (result.errors as unknown[] | undefined || []).map(String);
@@ -511,6 +540,17 @@ export function registerAgent(app: Hono<AppEnv>): void {
     return c.json(conversation);
   });
 
+  app.get("/api/agent/conversations/:id/permission-mode", async (c) => {
+    const host = agentHost(c.get("deps"));
+    return c.json(await host.getConversationPermissionMode(c.req.param("id")));
+  });
+
+  app.put("/api/agent/conversations/:id/permission-mode", async (c) => {
+    const host = agentHost(c.get("deps"));
+    const raw = await jsonBody(c) as Json;
+    return c.json(await host.setConversationPermissionMode(c.req.param("id"), raw?.permission_mode ?? raw?.mode));
+  });
+
   // 从某条消息分叉：复制前 upto 条消息成一个新对话（原对话不动，不复制 Run）。
   app.post("/api/agent/conversations/:id/branch", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as { upto?: unknown; content?: unknown; role?: unknown };
@@ -523,7 +563,10 @@ export function registerAgent(app: Hono<AppEnv>): void {
 
   app.delete("/api/agent/conversations/:id", async (c) => {
     const id = c.req.param("id");
-    return c.json({ ok: await agentHost(c.get("deps")).conversations.delete(id), conversation_id: id });
+    const host = agentHost(c.get("deps"));
+    const ok = await host.conversations.delete(id);
+    await host.state.store.deleteConversationEntries(id);
+    return c.json({ ok, conversation_id: id });
   });
 
   // ---- Agent writes timeline (core Agent writes directly; undo is the user's) ----

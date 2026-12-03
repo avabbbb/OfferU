@@ -9,20 +9,20 @@ import { ToolExecutionList } from "./EmbeddedAgentStreamView";
 import { AgentToolError } from "./AgentToolErrorCard";
 import { isToolFailure } from "@/lib/agentToolError";
 import { AgentAskPanel } from "./AgentAskPanel";
+import type { AgentInputAnswerResult } from "@/lib/agentAsk";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { applyRuntimeToolEvent, createInitialAgentStreamState, type AgentStreamState } from "@/lib/embeddedAgentStream";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Button } from "@/components/ui";
 import {
   AlertTriangle,
   Brain,
   Briefcase,
-  ClipboardCheck,
   ChevronDown,
   ChevronRight,
   ChevronUp,
   CornerDownRight,
   ArrowUp,
-  Hand,
   Library,
   Lock,
   History,
@@ -34,14 +34,14 @@ import {
   PenLine,
   Plus,
   RefreshCw,
+  ShieldAlert,
   Sparkles,
   Square,
   Trash2,
   Wrench,
   X,
-  Zap,
 } from "lucide-react";
-import { Button, Menu, Pill } from "@/components/ui";
+import { Menu, Pill } from "@/components/ui";
 import { useTool, type Job } from "@/lib/core";
 import { AgentMemoryDialog } from "./AgentMemoryDialog";
 import { AgentOutputPanels } from "./AgentOutputPanels";
@@ -57,6 +57,7 @@ import {
   type AgentToolCall,
   type AgentRunResponse,
 } from "@/lib/api";
+import { configApi } from "@/lib/configApi";
 import { AGENT_COMPOSE_EVENT, drainAgentCompose } from "@/lib/agentCompose";
 import { presentAgentToolCall } from "@/lib/agentToolPresentation";
 import { safeClientErrorMessage } from "@/lib/safe-error";
@@ -77,7 +78,16 @@ import { ContextUsageRing } from "@/components/ui/agent/ContextUsageRing";
 import Link from "next/link";
 import { agentRecovery, MODEL_SETTINGS_ROUTE } from "@/lib/agentRecovery";
 import { quickActionsForStage } from "@/lib/quickActions";
-import { AgentComposerControls, resolveComposerChoice, useComposerOptions, useModelCatalog } from "./AgentComposerControls";
+import {
+  AgentComposerControls,
+  FullPermissionConfirmDialog,
+  isPermissionMode,
+  PERMISSION_MODE_META,
+  resolveComposerChoice,
+  useComposerOptions,
+  useModelCatalog,
+  type PermissionMode,
+} from "./AgentComposerControls";
 import { AgentOrb, AnimatedPlaceholder, ComposerGrip, useComposerWidth } from "./AgentComposerChrome";
 import { AgentOrbIcon, AgentWorkingOrb } from "./AgentWorkingOrb";
 import { agentOrbState } from "@/lib/agentWorkingOrb";
@@ -109,6 +119,71 @@ interface PanelMessage {
   replyToPreview?: string;
 }
 
+function appendContinuationFallback(
+  messages: PanelMessage[],
+  continuationMessage: string,
+  runId: string,
+): PanelMessage[] {
+  const trimmed = continuationMessage.trim();
+  if (!trimmed) return messages;
+  let lastUserIndex = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i].role === "user" && messages[i].content.trim()) {
+      lastUserIndex = i;
+      break;
+    }
+  }
+  const alreadyPresent = messages
+    .slice(lastUserIndex + 1)
+    .some((message) => !message.partial && message.role === "assistant" && message.content.trim() === trimmed);
+  if (alreadyPresent) return messages;
+  return [
+    ...messages,
+    {
+      id: `${runId}-continuation-${messages.length}`,
+      role: "assistant",
+      content: continuationMessage,
+    },
+  ];
+}
+
+function mergePersistedReviewMessages(
+  current: PanelMessage[],
+  persisted: Array<{ role: "user" | "assistant"; content: string }>,
+  conversationId: string,
+  continuationMessage: string,
+  runId: string,
+): PanelMessage[] {
+  let cursor = 0;
+  const additions: PanelMessage[] = [];
+  for (let i = 0; i < persisted.length; i += 1) {
+    const item = persisted[i];
+    const targetRole = item.role === "user" ? "user" : "assistant";
+    const targetContent = String(item.content || "").trim();
+    if (!targetContent) continue;
+    let found = -1;
+    for (let j = cursor; j < current.length; j += 1) {
+      const existing = current[j];
+      if (existing.partial) continue;
+      if (existing.role === targetRole && existing.content.trim() === targetContent) {
+        found = j;
+        break;
+      }
+    }
+    if (found >= 0) {
+      cursor = found + 1;
+    } else {
+      additions.push({
+        id: `${conversationId}-refresh-${i}-${targetRole}`,
+        role: targetRole,
+        content: String(item.content),
+      });
+    }
+  }
+  const merged = additions.length ? [...current, ...additions] : current;
+  return appendContinuationFallback(merged, continuationMessage, runId);
+}
+
 function browserStorage(): Storage | null {
   try {
     return typeof window !== "undefined" ? window.localStorage : null;
@@ -124,6 +199,57 @@ interface ResumeCandidate {
   status: string;
 }
 
+interface OtherConversationNotice {
+  conversationId: string;
+  title: string;
+  kind: "approval" | "ask" | "input";
+}
+
+function isBusyConflictError(err: unknown): boolean {
+  if (!err || typeof err !== "object") {
+    return typeof err === "string" && (/API Error:\s*409\b/.test(err) || err.includes("还有一轮在运行"));
+  }
+  const status = (err as { status?: unknown }).status;
+  if (status === 409) return true;
+  const message = err instanceof Error
+    ? err.message
+    : typeof (err as { message?: unknown }).message === "string"
+      ? String((err as { message?: unknown }).message)
+      : "";
+  return /API Error:\s*409\b/.test(message) || message.includes("还有一轮在运行");
+}
+
+function runRequiresUserInput(run?: AgentRunRecord | null, topLevelInputRequest?: unknown): boolean {
+  if (!run) return false;
+  const status = String(run.status || "");
+  if (status === "cancelled" || status === "failed" || status === "expired") return false;
+  const finalResult = (run.final_result || {}) as Record<string, unknown>;
+  if (finalResult.approval_cancelled === true) return false;
+  if (topLevelInputRequest && typeof topLevelInputRequest === "object") {
+    const req = topLevelInputRequest as Record<string, unknown>;
+    return !req.status || req.status === "pending";
+  }
+  if (finalResult.requires_input === false) return false;
+  const inputReq = finalResult.input_request as Record<string, unknown> | null | undefined;
+  if (inputReq && typeof inputReq === "object") {
+    if (inputReq.status && inputReq.status !== "pending") return false;
+    return finalResult.requires_input === true || !inputReq.status || inputReq.status === "pending";
+  }
+  return finalResult.requires_input === true;
+}
+
+function isValidOtherPendingRun(run: AgentRunRecord): boolean {
+  return runRequiresUserInput(run);
+}
+
+function clearRunPendingInputFlag(run: AgentRunRecord | null): AgentRunRecord | null {
+  if (!run) return null;
+  const finalResult = run.final_result ? { ...run.final_result } : {};
+  delete finalResult.requires_input;
+  delete finalResult.input_request;
+  return { ...run, final_result: finalResult };
+}
+
 /** 一个正在跑的发送：每轮自己的流式文字、工具进度和进度提示，并发时互不覆盖。 */
 interface InFlightTurn {
   id: string;
@@ -136,21 +262,11 @@ interface InFlightTurn {
   toolStream: AgentStreamState;
 }
 
-interface ParkedRun {
-  id: string;
-  status: string;
-}
-
-const PARKED_RUN_LABELS: Record<string, string> = {
-  waiting_input: "等你回答",
-  interrupted: "已中断，可恢复",
-};
-
 const RESUMABLE_RUN_STATUSES = new Set([
   "queued",
   "running",
-  "interrupted",
 ]);
+const OTHER_RUNNING_STATUSES = new Set(["queued", "running", "planning", "executing"]);
 
 /** Irreversible steps the Agent queued for the user; the Run itself already finished. */
 function pendingCountOf(run?: AgentRunRecord | null) {
@@ -231,10 +347,28 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
   useEffect(() => setContextUsage(null), [conversationId]);
   const [conversationTitle, setConversationTitle] = useState("新对话");
   const [resumeCandidate, setResumeCandidate] = useState<ResumeCandidate | null>(null);
+  const [otherPendingRuns, setOtherPendingRuns] = useState<OtherConversationNotice[]>([]);
+  const [otherRunningRuns, setOtherRunningRuns] = useState<Array<{ conversationId: string; title: string }>>([]);
+  const [pendingRefreshTick, setPendingRefreshTick] = useState(0);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const activeRunIdRef = useRef<string | null>(null);
+  activeRunIdRef.current = activeRunId;
   const [activeRun, setActiveRun] = useState<AgentRunRecord | null>(null);
-  const [interruptedRunId, setInterruptedRunId] = useState<string | null>(null);
+  const [provisionalPendingRunId, setProvisionalPendingRunId] = useState<string | null>(null);
+  const [askSubmittingRunId, setAskSubmittingRunId] = useState<string | null>(null);
+  const [loadingConversationId, setLoadingConversationId] = useState<string | null>(null);
   const [composerOptions, setComposerOptions] = useComposerOptions();
+  const [globalDefaultPermissionMode, setGlobalDefaultPermissionMode] = useState<PermissionMode>("edit");
+  const [newConversationPermissionMode, setNewConversationPermissionMode] = useState<PermissionMode>("edit");
+  const [conversationPermissionMode, setConversationPermissionMode] = useState<PermissionMode | null>(null);
+  const [fullPermissionDialogOpen, setFullPermissionDialogOpen] = useState(false);
+  const [permissionNotice, setPermissionNotice] = useState("");
+  const newConvPermOverriddenRef = useRef(false);
+  const effectivePermissionMode: PermissionMode = conversationId
+    ? (conversationPermissionMode ?? "edit")
+    : newConversationPermissionMode;
+  const effectivePermissionModeRef = useRef(effectivePermissionMode);
+  effectivePermissionModeRef.current = effectivePermissionMode;
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [skillHubOpen, setSkillHubOpen] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
@@ -274,13 +408,20 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
   const turnSeqRef = useRef(0);
   const suppressResumePromptRef = useRef(false);
   const currentConvRef = useRef<string | null>(null);
+  const deletedConversationIdsRef = useRef<Set<string>>(new Set());
   // D-2：导航只"分离"正在跑的流，不中断它；分离的流结果不再写进当前界面。
-  const [parkedRuns, setParkedRuns] = useState<ParkedRun[]>([]);
   const detachedControllersRef = useRef<Set<AbortController>>(new Set());
   const [reviewPending, setReviewPending] = useState(0);
-  // 当前 Run 在等用户回答 Ask 或可恢复。这只决定"新消息开新一轮前先把它停放"，
-  // 从不禁用输入。待确认的不可逆操作不挡 Run：它们在全局待确认列表里。
-  const runNeedsUser = Boolean(interruptedRunId) || reviewPending > 0;
+  const activeRunHasPendingInput = Boolean(
+    activeRunId
+    && activeRun
+    && activeRun.id === activeRunId
+    && runRequiresUserInput(activeRun),
+  );
+  // 当前 Run 在等用户回答 Ask 或确认卡：同步结合已加载卡片数、流中/响应待输入标志、提交中锁与 Run 快照，消除异步竞态空白期。
+  const runNeedsUser = reviewPending > 0
+    || Boolean(activeRunId && (provisionalPendingRunId === activeRunId || askSubmittingRunId === activeRunId))
+    || activeRunHasPendingInput;
   // 同一时间只跑一个 Run：在跑时 Enter 是插话（/steer），Tab 是排队（托盘，这一轮结束后依次发）。
   const loading = inFlightTurns.length > 0 || runActionPending;
   const busyRef = useRef(loading);
@@ -317,16 +458,53 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
     setInput(text);
     window.requestAnimationFrame(() => composerInputRef.current?.focus());
   };
+  const syncGlobalDefaultPermission = useCallback(async () => {
+    try {
+      const cfg = (await configApi.get()) as { agent_default_permission_mode?: unknown } | null;
+      const mode: PermissionMode = isPermissionMode(cfg?.agent_default_permission_mode)
+        ? cfg.agent_default_permission_mode
+        : "edit";
+      setGlobalDefaultPermissionMode(mode);
+      if (!currentConvRef.current && !newConvPermOverriddenRef.current) {
+        setNewConversationPermissionMode(mode);
+      }
+    } catch {
+      // Keep default "edit" when config endpoint is unavailable.
+    }
+  }, []);
+
+  const applyPermissionModeChange = useCallback(async (nextMode: PermissionMode) => {
+    if (nextMode === effectivePermissionModeRef.current) return;
+    const targetConvId = currentConvRef.current;
+    setPermissionNotice("");
+    setError("");
+    if (!targetConvId) {
+      newConvPermOverriddenRef.current = true;
+      setNewConversationPermissionMode(nextMode);
+      return;
+    }
+    try {
+      const res = await agentRuntimeApi.setConversationPermissionMode(targetConvId, nextMode);
+      if (currentConvRef.current !== targetConvId) return;
+      const savedMode: PermissionMode = isPermissionMode(res?.permission_mode) ? res.permission_mode : nextMode;
+      setConversationPermissionMode(savedMode);
+      if (busyRef.current) {
+        setPermissionNotice(`权限已切换为「${PERMISSION_MODE_META[savedMode].label}」：不打断当前运行，将在下一轮生效。`);
+      }
+    } catch (err: any) {
+      setError(safeClientErrorMessage(err, "切换对话权限失败"));
+    }
+  }, []);
+
   const slashCommands: SlashAction[] = [
     { id: "new", label: "新对话", description: "清空当前窗格，开一个新对话", group: "对话", hint: "/new", keywords: ["new", "clear", "清空"], icon: <Plus size={15} />, run: () => startNewConversation() },
     { id: "history", label: "历史对话", description: "↑↓ 选择，Enter 打开", group: "对话", hint: "/history", keywords: ["history", "切换", "对话"], icon: <History size={15} />, run: () => { void refreshConversations(); setHistoryOpen(true); } },
     { id: "model", label: "切换模型", description: "服务 › 模型 › 思考强度", group: "输入", hint: "/model", keywords: ["model", "模型", "思考", "强度", "effort"], icon: <Sparkles size={15} />, run: () => setModelMenuOpen(true) },
-    { id: "ask", label: "模式 · 询问", description: "每一步写入都先问你", group: "输入", hint: "/ask", keywords: ["mode", "模式"], icon: <Hand size={15} />, run: () => setComposerOptions({ approvalMode: "ask" }) },
-    { id: "auto", label: "模式 · 自动", description: "可撤销的直接做，不可撤销的才问你", group: "输入", hint: "/auto", keywords: ["mode", "模式"], icon: <Zap size={15} />, run: () => setComposerOptions({ approvalMode: "auto" }) },
-    { id: "skills", label: "Skill Hub", description: "看 OfferU 的技能和沙箱设置", group: "输入", hint: "/skills", keywords: ["skill", "技能", "方法", "hub", "沙箱", "sandbox"], icon: <Library size={15} />, run: () => setSkillHubOpen(true) },
+    { id: "readonly", label: "权限 · 只读", description: "只查、只给建议，任何修改数据的操作都会被拦下", group: "输入", hint: "/readonly", keywords: ["permission", "权限", "sandbox", "沙箱", "只读", "read"], icon: <Lock size={15} />, run: () => { void applyPermissionModeChange("read_only"); } },
+    { id: "edit", label: "权限 · 可修改", description: "常规写入直接生效并可撤销；高风险操作先弹确认卡", group: "输入", hint: "/edit", keywords: ["permission", "权限", "可修改", "edit", "write"], icon: <PenLine size={15} />, run: () => { void applyPermissionModeChange("edit"); } },
+    { id: "full", label: "权限 · 完全权限", description: "所有操作直接执行，删除记录、改状态与覆盖主简历不再确认", group: "输入", hint: "/full", keywords: ["permission", "权限", "完全权限", "full"], icon: <ShieldAlert size={15} />, run: () => { if (effectivePermissionModeRef.current !== "full") setFullPermissionDialogOpen(true); } },
+    { id: "skills", label: "Skill Hub", description: "看 OfferU 的技能和权限设置", group: "输入", hint: "/skills", keywords: ["skill", "技能", "方法", "hub", "权限", "sandbox"], icon: <Library size={15} />, run: () => setSkillHubOpen(true) },
     { id: "memory", label: "记忆与偏好", description: "查看、确认或忘记 Agent 的长期记忆与偏好", group: "输入", hint: "/memory", keywords: ["memory", "记忆", "偏好", "确认", "忘记"], icon: <Brain size={15} />, run: () => setMemoryOpen(true) },
-    { id: "readonly", label: "沙箱 · 只读", description: "只查、只给建议，写入一律拦下", group: "输入", hint: "/readonly", keywords: ["sandbox", "沙箱", "只读", "read"], icon: <Lock size={15} />, run: () => setComposerOptions({ sandbox: "read_only" }) },
-    { id: "write", label: "沙箱 · 可写", description: "可以改档案、岗位和文档（可撤销）", group: "输入", hint: "/write", keywords: ["sandbox", "沙箱", "可写", "write"], icon: <PenLine size={15} />, run: () => setComposerOptions({ sandbox: "workspace_write" }) },
     { id: "attach", label: "添加附件", description: "图片、PDF 或 PPT", group: "输入", hint: "/attach", keywords: ["file", "image", "附件", "图片", "文件"], icon: <Paperclip size={15} />, run: () => attachmentInputRef.current?.click() },
     ...[...quickActionsForStage(latestStage), ...EMPTY_SUGGESTIONS.map((item) => ({ label: item.label, prompt: item.prompt }))].map((action, index): SlashAction => ({
       id: `quick-${index}`, label: action.label, description: action.prompt, group: "快捷任务", keywords: [action.prompt], icon: <ListTodo size={15} />, run: () => fillComposer(action.prompt),
@@ -387,20 +565,30 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
       setRunActionPending(false);
       setInFlightTurns([]);
       setToolStream(createInitialAgentStreamState());
+      activeRunIdRef.current = null;
       setActiveRun(null);
       setActiveRunId(null);
-      setInterruptedRunId(null);
+      setProvisionalPendingRunId(null);
+      setAskSubmittingRunId(null);
+      setLoadingConversationId(null);
       setPendingActionCount(0);
       setReviewPending(0);
       setConversationId(null);
       setConversationTitle("新对话");
       setResumeCandidate(null);
+      setOtherPendingRuns([]);
+      setOtherRunningRuns([]);
       setConversations([]);
       setError("");
+      setPermissionNotice("");
+      setFullPermissionDialogOpen(false);
+      setConversationPermissionMode(null);
+      newConvPermOverriddenRef.current = false;
+      setNewConversationPermissionMode(globalDefaultPermissionMode);
     };
     window.addEventListener("offeru-career-reset", cleared);
     return () => window.removeEventListener("offeru-career-reset", cleared);
-  }, []);
+  }, [globalDefaultPermissionMode]);
 
   useEffect(() => () => {
     const controllers = [...turnControllersRef.current.values()];
@@ -410,14 +598,9 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
 
   useEffect(() => {
     refreshConversations();
-  }, []);
+    void syncGlobalDefaultPermission();
+  }, [syncGlobalDefaultPermission]);
 
-  useEffect(() => {
-    const el = composerInputRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(Math.max(el.scrollHeight, 66), 144)}px`;
-  }, [input]);
 
   useEffect(() => {
     if (!stickRef.current) return;
@@ -453,26 +636,11 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
     }
   };
 
-  /** 把等用户处理的 Run 收进"停放"条：状态已持久化，随时可回来处理，绝不隐式取消。 */
-  const parkActiveRun = () => {
-    if (!activeRunId || !runNeedsUser) return;
-    const status = interruptedRunId ? "interrupted" : "waiting_input";
-    const parkedId = activeRunId;
-    setParkedRuns((current) => [
-      ...current.filter((item) => item.id !== parkedId),
-      { id: parkedId, status },
-    ]);
-    setActiveRunId(null);
-    setActiveRun(null);
-    setPendingActionCount(0);
-    setInterruptedRunId(null);
-  };
-
-  /** Run 在跑时把一句话交给它（Enter / 发送键 / 托盘里的「插话」）。支持发单前合并窗口，没送到就放回队首不丢。 */
+  /** Run 在跑时把一句话交给它（Enter / 发送键 / 托盘里的「插话」）。没送到就放回队首，不丢。 */
   const steerActiveRun = async (content: string) => {
     const runId = activeRunId;
     const conversationAtSteer = conversationId;
-    if (!runId && !conversationAtSteer) {
+    if (!runId) {
       setQueue((current) => enqueueFront(current, content, conversationAtSteer));
       return;
     }
@@ -488,10 +656,7 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
         if (result.disposition !== "steered") putBack();
       } else if (conversationAtSteer) {
         const result = await agentRuntimeApi.steerConversation(conversationAtSteer, content, `steer_${Date.now()}_${turnSeqRef.current}`);
-        if (result.steered) {
-          // Coalesced or steered cleanly into the active run; no extra bubble needed.
-        } else if (result.ok && result.assistant_message) {
-          // Edge case: the previous run had just finished so the backend executed a fresh turn directly.
+        if (!result.steered && result.ok && result.assistant_message) {
           setMessages((prev) => [
             ...prev,
             {
@@ -501,7 +666,7 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
               replyToPreview: result.reply_to_preview || undefined,
             },
           ]);
-        } else {
+        } else if (!result.steered) {
           putBack();
         }
       }
@@ -562,7 +727,89 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
     const attachments = withAttachments ? composerAttachments.takeForSend() : [];
     const quoted = fromComposer ? quote : null;
     if (fromComposer) { setInput(""); setQuote(null); }
-    await startTurn(withQuote(typed || ATTACHMENT_ONLY_MESSAGE, quoted), attachments, { jobId });
+    await startTurn(withQuote(typed || ATTACHMENT_ONLY_MESSAGE, quoted), attachments, {
+      jobId,
+      draft: fromComposer ? typed : undefined,
+      restoreQuote: quoted,
+    });
+  };
+
+  /** Ctrl+Enter / Cmd+Enter：按对话立即中止当前运行，等待槽位释放完成后发送新消息。 */
+  const interruptAndSend = async () => {
+    if (composerAttachments.uploading) return;
+    const rawInput = input;
+    const typed = rawInput.trim();
+    const withAttachments = composerAttachments.readyCount > 0;
+    if (!typed && !withAttachments) return;
+    const quoted = quote;
+    const content = withQuote(typed || ATTACHMENT_ONLY_MESSAGE, quoted);
+    const attachments = withAttachments ? composerAttachments.takeForSend() : [];
+    const modeAtInterrupt = effectivePermissionModeRef.current;
+    const targetConvId = currentConvRef.current ?? conversationId;
+    const targetRunId = activeRunIdRef.current ?? activeRunId;
+
+    setInput("");
+    setQuote(null);
+    setSentPulse(true);
+    if (pulseTimer.current) window.clearTimeout(pulseTimer.current);
+    pulseTimer.current = window.setTimeout(() => setSentPulse(false), 520);
+
+    setRunActionPending(true);
+    setProgressText("正在打断当前运行...");
+    setError("");
+    setPermissionNotice("");
+
+    turnControllersRef.current.forEach((controller) => {
+      detachedControllersRef.current.add(controller);
+      if (!controller.signal.aborted) controller.abort();
+    });
+    turnControllersRef.current.clear();
+    lastSendRef.current = null;
+    setInFlightTurns([]);
+
+    let abortedConversationId: string | null = null;
+    try {
+      if (targetConvId) {
+        const result = await agentRuntimeApi.abortConversation(targetConvId);
+        abortedConversationId = String(result.run?.conversation_id || targetConvId);
+      } else if (targetRunId) {
+        const result = await agentRuntimeApi.abort(targetRunId);
+        // 新对话尚未拿到 conversation_id 时，abort 返回的 Run 仍带着服务端会话 id；
+        // 用它续发，避免立即重发落到第二个会话、把第一轮已提交的工具结果孤立。
+        abortedConversationId = String(result.run?.conversation_id || "");
+      }
+    } catch (err: any) {
+      setRunActionPending(false);
+      setProgressText("");
+      setError(safeClientErrorMessage(err, "打断当前运行失败"));
+      setInput((current) => current || rawInput);
+      if (quoted) setQuote((current) => current ?? quoted);
+      composerAttachments.restore(attachments);
+      return;
+    }
+
+    setRunActionPending(false);
+    setProgressText("");
+    if (abortedConversationId) {
+      currentConvRef.current = abortedConversationId;
+      setConversationId(abortedConversationId);
+      // 新对话首轮打断：conversationId 一旦变为非空，effectivePermissionMode 会改取
+      // conversationPermissionMode；必须同步补上档位，否则 full 的红色安全提示会回退成 edit。
+      setConversationPermissionMode((prev) => prev ?? modeAtInterrupt);
+      setQueue((current) => rebindConversation(current, null, abortedConversationId));
+    }
+    activeRunIdRef.current = null;
+    setActiveRunId(null);
+    setActiveRun(null);
+    setProvisionalPendingRunId(null);
+    setAskSubmittingRunId(null);
+    setReviewPending(0);
+    await startTurn(content, attachments, {
+      bypassDedup: true,
+      draft: typed,
+      restoreQuote: quoted,
+      conversationIdOverride: abortedConversationId || undefined,
+    });
   };
 
   const patchTurn = (turnId: string, patch: (turn: InFlightTurn) => InFlightTurn) => {
@@ -572,19 +819,28 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
   const startTurn = async (
     content: string,
     attachments: ComposerAttachment[] = [],
-    options: { fromQueue?: boolean; jobId?: number | null } = {},
+    options: {
+      fromQueue?: boolean;
+      bypassDedup?: boolean;
+      jobId?: number | null;
+      draft?: string;
+      restoreQuote?: string | null;
+      /** 打断旧 Run 后立即续发时，显式沿用服务端已有会话，避免 setState 尚未生效导致另建会话。 */
+      conversationIdOverride?: string | null;
+    } = {},
   ) => {
     if (!content) return;
-    // 双击 / 连按回车防重：同一段文字 800ms 内只开一轮（队列里的不算重复）。
+    // 双击 / 连按回车防重：同一段文字 800ms 内只开一轮（队列与立即打断重发不走防重）。
     const now = Date.now();
     const last = lastSendRef.current;
-    if (!options.fromQueue && last && last.content === content && now - last.at < 800) {
+    if (!options.bypassDedup && !options.fromQueue && last && last.content === content && now - last.at < 800) {
       composerAttachments.restore(attachments);
       return;
     }
-    lastSendRef.current = { content, at: now };
-    parkActiveRun();
-    let currentConversationId = conversationId;
+    const sendToken = { content, at: now };
+    lastSendRef.current = sendToken;
+    const draft = options.draft ?? (content === ATTACHMENT_ONLY_MESSAGE && attachments.length > 0 ? "" : content);
+    let currentConversationId = options.conversationIdOverride ?? conversationId;
     if (options.jobId && (!currentConversationId || !currentConversationId.startsWith(`conv_job_${options.jobId}_`))) {
       const existing = conversations.find((item) => item.job_id === options.jobId);
       currentConversationId = existing?.id || `conv_job_${options.jobId}_${Math.random().toString(16).slice(2, 14)}`;
@@ -600,6 +856,7 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
     // 被导航分离到后台的流：结果只落在它自己的对话里，绝不写进当前界面。
     const isDetached = () => detachedControllersRef.current.has(controller) || controller.signal.aborted;
     let streamState = createInitialAgentStreamState();
+    let sawTurnInputRequested = false;
     // 已经流出的正文 / 思考：Run 中断或失败时用它保留半截回答，完成时挂上思考过程。
     const streamed = { text: "", reasoning: "", reasoningStartedAt: 0, reasoningEndedAt: 0 };
     const deltaBatcher = createFrameBatcher<{ text: string; reasoning: string; at: number }>((items) => {
@@ -634,7 +891,9 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
       { id: turnId, progressText: "正在发送...", streamingText: "", toolStream: streamState },
     ]);
     setError("");
+    setPermissionNotice("");
 
+    const modeAtStart = effectivePermissionModeRef.current;
     const choice = resolveComposerChoice(modelCatalog, composerOptions);
     try {
       const runtimeResponse = await agentRuntimeApi.start(
@@ -644,8 +903,8 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
           llm_config_id: choice.service?.config_id ?? composerOptions.llmConfigId,
           model: choice.modelId,
           reasoning_effort: choice.reasoningEffort,
-          approval_mode: composerOptions.approvalMode,
-          sandbox: composerOptions.sandbox === "read_only" ? "read_only" : "workspace_write",
+          initial_permission_mode: modeAtStart,
+          sandbox: modeAtStart === "read_only" ? "read_only" : "workspace_write",
           attachments: sentAttachments.map((item) => item.id),
         },
         (event, data) => {
@@ -666,7 +925,16 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
           streamState = applyRuntimeToolEvent(streamState, event, data || {});
           const nextStream = streamState;
           const eventRunId = String(data?.run_id || "");
-          if (eventRunId) setActiveRunId(eventRunId);
+          if (eventRunId) {
+            activeRunIdRef.current = eventRunId;
+            setActiveRunId(eventRunId);
+          }
+          if (event === "input.required" || event === "approval.requested") {
+            sawTurnInputRequested = true;
+            const pendingRunId = eventRunId || activeRunIdRef.current;
+            if (pendingRunId) setProvisionalPendingRunId(pendingRunId);
+            window.dispatchEvent(new Event("offeru-ask-refresh"));
+          }
           const progress = progressForEvent(event, data?.payload?.operation);
           const usage = contextUsageFromEvent(data);
           if (usage) setContextUsage(usage);
@@ -679,12 +947,21 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
         controller.signal,
       );
       if (isDetached()) return;
+      const topLevelInputReq = (runtimeResponse as unknown as Record<string, unknown>).input_request;
       if (!runtimeResponse.ok) {
-        setActiveRunId(runtimeResponse.run.id);
+        const failedRunId = runtimeResponse.run.id;
+        activeRunIdRef.current = failedRunId;
+        setActiveRunId(failedRunId);
         setActiveRun(runtimeResponse.run);
+        if (sawTurnInputRequested || runRequiresUserInput(runtimeResponse.run, topLevelInputReq)) {
+          setProvisionalPendingRunId(failedRunId);
+        }
         if (runtimeResponse.conversation_id) {
           currentConvRef.current = runtimeResponse.conversation_id;
           setConversationId(runtimeResponse.conversation_id);
+          if (!currentConversationId) {
+            setConversationPermissionMode((prev) => prev ?? modeAtStart);
+          }
         }
         throw new Error(runtimeResponse.errors?.join("；") || "内置助手执行失败");
       }
@@ -704,12 +981,34 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
       if (response.conversation_id) {
         currentConvRef.current = response.conversation_id;
         setConversationId(response.conversation_id);
-        // 新对话第一次保存：排在「新对话」下的消息跟过去。
-        if (!currentConversationId) setQueue((current) => rebindConversation(current, null, response.conversation_id!));
+        // 新对话第一次保存：排在「新对话」下的消息跟过去，并保留首轮发送时的权限档位。
+        if (!currentConversationId) {
+          setConversationPermissionMode((prev) => prev ?? modeAtStart);
+          setQueue((current) => rebindConversation(current, null, response.conversation_id!));
+        } else if (options.conversationIdOverride) {
+          // 打断首轮后立即续发时 override 已是服务端会话，但打断前排在「新对话」下的条目仍绑在 null。
+          setQueue((current) => rebindConversation(current, null, response.conversation_id!));
+        }
       }
       if (response.conversation_title) setConversationTitle(response.conversation_title);
-      setActiveRunId(runtimeResponse.run.id);
+      const completedRunId = runtimeResponse.run.id;
+      const sameRun = activeRunIdRef.current === completedRunId;
+      const needsInputFromResponse = sawTurnInputRequested
+        || runRequiresUserInput(runtimeResponse.run, topLevelInputReq);
+      activeRunIdRef.current = completedRunId;
+      setActiveRunId(completedRunId);
       setActiveRun(runtimeResponse.run);
+      if (needsInputFromResponse) {
+        setProvisionalPendingRunId(completedRunId);
+        if (!sawTurnInputRequested) {
+          window.dispatchEvent(new Event("offeru-ask-refresh"));
+        }
+      } else {
+        setProvisionalPendingRunId((prev) => (prev === completedRunId ? null : prev));
+        if (sameRun) {
+          window.dispatchEvent(new Event("offeru-ask-refresh"));
+        }
+      }
       setMessages((prev) => [...prev, assistantMessage]);
       setToolStream(streamState);
       setPendingActionCount(pendingCountOf(runtimeResponse.run));
@@ -718,11 +1017,26 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
       deltaBatcher.cancel();
       if (isDetached()) return;
       if (err instanceof Error && err.name === "AbortError") return;
+      if (isBusyConflictError(err)) {
+        if (lastSendRef.current === sendToken) lastSendRef.current = null;
+        const userMessageId = "user-" + turnId;
+        setMessages((prev) => prev.filter((message) => message.id !== userMessageId));
+        setError(safeClientErrorMessage(err, "OfferU 请求失败"));
+        if (options.fromQueue) {
+          setQueue((current) => enqueueFront(current, content, currentConversationId));
+        } else {
+          setInput((current) => current || draft);
+          if (options.restoreQuote) setQuote((current) => current ?? options.restoreQuote!);
+          composerAttachments.restore(attachments);
+        }
+        return;
+      }
       // Run 中断 / 失败：已经流出来的文字留在对话里（本地，标明没写完），不随错误一起消失。
       const partial = partialReplyFrom(streamed.text, err);
       if (partial) setMessages((prev) => [...prev, { id: "assistant-partial-" + turnId, role: "assistant", ...partial }]);
       setError(safeClientErrorMessage(err, "OfferU 请求失败"));
-      setInput((current) => current || (content === ATTACHMENT_ONLY_MESSAGE && attachments.length > 0 ? "" : content));
+      setInput((current) => current || draft);
+      if (options.restoreQuote) setQuote((current) => current ?? options.restoreQuote!);
       composerAttachments.restore(attachments);
     } finally {
       deltaBatcher.cancel();
@@ -748,34 +1062,18 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
     return () => window.removeEventListener(AGENT_COMPOSE_EVENT, take);
   }, []);
 
-  // 这一轮结束（且不在等用户、没有报错）→ 发队列里下一条本次排的消息。
+  // 这一轮结束（且不在切换加载、不在等用户、没有报错）→ 发队列里下一条本次排的消息。
   useEffect(() => {
-    if (loading || runNeedsUser || error) return;
+    if (loading || loadingConversationId !== null || runNeedsUser || error) return;
     const next = nextArmed(queue, conversationId);
     if (!next) return;
     setQueue((current) => removeQueued(current, next.id));
     void startTurnRef.current(next.text, [], { fromQueue: true });
-  }, [loading, runNeedsUser, error, queue, conversationId]);
-
-  const restoreParkedRun = async (id: string) => {
-    if (loading) return;
-    try {
-      const { run } = await agentRuntimeApi.run(id);
-      parkActiveRun();
-      setParkedRuns((current) => current.filter((item) => item.id !== id));
-      setActiveRunId(run.id);
-      setActiveRun(run);
-      setPendingActionCount(pendingCountOf(run));
-      setInterruptedRunId(run.status === "interrupted" ? run.id : null);
-    } catch (err: any) {
-      setError(safeClientErrorMessage(err, "读取待处理任务失败"));
-    }
-  };
+  }, [loading, loadingConversationId, runNeedsUser, error, queue, conversationId]);
 
   /**
    * D-2：切换或新建对话只把当前流"分离"到后台，不中断 Run，也不取消等用户处理的 Run。
-   * 等待中的 Run 已持久化，可在历史对话、输入框上方的待处理条或统一审核入口继续处理。
-   * 不 abort——abort 会断开 SSE 并让后端把 Run 标成 interrupted。
+   * 等待中的 Run 已持久化，可在历史对话或切换回原对话继续处理。
    */
   const detachActiveStream = () => {
     turnControllersRef.current.forEach((controller) => {
@@ -791,15 +1089,22 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
     setResumeCandidate(null);
     detachActiveStream();
     currentConvRef.current = null;
+    setLoadingConversationId(null);
+    newConvPermOverriddenRef.current = false;
+    setConversationPermissionMode(null);
+    setNewConversationPermissionMode(globalDefaultPermissionMode);
+    setPermissionNotice("");
     setToolStream(createInitialAgentStreamState());
-    setParkedRuns([]);
     setConversationId(null);
     setConversationTitle("新对话");
+    activeRunIdRef.current = null;
     setActiveRunId(null);
     setActiveRun(null);
-    setInterruptedRunId(null);
+    setProvisionalPendingRunId(null);
+    setAskSubmittingRunId(null);
     setPendingActionCount(0);
     setReviewPending(0);
+    setPendingRefreshTick((n) => n + 1);
     setHistoryOpen(false);
     setMessages([
       {
@@ -808,6 +1113,7 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
         content: "新对话已开始，直接描述你的求职任务。",
       },
     ]);
+    void syncGlobalDefaultPermission();
   };
 
   const loadConversation = async (id: string) => {
@@ -815,26 +1121,39 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
     setResumeCandidate(null);
     detachActiveStream();
     currentConvRef.current = id;
+    setLoadingConversationId(id);
     setError("");
+    setPermissionNotice("");
+    setConversationPermissionMode(null);
+    setHistoryOpen(false);
     setToolStream(createInitialAgentStreamState());
-    setParkedRuns([]);
+    void agentRuntimeApi
+      .getConversationPermissionMode(id)
+      .then((perm) => {
+        if (currentConvRef.current !== id) return;
+        setConversationPermissionMode(isPermissionMode(perm?.permission_mode) ? perm.permission_mode : "edit");
+      })
+      .catch(() => {
+        if (currentConvRef.current === id) setConversationPermissionMode("edit");
+      });
     try {
       const conversation = await agentSupportApi.conversation(id);
+      if (currentConvRef.current !== id) return;
       setConversationId(conversation.id);
       setConversationTitle(conversation.title || "历史对话");
+      activeRunIdRef.current = null;
       setActiveRunId(null);
       setActiveRun(null);
-      setInterruptedRunId(null);
+      setProvisionalPendingRunId(null);
+      setAskSubmittingRunId(null);
       setPendingActionCount(0);
       setReviewPending(0);
-      setHistoryOpen(false);
       setMessages(
         (conversation.messages || []).map((message, index) => ({
           id: `${conversation.id}-${index}`,
           role: message.role,
           content: message.content,
           attachments: message.role === "user" ? message.attachments : undefined,
-          steered: message.role === "user" ? message.steered : undefined,
           replyToPreview: message.role === "assistant" ? message.reply_to_preview : undefined,
         }))
       );
@@ -842,6 +1161,7 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
         conversation_id: conversation.id,
         limit: 1,
       });
+      if (currentConvRef.current !== id) return;
       const latestRun = runResult.runs[0];
       setActiveRun(latestRun || null);
       if (latestRun) {
@@ -852,18 +1172,68 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
           ));
         } catch { /* Keep the saved conversation visible if event history is unavailable. */ }
       }
+      if (currentConvRef.current !== id) return;
       if (latestRun) {
+        activeRunIdRef.current = latestRun.id;
         setActiveRunId(latestRun.id);
+        setProvisionalPendingRunId(runRequiresUserInput(latestRun) ? latestRun.id : null);
         setPendingActionCount(pendingCountOf(latestRun));
       }
-      if (latestRun?.status === "interrupted") {
-        setActiveRunId(latestRun.id);
-        setInterruptedRunId(latestRun.id);
-      }
+      setPendingRefreshTick((n) => n + 1);
     } catch (err: any) {
-      setError(safeClientErrorMessage(err, "加载历史对话失败"));
+      if (currentConvRef.current === id) {
+        setError(safeClientErrorMessage(err, "加载历史对话失败"));
+      }
+    } finally {
+      if (currentConvRef.current === id) {
+        setLoadingConversationId((prev) => (prev === id ? null : prev));
+      }
     }
   };
+
+  useEffect(() => {
+    let cancelled = false;
+    const convSnapshot = conversationId;
+    const titleById = new Map(conversations.map((item) => [item.id, item.title || "历史对话"]));
+    const refreshOtherConversations = async () => {
+      try {
+        const result = await agentRuntimeApi.runs({ limit: 50 });
+        if (cancelled || currentConvRef.current !== convSnapshot) return;
+        const latestByConv = new Map<string, AgentRunRecord>();
+        for (const run of result.runs || []) {
+          const cid = String(run.conversation_id || "").trim();
+          if (!cid || cid === convSnapshot || deletedConversationIdsRef.current.has(cid)) continue;
+          const prev = latestByConv.get(cid);
+          if (!prev || String(run.updated_at || "") > String(prev.updated_at || "")) {
+            latestByConv.set(cid, run);
+          }
+        }
+        const pending: OtherConversationNotice[] = [];
+        const running: Array<{ conversationId: string; title: string }> = [];
+        for (const [cid, run] of latestByConv) {
+          const title = titleById.get(cid) || "其他对话";
+          if (isValidOtherPendingRun(run)) {
+            const inputReq = (run.final_result?.input_request ?? null) as Record<string, unknown> | null;
+            const kind = inputReq?.kind === "approval" ? "approval" : inputReq?.kind === "ask" ? "ask" : "input";
+            pending.push({ conversationId: cid, title, kind });
+          } else if (OTHER_RUNNING_STATUSES.has(String(run.status || ""))) {
+            running.push({ conversationId: cid, title });
+          }
+        }
+        setOtherPendingRuns(pending);
+        setOtherRunningRuns(running);
+      } catch {
+        if (!cancelled) {
+          setOtherPendingRuns([]);
+          setOtherRunningRuns([]);
+        }
+      }
+    };
+    void refreshOtherConversations();
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId, conversations, pendingRefreshTick]);
 
   useEffect(() => {
     if (conversationId || conversations.length === 0 || suppressResumePromptRef.current) return;
@@ -899,10 +1269,17 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
     let disposed = false;
     let refreshSequence = 0;
     const handleRunReviewRefresh = (event: Event) => {
-      const runId = String((event as CustomEvent<{ run_id?: string }>).detail?.run_id || "");
-      if (!runId || runId !== activeRunId) return;
+      const detail = (event as CustomEvent<{ run_id?: string; continuation_message?: string }>).detail;
+      const runId = String(detail?.run_id || "");
+      const continuationMessage = String(detail?.continuation_message || "");
+      if (!runId || runId !== activeRunIdRef.current) return;
       const targetConversationId = currentConvRef.current;
-      if (!targetConversationId) return;
+      if (!targetConversationId) {
+        if (continuationMessage.trim()) {
+          setMessages((current) => appendContinuationFallback(current, continuationMessage, runId));
+        }
+        return;
+      }
       const sequence = ++refreshSequence;
       void (async () => {
         try {
@@ -914,35 +1291,35 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
             || run.id !== runId
           ) return;
           setActiveRun(run);
+          if (runRequiresUserInput(run)) {
+            setProvisionalPendingRunId(run.id);
+          }
           setPendingActionCount(pendingCountOf(run));
-          setInterruptedRunId(run.status === "interrupted" ? runId : null);
 
-          // Read persisted conversation messages after the Run refresh. Never
-          // turn a decision receipt/continuation envelope into an assistant reply.
           const conversation = await agentSupportApi.conversation(targetConversationId);
           if (
             disposed
             || sequence !== refreshSequence
             || currentConvRef.current !== targetConversationId
           ) return;
-          const persistedAssistantMessages = (conversation.messages || [])
-            .filter((message) => message.role === "assistant" && String(message.content || "").trim())
-            .map((message, index) => ({
-              id: `${targetConversationId}-refresh-${index}`,
-              role: "assistant" as const,
-              content: String(message.content),
-            }));
-          setMessages((current) => {
-            const seen = new Set(current.filter((message) => message.role === "assistant").map((message) => message.content));
-            const additions = persistedAssistantMessages.filter((message) => {
-              if (seen.has(message.content)) return false;
-              seen.add(message.content);
-              return true;
-            });
-            return additions.length ? [...current, ...additions] : current;
-          });
+          setMessages((current) =>
+            mergePersistedReviewMessages(
+              current,
+              conversation.messages || [],
+              targetConversationId,
+              continuationMessage,
+              runId,
+            ),
+          );
         } catch {
-          // The next refresh event or reload re-reads the persisted Run.
+          if (
+            !disposed
+            && sequence === refreshSequence
+            && currentConvRef.current === targetConversationId
+            && continuationMessage.trim()
+          ) {
+            setMessages((current) => appendContinuationFallback(current, continuationMessage, runId));
+          }
         }
       })();
     };
@@ -958,6 +1335,7 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
     setError("");
     try {
       await agentSupportApi.deleteConversation(id);
+      deletedConversationIdsRef.current.add(id);
       if (conversationId === id) await startNewConversation();
       await refreshConversations();
     } catch (err: any) {
@@ -965,75 +1343,80 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
     }
   };
 
-  const abortPendingRun = async () => {
-    if (!activeRunId || loading) return;
-    setRunActionPending(true);
-    setProgressText("正在取消当前 Run...");
-    setError("");
-    try {
-      const result = await agentRuntimeApi.abort(activeRunId);
-      setActiveRun(result.run);
-      setActiveRunId(null);
-      setInterruptedRunId(null);
-      setPendingActionCount(0);
-      setReviewPending(0);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `assistant-abort-${Date.now()}`,
-          role: "assistant",
-          content: "已取消当前 Run。待确认列表里的操作不会因此执行。",
-        },
-      ]);
-    } catch (err: any) {
-      setError(safeClientErrorMessage(err, "取消 Run 失败"));
-    } finally {
-      setRunActionPending(false);
-    }
-  };
-  // Ask 回答落地后刷新同一 Run；只有后端返回的助手消息才进入对话。
-  const handleReviewChanged = (result: {
-    run?: { id?: string; status?: string } & Record<string, unknown>;
-  }) => {
-    const runRecord = result.run as AgentRunRecord | undefined;
-    if (runRecord) setActiveRun(runRecord);
-    const runId = runRecord?.id || activeRunId;
-    if (runId) window.dispatchEvent(new CustomEvent("offeru-run-review-refresh", { detail: { run_id: runId } }));
-  };
+  const handleAskPendingStateChange = useCallback(
+    (state: { pending: number; runId: string; authoritative: boolean; submitting?: boolean }) => {
+      if (state.runId !== activeRunIdRef.current) return;
+      setReviewPending(state.pending);
+      const isSubmitting = Boolean(state.submitting);
+      setAskSubmittingRunId(isSubmitting ? state.runId : null);
+      if (state.pending > 0 || isSubmitting) {
+        setProvisionalPendingRunId(state.runId);
+        return;
+      }
+      if (state.authoritative) {
+        setProvisionalPendingRunId((prev) => (prev === state.runId ? null : prev));
+        setActiveRun((prev) => (prev && prev.id === state.runId ? clearRunPendingInputFlag(prev) : prev));
+      }
+    },
+    [],
+  );
 
-  const resumeInterruptedRun = async () => {
-    if (!interruptedRunId || loading) return;
-    setRunActionPending(true);
-    setProgressText("正在从已保存的 Agent 会话恢复任务...");
-    setError("");
-    try {
-      const runtimeResponse = await agentRuntimeApi.resume(interruptedRunId);
-      if (!runtimeResponse.ok) {
-        throw new Error(runtimeResponse.errors?.join("；") || "恢复 Run 失败");
-      }
-      const response = toPanelResponse(runtimeResponse);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `assistant-resume-${Date.now()}`,
-          role: "assistant",
-          content: response.assistant_message,
-          response,
-        },
-      ]);
-      setPendingActionCount(pendingCountOf(runtimeResponse.run));
-      setActiveRunId(runtimeResponse.run.id);
-      setActiveRun(runtimeResponse.run);
-      setInterruptedRunId(null);
-      if (response.conversation_title) {
-        setConversationTitle(response.conversation_title);
-      }
-      refreshConversations();
-    } catch (err: any) {
-      setError(safeClientErrorMessage(err, "恢复 Run 失败"));
-    } finally {
-      setRunActionPending(false);
+  // Ask / 确认卡回答落地后刷新同一 Run 并同步对话记录（含 continuation 兜底）。
+  const handleReviewChanged = (result: AgentInputAnswerResult) => {
+    const runRecord = result.run as AgentRunRecord | undefined;
+    const continuation = result.continuation as
+      | { assistant_message?: unknown; input_request?: unknown; ok?: unknown; error?: unknown }
+      | undefined;
+    const continuationInputReq = continuation?.input_request;
+    const continuationFailed = continuation?.ok === false || runRecord?.status === "failed";
+    const resolvedRunId = runRecord?.id || activeRunIdRef.current || activeRunId;
+    const resolvedConversationId = String(runRecord?.conversation_id || "").trim();
+    const activeConversationId = String(currentConvRef.current || "").trim();
+    const switchedConversation = Boolean(resolvedConversationId && activeConversationId)
+      && resolvedConversationId !== activeConversationId;
+    // 用户在确认卡提交期间切走（新对话 / 其他对话）后，旧 Run 的 answer 响应不能再写当前界面：
+    // 只刷新侧栏的「其他对话待处理」提示，消息、activeRun、错误都留给仍打开该对话的视图。
+    if (!resolvedRunId || resolvedRunId !== activeRunIdRef.current || switchedConversation) {
+      setPendingRefreshTick((n) => n + 1);
+      return;
     }
+    const stillNeedsInput = runRequiresUserInput(runRecord ?? null, continuationInputReq);
+    if (continuationFailed) {
+      setError(
+        String(
+          continuation?.error
+          || result.errors?.join("；")
+          || runRecord?.failure_reason
+          || "操作确认后继续执行失败",
+        ),
+      );
+    }
+    if (runRecord) {
+      setActiveRun(runRecord);
+    } else if (!stillNeedsInput && resolvedRunId) {
+      setActiveRun((prev) => (prev && prev.id === resolvedRunId ? clearRunPendingInputFlag(prev) : prev));
+    }
+    if (resolvedRunId) {
+      if (stillNeedsInput) {
+        setProvisionalPendingRunId(resolvedRunId);
+      } else if (runRecord && !continuationFailed) {
+        setProvisionalPendingRunId((prev) => (prev === resolvedRunId ? null : prev));
+      }
+    }
+    setPendingRefreshTick((n) => n + 1);
+    const continuationMessage = String(continuation?.assistant_message || "");
+    const runId = resolvedRunId;
+    if (!currentConvRef.current || !runId) {
+      if (continuationMessage.trim()) {
+        setMessages((current) => appendContinuationFallback(current, continuationMessage, runId || "run"));
+      }
+      return;
+    }
+    window.dispatchEvent(
+      new CustomEvent("offeru-run-review-refresh", {
+        detail: { run_id: runId, continuation_message: continuationMessage },
+      }),
+    );
   };
 
   // 提醒和「接下来可以」每轮都会重算，只跟在最新一条回复下面，旧回复不重复贴。
@@ -1191,51 +1574,31 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
       )}
       <AgentScrollToLatest visible={awayFromBottom} onClick={scrollToLatest} />
       <AgentImageViewer />
-      <AgentSkillHub open={skillHubOpen} onOpenChange={setSkillHubOpen}
-        sandbox={composerOptions.sandbox === "read_only" ? "read_only" : "workspace_write"}
-        onSandboxChange={(mode) => setComposerOptions({ sandbox: mode })}
-        onTry={fillComposer} />
+      <AgentSkillHub
+        open={skillHubOpen}
+        onOpenChange={setSkillHubOpen}
+        permissionMode={effectivePermissionMode}
+        onPermissionModeChange={applyPermissionModeChange}
+        onTry={fillComposer}
+      />
+      <FullPermissionConfirmDialog
+        open={fullPermissionDialogOpen}
+        onCancel={() => setFullPermissionDialogOpen(false)}
+        onConfirm={() => {
+          setFullPermissionDialogOpen(false);
+          void applyPermissionModeChange("full");
+        }}
+      />
       <AgentMemoryDialog open={memoryOpen} onOpenChange={setMemoryOpen} />
       </div>
-
-      {interruptedRunId && (
-        <div className="agent-notice px-3 py-2.5">
-          <p className="text-[12px] font-semibold text-[var(--foreground)]">检测到中断的 Agent Run</p>
-          <p className="mt-1 text-[11.5px] leading-5 text-[var(--foreground-soft)]">
-            OfferU 不会自动重放工具。你可以从已保存的 Agent 会话恢复，或取消本次任务。
-          </p>
-          <div className="mt-2 flex gap-1.5">
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={resumeInterruptedRun}
-              disabled={loading}
-              className="flex-1 justify-center"
-            >
-              恢复 Run
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={abortPendingRun}
-              disabled={loading}
-              className="flex-1 justify-center"
-            >
-              取消
-            </Button>
-          </div>
-        </div>
-      )}
 
       {pendingActionCount > 0 && (
         <div className="agent-notice agent-notice-warn px-3 py-2.5">
           <p className="text-[12px] font-semibold text-[var(--foreground)]">有 {pendingActionCount} 步不可撤销的操作等你确认</p>
           <p className="mt-1 text-[11px] leading-4 text-[var(--foreground-soft)]">助手没有停下来等；你确认后才会执行，结果会在下一轮告诉它。</p>
           <Button
-            variant="primary"
-            size="sm"
             onClick={() => window.dispatchEvent(new Event("offeru-open-agent-actions"))}
-            className="mt-2 w-full justify-center"
+            className="mt-2 w-full"
           >
             打开待确认
           </Button>
@@ -1244,13 +1607,55 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
       {activeRunId && (
         <div data-testid="agent-ask-panel">
           <AgentAskPanel
-          runId={activeRunId}
-          onAnswered={handleReviewChanged}
-          onPendingChange={setReviewPending}
-        />
+            key={activeRunId}
+            runId={activeRunId}
+            onAnswered={handleReviewChanged}
+            onPendingStateChange={handleAskPendingStateChange}
+          />
         </div>
       )}
 
+
+      {otherPendingRuns.length > 0 && (
+        <div
+          role="status"
+          data-testid="agent-other-pending-notice"
+          className="agent-notice px-3 py-2 text-[length:var(--agent-fs-xs)] text-[var(--foreground-soft)]"
+        >
+          {(() => {
+            const hasApproval = otherPendingRuns.some((item) => item.kind === "approval");
+            const hasAsk = otherPendingRuns.some((item) => item.kind === "ask");
+            const kindLabel = hasApproval && !hasAsk ? "确认卡" : !hasApproval && hasAsk ? "提问" : "确认卡/提问";
+            const titles = otherPendingRuns.slice(0, 3).map((item) => `「${item.title}」`).join("、")
+              + (otherPendingRuns.length > 3 ? ` 等 ${otherPendingRuns.length} 个对话` : "");
+            return `其他对话（${titles}）有待处理的${kindLabel}，切换到对应对话即可处理。`;
+          })()}
+        </div>
+      )}
+
+      {(() => {
+        const visibleRunning = !conversationId && resumeCandidate
+          ? otherRunningRuns.filter((item) => item.conversationId !== resumeCandidate.conversationId)
+          : otherRunningRuns;
+        if (visibleRunning.length === 0) return null;
+        const titles = visibleRunning.slice(0, 3).map((item) => `「${item.title}」`).join("、")
+          + (visibleRunning.length > 3 ? ` 等 ${visibleRunning.length} 个对话` : "");
+        return (
+          <div
+            role="status"
+            data-testid="agent-other-running-notice"
+            className="agent-notice px-3 py-2 text-[length:var(--agent-fs-xs)] text-[var(--foreground-soft)]"
+          >
+            其他对话（{titles}）仍在后台运行中。
+          </div>
+        );
+      })()}
+
+      {permissionNotice && (
+        <div role="status" className="agent-notice px-3 py-2 text-[length:var(--agent-fs-xs)] text-[var(--foreground-soft)]">
+          {permissionNotice}
+        </div>
+      )}
 
       {error && (
         <div role="alert" className="agent-notice agent-notice-warn space-y-2 px-3 py-3 text-[length:var(--ou-type-xs)]">
@@ -1261,10 +1666,10 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
         </div>
       )}
 
-      {(parkedRuns.length > 0 || inFlightTurns.length > 1) && (
+      {inFlightTurns.length > 1 && (
         <div data-testid="agent-task-strip" className="agent-notice px-3 py-2">
-          <p className="mb-1 px-1 text-[11px] font-semibold text-[var(--foreground-muted)]">
-            任务 · {inFlightTurns.length + parkedRuns.length}
+          <p className="mb-1 px-1 text-[length:var(--agent-fs-xs)] font-semibold text-[var(--foreground-muted)]">
+            任务 · {inFlightTurns.length}
           </p>
           <div className="space-y-0.5">
             {inFlightTurns.map((turn) => {
@@ -1278,37 +1683,19 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
                 >
                   <AgentOrbIcon state={agentOrbState(turn.progressText, { streaming: Boolean(turn.streamingText) })} />
                   <span className="min-w-0 flex-1 truncate text-left text-[var(--foreground)]">{prompt}</span>
-                  <span className="max-w-[40%] shrink-0 truncate text-[10.5px] text-[var(--foreground-muted)]">
+                  <span className="max-w-[40%] shrink-0 truncate text-[length:var(--agent-fs-xs)] text-[var(--foreground-muted)]">
                     {turn.progressText || "进行中"}
                   </span>
                 </button>
               );
             })}
-            {parkedRuns.length > 0 && (
-              <div data-testid="agent-parked-runs" className="space-y-0.5">
-                {parkedRuns.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => void restoreParkedRun(item.id)}
-                    disabled={loading}
-                    className="agent-task-row disabled:opacity-50"
-                  >
-                    <ClipboardCheck size={12} className="shrink-0 text-[var(--primary-blue)]" />
-                    <span className="min-w-0 flex-1 truncate text-left text-[var(--foreground-soft)]">
-                      之前的任务{PARKED_RUN_LABELS[item.status] || "等你处理"}，状态已保存
-                    </span>
-                    <span className="shrink-0 text-[10.5px] font-semibold text-[var(--foreground)]">回去处理</span>
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
         </div>
       )}
 
-      {/* 输入区 */}
-      <footer className="agent-foot">
+      {/* 输入区：存在待处理 Ask 或确认卡时由 AgentAskPanel 统一接管输入 */}
+      {reviewPending === 0 && (
+        <footer className="agent-foot">
         <AgentQueueTray items={visibleQueue} busy={loading} paused={Boolean(error) || runNeedsUser} onSend={sendQueued} onEdit={editQueued}
           onRemove={(id) => setQueue((current) => removeQueued(current, id))} />
         <div
@@ -1317,7 +1704,7 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
           style={composerWidth.width === null ? undefined : { width: composerWidth.width }}
           data-testid="agent-composer"
           data-ou-listbox-anchor=""
-          data-mode={composerOptions.approvalMode}
+          data-permission-mode={effectivePermissionMode}
           data-working={working || undefined}
           data-has-input={input ? "" : undefined}
           data-sent={sentPulse || undefined}
@@ -1361,13 +1748,13 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
             rows={3}
             placeholder={
               working
-                ? "Enter 插话，交给正在跑的这一轮 · Tab 排到这一轮之后"
+                ? "Enter 插话 · Tab 排队 · Ctrl+Enter 立即打断重发"
                 : runNeedsUser
                   ? "继续对话或说明如何调整；当前待处理的任务会先保存，随时可回来"
                   : ""
             }
             aria-label="问 OfferU"
-            className="w-full resize-none bg-transparent px-1.5 py-1 text-[var(--foreground)] placeholder:text-[var(--foreground-faint)] focus-visible:outline-none"
+            className="w-full resize-none bg-transparent outline-none placeholder:text-[var(--foreground-faint)]"
             onPaste={(event) => {
               const files = Array.from(event.clipboardData.files);
               if (files.length === 0) return;
@@ -1393,6 +1780,9 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
               if (intent === "send" || intent === "steer") {
                 event.preventDefault();
                 sendFromComposer();
+              } else if (intent === "interrupt_send") {
+                event.preventDefault();
+                void interruptAndSend();
               } else if (intent === "queue") {
                 event.preventDefault();
                 queueFromComposer();
@@ -1430,8 +1820,15 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
                 <span key={composerAttachments.items.length} className="agent-composer-badge">{composerAttachments.items.length}</span>
               )}
             </button>
-            <AgentComposerControls options={composerOptions} onChange={setComposerOptions} services={modelCatalog}
-              modelOpen={modelMenuOpen} onModelOpenChange={setModelMenuOpen} />
+            <AgentComposerControls
+              options={composerOptions}
+              onChange={setComposerOptions}
+              permissionMode={effectivePermissionMode}
+              onPermissionModeChange={applyPermissionModeChange}
+              services={modelCatalog}
+              modelOpen={modelMenuOpen}
+              onModelOpenChange={setModelMenuOpen}
+            />
             {contextUsage && (
               <ContextUsageRing used={contextUsage.used} limit={contextUsage.window}
                 nearAt={Math.round((contextUsage.compactAt / contextUsage.window) * 100)} />
@@ -1455,7 +1852,8 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
             </button>
           </div>
         </div>
-      </footer>
+        </footer>
+      )}
     </div>
   );
 }

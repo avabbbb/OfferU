@@ -62,17 +62,17 @@ describe("AgentComposerControls", () => {
   });
 });
 
-describe("modeMenuItems (approval + sandbox)", () => {
-  it("offers 询问 / 自动 and 可写 / 只读, checking the current ones", () => {
+describe("modeMenuItems (three-tier permission)", () => {
+  it("offers 只读 / 可修改 / 完全权限 and checks the current mode", () => {
     const onChange = vi.fn();
-    const items = modeMenuItems({ ...OPTIONS, sandbox: "read_only" }, onChange) as Array<any>;
+    const items = modeMenuItems({ ...OPTIONS, permissionMode: "read_only" }, onChange) as Array<any>;
     const actions = items.filter((item) => item && typeof item === "object" && "label" in item);
-    expect(actions.map((item) => item.label)).toEqual(["询问", "自动", "可写", "只读"]);
-    expect(actions.filter((item) => item.checked).map((item) => item.label)).toEqual(["自动", "只读"]);
+    expect(actions.map((item) => item.label)).toEqual(["只读", "可修改", "完全权限"]);
+    expect(actions.filter((item) => item.checked).map((item) => item.label)).toEqual(["只读"]);
     actions[2].onSelect();
-    expect(onChange).toHaveBeenCalledWith({ sandbox: "workspace_write" });
-    // 没设沙箱时默认可写
+    expect(onChange).toHaveBeenCalledWith("full");
+    // 没设权限时默认「可修改」
     const defaults = (modeMenuItems(OPTIONS, onChange) as Array<any>).filter((item) => item?.checked).map((item) => item.label);
-    expect(defaults).toEqual(["自动", "可写"]);
+    expect(defaults).toEqual(["可修改"]);
   });
 });

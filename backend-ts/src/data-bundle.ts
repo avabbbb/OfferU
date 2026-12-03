@@ -30,6 +30,7 @@ import {
   type AgentRunEvent,
   type ChatMessage,
   type Conversation,
+  type ConversationEntry,
   type CoreContext,
   type FileStore,
   type MailAccount,
@@ -163,19 +164,31 @@ export async function exportBundle(
     // Job project threads carry the job's numeric id in their id (conv_job_<id>_…); ids change on a
     // fresh store, so each one also records the job's uid and the import re-points it.
     const jobUids = new Map((await deps.store.all("job")).map((job) => [job.id, recordUid(job)]));
+    const conversations = await runs.listConversations();
+    const runRows = await runs.listRuns({ limit: Number.MAX_SAFE_INTEGER });
+    const entryConvIds = new Set<string>([
+      ...conversations.map((c) => c.id),
+      ...runRows.map((r) => r.conversation_id).filter(Boolean),
+    ]);
+    const conversationEntries: Record<string, ConversationEntry[]> = {};
+    for (const convId of entryConvIds) {
+      const items = await runs.listConversationEntries(convId);
+      if (items.length) conversationEntries[convId] = items;
+    }
     const history = {
-      conversations: (await runs.listConversations()).map((conversation) => {
+      conversations: conversations.map((conversation) => {
         const jobUid = jobUids.get(conversation.job_id ?? jobIdFromConversationId(conversation.id) ?? 0);
         return jobUid ? { ...conversation, job_uid: jobUid } : conversation;
       }),
-      runs: await Promise.all((await runs.listRuns({ limit: Number.MAX_SAFE_INTEGER })).map(async (run) => ({
+      ...(Object.keys(conversationEntries).length ? { conversation_entries: conversationEntries } : {}),
+      runs: await Promise.all(runRows.map(async (run) => ({
         run,
         events: await runs.listEvents(run.id, -1, Number.MAX_SAFE_INTEGER),
         input_requests: await runs.listInputRequests(run.id),
         session: await runs.getSession(run.id),
       }))),
     };
-    if (history.conversations.length || history.runs.length) files.push({ path: BUNDLE_PATHS.agentHistory, content: json(history) });
+    if (history.conversations.length || history.runs.length || Object.keys(conversationEntries).length) files.push({ path: BUNDLE_PATHS.agentHistory, content: json(history) });
   }
 
   const secrets: BundleSecrets = {};
@@ -319,7 +332,7 @@ export async function importBundle(
     }
   }
 
-  type History = { conversations?: Array<Conversation & { job_uid?: string }>; runs?: Array<{ run: AgentRun; events?: AgentRunEvent[]; input_requests?: AgentInputRequest[]; session?: ChatMessage[] | null }> };
+  type History = { conversations?: Array<Conversation & { job_uid?: string }>; conversation_entries?: Record<string, ConversationEntry[]>; runs?: Array<{ run: AgentRun; events?: AgentRunEvent[]; input_requests?: AgentInputRequest[]; session?: ChatMessage[] | null }> };
   const history = parseJson<History>(byPath.get(BUNDLE_PATHS.agentHistory));
   if (history && deps.agentRuns) {
     const runs = deps.agentRuns;
@@ -329,6 +342,20 @@ export async function importBundle(
         for (const { job_uid: _jobUid, ...conversation } of history.conversations ?? []) {
           const id = renamed.get(conversation.id);
           await runs.putConversation(id === undefined ? conversation : { ...conversation, id: id.id, job_id: id.job_id });
+        }
+        for (const [oldConvId, rawEntries] of Object.entries(history.conversation_entries ?? {})) {
+          const moved = renamed.get(oldConvId);
+          const targetConvId = moved ? moved.id : oldConvId;
+          await runs.deleteConversationEntries(targetConvId);
+          const sorted = [...(rawEntries ?? [])].sort((a, b) => a.seq - b.seq);
+          for (const entry of sorted) {
+            await runs.appendConversationEntry(targetConvId, {
+              ...(moved ? {} : { id: entry.id }),
+              kind: entry.kind,
+              created_at: entry.created_at,
+              data: entry.data,
+            });
+          }
         }
         for (const item of history.runs ?? []) {
           const moved = renamed.get(item.run.conversation_id);

@@ -5,11 +5,11 @@
 // supports recording user corrections, distilling new skills, running A/B Eval verification,
 // activating verified skills into Agent prompts, and 1-click rollback.
 
-import { CheckCircle2, ChevronRight, FlaskConical, Lock, PencilLine, RotateCcw, Search, Sparkles } from "lucide-react";
+import { CheckCircle2, ChevronRight, FlaskConical, Lock, PencilLine, RotateCcw, Search, ShieldAlert, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Dialog, Field, Input, Pill, type Tone } from "@/components/ui";
 import { agentSupportApi, careerOsApi, type AgentSkillCatalog, type AgentSkillEntry, type DistilledSkillView } from "@/lib/api";
-import type { SandboxMode } from "./AgentComposerControls";
+import { FullPermissionConfirmDialog, PERMISSION_MODE_META, type PermissionMode } from "./AgentComposerControls";
 
 const DISTILLED_STATUS_META: Record<DistilledSkillView["spec"]["status"], { label: string; tone: Tone }> = {
   draft: { label: "草案", tone: "gray" },
@@ -25,11 +25,11 @@ export function filterSkills(skills: readonly AgentSkillEntry[], query: string):
   return skills.filter((skill) => [skill.id, skill.title, skill.when, skill.body, ...skill.keywords].some((text) => text.toLowerCase().includes(needle)));
 }
 
-export function AgentSkillHub({ open, onOpenChange, sandbox, onSandboxChange, onTry, load = agentSupportApi.skills }: {
+export function AgentSkillHub({ open, onOpenChange, permissionMode, onPermissionModeChange, onTry, load = agentSupportApi.skills }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  sandbox: SandboxMode;
-  onSandboxChange: (mode: SandboxMode) => void;
+  permissionMode: PermissionMode;
+  onPermissionModeChange: (mode: PermissionMode) => void | Promise<void>;
   /** 「试一下」：把示例说法填进输入框（不直接发）。 */
   onTry: (prompt: string) => void;
   load?: () => Promise<AgentSkillCatalog>;
@@ -43,6 +43,7 @@ export function AgentSkillHub({ open, onOpenChange, sandbox, onSandboxChange, on
   const [taskType, setTaskType] = useState("interview-prep");
   const [busyKey, setBusyKey] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
+  const [confirmFullOpen, setConfirmFullOpen] = useState(false);
 
   const reload = useCallback(() => {
     setFailed("");
@@ -59,7 +60,15 @@ export function AgentSkillHub({ open, onOpenChange, sandbox, onSandboxChange, on
   const skills = useMemo(() => filterSkills(catalog?.skills ?? [], query), [catalog, query]);
   const distilled = catalog?.distilled ?? [];
   const feedbacks = catalog?.feedbacks ?? [];
-  const readOnly = sandbox === "read_only";
+
+  const handleSelectPermission = (nextMode: PermissionMode) => {
+    if (nextMode === permissionMode) return;
+    if (nextMode === "full") {
+      setConfirmFullOpen(true);
+      return;
+    }
+    void onPermissionModeChange(nextMode);
+  };
 
   const submitFeedback = async () => {
     if (!feedbackQuote.trim()) return;
@@ -258,19 +267,58 @@ export function AgentSkillHub({ open, onOpenChange, sandbox, onSandboxChange, on
             );
           })}
         </ul>
-        <div className="ou-skill-hub__sandbox" role="radiogroup" aria-label="沙箱">
-          <span className="ou-skill-hub__sandbox-label">沙箱</span>
-          <button type="button" role="radio" aria-checked={!readOnly} className="ou-skill-hub__seg" data-testid="agent-sandbox-write"
-            onClick={() => onSandboxChange("workspace_write")}>
-            <PencilLine size={13} aria-hidden />可写
-          </button>
-          <button type="button" role="radio" aria-checked={readOnly} className="ou-skill-hub__seg" data-testid="agent-sandbox-readonly"
-            onClick={() => onSandboxChange("read_only")}>
+        <div className="ou-skill-hub__sandbox" role="radiogroup" aria-label="权限">
+          <span className="ou-skill-hub__sandbox-label">权限</span>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={permissionMode === "read_only"}
+            className="ou-skill-hub__seg"
+            data-testid="agent-permission-read_only"
+            onClick={() => handleSelectPermission("read_only")}
+          >
             <Lock size={13} aria-hidden />只读
           </button>
-          <span className="ou-skill-hub__sandbox-hint">{readOnly ? "只查、只给建议；改档案、存岗位、写文档都会被拦下" : "可以改档案、岗位和文档，都能在「最近改动」里撤销"}</span>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={permissionMode === "edit"}
+            className="ou-skill-hub__seg"
+            data-testid="agent-permission-edit"
+            onClick={() => handleSelectPermission("edit")}
+          >
+            <PencilLine size={13} aria-hidden />可修改
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={permissionMode === "full"}
+            data-danger="true"
+            className="ou-skill-hub__seg"
+            data-testid="agent-permission-full"
+            onClick={() => handleSelectPermission("full")}
+          >
+            <ShieldAlert size={13} aria-hidden />完全权限
+          </button>
+          <span
+            className={
+              permissionMode === "full"
+                ? "ou-skill-hub__sandbox-hint text-[var(--ou-tone-red-text)]"
+                : "ou-skill-hub__sandbox-hint"
+            }
+          >
+            {PERMISSION_MODE_META[permissionMode].hint}
+          </span>
         </div>
       </div>
+      <FullPermissionConfirmDialog
+        open={confirmFullOpen}
+        onCancel={() => setConfirmFullOpen(false)}
+        onConfirm={() => {
+          setConfirmFullOpen(false);
+          void onPermissionModeChange("full");
+        }}
+      />
     </Dialog>
   );
 }

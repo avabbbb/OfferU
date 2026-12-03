@@ -59,6 +59,8 @@ export interface AgentRuntimeDeps {
   /** Context window per run / default step budget from settings (agent/host.ts). */
   contextWindow?: AgentHostDeps["contextWindow"];
   defaultMaxSteps?: AgentHostDeps["defaultMaxSteps"];
+  /** Global default three-tier permission for new conversations. */
+  defaultPermissionMode?: AgentHostDeps["defaultPermissionMode"];
   memoryArm?: MemoryArm;
   now?: () => string;
 }
@@ -84,6 +86,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps): AgentHost {
   const extraSpecs = (): ToolSpec[] => (deps.extraTools?.() ?? []).map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.parameters as ToolSpec["inputSchema"] }));
   const toolNames = () => [...names, ...extraSpecs().map((spec) => spec.name).filter((name) => !names.includes(name))];
   return new AgentHost({
+    store: deps.store,
     state,
     conversations,
     async resolveLlm(options) {
@@ -112,15 +115,17 @@ export function createAgentRuntime(deps: AgentRuntimeDeps): AgentHost {
       const op = toolOpKey(runId, callId);
       return (await deps.store.changes(1000)).filter((row) => row.op === op).map((row) => row.id).sort((a, b) => a - b);
     },
-    systemPrompt: ({ maxSteps, texts, conversationId }) => agentSystemPrompt(deps.store, agentContext(), {
+    systemPrompt: ({ maxSteps, texts, conversationId, permissionMode }) => agentSystemPrompt(deps.store, agentContext(), {
       maxSteps,
+      permissionMode,
       memoryArm: deps.memoryArm,
       tools: toolNames(),
       skillTexts: texts,
       activeJobId: jobIdFromConversationId(conversationId),
     }),
-    systemPromptCompiled: ({ maxSteps, texts, conversationId }) => agentSystemPromptCompiled(deps.store, agentContext(), {
+    systemPromptCompiled: ({ maxSteps, texts, conversationId, permissionMode }) => agentSystemPromptCompiled(deps.store, agentContext(), {
       maxSteps,
+      permissionMode,
       memoryArm: deps.memoryArm,
       tools: toolNames(),
       skillTexts: texts,
@@ -132,6 +137,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps): AgentHost {
     compaction: deps.compaction,
     contextWindow: deps.contextWindow,
     defaultMaxSteps: deps.defaultMaxSteps,
+    defaultPermissionMode: deps.defaultPermissionMode,
   });
 }
 

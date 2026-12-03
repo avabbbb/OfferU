@@ -26,7 +26,16 @@ describe("AgentSkillHub", () => {
   it("lists skills with trigger keywords, expands the method, and fills the composer with an example", async () => {
     const onTry = vi.fn();
     const onOpenChange = vi.fn();
-    render(<AgentSkillHub open onOpenChange={onOpenChange} sandbox="workspace_write" onSandboxChange={() => {}} onTry={onTry} load={() => Promise.resolve(CATALOG)} />);
+    render(
+      <AgentSkillHub
+        open
+        onOpenChange={onOpenChange}
+        permissionMode="edit"
+        onPermissionModeChange={() => {}}
+        onTry={onTry}
+        load={() => Promise.resolve(CATALOG)}
+      />,
+    );
     await waitFor(() => expect(screen.getAllByTestId("agent-skill-item")).toHaveLength(2));
     expect(screen.getByText("模拟面试与面试准备")).toBeTruthy();
     expect(screen.getAllByText("押题").length).toBeGreaterThan(0);
@@ -40,20 +49,62 @@ describe("AgentSkillHub", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("switches the sandbox", async () => {
-    const onSandboxChange = vi.fn();
-    const { rerender } = render(<AgentSkillHub open onOpenChange={() => {}} sandbox="workspace_write" onSandboxChange={onSandboxChange} onTry={() => {}} load={() => Promise.resolve(CATALOG)} />);
-    expect(screen.getByTestId("agent-sandbox-write").getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(screen.getByTestId("agent-sandbox-readonly"));
-    expect(onSandboxChange).toHaveBeenCalledWith("read_only");
-    rerender(<AgentSkillHub open onOpenChange={() => {}} sandbox="read_only" onSandboxChange={onSandboxChange} onTry={() => {}} load={() => Promise.resolve(CATALOG)} />);
-    expect(screen.getByTestId("agent-sandbox-readonly").getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByText(/写文档都会被拦下/)).toBeTruthy();
+  it("switches 3-tier permissions and enforces strong warning dialog before entering full permission", async () => {
+    const onPermissionModeChange = vi.fn();
+    const { rerender } = render(
+      <AgentSkillHub
+        open
+        onOpenChange={() => {}}
+        permissionMode="edit"
+        onPermissionModeChange={onPermissionModeChange}
+        onTry={() => {}}
+        load={() => Promise.resolve(CATALOG)}
+      />,
+    );
+
+    expect(screen.getByTestId("agent-permission-edit").getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByTestId("agent-permission-read_only"));
+    expect(onPermissionModeChange).toHaveBeenCalledWith("read_only");
+
+    rerender(
+      <AgentSkillHub
+        open
+        onOpenChange={() => {}}
+        permissionMode="read_only"
+        onPermissionModeChange={onPermissionModeChange}
+        onTry={() => {}}
+        load={() => Promise.resolve(CATALOG)}
+      />,
+    );
+    expect(screen.getByTestId("agent-permission-read_only").getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText(/修改数据的操作都会被拦下|任何写入都会被拦下/)).toBeTruthy();
+
+    // Clicking full must NOT call onPermissionModeChange immediately; must open strong warning dialog
+    onPermissionModeChange.mockClear();
+    fireEvent.click(screen.getByTestId("agent-permission-full"));
+    expect(onPermissionModeChange).not.toHaveBeenCalled();
+
+    expect(await screen.findByRole("button", { name: "继续，开启完全权限" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(onPermissionModeChange).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("agent-permission-full"));
+    fireEvent.click(await screen.findByRole("button", { name: "继续，开启完全权限" }));
+    await waitFor(() => expect(onPermissionModeChange).toHaveBeenCalledWith("full"));
     await waitFor(() => expect(screen.getAllByTestId("agent-skill-item")).toHaveLength(2));
   });
 
   it("shows a load failure", async () => {
-    render(<AgentSkillHub open onOpenChange={() => {}} sandbox="workspace_write" onSandboxChange={() => {}} onTry={() => {}} load={() => Promise.reject(new Error("服务没启动"))} />);
+    render(
+      <AgentSkillHub
+        open
+        onOpenChange={() => {}}
+        permissionMode="edit"
+        onPermissionModeChange={() => {}}
+        onTry={() => {}}
+        load={() => Promise.reject(new Error("服务没启动"))}
+      />,
+    );
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("服务没启动"));
   });
 });
