@@ -10,6 +10,10 @@
 - 今天页投递进度看板（#155）；
 - 版本号统一为 0.2.0（#156）。
 
+## 未发布（main）
+
+- 文档：新增 `SOUL.md`（Agent 协作理念）；`AGENTS.md` 按 SOD 六节重写为导航入口，合并与报告细则移到 `docs/DEVELOPMENT.md`；新增 `docs/assets/INDEX.md` 素材索引。只改文档，不改代码。
+
 ## 历史：0.4.0 Release Candidate（已被 0.2.0 内测 demo 取代）
 
 状态：`INTERNAL_RELEASE_CANDIDATE`，不是公开发布版本。

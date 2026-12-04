@@ -1,89 +1,134 @@
-# AGENTS.md
+# AGENTS.md — SOD Development Principles
 
-给在这个仓库里写代码的 Agent 看的。产品以 `docs/PRD.md` 为准，架构以 `docs/ARCHITECTURE.md`（代码位置、运行形态、能力矩阵）和 `docs/DESIGN.md`（数据模型、工具语义）为准，**新增/迁移 UI 的视觉与交互以 `docs/design/visual-system.md` 为准**；`docs/archive/` 只作考古，不覆盖当前文档。
+遵循 [SOUL.md](./SOUL.md) 中的人机协作原则。以下是 OfferU 开发过程中应遵循的标准流程。
 
-## 产品
+优先复用现有工具、文档和仓库结构，不要为了执行流程而创建新的复杂系统。重要开发阶段执行完整闭环，小型修复可简化流程。
 
-OfferU 的定位是 **Hark for Career**（**Hark 的自然主动体验 × Obsidian 的个人求职知识资产 × 专业求职方法论**；现有 Pi-style Runtime 只是轻量底座，**不做通用 Coding Agent，也不重复建设通用 Agent Harness / 多 Agent 编排 / 向量数据库 / 分布式调度**）。用户是国内校招生和实习生，内置 Agent 独立完成核心求职流程（外部 Coding Agent 是可选高级能力）。主线覆盖：邮箱同步与状态更新、公开机会发现与零 Token 初筛/深度评估、Role Intelligence、原汤化原食简历定制、面试准备与复盘进化、长期职业目标与学习计划、Hark Specialties 个人求职专长、Obsidian 风格 Career Vault 与官网填表助手。邮箱发送与网申提交永远由用户点头，凭据留在本机。
+本文件只做导航和硬规则；细节放在下面的文档里，靠定期 Doc Gardening（见 §4）保持准确，而不是往这里继续加全局指令。
 
-## 架构（TypeScript 后端是主线）
+## 导航
 
-- **规则只在 `packages/core`**：工具表（`tools/index.ts` 的 `ALL_TOOL_SPECS`）、校验、overview、改动记录与撤销、简历渲染、内置 Agent 循环、`/api/config` 规则。纯 TypeScript，不 import React、DOM、`node:*`；存储、文件、网络、模型都从参数注入。
-- **HTTP 只在 `backend-ts`**：`src/app.ts` 的 `createApp(deps)` 是唯一的 Hono 应用，路由在 `src/routes/<领域>.ts`，路径和 JSON 形状保持稳定（沿用原 Python 版，见 `docs/route-coverage.md`）。路由只解析输入、调 core、回 JSON；预期错误抛 `CoreError(message, code)`。
-- **三种运行形态**，同一个 app：
-  - 网页版（`VITE_OFFERU_MODE=local-web`）：`frontend/src/lib/local/backend.ts` 在页面里跑 `createApp`，数据在 IndexedDB；
-  - Cloudflare Worker（`backend-ts/src/worker.ts`）：只发静态文件和转发模型请求（`/llm-proxy`，主机白名单），**不存任何用户数据**，不加 D1 / KV / DO / R2；
-  - 桌面伴侣（`backend-ts/src/server.ts`，Node，SQLite `records / changes` 表）：唯一有本机能力的地方。
-- **本机专属（companion-only）**：本机文件、Playwright PDF、poppler、BOSS 登录、Agent 看板、配置文件、邮箱 IMAP/SMTP 等只放 `backend-ts/src/routes/companion/`，在 `server.ts` 注入。浏览器和 Worker 永远不 import 它们；那里缺的能力回 501，不假装成功。
-- **加工具 / 路由**：core 写规则 → 工具表登记（HTTP / CLI / 内置 Agent 自动可用）或 `routes/` 加模块并在 `routes/index.ts` 加一行 → 新依赖加到 `AppDeps` 并在 `server.ts` 和 `lib/local/backend.ts` 各自接上或明确不接 → **每个工具 / 路由一条契约用例** + 一条走 HTTP 的测试；`backend-ts/test/fixtures/` 里已有的夹具是旧 Python 版生成的期望值，改行为时直接更新夹具并在 PR 里说明。步骤见 `docs/ARCHITECTURE.md` §5。
-- 数据只有 5 种 type：profile / memory / job / event / doc。新功能优先用它们和现有工具表达。
+| 要知道什么 | 读哪里 |
+| --- | --- |
+| 产品：给谁用、做什么不做什么 | [docs/PRD.md](./docs/PRD.md) |
+| 代码在哪、三种运行形态、能力矩阵 | [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) |
+| 数据模型、工具语义、撤销 | [docs/DESIGN.md](./docs/DESIGN.md) |
+| 装依赖、命令、测试、提交与合并、报告与博客门槛 | [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md) |
+| 新 UI 的视觉与交互 | [docs/design/visual-system.md](./docs/design/visual-system.md) · [components.md](./docs/design/components.md) · [references.md](./docs/design/references.md) |
+| 项目认知入口（跨会话记忆，相当于 SOD 的 `docs/MEMORY.md`） | [memory/MEMORY.md](./memory/MEMORY.md) → [STATE.md](./memory/STATE.md) |
+| 评测与证据 | [docs/eval/v3-goal-matrix.md](./docs/eval/v3-goal-matrix.md) |
+| 精选报告与工程博客 | [docs/blog/README.md](./docs/blog/README.md) |
+| 可复用素材索引 | [docs/assets/INDEX.md](./docs/assets/INDEX.md) |
+| 真实使用卡点与用户偏好 | [docs/DOGFOOD.md](./docs/DOGFOOD.md) |
+| 被替代的旧文档（只作考古，不覆盖现行文档） | [docs/archive/README.md](./docs/archive/README.md) |
+
+## 1. 开发与讨论
+
+开始重要任务前，理解当前项目状态、用户真实需求、已有代码、历史设计与评测结果（先读 `memory/MEMORY.md` 与 `memory/STATE.md`）。
+
+对于影响产品体验或技术架构的重要问题，主动搜索最新的一手可信资料，比较成熟方案，说明为什么采用当前设计，以及为什么不采用其他设计。
+
+重大方向与用户讨论后再执行，已授权的常规开发与测试自主推进。
+
+**产品定位**：OfferU 是 **Hark for Career**（Hark 的自然主动体验 × Obsidian 式个人求职知识资产 × 专业求职方法论），用户是国内校招生和实习生。现有 Pi-style Runtime 只是轻量底座：**不做通用 Coding Agent，不重复建设通用 Agent Harness / 多 Agent 编排 / 向量数据库 / 分布式调度**。
+
+**架构硬规则**（细节见 ARCHITECTURE §5）：
+
+- 规则只在 `packages/core`（纯 TypeScript，不 import React、DOM、`node:*`）；HTTP 只在 `backend-ts`，`src/app.ts` 的 `createApp(deps)` 是唯一 Hono 应用，路径和 JSON 形状保持稳定。
+- 同一个 app 三种运行形态：网页版（IndexedDB）、Cloudflare Worker（只发静态文件和转发模型请求，**不存任何用户数据**，不加 D1 / KV / DO / R2）、桌面伴侣（Node + SQLite，唯一有本机能力的地方）。本机专属能力只放 `backend-ts/src/routes/companion/`，别处回 501，不假装成功。
+- 数据只有 5 种 type：profile / memory / job / event / doc。加工具 / 路由：core 写规则 → 工具表登记 → 每个工具 / 路由一条契约用例 + 一条走 HTTP 的测试。前端只通过 `frontend/src/lib/core.ts` 调工具。
 - 写操作直接生效，记一条 change，可以撤销。不加确认流程；只有对外发送和批量删除需要用户点头。
-- 前端页面只通过 `frontend/src/lib/core.ts` 调工具。
-- **没有 Python 后端了**：`backend/` 已删除，最后一版在 tag `python-backend-final`，只作考古，不要再加 Python 代码。路由去向见 `docs/route-coverage.md`。
+  - **待用户决定**：#238 已为内置 Agent 加了三档权限与审批卡（见 [2026-12-03 博客](./docs/blog/2026-12-03-agent-permission-switch-and-fewer-confirmations.md)），与上面「不加确认流程」不一致。以哪条为准由用户决定，决定前两边都不要擅自改。
+- 没有 Python 后端了（tag `python-backend-final` 只作考古），不要再加 Python 代码。
+- 测试环境，没有真实用户：旧代码和旧数据可以直接删，不写迁移和兼容层；不写防御性代码和只为覆盖率的测试。
 
-## 本地运行
+**产品边界**：
 
-- 装依赖：`npm --prefix backend-ts install`、`npm --prefix frontend install`（网页版构建会编译 `backend-ts/src`，两边都要装）。Node 24+。
-- 网页版开发：`cd frontend && npx vite --mode local-web --port 7410`（不用起后端）。网页版构建：`npm run build:web`（末尾检查浏览器包里没有 Node 内置模块）。
-- 连本机后端：前端非网页版构建固定连 `127.0.0.1:8766`。TS 伴侣 `cd backend-ts && OFFERU_TS_PORT=8766 npm run dev`（默认 8767），只听 127.0.0.1，端口被占就换。
-- Worker：`cd backend-ts && npm run worker:dev`（本地）、`npm run worker:dry-run`、`npm run deploy`。见 `docs/DEPLOY-CLOUDFLARE.md`。
-- 测试和开发不要指向真实数据：伴侣用 `OFFERU_DATA_DIR` / `OFFERU_DB_PATH` 指到临时目录。
-- 开发机可能是 Windows + Git Bash。`git status` 里 `integrations/dsh/dsh-home /` 的 warning 是本地一个带尾空格的目录，不用管。
+- 邮箱发送与网申提交永远由用户点头，凭据留在本机。
+- 公开版不碰 BOSS 直聘、小红书等风控平台：不自动打招呼、不后台爬取、不绕反爬；插件只做当前页 / 选中文字的「存为岗位」。
+- 官网网申填写助手可以做（飞书招聘、Moka、北森等公开官网）：逐字段预览、填入、回读、撤销；提交按钮永远由用户点，不填密码 / 证件号 / 文件上传。
+- 自动化测试只用公开的官方招聘页；测试和开发不要指向真实数据（伴侣用 `OFFERU_DATA_DIR` / `OFFERU_DB_PATH` 指到临时目录）。
 
-## 写代码
+**提交前必跑**（命令全集见 DEVELOPMENT）：后端 `cd backend-ts && npm test && npm run typecheck`；动到 `app.ts` / `routes/` / core 时再跑 `cd frontend && npm run build:web` 和 `cd backend-ts && npm run worker:dry-run`。
 
-- 测试环境的情况，没有真实用户，旧代码和旧数据可以直接删，不写迁移和兼容层。
-- 不写防御性代码和只为覆盖率的测试。每个新工具一条走真实 HTTP / CLI 的端到端测试。
-- 后端改动提交前：`cd backend-ts && npm test && npm run typecheck`；动到 `app.ts` / `routes/` / core 时再跑 `cd frontend && npm run build:web` 和 `cd backend-ts && npm run worker:dry-run`，确认浏览器和 Worker 都还能打包。
-- 视觉：参照 `docs/design/visual-system.md`（v4 Notebook Companion / 手账陪伴风，2026-12-01 起，参考《我要做计划》× OfferU 奶蛙陪伴感）：温暖 24px 方格手账纸画布（`#fcfbf7`）+ `1.5px` 利落手绘墨线轮廓与实心纸面偏移投影 + 奶油黄高光选中态 + 糖果荧光胶带标签（珊瑚红 / 天空蓝 / 薄荷绿 / 奶油黄 / 薰衣草紫）+ 螺旋活页环与圆形打卡圈；**墨黑胶囊主按钮**，橙/珊瑚色表示紧急，紫色属于 Agent。新 UI 只用 `frontend/src/styles/design-tokens.css` 的语义 Token（`--ou-bg-*`、`--ou-nb-*`、`--ou-capsule-*`、`--ou-text-*`、`--ou-line-*`、`--ou-tone-*`、`--ou-elev-*`、`--ou-radius-*`），不自行写新色值、字体 px、阴影、圆角或 z-index。正文约 13–15px，文档视图 16px；不用 KPI 卡堆砌、彩色大底、卡片 / 按钮渐变和超大衬线标题。
-- **先找参考与 HTML 高度可视化验收**：做新界面、改版或新动效之前，先读 `docs/design/DESIGN.md`，再按 `docs/design/references.md` 找 2–3 个参考并写进 PR「参考」一节。动效落地用 CSS + `--ou-motion-*` Token，不随手引入动画库。**所有 UI 改版对比、技术方案报告与验收交付必须生成独立的交互式 HTML 页面（不要用 `.md` 交付截图对比）**，默认采用 **米哈游赛博蓝图长卷模板**（参考 `docs/blog/2026-12-01-notebook-companion-v4-showcase.html`：深黑 `#07090d` 噪点单栏长卷 + 钴蓝半调点阵封面 + `{ }` 青色花括号主标题与启动代码块 + 电光青 `#54c6ff` / 酸橙绿 `#d5f36d` / 暖金 `#f3c677` 三色高对比 + SVG 三环技术全景图 + 斜切 `/` 跑马灯章节条 + 右上斜纹切角虚线定位框 + `#1/#2` 切角徽章 + 可拖动改前/改后卷帘滑块 + Playwright 真实交互 `.webm` 视频 / `.gif` 动图切换 + 底部仿 Trace 工程验证控制台），待用户在 HTML 验收页确认同意后再执行 `git commit` / `git push`。
-- **组件**：新 UI 只组合 `frontend/src/components/ui/`（Button、Field、Select、Menu、Popover、Dialog、Panel、Pill，行为基于 Radix Primitives），规格见 `docs/design/components.md`。缺组件就先在 `components/ui` 加组件并写进 components.md，再在页面里用；禁止裸 `<select>`、手写菜单 / 弹层 / 阴影（`design:audit` 的 `raw-control` 规则会拦）。容器层级按 L0–L4，页面宽度用 `.ou-page-reading / -default / -wide`。
-- 新 UI 首先明确任务、状态、主操作和渐进式披露；对照 `visual-system.md` 检查窄窗口、中文长文本、侧栏、浮层、IME、键盘焦点与错误恢复。改了界面要提供验证路径；有稳定测试夹具时跑 Playwright，用户明确要求手工验收时也要说明未覆盖的自动化项。
-- 自动化测试（Playwright、脚本请求）只用公开的官方招聘页（如飞书招聘）。
-- 公开版不碰 BOSS 直聘、小红书等风控平台：不自动打招呼、不后台爬取、不绕反爬。这类页面由用户在自己登录的浏览器里手动操作；插件只做当前页/选中文字的「存为岗位」。
-- 官网网申表单的填写助手可以做（飞书招聘、Moka、北森等公开官网）：逐字段灰色预览、一键填入、批量填写、回读和撤销；提交按钮永远由用户点，不填密码/证件号/文件上传。
-- 仓库里可能有未跟踪的本地实验目录（如 `internal/`），不要用 `git add -f` 把它们推上来；公开版能力以本文件和 PRD 为准。
+## 2. UI / UX 设计与验收
 
-- UI 提交前在 `frontend/` 执行 `npm run design:audit`、`npm run design:audit:test`、`npm run typecheck`、`npm test`、`npm run build`；`design:audit` 只阻止新增违规，历史报告不等于验收通过。不要通过放宽审计规则来跳过问题。
+必须考虑弹性布局，适配产品实际支持的不同设备、屏幕尺寸、窗口大小、缩放比例以及不同长度的内容。
 
-## 提交和合并
+追求视觉对齐，而不是单纯的代码对齐。即使组件的宽高、边距和 CSS 数值一致，也不意味着视觉上真正对齐。需要考虑字体基线、图标视觉重心、留白、光学平衡、空间节奏和整体视觉层级。
 
-目标：多数 PR 当天合进 `main`，最多一个人参与（可以就是作者自己）；靠小改动、本地验证和快速回滚兜底，而不是靠等。参考 Anthropic Claude Code 团队的做法（claude.dev《How the Claude Code team does code review》，2026-10-15）。
+实际启动产品，通过真实操作、截图和交互测试检查设计效果，不要仅凭阅读代码、构建成功或测试通过就认为 UI 已经完成。以最终渲染效果为验收标准。
 
-1. **开 PR 前先自证**：Agent 自己跑完相关检查并贴出结果（前端 `npm run typecheck` + `npm run design:audit` + 相关 vitest；后端 `backend-ts` 的 vitest + typecheck；UI 改动附截图或写明怎么看），再用新上下文做一次自审（只看 diff：有没有 bug、能不能更简单）。
-2. **PR 要小**：一天内能合完的大小。大功能拆小、新行为先放在开关后面合进去。
-3. **按风险分档，看改动不看人**（写进 PR 模板的「风险」）：
+参考 Apple Human Interface Guidelines：https://developer.apple.com/design/human-interface-guidelines/layout
 
-   | 档 | 典型改动 | 合并方式 |
-   | --- | --- | --- |
-   | 低 | 文档、文案、样式 / Token、`docs/design`、测试、开关后面的新增功能 | required checks 绿了就合（开 auto-merge），不等人 |
-   | 中 | 普通前后端功能和修复 | 作者自审后自己合，合完自己盯 |
-   | 高 | `.github/workflows/`、打包与自动更新（`frontend/src-tauri/`、安装包脚本）、BOSS 登录 / keyring / 凭据、`security_redaction`、数据库迁移与删除数据、发布脚本 | **必须等 @avabbbb 在对话或 PR 里点头** |
+OfferU 的具体约束：
 
-   拿不准就往高一档算。
-4. **required checks**（`.github/workflows/build.yml`，按改动路径触发，一般 1–3 分钟）：`Backend tests`、`Frontend typecheck and build`、`Browser extension typecheck, test and build`、`Agent runtime install and audit`。红了先修，不绕过，不直接 push `main`。
-5. **重活不挡合并**：Windows / macOS 安装包、安装后冒烟、跨进程恢复每天 05:00 CST 跑一次（`schedule`），打 `v*` tag 和手动触发时也跑；成功后发布 rolling nightly。nightly 红了，第二天第一件事是修或 revert。
-6. **你合的你负责**：合进去出问题，作者优先修；修不了就直接 revert（`git revert` 走低档 PR），不追责。
-7. `test` 分支：没有保护，不用等 CI，可以直接合进去试。
-8. 不要碰用户自己没提交的改动；需要干净工作区时用 `git worktree`。合完同步本地 `main`。
-9. **每次 `git push`（尤其推 `main`）前必做两项交付自检**：
-   - **可视化 HTML 验收与按门槛写工程博客**：
-     - **常规提交（含所有 UI / 交互改动）**：不需要凑篇幅写博客；涉及界面或端到端体验时，只需产出独立的交互式 **HTML 验收/展示页**（包含改前/改后高清截图与 Playwright 录制的真实交互 GIF / `.webm` 视频）供确认。
-     - **达到 Anthropic / OpenAI Engineering Blog 标准的里程碑提交**：只有当改动积累了足够扎实的产品/架构取舍、非显而易见的踩坑教训与可复现基准数据时，才在 `docs/blog/<YYYY-MM-DD>-<主题>.md` 撰写一篇高质量工程复盘博客（同步挂载交互式 HTML 截图与 GIF/视频证据），并在 `docs/blog/README.md` 与 `docs/README.md` 登记索引。
-   - **文档时效与冲突自查**：自查 `docs/` 现行文档是否与最新技术路线冲突或过时；过时内容必须蒸馏提炼并归档至 `docs/archive/<YYYY-MM>/`（在归档 README 留痕），同时优化更新现行权威文档，确保仓库文档与主线代码零冲突。
+- 视觉以 `docs/design/visual-system.md`（v4 Notebook Companion 手账陪伴风）为准；新 UI 只用 `frontend/src/styles/design-tokens.css` 的语义 Token，不自行写色值、字号、阴影、圆角或 z-index。
+- 新 UI 只组合 `frontend/src/components/ui/`（基于 Radix）；缺组件先加进 `components/ui` 并写进 components.md。禁止裸 `<select>`、手写菜单 / 弹层 / 阴影。
+- 做新界面前先读 `docs/design/DESIGN.md`，按 references.md 找 2–3 个参考写进 PR。对照 visual-system 检查窄窗口、中文长文本、侧栏、浮层、IME、键盘焦点与错误恢复。
+- UI 提交前在 `frontend/` 跑 `npm run design:audit`、`npm run design:audit:test`、`npm run typecheck`、`npm test`、`npm run build`。`design:audit` 只拦新增违规，不要放宽规则来跳过问题。
 
-## 文档
+## 3. 米哈游式阶段性改动报告
 
-- 每次 `git push` 前必须自查 `docs/` 现行文档与最新技术路线的一致性：冲突/过时内容先蒸馏有价值部分并入权威文档，再将过时原文移到 `docs/archive/<年-月>/`（不删），在该目录的 README 和 `docs/archive/README.md` 记一笔。`docs/` 默认被 `.gitignore` 忽略，新的现行文档（含 `docs/blog/`）须在 `.gitignore` 白名单中。
-- 辅助用户真实求职时（同时在优化 OfferU 的 agent），当轮把卡点和偏好记进 docs/DOGFOOD.md，不用先问：
-  - 工具卡点：OfferU 工具或 agent runtime 报错、缺参数、结果不对、超过 60s、要人工绕路、多跑一轮。写日期 | 工具 / 环节 | 现象 | 影响 | 待办。
-  - 用户偏好：用户说要 / 不要、以后都…，或纠正了产出。尽量用原话，不放大成「总是」；写日期 | 场景 | 偏好 | 落到哪。
-  - 同一问题更新原行不重复加；修好在行尾标「→ 已修 <commit>」。只写事实，原因不确定写「待查」；不写手机、邮箱、token、JD 或简历原文，岗位用 #id。
-  - 改提示词、工具、评测前先读它；做法和已记录偏好冲突先问用户。真实数据先脱敏再进 Regression。
+当完成重要功能、准备改变开发方向、结束重要开发阶段或需要用户验收时，输出一份可交互的 HTML 改动对比报告（不要用 `.md` 交付截图对比）。
 
-## 开发者记忆与 Dreaming（跨会话持续认知）
+主动联网阅读并参考以下米哈游报告的视觉语言、信息组织、叙事节奏和写作思路：https://mp.weixin.qq.com/s/fmDKTCJNHFEabMnNdlW8zA 。如果无法访问原文，应明确说明，不要假装已经阅读。OfferU 现有的版式样板是 `docs/blog/2026-12-01-notebook-companion-v4-showcase.html`（赛博蓝图长卷，细节见 DEVELOPMENT「阶段报告与工程博客」）。
 
-- **四层职责分离**：`AGENTS.md`（稳定宪法与导航）· `docs/`（正式设计/架构/评测规范）· `memory/`（Agent 跨会话认知层，不是 Docs 副本）· `artifacts/`（评测结果、截图与 Trace 证据）。
-- **会话启动加载**：新开发会话先读 `memory/MEMORY.md`（硬预算 ≤ 2,000 Tokens）与 `memory/STATE.md` 掌握当前基线与下一步；经验教训按需读 `memory/LESSONS.md` 与 `memory/topics/`，不把全量文档一次性灌入上下文。
-- **多 Agent 并发写边界**：并行子 Agent 只允许往 `memory/journal/<YYYY-MM-DD>-<slug>.md` 追加观察与证据路径，**不得并发直接改写 `memory/MEMORY.md`**；统一由单写者运行 `node scripts/dream/dream.mjs`（遵循 `.agents/skills/dreaming/SKILL.md`）按 Capture → Consolidate → Verify → Publish（含 NOOP）原子合并，并用 `node scripts/dream/memory-check.mjs` 做路径验真、Token 预算与防泄密门禁。
-- **双大脑硬防火墙与越权拦截**：`memory/` 只存**开发者工程记忆**，严禁写入真实用户简历、密钥、Token 或私人对话（求职者产品记忆永远留在用户本机 SQLite/IndexedDB）；Dreaming Worker 若建议修改 `AGENTS.md`、安全边界或核心架构，只允许写入 `memory/proposals/` 等待人类批准，绝不自行修改宪法。
+报告应优先展示用户能够感知的实际变化，再逐步解释背后的实现原理，尽可能包含：
+
+- 真实的 Before/After 截图。
+- 完整的产品操作视频。
+- 生动的交互动画与数据可视化。
+- 本轮改动解决的问题。
+- 实际测试结果、局限与未解决的问题。
+- 下一步的可选方案及不同选择的后果。
+
+纯后端或 Agent 架构优化，可以通过真实 Trace、Eval、架构图和数据动画展示，不强制制作没有意义的 UI 演示。小型修复不需要每次生成完整报告。
+
+## 4. Dreaming：文档与素材整理
+
+在完成重要开发阶段、准备结束会话或重大功能 Push 前，执行一次轻量 Dreaming。
+
+基于当前代码、Git Diff、用户反馈和真实测试结果：
+
+- 更新过时的 Agent、Design、Eval、Architecture 等文档。
+- 合并重复内容，修正错误认知，归档被替代的设计（移到 `docs/archive/<年-月>/`，不删，在该目录 README 和 `docs/archive/README.md` 记一笔）。
+- 保留重要决策、可复用经验与未解决的问题。
+- 项目认知入口是 `memory/MEMORY.md`（≤ 2,000 Tokens，不新建 `docs/MEMORY.md`）。并行子 Agent 只往 `memory/journal/<YYYY-MM-DD>-<slug>.md` 追加；由单写者按 `.agents/skills/dreaming/SKILL.md` 运行 `node scripts/dream/dream.mjs` 合并，并用 `node scripts/dream/memory-check.mjs` 做路径验真、预算与防泄密检查。`memory/` 只存开发者工程记忆，不写用户简历、密钥、Token 或私人对话；Dreaming 想改 `AGENTS.md`、安全边界或核心架构时只写 `memory/proposals/` 等人批准。
+
+同时整理本阶段生成的截图、视频、HTML 报告、测试结果等开发素材：
+
+- 筛选具有长期价值的素材，保留能够展示产品核心能力、重要改动和用户体验的真实证据。
+- 对重复截图、临时录屏、可重新生成且没有保留价值的产物进行适当清理、压缩或归档。多个报告应引用同一份素材，而不是重复复制。
+- 重要原始视频、用户明确要求保留的素材以及仍被引用的测试证据不得擅自删除。高质量原始素材应保存在经过授权的持久存储中，以便未来制作宣传片时使用。
+- 复用现有素材目录（`asset/`、`docs/blog/assets/`、`docs/design/assets/`），在 [docs/assets/INDEX.md](./docs/assets/INDEX.md) 记录素材对应的功能、版本、路径、用途和来源。
+- 小型精选素材可以随代码提交。大型原始视频优先使用经过授权的 GitHub Release Assets 或其他持久存储，必要时使用 Git LFS。临时产物通过 .gitignore 排除。Git 中已提交的文件删除后仍在历史里，所以筛选要在 Push **之前**完成。
+- `docs/` 默认被 `.gitignore` 忽略，新的现行文档要加进白名单。
+
+Dreaming 不需要创建独立的后台服务、数据库、知识图谱或复杂调度系统。如果没有值得保留的新信息，就无需更新。
+
+## 5. 重大功能 Push 与技术说明
+
+每次用户要求将积累的重大功能 Push 到远程仓库时，应先完成真实验证与 Dreaming 整理。
+
+复用本阶段生成的 HTML 报告、截图、视频、数据、测试结果和研究资料。参考前述米哈游报告的用户体验叙事，以及 Anthropic、OpenAI 官方技术博客的工程深度，撰写一份高质量的阶段性技术说明（`docs/blog/<YYYY-MM-DD>-<主题>.md`，在 `docs/blog/README.md` 与 `docs/README.md` 登记）。只有积累了扎实的取舍、踩坑与可复现数据的里程碑才写；常规提交只交 HTML 验收页。
+
+解释为什么做这次改动、原来的问题、技术方案的取舍、实际实现、真实效果、评测数据和当前局限。尽可能使用真实产品视频、图片、交互动画和数据可视化，而不是堆砌抽象文字。
+
+将最终技术说明、精选素材或其持久存储索引纳入本次交付，使后续 README、个人网站、技术博客和产品宣传片可以直接复用。
+
+Push 前检查素材引用、敏感信息、测试结果、提交范围与仓库体积。不得将私人数据、访问凭证或未授权的企业内部资料发布到远程仓库。只 stage 明确的文件列表；本地未跟踪的实验目录（如 `internal/`、`backend/`）不要 `git add -f`。对外文案跑 `node scripts/release/audit_product_claims.mjs`。
+
+PR 大小、风险分档、required checks 与谁来点头，见 DEVELOPMENT「提交与合并」。高风险改动（CI 工作流、打包与自动更新、凭据、脱敏、数据迁移、发布脚本）必须等 @avabbbb 点头。
+
+商业化、市场定位和最终产品决策由用户负责。Agent 的职责是提供充分、可信、可验证且人类友好的上下文。
+
+## 6. 最终原则
+
+保证项目始终处于用户的掌控中。
+
+让每一轮开发不仅交付代码，也留下可以理解的决策、可以验证的结果、可以复用的经验，以及能够展示产品价值的精选素材。
+
+不要为了流程本身增加无谓的复杂度。
+
+Less is More。

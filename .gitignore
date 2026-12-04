@@ -90,10 +90,19 @@ docs/design/*
 !docs/blog/assets/**
 !docs/archive/
 !docs/archive/**
+# 精选素材索引与小型精选素材（见 docs/assets/INDEX.md）
+!docs/assets/
+!docs/assets/**
 # Eval 原始截图/trace 默认只保留本地；正式报告必须包含脱敏后的关键证据。
 docs/evidence/reports/artifacts/
 docs/archive/pre-2026-10/evals/reports/artifacts/
 artifacts/
+
+# ---- 开发素材临时产物（Dreaming 在 Push 前筛选，原始录屏 / 截图 / Trace 不入库） ----
+test-results/
+playwright-report/
+blob-report/
+*.trace.zip
 
 # ---- 本地 E2E / Playwright / 发布诊断临时产物（可能含敏感数据） ----
 .tmp/
