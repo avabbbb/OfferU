@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "@/styles/jobs.css";
 
 import { JobsCalendar } from "@/components/jobs/JobsCalendar";
@@ -14,6 +14,7 @@ import { DisclosurePanel } from "@/components/settings/SettingsLayout";
 import { JobBoard, createJob } from "@/components/today/JobBoard";
 import { Plus } from "lucide-react";
 import { type Event, type Job, refreshAll, useTool, write } from "@/lib/core";
+import { careerOsApi, type JobAcquisitionTaskView } from "@/lib/api";
 import { evaluateJobs } from "@/lib/evaluate";
 import { boardColumns, boardGroupField, groupPatch, hiddenCardFields } from "@/lib/jobBoard";
 import { VIEW_KINDS, VIEW_NAME, applyView, defaultState, defaultView, loadViews, saveViews, type ViewConfig, type ViewKind, type ViewState } from "@/lib/jobView";
@@ -94,6 +95,32 @@ export default function JobsPage() {
   const [ranking, setRanking] = useState(false);
   const [rankProgress, setRankProgress] = useState("");
   const [error, setError] = useState("");
+  const [acquisitionTasks, setAcquisitionTasks] = useState<JobAcquisitionTaskView[]>([]);
+  const activeAcquisitionRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const result = await careerOsApi.backgroundTasks({ kind: "job_acquisition", limit: 20 });
+        if (cancelled) return;
+        const active = result.tasks.filter((task) => task.status === "queued" || task.status === "running");
+        setAcquisitionTasks(active);
+        const next = new Set(active.map((task) => task.task_id));
+        const had = activeAcquisitionRef.current.size > 0;
+        activeAcquisitionRef.current = next;
+        if (had && next.size === 0) void refreshAll();
+      } catch {
+        // Jobs remain usable if the companion is offline.
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => { void poll(); }, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     const saved = loadViews();
@@ -191,6 +218,16 @@ export default function JobsPage() {
         </div>
       </header>
       <DisclosurePanel open={adding}><AddJob /></DisclosurePanel>
+      {acquisitionTasks.length > 0 && (
+        <div role="status" className="rounded-xl border border-[var(--ou-line)] bg-[var(--ou-surface)] px-3 py-2 text-[length:var(--ou-type-xs)] text-[var(--ou-text-secondary)]">
+          正在采集{acquisitionTasks[0].source_ids?.includes("shixiseng") ? "实习僧" : ""}：
+          {acquisitionTasks[0].keywords?.length ? `关键词 ${acquisitionTasks[0].keywords.join("、")}` : "岗位"}
+          {acquisitionTasks[0].location ? ` · ${acquisitionTasks[0].location}` : ""}
+          {" · "}
+          {acquisitionTasks[0].status === "queued" ? "排队中" : "采集中"}
+          {acquisitionTasks.length > 1 ? ` · ${acquisitionTasks.length} 个任务` : ""}
+        </div>
+      )}
       <div className="jb-bar">
         <div className="jb-modes"><ModeTrack label="视图" value={mode} options={MODES} onChange={switchMode} testId="jobs-mode" /></div>
       </div>

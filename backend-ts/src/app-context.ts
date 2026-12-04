@@ -20,6 +20,8 @@ import {
   type CoreStore,
   type FileStore,
   type HttpFetch,
+  type JobAcquisitionFetcher,
+  type JobAcquisitionToolDeps,
   type LlmChoice,
   type LlmClient,
   type MailAccount,
@@ -31,6 +33,7 @@ import {
   type ReasoningEngine,
   type SearchClient,
   type StoredConfig,
+  type TaskNotifier,
   type ToolDeps,
 } from "@offeru/core";
 
@@ -217,6 +220,10 @@ export interface AppDeps {
   llm?: (choice?: LlmChoice) => LlmClient | null;
   /** Web search (Bocha / Tavily / Serper) built from the user's keys; absent/null = not configured. */
   search?: () => SearchClient | null;
+  /** Companion-only Shixiseng fetcher; absent on web / Worker (501/unsupported). */
+  jobAcquisitionFetcher?: JobAcquisitionFetcher | null;
+  /** Companion-only tool adapter for job acquisition (sources/enqueue/status). */
+  jobAcquisition?: JobAcquisitionToolDeps | null;
   /** Outbound fetch for fetch_page / add_job (global fetch on Node and Workers). */
   fetch?: HttpFetch;
   /** Node companion only: local-file tools (read_file, find_files). */
@@ -265,6 +272,8 @@ export interface AppDeps {
   superAgent?: SuperAgentService | null;
   /** Companion only: Always-on background autonomous scheduler (timers + event triggers + crash recovery). */
   autonomyScheduler?: AutonomySchedulerController | null;
+  /** Companion only: durable terminal-notification engine for background tasks. */
+  taskNotifier?: TaskNotifier | null;
 }
 
 export type AppEnv = { Variables: { deps: AppDeps; actor: string; actorExplicit: boolean } };

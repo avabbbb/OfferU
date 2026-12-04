@@ -294,7 +294,7 @@ describe("Phase 2 pure-BYOA Streamable HTTP MCP (/mcp) parity", () => {
 
       const listed = await rpc(2, "tools/list", {});
       const names = (listed.result.tools as Array<{ name: string }>).map((t) => t.name);
-      expect(names).toHaveLength(42);
+      expect(names).toHaveLength(44);
       for (const expected of [
         "import_media_asset",
         "set_resume_media",

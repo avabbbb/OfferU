@@ -9,6 +9,7 @@ import {
   type LlmClient,
   type MailClient,
   type SearchClient,
+  type JobAcquisitionToolDeps,
   type ToolDeps,
   type ToolHandler,
 } from "@offeru/core";
@@ -27,6 +28,7 @@ export type ToolRuntime = {
   llm?: () => LlmClient | null;
   search?: () => SearchClient | null;
   fetch?: HttpFetch;
+  jobAcquisition?: JobAcquisitionToolDeps | null;
   companion?: {
     handlers: Record<string, ToolHandler>;
     readFile?: ToolDeps["readFile"];
@@ -58,13 +60,23 @@ const isStore = (value: ToolRuntime | CoreStore): value is CoreStore => typeof (
  * built-in Agent all build their deps here, so a capability wired for one surface
  * (PDF export, page measuring) is never silently missing on another.
  */
-export function toolDeps(runtime: ToolRuntime, actor: string, signal?: AbortSignal, callId?: string): ToolDeps {
+export function toolDeps(
+  runtime: ToolRuntime,
+  actor: string,
+  signal?: AbortSignal,
+  callId?: string,
+  conversationId?: string,
+  runId?: string,
+): ToolDeps {
   return {
     store: runtime.store,
     ctx: { actor, now: nowIso(), today: todayIso() },
     llm: runtime.llm?.() ?? null,
     search: runtime.search?.() ?? null,
     fetch: runtime.fetch,
+    jobAcquisition: runtime.jobAcquisition ?? null,
+    conversationId,
+    runId,
     readFile: runtime.companion?.readFile,
     files: runtime.files ?? null,
     schoolLogos: runtime.schoolLogos ?? null,

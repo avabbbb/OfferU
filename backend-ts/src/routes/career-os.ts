@@ -13,6 +13,7 @@ import {
   AGENT_ACTOR,
   BackgroundTaskLedger,
   CAREER_LIFECYCLE_LABELS,
+  type BackgroundTask,
   CoreError,
   MemoryBackgroundTaskStore,
   applyGroundedResumeDiff,
@@ -113,6 +114,40 @@ function getLedger(deps: AppDeps): BackgroundTaskLedger {
     fallbackLedgers.set(deps, ledger);
   }
   return ledger;
+}
+
+function backgroundTaskView(task: BackgroundTask) {
+  const result = task.result && typeof task.result === "object" && !Array.isArray(task.result) ? task.result : {};
+  const payload = task.payload && typeof task.payload === "object" && !Array.isArray(task.payload) ? task.payload : {};
+  return {
+    task_id: task.id,
+    kind: task.kind,
+    title: task.title,
+    status: task.status,
+    conversation_id: task.conversation_id ?? "",
+    source_ids: Array.isArray(payload.source_ids) ? payload.source_ids : [],
+    keywords: Array.isArray(payload.keywords) ? payload.keywords : [],
+    location: typeof payload.location === "string" ? payload.location : "",
+    max_results: typeof payload.max_results === "number" ? payload.max_results : null,
+    outcome_status: typeof result.outcome_status === "string" ? result.outcome_status : null,
+    total_fetched: typeof result.total_fetched === "number" ? result.total_fetched : 0,
+    created_count: typeof result.created_count === "number" ? result.created_count : 0,
+    skipped_count: typeof result.skipped_count === "number" ? result.skipped_count : 0,
+    batch_tag: typeof result.batch_tag === "string" ? result.batch_tag : "",
+    warnings: Array.isArray(result.warnings) ? result.warnings.map(String) : [],
+    error: task.error,
+    notification: task.notify
+      ? {
+        status: task.notify.status,
+        delivery_attempts: task.notify.delivery_attempts,
+        busy_retries: task.notify.busy_retries,
+        next_attempt_at: task.notify.next_attempt_at,
+        delivered_at: task.notify.delivered_at,
+        last_error: task.notify.last_error,
+      }
+      : null,
+    updated_at: task.updated_at,
+  };
 }
 
 /** Resolve active ReasoningEngine: respects preferred_executor (auto | builtin | external). */
@@ -465,6 +500,32 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     return c.json({ ok: true, policy: nextPolicy });
   });
 
+  app.get("/api/agent/background/tasks", async (c) => {
+    const deps = c.get("deps");
+    const ledger = getLedger(deps);
+    const conversationId = String(c.req.query("conversation_id") || "").trim();
+    const kind = String(c.req.query("kind") || "").trim();
+    const limitRaw = Number(c.req.query("limit") || 50);
+    const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(200, limitRaw) : 50;
+    const all = conversationId
+      ? await ledger.store.listTasksByConversation(conversationId, limit)
+      : await ledger.store.listTasks(limit);
+    const tasks = all.filter((task) => !kind || task.kind === kind);
+    const pending = tasks.filter((task) => task.status === "queued"
+      || task.status === "running"
+      || task.notify?.status === "pending"
+      || task.notify?.status === "delivering");
+    const failed = tasks.find((task) => task.notify?.status === "failed_permanent");
+    return c.json({
+      tasks: tasks.map(backgroundTaskView),
+      has_pending: pending.length > 0,
+      pending_task_ids: pending.map((task) => task.id),
+      latest_notification_failure: failed
+        ? { task_id: failed.id, error: failed.notify?.last_error || "通知投递失败" }
+        : null,
+    });
+  });
+
   app.post("/api/agent/background/tasks", async (c) => {
     const deps = c.get("deps");
     const body = await jsonBody(c) as Json;
@@ -477,6 +538,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
       "follow_up_draft",
       "skill_distillation",
       "mail_scan",
+      "job_acquisition",
     ];
     if (!allowed.includes(kind)) throw new CoreError(`不支持的后台任务类型 ${kind}`, "invalid");
     const ledger = getLedger(deps);
@@ -487,6 +549,12 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
       dedup_key: String(body.dedup_key ?? `${kind}:${Date.now()}`),
       requires_approval: Boolean(body.requires_approval),
       payload: body.payload && typeof body.payload === "object" ? body.payload as Json : {},
+      ...(typeof body.conversation_id === "string" && body.conversation_id.trim()
+        ? { conversation_id: body.conversation_id.trim().slice(0, 128) }
+        : {}),
+      ...(typeof body.origin_run_id === "string" && body.origin_run_id.trim()
+        ? { origin_run_id: body.origin_run_id.trim().slice(0, 128) }
+        : {}),
     });
     return c.json(enqueued);
   });
@@ -527,13 +595,21 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     if (action === "resume") return c.json({ task: await ledger.resume(id) });
     if (action === "cancel") return c.json({ task: await ledger.cancel(id) });
     if (action === "approve") return c.json({ task: await ledger.approve(id) });
+    if (action === "retry-notify") {
+      if (!deps.taskNotifier) {
+        throw new CoreError("当前运行环境未启用后台通知引擎（仅桌面伴侣支持）。", "unsupported");
+      }
+      const task = await ledger.markNotificationPending(id);
+      if (!task) throw new CoreError("任务没有目标会话或不存在，无法重投通知", "invalid");
+      return c.json({ task: await deps.taskNotifier.deliverTask(task) });
+    }
     if (action === "run") {
       if (!deps.autonomyScheduler) {
         throw new CoreError("当前运行环境未启用本机后台守护调度器（仅桌面伴侣支持后台执行任务）。", "unsupported");
       }
       return c.json({ task: await deps.autonomyScheduler.runTaskById(id, { manualTrigger: true }) });
     }
-    throw new CoreError(`不支持的操作 ${action}（支持 pause / resume / cancel / approve / run）`, "invalid");
+    throw new CoreError(`不支持的操作 ${action}（支持 pause / resume / cancel / approve / run / retry-notify）`, "invalid");
   });
 
   // ---- 8. P0 Perceptible Inbox Automation (Golden 3s / 1min) ----

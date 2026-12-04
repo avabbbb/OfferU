@@ -1,0 +1,16 @@
+{
+  "name": "offeru-midscene",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "OfferU UI acceptance flows driven by Midscene + MiMo-V2.6-Flash.",
+  "scripts": {
+    "proxy": "node opencode-proxy.mjs",
+    "smoke": "node smoke.mjs",
+    "agent": "node agent-acquisition.mjs"
+  },
+  "dependencies": {
+    "@midscene/web": "^1.19.0",
+    "playwright": "^1.65.2"
+  }
+}

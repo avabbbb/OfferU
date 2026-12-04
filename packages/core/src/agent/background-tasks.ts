@@ -13,7 +13,8 @@ export type BackgroundTaskKind =
   | "interview_prep"
   | "follow_up_draft"
   | "skill_distillation"
-  | "mail_scan";
+  | "mail_scan"
+  | "job_acquisition";
 
 export type BackgroundTaskStatus =
   | "queued"
@@ -25,6 +26,17 @@ export type BackgroundTaskStatus =
   | "cancelled";
 
 export type BackgroundTaskTrigger = "schedule" | "event" | "manual";
+
+export interface TaskNotificationState {
+  status: "none" | "pending" | "delivering" | "delivered" | "failed_permanent";
+  idempotency_key: string;
+  entry_id: string;
+  delivery_attempts: number;
+  busy_retries: number;
+  next_attempt_at: string | null;
+  delivered_at: string | null;
+  last_error: string;
+}
 
 export interface BackgroundTask {
   id: string;
@@ -46,6 +58,14 @@ export interface BackgroundTask {
   updated_at: string;
   started_at: string | null;
   finished_at: string | null;
+  /** Conversation to notify when this task reaches a terminal state. */
+  conversation_id?: string;
+  /** Agent run that created the task (audit / trace only). */
+  origin_run_id?: string;
+  /** Per-source acquisition counts (safe summary, no raw JD / credentials). */
+  source_results?: Json;
+  /** Durable terminal-notification delivery state. */
+  notify?: TaskNotificationState;
 }
 
 export interface BackgroundTaskStore {
@@ -53,6 +73,13 @@ export interface BackgroundTaskStore {
   putTask(task: BackgroundTask): Promise<void>;
   listTasks(limit?: number): Promise<BackgroundTask[]>;
   findActiveByDedupKey(dedupKey: string): Promise<BackgroundTask | null>;
+  /** Atomic queued -> running claim. Returns false when another worker won. */
+  claimQueuedTask(task: BackgroundTask): Promise<boolean>;
+  listTasksByConversation(conversationId: string, limit?: number): Promise<BackgroundTask[]>;
+  listTasksByStatus(statuses: BackgroundTaskStatus[], limit?: number): Promise<BackgroundTask[]>;
+  listPendingNotifications(limit?: number): Promise<BackgroundTask[]>;
+  /** Terminal tasks that still need their first notification outbox row. */
+  listTasksNeedingNotification(): Promise<BackgroundTask[]>;
   getDailyUsage(day: string): Promise<{ day: string; runs: number; tokens: number }>;
   addDailyUsage(day: string, runsDelta: number, tokensDelta: number): Promise<{ day: string; runs: number; tokens: number }>;
 }
@@ -110,6 +137,51 @@ export class MemoryBackgroundTaskStore implements BackgroundTaskStore {
     return null;
   }
 
+  async claimQueuedTask(task: BackgroundTask): Promise<boolean> {
+    const current = this.tasks.get(task.id);
+    if (!current || current.status !== "queued") return false;
+    this.tasks.set(task.id, structuredClone(task));
+    return true;
+  }
+
+  async listTasksByConversation(conversationId: string, limit = 50): Promise<BackgroundTask[]> {
+    return [...this.tasks.values()]
+      .filter((task) => task.conversation_id === conversationId)
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id.localeCompare(a.id))
+      .slice(0, Math.max(1, Math.min(1000, limit)))
+      .map((task) => structuredClone(task));
+  }
+
+  async listTasksByStatus(statuses: BackgroundTaskStatus[], limit = 50): Promise<BackgroundTask[]> {
+    const wanted = new Set(statuses);
+    return [...this.tasks.values()]
+      .filter((task) => wanted.has(task.status))
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id.localeCompare(a.id))
+      .slice(0, Math.max(1, Math.min(1000, limit)))
+      .map((task) => structuredClone(task));
+  }
+
+  async listPendingNotifications(limit = 50): Promise<BackgroundTask[]> {
+    return [...this.tasks.values()]
+      .filter((task) => task.notify?.status === "pending" || task.notify?.status === "delivering")
+      .sort((a, b) => {
+        const aAt = a.notify?.next_attempt_at || a.updated_at;
+        const bAt = b.notify?.next_attempt_at || b.updated_at;
+        return aAt.localeCompare(bAt) || a.id.localeCompare(b.id);
+      })
+      .slice(0, Math.max(1, Math.min(1000, limit)))
+      .map((task) => structuredClone(task));
+  }
+
+  async listTasksNeedingNotification(): Promise<BackgroundTask[]> {
+    return [...this.tasks.values()]
+      .filter((task) => (task.status === "completed" || task.status === "failed")
+        && Boolean(task.conversation_id)
+        && (!task.notify || task.notify.status === "none"))
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id.localeCompare(a.id))
+      .map((task) => structuredClone(task));
+  }
+
   async getDailyUsage(day: string): Promise<{ day: string; runs: number; tokens: number }> {
     return this.usage.get(day) ?? { day, runs: 0, tokens: 0 };
   }
@@ -135,6 +207,9 @@ export class BackgroundTaskLedger {
     dedup_key: string;
     requires_approval?: boolean;
     payload?: Json;
+    conversation_id?: string;
+    origin_run_id?: string;
+    source_results?: Json;
   }): Promise<{ task: BackgroundTask; deduplicated: boolean }> {
     const existing = await this.store.findActiveByDedupKey(input.dedup_key);
     if (existing) return { task: existing, deduplicated: true };
@@ -151,6 +226,9 @@ export class BackgroundTaskLedger {
       approved_at: null,
       executor: "",
       payload: input.payload ?? {},
+      ...(input.conversation_id ? { conversation_id: input.conversation_id } : {}),
+      ...(input.origin_run_id ? { origin_run_id: input.origin_run_id } : {}),
+      ...(input.source_results ? { source_results: input.source_results } : {}),
       result: null,
       error: "",
       tokens_used: 0,
@@ -178,6 +256,76 @@ export class BackgroundTaskLedger {
       ...(status === "running" && !current.started_at ? { started_at: at } : {}),
       ...(status === "running" ? { attempts: current.attempts + 1 } : {}),
       ...(["completed", "failed", "cancelled"].includes(status) ? { finished_at: at } : {}),
+    };
+    await this.store.putTask(next);
+    return next;
+  }
+
+  /** Atomic queued -> running claim; returns null when another worker won. */
+  async claim(id: string): Promise<BackgroundTask | null> {
+    const current = await this.store.getTask(id);
+    if (!current || current.status !== "queued") return null;
+    const at = this.now();
+    const next: BackgroundTask = {
+      ...current,
+      status: "running",
+      updated_at: at,
+      started_at: current.started_at ?? at,
+      attempts: current.attempts + 1,
+    };
+    return (await this.store.claimQueuedTask(next)) ? next : null;
+  }
+
+  /** Conditional patch while running: a concurrent cancel/pause is never overwritten. */
+  async patchRunning(id: string, patch: Partial<BackgroundTask>): Promise<BackgroundTask | null> {
+    const current = await this.store.getTask(id);
+    if (!current || current.status !== "running") return current;
+    const next: BackgroundTask = { ...current, ...patch, updated_at: this.now() };
+    await this.store.putTask(next);
+    return next;
+  }
+
+  /** Mark a terminal task as ready for durable conversation delivery (idempotent). */
+  async markNotificationPending(id: string): Promise<BackgroundTask | null> {
+    const current = await this.store.getTask(id);
+    if (!current || !current.conversation_id) return null;
+    if (current.notify?.status === "delivered") return current;
+    const base: TaskNotificationState = current.notify ?? {
+      status: "pending",
+      idempotency_key: `bg_notify:v1:${id}`,
+      entry_id: `entry_bg_notify_${id}`,
+      delivery_attempts: 0,
+      busy_retries: 0,
+      next_attempt_at: null,
+      delivered_at: null,
+      last_error: "",
+    };
+    if (current.notify && (current.notify.status === "pending" || current.notify.status === "delivering")) return current;
+    const retryAfterPermanentFailure = current.notify?.status === "failed_permanent";
+    const next: BackgroundTask = {
+      ...current,
+      notify: {
+        ...base,
+        status: "pending",
+        ...(retryAfterPermanentFailure
+          ? { delivery_attempts: 0, busy_retries: 0, next_attempt_at: null, last_error: "" }
+          : {}),
+      },
+      updated_at: this.now(),
+    };
+    await this.store.putTask(next);
+    return next;
+  }
+
+  /** Patch only the notification sub-state; leaves task status/result untouched. */
+  async patchNotification(id: string, patch: Partial<TaskNotificationState>): Promise<BackgroundTask | null> {
+    const current = await this.store.getTask(id);
+    if (!current || !current.notify) return current;
+    if (current.notify.status === "delivered" && patch.status && patch.status !== "delivered") return current;
+    const next: BackgroundTask = {
+      ...current,
+      notify: { ...current.notify, ...patch },
+      updated_at: this.now(),
     };
     await this.store.putTask(next);
     return next;
@@ -214,17 +362,22 @@ export class BackgroundTaskLedger {
    * process is atomically requeued with `recovered_from_crash = true` so it resumes
    * safely without creating a duplicate task.
    */
-  async recoverInterrupted(): Promise<BackgroundTask[]> {
-    const all = await this.store.listTasks(200);
+  async recoverInterrupted(options: { maxAttempts?: number } = {}): Promise<BackgroundTask[]> {
+    const maxAttempts = Math.max(1, options.maxAttempts ?? 3);
+    const all = await this.store.listTasksByStatus(["running"], 1000);
     const recovered: BackgroundTask[] = [];
     for (const task of all) {
-      if (task.status === "running") {
-        const next = await this.transition(task.id, "queued", {
-          recovered_from_crash: true,
-          error: "上次进程退出时任务中断，已自动重新排队恢复。",
-        });
-        recovered.push(next);
+      if (task.status !== "running") continue;
+      if (task.attempts >= maxAttempts) {
+        recovered.push(await this.transition(task.id, "failed", {
+          error: `超过最大重试次数（${maxAttempts} 次），任务执行中断。`,
+        }));
+        continue;
       }
+      recovered.push(await this.transition(task.id, "queued", {
+        recovered_from_crash: true,
+        error: "上次进程退出时任务中断，已自动重新排队恢复。",
+      }));
     }
     return recovered;
   }

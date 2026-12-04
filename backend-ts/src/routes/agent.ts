@@ -71,7 +71,14 @@ export function agentHost(deps: AppDeps): AgentHost {
       // search / fetch / model tools, companion files, PDF export, page measuring. The call's abort signal and
       // tool-call id ride along so a long tool stops with its run and a write can be matched on resume.
       toolDeps: (ctx, call) => {
-        const { ctx: _ctx, ...rest } = toolDeps(toolRuntime(deps), ctx.actor, call?.signal, call?.callId);
+        const { ctx: _ctx, ...rest } = toolDeps(
+          toolRuntime(deps),
+          ctx.actor,
+          call?.signal,
+          call?.callId,
+          call?.conversationId,
+          call?.runId,
+        );
         return rest;
       },
       handlers: deps.companion?.handlers,

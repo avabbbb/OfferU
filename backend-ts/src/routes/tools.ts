@@ -11,6 +11,7 @@ export function toolRuntime(deps: AppDeps): ToolRuntime {
     llm: deps.llm,
     search: deps.search,
     fetch: deps.fetch,
+    jobAcquisition: deps.jobAcquisition ?? null,
     companion: deps.companion,
     files: deps.files ?? null,
     schoolLogos: deps.schoolLogos ?? null,

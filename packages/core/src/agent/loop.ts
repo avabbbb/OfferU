@@ -99,6 +99,8 @@ export interface LoopOptions {
   onSavePoint?: (messages: ChatMessage[]) => void | Promise<void>;
   /** Passed to every tool call (AgentToolContext.runId). */
   runId?: string;
+  /** Conversation that owns this run (conversation-bound background tools). */
+  conversationId?: string;
   model?: string;
   reasoningEffort?: ReasoningEffort;
   /** Mask phone / email / id numbers before the request (default true, like Python). */
@@ -249,7 +251,12 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
       return failureResult(toolFailure("invalid_args", `工具参数不是合法 JSON：${String(call.args._raw).slice(0, 200)}`, { tool: call.name, suggestedAction: "重新生成一个合法的 JSON 对象作为参数，再调一次。" }));
     }
     try {
-      return await tool.execute(call.args, { callId: call.id, signal: options.signal, runId: options.runId });
+      return await tool.execute(call.args, {
+        callId: call.id,
+        signal: options.signal,
+        runId: options.runId,
+        conversationId: options.conversationId,
+      });
     } catch (cause) {
       return failureResult(classifyToolError(cause, call.name));
     }

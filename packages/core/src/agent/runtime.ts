@@ -46,7 +46,7 @@ export interface AgentRuntimeDeps {
    * can run (CORE_HANDLERS + `handlers`), executed through callCoreTool with
    * actor = AGENT_ACTOR. Absent: only the record tools (store only).
    */
-  toolDeps?: (ctx: CoreContext, call?: { signal?: AbortSignal; callId?: string }) => Omit<ToolDeps, "ctx">;
+  toolDeps?: (ctx: CoreContext, call?: { signal?: AbortSignal; callId?: string; conversationId?: string; runId?: string }) => Omit<ToolDeps, "ctx">;
   /** Runtime-specific registry handlers (companion read_file / find_files ...). */
   handlers?: Record<string, ToolHandler>;
   /** More tools from other domains (not in the registry), already bound. */
@@ -99,7 +99,12 @@ export function createAgentRuntime(deps: AgentRuntimeDeps): AgentHost {
       const record = bindAgentTools(agentSpecs, (name, args, call) => {
         // Every change this call writes carries "<run>:<call>", so a resumed run can tell committed calls apart.
         const ctx: CoreContext = { ...agentContext(), ...(call.runId && call.callId ? { op: toolOpKey(call.runId, call.callId) } : {}) };
-        const runtime = deps.toolDeps?.(ctx, { signal: call.signal, callId: call.callId }) ?? { store: deps.store, signal: call.signal, callId: call.callId };
+        const runtime = deps.toolDeps?.(ctx, {
+          signal: call.signal,
+          callId: call.callId,
+          conversationId: call.conversationId,
+          runId: call.runId,
+        }) ?? { store: deps.store, signal: call.signal, callId: call.callId };
         return callCoreTool(name, args, { ...runtime, ctx }, handlers);
       }, async (name, args) => {
         const spec = toolSpec(name);
