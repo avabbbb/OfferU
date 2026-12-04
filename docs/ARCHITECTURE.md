@@ -60,7 +60,7 @@ frontend/src/lib/demo/    展示站 demo 的 BrowserDemoStore（网页版复用�
 | 命名备份 / 恢复 | ✅ IndexedDB | ❌ | ✅ `<data>/backups` | |
 | 导出全部数据 / 从导出恢复（`/api/data/export-all*`、`/api/data/import-all*`） | ✅ 页面里打 zip 下载、上传 zip 恢复 | ❌ | ✅ 写到文件夹 + 旁边 zip、从文件夹恢复；`offeru data export` / `offeru data import` | 密钥只在设了导出口令时加密进 `.offeru/secrets.enc`。清单和格式见 [vault.md](./vault.md) |
 | 模型设置（`/api/config`） | ✅ 加密存 IndexedDB | ❌ | ✅ `<data>/offeru-ts-config.json`（0600） | 一键导入未迁，501；不接系统钥匙串。从 Python 桌面版升级后模型列表会从 `<data>/config.json` 导入，但 Key 在系统钥匙串里读不到，需要重填 |
-| 内置 Agent（运行、流式、恢复、100 并发画布 `#/canvas`） | ✅ 运行记录存 IndexedDB（结构共享 + 微任务合并刷盘） | ❌ | ✅ SQLite（Epoch CoW 缓存 + `data_version` 一致性） | 关页面会中断运行，重开后标记可恢复；画布通过 `/api/agent/canvas/*` 支持最多 128 并发调度与 Prompt Cache 遥测 |
+| 内置 Agent（运行、流式、恢复、批量并发调度） | ✅ 运行记录存 IndexedDB（结构共享 + 微任务合并刷盘） | ❌ | ✅ SQLite（Epoch CoW 缓存 + `data_version` 一致性） | 关页面会中断运行，重开后标记可恢复；批量调度通过 `/api/agent/canvas/*` 与 CLI `offeru batch` 支持最多 128 并发与 Prompt Cache 遥测（2026-12-04 起网页不再有 `#/canvas` 页面） |
 | 模型调用 | 直连，失败走 `/llm-proxy` | 转发 | 直连 | 本地模型（localhost）始终直连 |
 | 联网搜索（Bocha / Tavily / Serper / Exa / Brave） | ✅ 设置加密存 IndexedDB + 插件 5 域名白名单转发 | ❌ | ✅ 设置文件或环境变量（自动回退链） | Key 在「设置 › 账号与来源」配置；网页版配合插件零 CORS 障碍直连搜索服务商，不经 Worker |
 | Career OS 主动工作流（`/api/agent/*`：0-Token 极速诊断与 AG-UI/A2UI 流、原汤逐句红绿简历 Diff、基础设施遥测 HUD、邮箱归档、Role Intelligence、面试自进化、动态面板 2.0 `reply/restore/layout`、GEPA Skill RSI） | ✅ 规则、0-Token 体验、BYOK 推理与插件网页邮箱/搜索均可用 | ❌ 501 | ✅ 规则 + BYOK 或继承本机外部 Super Agent（`agy` 等） | 伴侣侧另有 SQLite 后台任务账本与 L0–L3 常驻调度器（关闭页面仍可运行，电脑关机不常驻） |

@@ -805,7 +805,7 @@ body {
   box-shadow: var(--ou-elev-pane);
 }
 
-.offeru-mobile-nav a {
+.offeru-mobile-nav a, .offeru-mobile-nav button {
   border-right: 0 !important;
 }
 
@@ -1850,7 +1850,7 @@ body {
 .offeru-agent-panel .agent-history-delete:hover { background: var(--ou-tone-red-bg); color: var(--ou-tone-red-text); }
 
 /* 空状态 */
-.offeru-agent-panel .agent-empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--ou-space-2); padding: 18vh var(--ou-space-2) var(--ou-space-4); }
+.offeru-agent-panel .agent-empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--ou-space-2); padding: var(--ou-space-8) var(--ou-space-2) var(--ou-space-4); }
 .offeru-agent-panel .agent-empty-mark { display: inline-flex; width: 2.5rem; height: 2.5rem; align-items: center; justify-content: center; margin-bottom: var(--ou-space-2); border-radius: var(--ou-radius-card); background: var(--ou-tone-purple-bg); box-shadow: var(--ou-swatch-rim), var(--ou-capsule-shadow); color: var(--ou-tone-purple-text); }
 .offeru-agent-panel .agent-empty-title { font-size: var(--ou-type-section); font-weight: 600; line-height: 1.4; color: var(--ou-text-primary); }
 .offeru-agent-panel .agent-empty-note { max-width: 22rem; font-size: var(--ou-type-sm); line-height: 1.55; color: var(--ou-text-secondary); }
@@ -1890,16 +1890,15 @@ body {
   min-height: 0;
   gap: var(--ou-space-1);
   padding: var(--ou-space-3) var(--ou-space-3) var(--ou-space-3);
-  border: 0;
-  border-radius: var(--ou-radius-composer);
-  background: var(--ou-glass-strong);
-  -webkit-backdrop-filter: saturate(var(--ou-glass-saturate)) blur(var(--ou-glass-blur));
-  backdrop-filter: saturate(var(--ou-glass-saturate)) blur(var(--ou-glass-blur));
-  box-shadow: var(--ou-glass-highlight), var(--ou-elev-composer);
+  /* 2026-12-04：白纸卡 + 发丝边，和页面里其它卡片同一套；不再是玻璃叠玻璃看不出边界。 */
+  border: 1px solid var(--ou-line-control);
+  border-radius: var(--ou-radius-card);
+  background: var(--ou-bg-surface-solid);
+  box-shadow: var(--ou-shadow-card-raised);
   transition: box-shadow var(--ou-motion-base) var(--ou-ease-standard), transform var(--ou-motion-slow) var(--ou-ease-spring-soft);
 }
-.offeru-agent-panel .agent-composer:focus-within { border-color: transparent; box-shadow: var(--ou-glass-highlight), var(--ou-ring-composer), var(--ou-elev-composer); }
-.offeru-agent-panel .agent-composer.is-drag-active { border-color: transparent; background: color-mix(in oklab, var(--ou-tone-purple-bg) 55%, var(--ou-glass-strong)); box-shadow: var(--ou-glass-highlight), var(--ou-ring-agent), var(--ou-elev-composer); transform: rotate(-0.6deg) scale(1.01); }
+.offeru-agent-panel .agent-composer:focus-within { border-color: var(--ou-line-ink); box-shadow: var(--ou-shadow-card-raised); }
+.offeru-agent-panel .agent-composer.is-drag-active { border-color: var(--ou-tone-purple-border); background: var(--ou-tone-purple-bg); }
 .offeru-agent-panel .agent-composer[data-sent] { animation: agent-composer-send var(--ou-motion-slow) var(--ou-ease-spring-soft); }
 @keyframes agent-composer-send { 0% { transform: none; } 35% { transform: scale(0.965, 0.93); } 100% { transform: none; } }
 .offeru-agent-panel .agent-composer textarea { font-size: var(--ou-type-body) !important; line-height: 1.55 !important; }
@@ -1912,18 +1911,18 @@ body {
 .offeru-agent-panel .agent-composer-tools { min-width: 0; }
 .offeru-agent-panel .agent-composer-tool { min-width: 0; white-space: nowrap; }
 .offeru-agent-panel .agent-composer-tool + .agent-composer-tool { flex: none; }
-.offeru-agent-panel .agent-composer-tool { height: 2rem; gap: var(--ou-space-1); padding: 0 var(--ou-space-3); border-radius: var(--ou-radius-pill); background: var(--ou-bg-control); color: var(--ou-text-secondary); font-size: var(--ou-type-xs); font-weight: 500; }
+.offeru-agent-panel .agent-composer-tool { height: 2rem; gap: var(--ou-space-1); padding: 0 var(--ou-space-2); border-radius: var(--ou-radius-control); background: var(--ou-bg-control); color: var(--ou-text-secondary); font-size: var(--ou-type-xs); font-weight: 500; }
 .offeru-agent-panel .agent-composer-tool:hover, .offeru-agent-panel .agent-composer-tool[aria-expanded="true"] { background: var(--ou-bg-selected); color: var(--ou-text-primary); }
 .offeru-agent-panel .agent-composer-send {
-  display: inline-flex; width: auto; height: 2.25rem; align-items: center; gap: var(--ou-space-1); padding: 0 var(--ou-space-3) 0 var(--ou-space-4);
+  display: inline-flex; width: auto; height: 2rem; align-items: center; gap: var(--ou-space-1); padding: 0 var(--ou-space-3) 0 var(--ou-space-4);
   border-radius: var(--ou-radius-pill); background: var(--ou-action-primary); color: var(--ou-on-action-primary); font-size: var(--ou-type-sm); font-weight: 600;
   transition: background-color var(--ou-motion-fast) var(--ou-ease-standard), opacity var(--ou-motion-fast) var(--ou-ease-standard), padding var(--ou-motion-slow) var(--ou-ease-spring-soft), transform var(--ou-motion-fast) var(--ou-ease-standard);
 }
 .offeru-agent-panel .agent-composer-send:hover:not(:disabled) { background: var(--ou-action-primary-hover); }
 .offeru-agent-panel .agent-composer-send:active:not(:disabled) { transform: scale(0.96); }
 /* 禁用的发送键：浅色仍是墨黑 32%；暗色用 --ou-action-disabled-*（低调的半透明底 + 占位字色），不再是一块亮灰。 */
-.offeru-agent-panel .agent-composer-send:disabled { opacity: var(--ou-action-disabled-alpha, 0.32); background: var(--ou-action-disabled-bg, var(--ou-action-primary)); color: var(--ou-on-action-disabled, var(--ou-on-action-primary)); }
-.offeru-agent-panel .agent-composer-send[data-working] { width: 2.25rem; padding: 0; justify-content: center; opacity: 1; background: var(--ou-action-primary); color: var(--ou-on-action-primary); }
+.offeru-agent-panel .agent-composer-send:disabled { opacity: 1; background: transparent; box-shadow: none; border: 1px solid var(--ou-line-control); color: var(--ou-text-placeholder); }
+.offeru-agent-panel .agent-composer-send[data-working] { width: 2rem; padding: 0; justify-content: center; opacity: 1; background: var(--ou-action-primary); color: var(--ou-on-action-primary); }
 /* Prompt bar v2（参考 inspora「AI prompt bar」）：流光小球 + 描边胶囊 + 左右拖动调宽 + 窄了只剩图标 */
 .offeru-agent-panel .agent-composer { position: relative; max-width: 100%; margin-inline: auto; container: agent-composer / inline-size; }
 .offeru-agent-panel .agent-composer[data-resizing] { transition: none; user-select: none; }
@@ -1935,59 +1934,33 @@ body {
 .offeru-agent-panel .agent-composer-grip[data-side="right"] { right: calc(-1 * var(--ou-space-2)); }
 .offeru-agent-panel .agent-composer:hover .agent-composer-grip { opacity: 0.55; }
 .offeru-agent-panel .agent-composer-grip:hover, .offeru-agent-panel .agent-composer-grip:focus-visible, .offeru-agent-panel .agent-composer[data-resizing] .agent-composer-grip { opacity: 1; height: 3.5rem; outline: none; }
-/* 胶囊：透明底 + 发丝描边，像参考图里的 Attach / Search / Study */
-.offeru-agent-panel .agent-composer-tool, .offeru-agent-panel .agent-composer-attach { background: transparent; border: 1px solid var(--ou-line-control); box-shadow: none; color: var(--ou-text-primary); transition: background-color var(--ou-motion-fast) var(--ou-ease-standard), border-color var(--ou-motion-fast) var(--ou-ease-standard), padding var(--ou-motion-slow) var(--ou-ease-spring-soft); }
-.offeru-agent-panel .agent-composer-attach { border-radius: var(--ou-radius-pill); }
-.offeru-agent-panel .agent-composer-tool:hover, .offeru-agent-panel .agent-composer-tool[aria-expanded="true"], .offeru-agent-panel .agent-composer-attach:hover { background: var(--ou-bg-control); border-color: var(--ou-line-strong); }
-/* 窄：胶囊只留图标，发送键只留箭头 */
+/* 底栏控件：+、模型、权限同一种安静的浅底小块（同高 2rem、同圆角），发送键是唯一的实色 */
+.offeru-agent-panel .agent-composer-tool, .offeru-agent-panel .agent-composer-attach { height: 2rem; background: var(--ou-bg-control); border: 1px solid transparent; box-shadow: none; color: var(--ou-text-secondary); transition: background-color var(--ou-motion-fast) var(--ou-ease-standard), border-color var(--ou-motion-fast) var(--ou-ease-standard), padding var(--ou-motion-slow) var(--ou-ease-spring-soft); }
+.offeru-agent-panel .agent-composer-attach { width: 2rem; border-radius: var(--ou-radius-control); }
+.offeru-agent-panel .agent-composer-tool:hover, .offeru-agent-panel .agent-composer-tool[aria-expanded="true"], .offeru-agent-panel .agent-composer-attach:hover { background: var(--ou-bg-selected); color: var(--ou-text-primary); }
+/* 视觉对齐（2026-12-04）：底栏三个控件同一种幽灵样式，悬停才出底；+ 号的墨迹左缘对齐输入文字，
+   标题栏最后一个按钮的墨迹右缘对齐输入框外框，正文左缘对齐标题栏图标和输入框外框。 */
+.offeru-agent-panel .agent-composer-tool, .offeru-agent-panel .agent-composer-attach { background: transparent; }
+.offeru-agent-panel .agent-composer-attach { margin-left: -0.625rem; }
+.offeru-agent-panel .agent-head { padding-right: var(--ou-space-3); }
+.offeru-agent-panel .agent-head-button { width: 1.75rem; height: 1.75rem; }
+.offeru-agent-panel .agent-head-actions > :last-child { margin-right: -0.5625rem; }
+.offeru-agent-panel .agent-empty { padding-inline: 0; }
+/* 窄：发送键只留箭头，胶囊收掉小箭头但留字（只剩图标认不出是模型还是权限）；再窄才只留图标 */
 @container agent-composer (max-width: 26rem) {
-  .offeru-agent-panel .agent-composer-tool { width: 2rem; padding: 0; justify-content: center; }
-  .offeru-agent-panel .agent-composer-tool > span, .offeru-agent-panel .agent-composer-tool > svg:last-child { display: none; }
-  .offeru-agent-panel .agent-composer-send { width: 2.25rem; padding: 0; justify-content: center; }
+  .offeru-agent-panel .agent-composer-tool > svg:last-child, .offeru-agent-panel .agent-composer-tool-sub { display: none; }
+  .offeru-agent-panel .agent-composer-tool > .truncate { max-width: 7.5rem; }
+  .offeru-agent-panel .agent-composer-send { width: 2rem; padding: 0; justify-content: center; }
   .offeru-agent-panel .agent-composer-send-label { display: none; }
 }
-/* 流光小球 */
-.offeru-agent-panel .agent-orb { position: relative; flex: none; width: 1.375rem; height: 1.375rem; margin: 0.3125rem 0 0 var(--ou-space-1); }
-.offeru-agent-panel .agent-orb-ball {
-  position: absolute; inset: 0; border-radius: 50%;
-  background:
-    radial-gradient(circle at 32% 28%, color-mix(in oklab, var(--ou-tone-purple-bg) 92%, transparent) 0 16%, transparent 46%),
-    conic-gradient(from 210deg, var(--ou-tone-purple-dot), var(--ou-tone-orange-dot), var(--ou-tone-pink-dot), var(--ou-tone-purple-dot));
-  box-shadow: var(--ou-elev-1);
-  animation: agent-orb-spin 6s linear infinite, agent-orb-breathe 3.2s var(--ou-ease-standard) infinite;
-  transition: scale 0.42s var(--ou-ease-spring), opacity var(--ou-motion-base) var(--ou-ease-standard), filter var(--ou-motion-base) var(--ou-ease-standard);
-}
-.offeru-agent-panel .agent-orb-think { position: absolute; inset: 0; display: grid; place-items: center; animation: ou-orb-in var(--ou-motion-slow) var(--ou-ease-standard) 0.2s both; }
-.offeru-agent-panel .agent-orb[data-working] .agent-orb-ball { scale: 0.12; opacity: 0; filter: grayscale(1); transition: scale 0.38s var(--ou-ease-emphasized), opacity 0.3s var(--ou-ease-standard) 0.08s, filter 0.2s linear; }
-@keyframes agent-orb-spin { to { rotate: 360deg; } }
-@keyframes agent-orb-breathe { 0%, 100% { scale: 1; } 50% { scale: 1.06; } }
-@media (prefers-reduced-motion: reduce) {
-  .offeru-agent-panel .agent-orb-ball { animation: none; }
+@container agent-composer (max-width: 16rem) {
+  .offeru-agent-panel .agent-composer-tool { width: 2rem; padding: 0; justify-content: center; }
+  .offeru-agent-panel .agent-composer-tool > span { display: none; }
 }
 /* Prompt bar v2.1：动效节奏学 inspora AI prompt bar 与 stavapo 的代码版，颜色全走 Glass token */
 .offeru-agent-panel .agent-composer { isolation: isolate; }
 .offeru-agent-panel .agent-foot { animation: agent-composer-in 0.62s var(--ou-ease-spring-soft) both; }
 @keyframes agent-composer-in { from { opacity: 0; transform: translateY(0.5rem) scale(0.97); filter: blur(0.5rem); } }
-/* 背后的氛围光：聚焦时浮出，处理中更亮、流得更快；「询问」模式换成冷色 */
-.offeru-agent-panel .agent-composer::before {
-  content: ""; position: absolute; inset: 18% 6% -14%; z-index: -1; border-radius: inherit; pointer-events: none;
-  background:
-    radial-gradient(55% 75% at 28% 60%, var(--ou-tone-purple-dot), transparent 70%),
-    radial-gradient(45% 70% at 70% 45%, var(--ou-tone-orange-dot), transparent 72%),
-    radial-gradient(40% 60% at 52% 85%, var(--ou-tone-pink-dot), transparent 70%);
-  filter: blur(1.75rem); opacity: 0;
-  animation: agent-glow-drift 9s ease-in-out infinite alternate;
-  transition: opacity 0.5s var(--ou-ease-standard), background 0.6s var(--ou-ease-standard);
-}
-.offeru-agent-panel .agent-composer[data-mode="ask"]::before {
-  background:
-    radial-gradient(55% 75% at 28% 60%, var(--ou-tone-blue-dot), transparent 70%),
-    radial-gradient(45% 70% at 70% 45%, var(--ou-tone-green-dot), transparent 72%),
-    radial-gradient(40% 60% at 52% 85%, var(--ou-tone-purple-dot), transparent 70%);
-}
-.offeru-agent-panel .agent-composer:focus-within::before { opacity: 0.26; }
-.offeru-agent-panel .agent-composer[data-working]::before { opacity: 0.4; animation-duration: 3s; }
-@keyframes agent-glow-drift { 0% { transform: translate(-4%, 0) scale(1); } 50% { transform: translate(3%, -6%) scale(1.06); } 100% { transform: translate(5%, 3%) scale(0.98); } }
 /* 胶囊依次落位 */
 .offeru-agent-panel .agent-composer-controls > :not(input) { animation: agent-chip-in 0.5s var(--ou-ease-spring) both; }
 .offeru-agent-panel .agent-composer-controls > :nth-child(3) { animation-delay: 0.08s; }
@@ -2006,7 +1979,7 @@ body {
 /* 会呼吸的占位文字：逐字从模糊浮现，换句时整句模糊上飘 */
 .offeru-agent-panel .agent-composer-main { position: relative; }
 .offeru-agent-panel .agent-placeholder {
-  position: absolute; top: 0.25rem; left: calc(1.375rem + var(--ou-space-1) + var(--ou-space-2) + 0.375rem); right: var(--ou-space-2);
+  position: absolute; top: 0.25rem; left: 0; right: var(--ou-space-2);
   overflow: hidden; white-space: pre; text-overflow: ellipsis; pointer-events: none;
   color: var(--ou-text-placeholder); font-size: var(--ou-type-body); line-height: 1.55;
   transition: opacity 0.32s var(--ou-ease-standard), filter 0.32s var(--ou-ease-standard), transform 0.32s var(--ou-ease-standard);
@@ -2015,7 +1988,7 @@ body {
 .offeru-agent-panel .agent-placeholder[data-leaving] { opacity: 0; filter: blur(0.375rem); transform: translateY(-0.25rem); }
 @keyframes agent-ph-in { from { opacity: 0; filter: blur(0.375rem); transform: translateY(0.3em); } }
 @media (prefers-reduced-motion: reduce) {
-  .offeru-agent-panel .agent-foot, .offeru-agent-panel .agent-composer::before, .offeru-agent-panel .agent-composer-controls > *, .offeru-agent-panel .agent-placeholder > span, .offeru-agent-panel .agent-composer-badge, .offeru-agent-panel .agent-composer-send { animation: none !important; }
+  .offeru-agent-panel .agent-foot, .offeru-agent-panel .agent-composer-controls > *, .offeru-agent-panel .agent-placeholder > span, .offeru-agent-panel .agent-composer-badge, .offeru-agent-panel .agent-composer-send { animation: none !important; }
 }
 /* 5×5 像素格：灰格打底，一个亮格带着尾巴按顺序走一圈（steps，一格一格跳） */
 .offeru-agent-panel .agent-pixel { display: grid; grid-template-columns: repeat(5, 0.1875rem); grid-auto-rows: 0.1875rem; gap: 0.0625rem; }
@@ -2699,3 +2672,22 @@ body {
 .ou-skill-hub__sandbox-hint { flex-basis: 100%; font-size: var(--ou-type-xs); color: var(--ou-text-tertiary); }
 .offeru-agent-panel .agent-composer-tool[data-sandbox="read_only"] .agent-composer-tool-sub { color: var(--ou-tone-purple-text); }
 @media (prefers-reduced-motion: reduce) { .ou-skill-hub__item, .ou-skill-hub__body { animation: none; } }
+
+/* 底部：Agent 状态 → 接入外部 Agent → 设置。 */
+.offeru-sidebar-foot { display: flex; flex-direction: column; gap: var(--ou-space-2); margin-top: auto; padding-top: var(--ou-space-4); }
+.offeru-sidebar-agent { display: block; border-radius: var(--ou-radius-card); padding: var(--ou-space-2); transition: background-color var(--ou-motion-fast) var(--ou-ease-standard); }
+.offeru-sidebar-agent:hover { background: var(--ou-nb-cream); }
+.offeru-sidebar-agent:focus-visible { outline: none; box-shadow: var(--ou-ring-focus); }
+/* 标签放进 20px 整像素文字槽，和 18px 图标同一条中线。 */
+.offeru-nav-link > span:last-child { line-height: 1.25rem; }
+.naiwa-think.is-still .nw-head, .naiwa-think.is-still .nw-pupil, .naiwa-think.is-still .nw-lid, .naiwa-think.is-still .nw-mouth { animation: none; }
+
+/* 手机 / 平板竖屏：Agent 栏是整屏抽屉，盖在底栏之上（2026-12-04：去掉「对话」页，Agent 只在这条栏里）。 */
+@media (max-width: 47.99rem) {
+  .context-rail.offeru-context-rail { inset: 0; width: 100vw !important; height: 100dvh; margin: 0; border-radius: 0; }
+  .context-rail.offeru-context-rail > .flex { width: 100% !important; }
+}
+@media (max-width: 47.99rem) { .offeru-rail-toggle { display: none !important; } }
+.offeru-mobile-nav button { font-size: var(--ou-type-xs); line-height: 1rem; }
+/* 手机/触屏上输入框占满栏宽，左右拖宽手柄没有意义，悬停残留还会压在边框上 */
+@media (hover: none), (max-width: 48rem) { .offeru-agent-panel .agent-composer-grip { display: none; } }

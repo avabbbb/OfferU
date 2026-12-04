@@ -45,7 +45,8 @@ const WorkbenchContext = createContext<WorkbenchContextValue | null>(null);
 export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
   const [selection, setSelection] = useState<WorkbenchSelection | null>(null);
   const [railMode, setRailMode] = useState<RailMode>("agent");
-  const [railOpen, setRailOpen] = useState(false);
+  // 宽屏（≥ 80rem，右栏和内容并排）默认展开 Agent 栏；更窄时它是盖在内容上的抽屉，默认收起。
+  const [railOpen, setRailOpen] = useState(() => typeof window !== "undefined" && window.matchMedia("(min-width: 80rem)").matches);
   const [paletteOpen, setPaletteOpen] = useState(false);
 
   const select = useCallback((next: WorkbenchSelection) => {

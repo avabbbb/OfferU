@@ -8,6 +8,7 @@ export { Menu, type MenuItem } from "./Menu";
 export { Popover } from "./Popover";
 export { Floating } from "./Floating";
 export { Dialog } from "./Dialog";
+export { Drawer } from "./Drawer";
 export { PanelHeader, PanelSection } from "./Panel";
 export { ActivePill } from "./ActivePill";
 export { Pill, toneOf, TONES, type Tone } from "./Pill";

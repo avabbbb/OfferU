@@ -1,20 +1,22 @@
 "use client";
 
 // =============================================
-// 一级导航：今天 / 岗位 / 投递 / 简历 / 面试 / 设置（定义见 navModel.ts）。
-// 子页面以二级标签出现在页面顶部。
+// 一级导航：今天 / 对话 / 岗位 / 简历 / 面试，设置放在侧栏最底下（定义见 navModel.ts）。
+// 子页面以二级标签出现在页面顶部。侧栏底部是 Agent 的状态（头像 + 文字标签，只在真在跑时动）。
 // =============================================
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion } from "framer-motion";
-import { Search } from "lucide-react";
+import { Bot, Search } from "lucide-react";
+import { toggleAgentDrawer } from "@/lib/agentCompose";
 import { useWorkbenchOptional } from "@/lib/workbench";
 import { modifierLabel } from "@/lib/commandPalette";
 import { AgentConnectionStatus } from "@/components/workbench/AgentConnectionPanel";
+import { AgentMini } from "@/components/today/AgentPresence";
 import { OfferULogo } from "@/components/brand/OfferULogo";
 import { ActivePill } from "@/components/ui";
-import { PRIMARY_NAV, activePrimary, type PrimaryNavItem } from "./navModel";
+import { PRIMARY_NAV, SETTINGS_HREF, activePrimary, type PrimaryNavItem } from "./navModel";
 
 type NavItem = PrimaryNavItem;
 
@@ -44,7 +46,7 @@ function NavLink({ item, active }: { item: NavItem; active: boolean }) {
       className="offeru-nav-link ou-capsule-row group relative"
     >
       {/* v3：图标放进磨砂小方块；悬停是半透明白底，当前页的白胶囊由 ActivePill 共享并滑动过来。 */}
-      <span className="ou-tile" aria-hidden><Icon size={15} strokeWidth={1.75} /></span>
+      <span className="ou-tile" aria-hidden><Icon size={18} strokeWidth={1.75} /></span>
       <span className={`truncate text-[length:var(--ou-type-body)] ${active ? "font-semibold" : "font-medium"}`}>{item.label}</span>
     </Link>
   );
@@ -54,13 +56,15 @@ export function Sidebar() {
   const pathname = usePathname() || "/";
   const current = activePrimary(pathname);
   const workbench = useWorkbenchOptional();
+  const main = PRIMARY_NAV.filter((item) => item.href !== SETTINGS_HREF);
+  const settings = PRIMARY_NAV.find((item) => item.href === SETTINGS_HREF);
 
   return (
     <>
       <aside className="offeru-sidebar relative hidden h-full w-[var(--ou-sidebar-width)] shrink-0 overflow-hidden md:flex md:flex-col">
-        <div className="offeru-sidebar-brand relative z-[var(--ou-layer-sticky)] px-4 pb-2 pt-5">
+        <div className="offeru-sidebar-brand relative z-[var(--ou-layer-sticky)] px-4 pb-3 pt-6">
           <Link href="/" className="flex items-center gap-2 rounded-md px-1.5 py-1" aria-label="OfferU 首页">
-            <OfferULogo subtitle="和奶蛙一起做求职计划" />
+            <OfferULogo subtitle="求职计划，Agent 帮你做" />
           </Link>
         </div>
 
@@ -83,26 +87,42 @@ export function Sidebar() {
           variants={navContainer}
           initial="hidden"
           animate="show"
-          className="offeru-sidebar-nav ou-pill-host relative z-[var(--ou-layer-sticky)] flex flex-1 flex-col gap-0.5 overflow-y-auto px-3 py-3"
+          aria-label="主导航"
+          className="offeru-sidebar-nav ou-pill-host relative z-[var(--ou-layer-sticky)] flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3 py-3"
         >
-          {/* 当前页的白胶囊只有一颗：切换时从旧行滑到新行（Bleep）。 */}
+          {/* 当前页的胶囊只有一颗：切换时从旧行滑到新行（Bleep）。设置在底部，同一颗胶囊滑过去。 */}
           <ActivePill />
-          {PRIMARY_NAV.map((item) => (
+          {main.map((item) => (
             <motion.div key={item.href} variants={navItemVariant}>
               <NavLink item={item} active={current?.href === item.href} />
             </motion.div>
           ))}
-        </motion.nav>
-        <div className="flex items-center gap-2 p-3">
-          <div className="min-w-0 flex-1">
-            <AgentConnectionStatus />
+          <div className="offeru-sidebar-foot">
+            <button type="button" className="offeru-sidebar-agent" aria-label="Agent 状态，打开 Agent 栏" onClick={toggleAgentDrawer}>
+              <AgentMini />
+            </button>
+            <AgentConnectionStatus compact />
+            {settings && (
+              <motion.div variants={navItemVariant}>
+                <NavLink item={settings} active={current?.href === settings.href} />
+              </motion.div>
+            )}
           </div>
-        </div>
+        </motion.nav>
       </aside>
 
       <nav className="offeru-mobile-nav fixed inset-x-0 bottom-0 z-50 border-t border-[var(--border)] bg-[var(--surface)] md:hidden">
         <div className="grid grid-cols-6 gap-0">
-          {PRIMARY_NAV.map((item) => {
+          {PRIMARY_NAV.flatMap((item) => (item.href === SETTINGS_HREF ? ["agent" as const, item] : [item])).map((item) => {
+            if (item === "agent") {
+              return (
+                <button key="agent" type="button" onClick={toggleAgentDrawer} aria-label="打开 Agent"
+                  className="relative flex min-h-[3.75rem] flex-col items-center justify-center gap-1 border-r border-[var(--border)] px-1 py-2 text-[length:var(--ou-type-xs)] font-medium text-[var(--foreground-muted)]">
+                  <Bot size={18} strokeWidth={1.75} />
+                  <span className="truncate">Agent</span>
+                </button>
+              );
+            }
             const Icon = item.icon;
             const active = current?.href === item.href;
 

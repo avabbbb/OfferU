@@ -24,7 +24,7 @@ const ACTION_LABEL: Record<CareerScheduleView["spec"]["action_kind"], string> = 
 
 const WEEKDAY_CN = ["", "周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 
-function formatCadence(spec: CareerScheduleView["spec"]): string {
+export function formatCadence(spec: CareerScheduleView["spec"]): string {
   if (spec.cadence === "interval_hours") return `每 ${spec.interval_hours ?? 6} 小时`;
   if (spec.cadence === "weekdays") return `工作日 ${spec.time_of_day}`;
   if (spec.cadence === "weekly") {

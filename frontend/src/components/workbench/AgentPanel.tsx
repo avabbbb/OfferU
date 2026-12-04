@@ -45,7 +45,6 @@ import { Menu, Pill } from "@/components/ui";
 import { useTool, type Job } from "@/lib/core";
 import { AgentMemoryDialog } from "./AgentMemoryDialog";
 import { AgentOutputPanels } from "./AgentOutputPanels";
-import { ProactiveActionStrip } from "./ProactiveActionStrip";
 import {
   agentSupportApi,
   agentRuntimeApi,
@@ -88,7 +87,7 @@ import {
   useModelCatalog,
   type PermissionMode,
 } from "./AgentComposerControls";
-import { AgentOrb, AnimatedPlaceholder, ComposerGrip, useComposerWidth } from "./AgentComposerChrome";
+import { AnimatedPlaceholder, ComposerGrip, useComposerWidth } from "./AgentComposerChrome";
 import { AgentOrbIcon, AgentWorkingOrb } from "./AgentWorkingOrb";
 import { agentOrbState } from "@/lib/agentWorkingOrb";
 import { AgentAttachmentTray, AgentMessageAttachments, type SentAttachment } from "./AgentAttachmentTray";
@@ -434,7 +433,6 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
   const working = loading;
   // 输入框左侧的点阵球和最新一轮的运行胶囊同一个阶段。
   const latestTurn = inFlightTurns[inFlightTurns.length - 1];
-  const composerOrbState = agentOrbState(latestTurn ? latestTurn.progressText : progressText, { streaming: Boolean(latestTurn?.streamingText) });
   const [sentPulse, setSentPulse] = useState(false);
   const pulseTimer = useRef<number | null>(null);
   useEffect(() => () => { if (pulseTimer.current) window.clearTimeout(pulseTimer.current); }, []);
@@ -1528,7 +1526,7 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
 
       {/* 消息流 */}
       <div className="agent-thread-wrap">
-      <div ref={scrollRef} onScroll={onThreadScroll} className="agent-thread custom-scrollbar min-h-0 flex-1 overflow-y-auto px-3.5 py-4">
+      <div ref={scrollRef} onScroll={onThreadScroll} className="agent-thread custom-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-4">
         <div className="space-y-4">
           {messages.map((message) => (
             <PanelMessageBubble key={message.id} message={message} showGuidance={message.id === guidanceMessageId} onSuggestion={sendMessage}
@@ -1741,7 +1739,6 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
             onPointerDown={(event) => composerWidth.startDrag("right", event)}
             onKeyDown={(event) => composerWidth.onGripKey("right", event)} />
           <div className="agent-composer-main">
-          <AgentOrb working={working} state={composerOrbState} />
           {quote && <AgentQuoteChip quote={quote} onClear={() => { setQuote(null); composerInputRef.current?.focus(); }} />}
           {!input && !runNeedsUser && !quote && !working && <AnimatedPlaceholder />}
           <textarea
@@ -1964,7 +1961,7 @@ function PixelLoader() {
   );
 }
 
-// 空状态：一句问候 + 几颗和 OfferU 主线相关的建议胶囊，点一下就发出去（参考 Inspora「composer mockup」）。
+// 空状态：一句问候 + 几颗建议胶囊（「下一步」只在今天页出现，栏里不重复），点一下就发出去（参考 Inspora「composer mockup」）。
 const EMPTY_SUGGESTIONS: Array<{ icon: typeof Sparkles; label: string; prompt: string }> = [
   { icon: PenLine, label: "帮我检查简历里值得量化的经历", prompt: "先看我的档案和简历，挑出最值得补数据和结果的 3 条经历，逐条问我细节再帮我改写" },
   { icon: ListTodo, label: "今天有哪些要做的事", prompt: "按截止时间帮我列出今天要做的事，每件说明为什么现在做" },
@@ -1975,10 +1972,8 @@ const EMPTY_SUGGESTIONS: Array<{ icon: typeof Sparkles; label: string; prompt: s
 function AgentEmptyState({ note, onSuggestion }: { note: string; onSuggestion: (prompt: string, jobId?: number | null) => void }) {
   return (
     <div className="agent-empty" data-testid="agent-empty">
-      <span className="agent-empty-mark" aria-hidden><Sparkles size={18} strokeWidth={1.9} /></span>
       <p className="agent-empty-title">今天想让 OfferU 帮你做什么？</p>
       <p className="agent-empty-note">{note}</p>
-      <ProactiveActionStrip variant="compact" maxItems={3} onRunPrompt={onSuggestion} />
       <div className="agent-empty-chips" role="list" aria-label="试试这些">
         {EMPTY_SUGGESTIONS.map(({ icon: Icon, label, prompt }, i) => (
           <button key={label} type="button" role="listitem" className="agent-chip ou-enter" style={{ ["--i" as string]: i }} onClick={() => onSuggestion(prompt)}>

@@ -2,13 +2,12 @@ import { describe, expect, it } from "vitest";
 import { PRIMARY_NAV, activePrimary, activeTab } from "./navModel";
 
 describe("primary navigation", () => {
-  it("has six entries with Personal Agent Chat promoted to primary nav", () => {
-    expect(PRIMARY_NAV.map((item) => item.label)).toEqual(["今天", "对话", "岗位", "简历", "面试", "设置"]);
+  it("has five entries; the Agent lives in the right rail, not a nav page", () => {
+    expect(PRIMARY_NAV.map((item) => item.label)).toEqual(["今天", "岗位", "简历", "面试", "设置"]);
   });
 
   it.each([
     ["/", "今天"],
-    ["/chat", "对话"],
     ["/jobs", "岗位"],
     ["/jobs/42", "岗位"],
     ["/optimize", "简历"],

@@ -29,7 +29,13 @@ export function drainAgentCompose(): AgentComposeRequest[] {
   return mailbox.splice(0, mailbox.length);
 }
 
-/** 专注页自带顶栏时，用这个事件开关 Agent 抽屉。 */
+/** 打开右侧 Agent 栏（不带消息）：侧栏 Agent 状态、手机底栏「Agent」、「去回答」都走这里。 */
+export const AGENT_OPEN_EVENT = "offeru-agent-open";
+export function openAgentRail() {
+  window.dispatchEvent(new Event(AGENT_OPEN_EVENT));
+}
+
+/** 用这个事件开关 Agent 栏 / 专注页的 Agent 抽屉。 */
 export const AGENT_TOGGLE_EVENT = "offeru-agent-toggle";
 export function toggleAgentDrawer() {
   window.dispatchEvent(new Event(AGENT_TOGGLE_EVENT));

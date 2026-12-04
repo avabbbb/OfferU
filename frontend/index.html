@@ -18,7 +18,7 @@
     <div id="root">
       <!-- 内联 splash：Vite 打包 JS 加载完成前即渲染，React mount 时无缝替换。
            v4.7 Notebook Companion Option A：与 design-tokens.css 保持完全一致的 24px 暖米方格纸、
-           1.5px 手绘墨线便签卡、淡黄手账胶带、托腮奶蛙与 OfferU 暖金微笑弧线（支持浅色/深色自动切换）。 -->
+           1.5px 手绘墨线便签卡、淡黄手账胶带、托腮奶蛙与 OfferU 暖金微笑弧线（只有浅色：应用本身只在根节点挂 .dark 时才暗，不跟系统深色，加载页也不能跟）。 -->
       <style>
         .offeru-splash {
           --sp-paper: #fcfbf7;
@@ -43,21 +43,6 @@
             linear-gradient(to right, var(--sp-grid) 1px, transparent 1px),
             linear-gradient(to bottom, var(--sp-grid) 1px, transparent 1px);
           background-size: 24px 24px;
-        }
-        @media (prefers-color-scheme: dark) {
-          .offeru-splash {
-            --sp-paper: #16171b;
-            --sp-grid: rgba(255, 255, 255, 0.042);
-            --sp-card: #1f2127;
-            --sp-ink: #f4f2ec;
-            --sp-border: #474b58;
-            --sp-muted: #959aa8;
-            --sp-shadow: 0 3px 0 #0b0c0f, 0 18px 36px rgba(0, 0, 0, 0.45);
-            --sp-tape-bg: #473c17;
-            --sp-tape-border: #8c7426;
-            --sp-smile: #fbd362;
-            --sp-track: rgba(255, 255, 255, 0.1);
-          }
         }
         .offeru-splash__card {
           position: relative;

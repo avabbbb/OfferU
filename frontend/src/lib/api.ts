@@ -2028,12 +2028,3 @@ export function testLlmConfig() {
 }
 
 /** 100-Agent Canvas batch orchestration endpoints (replaces raw fetch in canvas page). */
-export const canvasApi = {
-  cancel: () => request<{ ok: boolean; cancelled: number }>("/api/agent/canvas/cancel", { method: "POST" }),
-  batch: <T = unknown>(payload: Record<string, unknown>, signal?: AbortSignal) =>
-    request<T>("/api/agent/canvas/batch", {
-      method: "POST",
-      body: JSON.stringify(payload),
-      signal,
-    }),
-};

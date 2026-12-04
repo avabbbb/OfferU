@@ -127,9 +127,6 @@ export function InfraControlHud({ telemetryOverride }: { telemetryOverride?: Inf
             <Link href="/settings" className="text-xs font-semibold text-[var(--ou-color-purple)] hover:underline">
               管理模型、邮箱与外部 Agent →
             </Link>
-            <Link href="/canvas" className="text-xs text-[var(--ou-text-secondary)] hover:underline">
-              100 节点遥测
-            </Link>
           </div>
         </div>
       </div>

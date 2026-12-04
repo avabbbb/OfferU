@@ -258,6 +258,19 @@
   --ou-radius-pixel: 0.0625rem;
   --ou-layer-drawer-scrim: var(--ou-layer-modal);
   --ou-layer-drawer: var(--ou-layer-toast);
+  /* 今天页方向 B（2026-12-04）：控件高度一套刻度，桌面 / 触屏各一档；状态标签与文字槽用整像素对齐。 */
+  --ou-ctl-sm: 2rem;
+  --ou-ctl-md: 2.25rem;
+  --ou-ctl-lg: 3.25rem;
+  --ou-row-text: 1.25rem;        /* Agent 状态行的文字槽（20px） */
+  --ou-agent-tag-h: 1.3125rem;   /* 21px：奇数高，填充中心与 CJK 墨迹中心同落在半像素上 */
+  --ou-ring-hairline: inset 0 0 0 1px var(--ou-line-control);
+  --ou-ring-ink: 0 0 0 1.5px var(--ou-line-ink);
+  /* 光学偏移（agent_align 实测）：拉丁大写墨迹中心比同槽 CJK 高约 0.75px、CJK 正文比圆形图标高约 0.6–0.9px，统一下压 1px。 */
+  --ou-optical-latin: 1px;
+  --ou-optical-cjk: 1px;
+  --ou-today-rail: 20rem;
+  --ou-today-main: 46rem;
 }
 
 /* Dark Notebook Mode (dark charcoal graph paper + crisp muted ink outlines) */

@@ -8,6 +8,7 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  useRef,
   lazy,
   Suspense,
   useCallback,
@@ -18,7 +19,7 @@ import {
 } from "react";
 import { Bot, PanelRightClose } from "lucide-react";
 import { useWorkbench } from "@/lib/workbench";
-import { AGENT_COMPOSE_EVENT } from "@/lib/agentCompose";
+import { AGENT_COMPOSE_EVENT, AGENT_OPEN_EVENT, AGENT_TOGGLE_EVENT } from "@/lib/agentCompose";
 
 const AgentPanel = lazy(() =>
   import("./AgentPanel").then((module) => ({ default: module.AgentPanel })),
@@ -63,6 +64,8 @@ function persistRailWidth(width: number) {
 export function ContextRail() {
   const { railMode: chosenMode, setRailMode, railOpen, setRailOpen, selection } = useWorkbench();
   const railMode = selection ? chosenMode : "agent";
+  const railOpenRef = useRef(railOpen);
+  railOpenRef.current = railOpen;
   // SSR 先用默认值，挂载后再读存储，避免 hydration 不一致。
   const [railWidth, setRailWidth] = useState(RAIL_DEFAULT);
   const [resizing, setResizing] = useState(false);
@@ -126,8 +129,15 @@ export function ContextRail() {
 
   useEffect(() => {
     const openAgent = () => { setRailMode("agent"); setRailOpen(true); };
+    const toggle = () => { setRailMode("agent"); setRailOpen(!railOpenRef.current); };
     window.addEventListener(AGENT_COMPOSE_EVENT, openAgent);
-    return () => window.removeEventListener(AGENT_COMPOSE_EVENT, openAgent);
+    window.addEventListener(AGENT_OPEN_EVENT, openAgent);
+    window.addEventListener(AGENT_TOGGLE_EVENT, toggle);
+    return () => {
+      window.removeEventListener(AGENT_COMPOSE_EVENT, openAgent);
+      window.removeEventListener(AGENT_OPEN_EVENT, openAgent);
+      window.removeEventListener(AGENT_TOGGLE_EVENT, toggle);
+    };
   }, [setRailMode, setRailOpen]);
 
   useEffect(() => {
@@ -177,7 +187,7 @@ export function ContextRail() {
             exit={{ width: 0, opacity: 0, pointerEvents: "none" }}
             // 拖动时宽度直接跟手，不走弹簧，否则会拖出延迟感。
             transition={resizing ? { duration: 0 } : { type: "spring", stiffness: 380, damping: 36 }}
-            className="context-rail offeru-context-rail ou-glass fixed hidden min-h-0 shrink-0 overflow-hidden md:block xl:relative"
+            className="context-rail offeru-context-rail ou-glass fixed min-h-0 shrink-0 overflow-hidden xl:relative"
           >
             <div
               role="separator"

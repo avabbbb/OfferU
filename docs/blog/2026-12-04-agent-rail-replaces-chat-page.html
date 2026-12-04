@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OfferU · Agent 侧栏取代对话页 · 2026-12-04</title>
+<style>
+:root{--bg:#07090d;--ink:#e9eef5;--mute:#8b95a6;--cyan:#54c6ff;--lime:#d5f36d;--gold:#f3c677;--line:rgba(84,198,255,.22)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.65 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:68rem;margin:0 auto;padding:clamp(1.25rem,4vw,3rem)}
+.cover{padding:clamp(2rem,6vw,4rem) 0 2rem;border-bottom:1px dashed var(--line)}
+.kicker{color:var(--cyan);font:600 .8rem/1 ui-monospace,monospace;letter-spacing:.12em}
+h1{font-size:clamp(1.8rem,4.5vw,3rem);line-height:1.2;margin:.6rem 0}h1 b{color:var(--cyan)}
+.lead{color:var(--mute);max-width:44rem}
+.g3{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:1rem;margin:2rem 0}
+.card{border:1px solid var(--line);border-radius:10px;padding:1rem 1.1rem;background:rgba(255,255,255,.02)}
+.card .n{font:700 1.6rem/1 ui-monospace,monospace;color:var(--lime)}.card p{margin:.4rem 0 0;color:var(--mute)}
+h2{margin:3rem 0 1rem;font-size:1.3rem}h2 span{color:var(--gold);font-family:ui-monospace,monospace;margin-right:.5rem}
+.cmp{position:relative;overflow:hidden;border-radius:10px;border:1px solid var(--line);aspect-ratio:16/10;background:#fff;user-select:none}
+.cmp img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:top}
+.cmp .a{clip-path:inset(0 0 0 var(--x,50%))}.cmp .bar{position:absolute;top:0;bottom:0;left:var(--x,50%);width:2px;background:var(--cyan)}
+.cmp .tag{position:absolute;top:.6rem;padding:.15rem .5rem;border-radius:6px;font:600 .75rem ui-monospace,monospace;background:#07090dcc}
+.cmp input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(16rem,1fr));gap:1rem}
+figure{margin:0}figure img,video{width:100%;border-radius:10px;border:1px solid var(--line);display:block;background:#fff}
+figcaption{color:var(--mute);font-size:.85rem;margin-top:.4rem}
+table{width:100%;border-collapse:collapse;font-size:.9rem}td,th{border-bottom:1px solid var(--line);padding:.55rem .5rem;text-align:left;vertical-align:top}th{color:var(--cyan);font-weight:600}
+.console{font:13px/1.7 ui-monospace,monospace;background:#0b0f16;border:1px solid var(--line);border-radius:10px;padding:1rem;overflow:auto;white-space:pre}
+.ok{color:var(--lime)}.warn{color:var(--gold)}
+ul{padding-left:1.2rem}li{margin:.25rem 0}
+</style></head><body><div class="wrap">
+<section class="cover"><div class="kicker">OFFERU · 2026-12-04 · main 16d7f80 → this push</div>
+<h1>{ 对话页收进 <b>每页右侧</b> }</h1>
+<p class="lead">Agent 不再是一个要切过去的页面：任何页面右侧都能直接问。今天页只留要你做的事；输入框按墨迹对齐；加载页不再在深色系统下先黑一下。</p>
+<div class="g3"><div class="card"><div class="n">6 → 5</div><p>一级导航，去掉「对话」</p></div><div class="card"><div class="n">≤1px</div><p>侧栏关键边缘的墨迹误差</p></div><div class="card"><div class="n">0</div><p>design:audit 新增违规</p></div></div></section>
+
+<h2><span>#1</span>今天页 改前 / 改后（拖动）</h2>
+<div class="cmp" id="c1"><img src="./assets/agent-rail-2026-12/before-today-1440.webp" alt="改前"><img class="a" src="./assets/agent-rail-2026-12/after-today-1440.webp" alt="改后"><div class="bar"></div><span class="tag" style="left:.6rem">改前 3720c65</span><span class="tag" style="right:.6rem;color:var(--lime)">改后</span><input type="range" min="0" max="100" value="50" aria-label="改前改后滑块"></div>
+
+<h2><span>#2</span>真实操作录像</h2>
+<video src="./assets/agent-rail-2026-12/agent-rail-walkthrough.webm" controls muted loop playsinline></video>
+<figcaption>Playwright 录制：今天 → 岗位 → 简历 → 今天，侧栏一直在；最后在侧栏输入。新用户首屏，无模型 Key。</figcaption>
+
+<h2><span>#3</span>手机与对齐</h2>
+<div class="row"><figure><img src="./assets/agent-rail-2026-12/after-agent-390.webp" alt="手机 Agent 全屏"><figcaption>手机：底栏「Agent」全屏打开</figcaption></figure>
+<figure><img src="./assets/agent-rail-2026-12/agent-rail-align-before-after-390.webp" alt="对齐前后"><figcaption>左改前，右改后：正文、图标、输入框左缘同一条线</figcaption></figure>
+<figure><img src="./assets/agent-rail-2026-12/after-splash-dark-os.webp" alt="深色系统下的加载页"><figcaption>深色系统下的加载页：现在和应用一样是浅色</figcaption></figure></div>
+<table style="margin-top:1rem"><tr><th>墨迹测量（390 宽，2x）</th><th>改前</th><th>改后</th></tr>
+<tr><td>正文 / 标题栏图标 / 输入框外框 左缘</td><td>23 / 13 / 13</td><td class="ok">13 / 13 / 13</td></tr>
+<tr><td>「+」左缘 vs 输入文字</td><td>浅底方块 26，加号 34</td><td class="ok">27.0 / 27.5</td></tr>
+<tr><td>「×」右缘 vs 输入框右框</td><td>373 / 377</td><td class="ok">376 / 377</td></tr></table>
+
+<h2><span>#4</span>改了什么</h2>
+<ul><li>导航 5 项；删 <code>/chat</code>、<code>/canvas</code> 页面与路由；后端 <code>/api/agent/canvas/*</code> 与 <code>offeru batch</code> 保留。</li>
+<li>每页挂 Agent 侧栏：≥80rem 默认展开，手机全屏；「去回答」等入口改成打开侧栏。</li>
+<li>今天页手账式一页：等你决定 / 今天要做 / Agent 已完成；右栏 Agent 后台、这一周、本周进展。</li>
+<li>输入框白纸卡 + 细边，去彩虹小球和光晕；底栏控件统一，发送键细边圆。</li></ul>
+
+<h2><span>#5</span>验证</h2>
+<div class="console"><span class="ok">✔</span> frontend typecheck
+<span class="ok">✔</span> vitest 66/67 files  <span class="warn">✘ src/lib/local/backend.test.ts 审批用例（主线同样失败）</span>
+<span class="ok">✔</span> build:web  check-browser-bundle: 111 JS files, no Node built-ins
+<span class="ok">✔</span> design:audit --base → 0 new violation(s)
+<span class="warn">·</span> 未做真实模型对话 E2E（沙箱无 Key）</div>
+
+<h2><span>#6</span>下一步可选</h2>
+<table><tr><th>选项</th><th>效果</th><th>代价</th></tr>
+<tr><td>新用户首屏只留侧栏输入</td><td>入口只有一处</td><td>第一次开口要多看一眼右边</td></tr>
+<tr><td>BYOA + BYOK 合并成「接入 Agent」</td><td>侧栏底部少一个按钮</td><td>设置里要分步引导</td></tr>
+<tr><td>Ctrl+K 只做搜索</td><td>说话只在侧栏，概念更清楚</td><td>习惯 Ctrl+K 发问的人要改习惯</td></tr></table>
+<p style="color:var(--mute);margin-top:3rem">工程说明：<a style="color:var(--cyan)" href="./2026-12-04-agent-rail-replaces-chat-page.md">2026-12-04-agent-rail-replaces-chat-page.md</a></p>
+</div>
+<script>document.querySelectorAll('.cmp').forEach(c=>{const i=c.querySelector('input');i.addEventListener('input',()=>c.style.setProperty('--x',i.value+'%'))})</script>
+</body></html>

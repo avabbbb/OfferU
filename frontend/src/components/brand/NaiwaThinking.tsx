@@ -5,13 +5,14 @@ import { useId, type CSSProperties } from "react";
  * 瞳孔、眼皮、嘴用 SVG 叠加并由 globals.css 的 .nw-* 关键帧驱动：
  * 眼珠往上看 → 眯眼琢磨 → 眨眼 → 换个方向想 → 回正；嘴跟着歪；整颗头轻轻晃。
  * index.html 的启动 splash 内联了同一份 SVG（静态 HTML 里用不了 React）。
+ * active=false 时是同一颗静态头像（Agent 待机 / 等你确认 / 完成 / 出错），只有真在干活才动。
  */
-export function NaiwaThinking({ size = 72, bubble = true, className = "" }: { size?: number; bubble?: boolean; className?: string }) {
+export function NaiwaThinking({ size = 72, bubble = true, active = true, className = "" }: { size?: number; bubble?: boolean; active?: boolean; className?: string }) {
   const raw = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const left = `nw-eye-l-${raw}`;
   const right = `nw-eye-r-${raw}`;
   return (
-    <span className={`naiwa-think ${className}`} style={{ "--naiwa-size": `${size}px` } as CSSProperties} aria-hidden="true">
+    <span className={`naiwa-think ${active ? "" : "is-still"} ${className}`} style={{ "--naiwa-size": `${size}px` } as CSSProperties} aria-hidden="true">
       <svg className="naiwa-think__svg" viewBox="0 0 1024 1024">
         <defs>
           <clipPath id={left}><circle cx="222" cy="328" r="126" /></clipPath>
@@ -30,7 +31,7 @@ export function NaiwaThinking({ size = 72, bubble = true, className = "" }: { si
           <line className="nw-mouth" x1="380" y1="537" x2="610" y2="570" />
         </g>
       </svg>
-      {bubble && <span className="naiwa-think__bubble"><i /><i /><i /></span>}
+      {bubble && active && <span className="naiwa-think__bubble"><i /><i /><i /></span>}
     </span>
   );
 }
