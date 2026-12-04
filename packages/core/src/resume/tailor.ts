@@ -237,8 +237,16 @@ export async function reviewMessages(store: CoreStore, doc: Json, job: StoredRec
     + `## 档案和经历（事实来源）\n${await tailorFacts(store)}\n\n`
     + `## 原简历（事实来源）\n${str(doc.body) || "（空）"}\n\n`
     + `## 页数\n${measured}\n\n`
+    + flaggedBlock(body, `${await tailorFacts(store)}\n\n${str(doc.body)}`)
     + `## 待审简历\n${body}`;
   return [{ role: "system", content: REVIEW_PROMPT }, { role: "user", content: user }];
+}
+
+/** 代码先核一遍事实，把找不到出处的行交给审稿人改回有出处的写法（确定性检查只指位置，改法交给模型）。 */
+export function flaggedBlock(body: string, sources: string): string {
+  const { block, warn } = checkResumeFacts(body, sources);
+  const lines = [...block, ...warn.filter((w) => w.kind !== "hedge")].map((c) => `- 「${c.line}」${c.detail}`);
+  return lines.length ? `## 代码核对：这些行在事实来源里找不到出处，必须给 grounding edit\n${[...new Set(lines)].join("\n")}\n\n` : "";
 }
 
 // ---------- pure steps ----------

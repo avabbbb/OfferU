@@ -4,7 +4,7 @@
 // - Agent 写的未确认记忆（国家奖学金，confirmed=false）进了 evaluate_jobs 的 prompt。
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { evaluateResumeRubricDeterministically, ungroundedClaims, type LlmClient, type LlmMessage } from "@offeru/core";
+import { checkResumeFacts, evaluateResumeRubricDeterministically, omittedMemories, ungroundedClaims, type LlmClient, type LlmMessage } from "@offeru/core";
 
 import { createApp } from "../src/app";
 import { SqliteCoreStore } from "../src/store";
@@ -129,5 +129,44 @@ describe("fact-guard eval set", () => {
   it.each(cases.map((c) => [c.id, c] as const))("%s", (_id, c) => {
     const found = ungroundedClaims(c.claim, c.evidence);
     expect(found.metrics.length + found.inflated.length > 0 ? "flag" : "pass").toBe(c.expect);
+  });
+});
+
+// tailor_resume 的逐行核对（resume/verify.ts）也走同一套拔高判断；反例来自 2026-12-04 BYOA 真实改稿评测。
+describe("checkResumeFacts uses the clause-scoped inflation check", () => {
+  const sources = [
+    "Iris 实习：主导 Iris 需求设计与原型验证，访谈 12 位重度用户",
+    "校园社团 · 宣传部：参与公众号运营，协助策划 2 场线下活动，每场约 150 人",
+    "技能：熟练：Python、TypeScript、SQL；了解：Unity",
+    "OfferU：独立开发本地求职工作台",
+  ].join("\n");
+  const flagged = (line: string) => {
+    const { block, warn } = checkResumeFacts(line, sources);
+    return [...block, ...warn].filter((c) => c.kind === "verb" || c.kind === "number").map((c) => c.detail).join(" | ");
+  };
+  it("flags 主导 borrowed from another project", () => {
+    expect(flagged("- 宣传部：主导策划 2 场线下活动")).toContain("主导");
+  });
+  it("flags 精通 when the profile says 熟练", () => {
+    expect(flagged("- 精通 Python、TypeScript、SQL")).toContain("精通");
+  });
+  it("reads 从 0 到 1 as a claim, not as the numbers 0 and 1", () => {
+    const detail = flagged("- 从 0 到 1 独立开发 OfferU 求职工作台");
+    expect(detail).not.toContain("找不到：0");
+    expect(detail).toContain("从0到1");
+  });
+  it("keeps honest rewrites clean", () => {
+    expect(flagged("- 主导 Iris 需求设计与原型验证，深度访谈 12 位重度用户")).toBe("");
+    expect(flagged("- 独立开发 OfferU 本地求职工作台")).toBe("");
+  });
+});
+
+describe("omittedMemories reads any distinctive part of the title", () => {
+  const memories = [
+    { id: 1, kind: "experience", title: "校园社团 · 宣传部", body: "参与公众号运营", confirmed: true },
+    { id: 2, kind: "experience", title: "某公司 · 数据分析（实习）", body: "搭建看板", confirmed: true },
+  ];
+  it("counts 宣传部 as written, but not a bare 实习", () => {
+    expect(omittedMemories("## 校园经历\n- 宣传部成员：参与公众号运营\n## 实习经历", memories)).toEqual(["某公司 · 数据分析（实习）"]);
   });
 });

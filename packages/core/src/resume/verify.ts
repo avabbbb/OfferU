@@ -3,6 +3,7 @@
 
 import { CN_NUMBER_RE, VAGUE_SAID } from "./impact";
 import { digitsToAscii, intStr, splitlines } from "./py";
+import { ungroundedClaims } from "../research/fact-guard";
 
 export const WEAK_VERBS = ["参与", "协助", "配合", "支持", "跟进", "辅助"];
 export const STRONG_VERBS = ["主导", "牵头", "负责", "带领", "独立完成", "主持", "统筹"];
@@ -46,8 +47,11 @@ export function knownNumbers(text: string): Set<string> {
   return out;
 }
 
+/** 「从 0 到 1」是说法不是数字，按拔高词核（fact-guard 的 INFLATION_TERMS），不按数字核。 */
+const ZERO_TO_ONE = /从?\s*0\s*到\s*1(?![\p{Nd}.])/gu;
+
 function missingIn(line: string, known: Set<string>): string[] {
-  const plain = plainNumbers(line.replace(LIST_MARK, ""));
+  const plain = plainNumbers(line.replace(LIST_MARK, "").replace(ZERO_TO_ONE, " "));
   const out = [...plain.matchAll(NUM_RE)].filter((m) => !traced(m[1], m[2], known)).map((m) => m[0].trim());
   out.push(...(plain.match(CN_NUMBER_RE) ?? []).filter((word) => !known.has(word)));
   return [...new Set(out)];
@@ -79,10 +83,15 @@ export function checkResumeFacts(body: string, sources: string): CheckResult {
     if (!line) continue;
     const missing = missingIn(line, known);
     if (missing.length) block.push({ line, kind: "number", detail: "档案和原简历里找不到：" + missing.join("、") });
+    // 拔高词按分句 + 同一件事核（fact-guard）：别的项目里的「主导」、否定句里的「主导」都不算出处。
     const louder = STRONG_VERBS.filter((v) => line.includes(v) && !sources.includes(v));
-    if (louder.length && WEAK_VERBS.some((v) => sources.includes(v))) {
+    const weakSource = WEAK_VERBS.some((v) => sources.includes(v));
+    if (louder.length && weakSource) {
       warn.push({ line, kind: "verb", detail: "来源里没有这个说法：" + louder.join("、") + "（来源写的是参与/协助一类）" });
     }
+    // 拔高词按分句 + 同一件事核（fact-guard）：别的项目里的「主导」、否定句里的「主导」、未确认记忆里的「带领」都不算出处。
+    const inflated = ungroundedClaims(line, sources).inflated.filter((term) => !(weakSource && louder.includes(term)));
+    if (inflated.length) warn.push({ line, kind: "verb", detail: "档案里这件事没有这个说法：" + inflated.join("、") });
     const dropped = [...hedged].filter((n) => new RegExp(`(?<![\\p{Nd}.])${escapeRe(n)}(?![\\p{Nd}.])`, "u").test(line)
       && !HEDGES.some((h) => line.includes(h)));
     if (dropped.length) warn.push({ line, kind: "hedge", detail: "来源里是约数，这里没带约数词：" + dropped.join("、") });
@@ -100,8 +109,11 @@ function kept(memories: MemoryLike[]): MemoryLike[] {
 }
 
 function named(title: string, body: string): boolean {
-  const head = title.split(/[\s·|｜/,，（(]+/u)[0];
-  return body.includes(title) || (Array.from(head).length >= 2 && body.includes(head));
+  // 标题任一段（「校园社团 · 宣传部」里的「宣传部」）出现在终稿里就算写到了这段经历。
+  // 首段 2 字起算；其他段 3 字起算，免得「实习」「AI」这种泛词把没写的经历也算成写了。
+  const [head, ...rest] = title.split(/[\s·|｜/,，（(）)]+/u);
+  return body.includes(title) || (Array.from(head).length >= 2 && body.includes(head))
+    || rest.some((part) => Array.from(part).length >= 3 && body.includes(part));
 }
 
 /** 终稿留下的经历有没有悄悄丢事实：[{memory_id, title, missing}]。只提示，不拦保存。 */
