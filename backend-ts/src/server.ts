@@ -94,7 +94,10 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
       mail: () => deps.mail?.client() ?? null,
       jobAcquisition: deps.jobAcquisitionFetcher
         ? async (task, ctx) => ({
-          result: await executeJobAcquisitionTask(deps.store, task, deps.jobAcquisitionFetcher!, ctx),
+          result: await executeJobAcquisitionTask(deps.store, task, deps.jobAcquisitionFetcher!, ctx, async () => {
+            const current = await taskStore.getTask(task.id);
+            return current?.status === "running" && current.attempts === task.attempts;
+          }),
           tokens_used: 0,
         })
         : undefined,
