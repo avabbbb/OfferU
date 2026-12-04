@@ -38,20 +38,6 @@ const asNumber = (value: unknown): number =>
 const asStrings = (value: unknown): string[] =>
   Array.isArray(value) ? value.map((item) => String(item)).filter(Boolean) : [];
 
-/** The creating Agent run already reported this exact task with counts/status. */
-function agentAlreadyReported(messages: ConversationMessage[], task: BackgroundTask): boolean {
-  const result = asObject(task.result);
-  const batchTag = typeof result.batch_tag === "string" ? result.batch_tag : "";
-  const batchSuffix = batchTag.includes("-") ? batchTag.slice(batchTag.lastIndexOf("-") + 1) : "";
-  return messages.some((message) => {
-    if (message.role !== "assistant") return false;
-    const identity = message.content.includes(task.id)
-      || Boolean(batchTag && message.content.includes(batchTag))
-      || Boolean(batchSuffix && message.content.includes(batchSuffix));
-    return identity && /抓取|入库|新增|新建|跳过|没有找到|失败/.test(message.content);
-  });
-}
-
 /** Deterministic, already-safe summary. Never includes raw JD / credentials. */
 export function formatTaskNotification(task: BackgroundTask): string {
   const result = asObject(task.result);
@@ -174,11 +160,9 @@ export class TaskNotifier {
         const entryExists = entries.some((entry) => entry.id === entryId);
         const messages = cleanConversationMessages(conversation.messages);
         const messageExists = messages.some((message) => message.notification_id === notificationId);
-        const agentReported = agentAlreadyReported(messages, task);
-
-        // Four-branch repair: entry-only, message-only, both, or neither.
-        // Skip entirely when the creating Agent run already reported this task.
-        if (!agentReported) {
+        // Only structured delivery receipts are authoritative. A queued reply
+        // mentioning a task id must not suppress its later terminal notification.
+        {
           if (!entryExists) {
             await this.deps.runs.appendConversationEntry(conversationId, {
               id: entryId,
