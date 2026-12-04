@@ -17,6 +17,15 @@ const DETAIL_CONCURRENCY = 5;
 const REQUEST_TIMEOUT_MS = 15_000;
 const TOTAL_TIMEOUT_MS = 120_000;
 
+/** Only allow HTTPS URLs on the explicitly supported provider. */
+function providerUrl(raw: string): URL | null {
+  try {
+    const url = new URL(raw, BASE_URL);
+    if (url.origin !== BASE_URL || url.username || url.password) return null;
+    return url;
+  } catch { return null; }
+}
+
 /** Decode &#xNNNN; text entities and drop private-use glyphs. */
 export function stripShixisengFontEncrypt(text: string): string {
   return text
@@ -48,8 +57,11 @@ export function parseShixisengSearch(html: string): JobAcquisitionItem[] {
     const link = card.querySelector(".intern-detail__job a.title");
     if (!link) continue;
     const href = link.getAttribute("href") || "";
-    if (!href.includes("/intern/inn_")) continue;
-    const url = (href.startsWith("http") ? href : `${BASE_URL}${href}`).split("?")[0];
+    const detailUrl = providerUrl(href);
+    if (!detailUrl || !/^\/intern\/inn_[A-Za-z0-9_-]+\/?$/.test(detailUrl.pathname)) continue;
+    detailUrl.search = "";
+    detailUrl.hash = "";
+    const url = detailUrl.toString();
     const title = attrOf(link, "title") || textOf(link);
     if (!title) continue;
     const companyElement = card.querySelector(".intern-detail__company a.title");
@@ -95,10 +107,14 @@ function enabled(): boolean {
 }
 
 export class ShixisengFetcher implements JobAcquisitionFetcher {
-  private async fetchText(url: string): Promise<string> {
+  private async fetchText(url: string, deadline: number): Promise<string> {
+    if (!providerUrl(url)) throw new Error("不允许访问非实习僧地址");
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error("采集超时");
     const response = await fetch(url, {
       headers: HEADERS,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      redirect: "error",
+      signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, remaining)),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.text();
@@ -109,6 +125,8 @@ export class ShixisengFetcher implements JobAcquisitionFetcher {
     const deadline = Date.now() + TOTAL_TIMEOUT_MS;
     const results: JobAcquisitionItem[] = [];
     const seen = new Set<string>();
+    let successfulSearches = 0;
+    let lastSearchError: unknown;
 
     for (const keyword of input.keywords) {
       for (let page = 1; page <= MAX_PAGES_PER_KEYWORD && results.length < input.max_results; page += 1) {
@@ -119,8 +137,10 @@ export class ShixisengFetcher implements JobAcquisitionFetcher {
         url.searchParams.set("page", String(page));
         let html: string;
         try {
-          html = await this.fetchText(url.toString());
-        } catch {
+          html = await this.fetchText(url.toString(), deadline);
+          successfulSearches += 1;
+        } catch (error) {
+          lastSearchError = error;
           break;
         }
         const parsed = parseShixisengSearch(html);
@@ -135,6 +155,8 @@ export class ShixisengFetcher implements JobAcquisitionFetcher {
       if (results.length >= input.max_results) break;
     }
 
+    if (successfulSearches === 0 || (!results.length && lastSearchError)) throw lastSearchError ?? new Error("未能完成任何搜索请求");
+
     let next = 0;
     const enrich = async () => {
       while (true) {
@@ -143,7 +165,7 @@ export class ShixisengFetcher implements JobAcquisitionFetcher {
         if (index >= results.length || Date.now() > deadline) return;
         const item = results[index];
         try {
-          const detail = parseShixisengDetail(await this.fetchText(item.url));
+          const detail = parseShixisengDetail(await this.fetchText(item.url, deadline));
           if (detail.title) item.title = detail.title;
           if (detail.jd) item.jd = detail.jd;
           if (detail.salary) item.salary = detail.salary;
