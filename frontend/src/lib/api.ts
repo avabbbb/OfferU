@@ -211,6 +211,9 @@ export interface AgentConversationMessage {
   reply_to_preview?: string;
   /** Marks a user message sent as mid-turn steering. */
   steered?: boolean;
+  /** Durable background notification identity (idempotent auto-display). */
+  notification_id?: string;
+  background_task_id?: string;
 }
 
 export interface AgentToolCall {
@@ -1089,7 +1092,54 @@ export interface OpportunityDiscoveryResult {
   message: string;
 }
 
+export interface JobAcquisitionTaskView {
+  task_id: string;
+  kind: string;
+  title: string;
+  status: string;
+  conversation_id: string;
+  source_ids: string[];
+  keywords: string[];
+  location: string;
+  max_results: number | null;
+  outcome_status: string | null;
+  total_fetched: number;
+  created_count: number;
+  skipped_count: number;
+  batch_tag: string;
+  warnings: string[];
+  error: string;
+  notification: {
+    status: string;
+    delivery_attempts: number;
+    busy_retries: number;
+    next_attempt_at: string | null;
+    delivered_at: string | null;
+    last_error: string;
+  } | null;
+  updated_at: string;
+}
+
+export interface JobAcquisitionTaskList {
+  tasks: JobAcquisitionTaskView[];
+  has_pending: boolean;
+  pending_task_ids: string[];
+  latest_notification_failure: { task_id: string; error: string } | null;
+}
+
 export const careerOsApi = {
+  backgroundTasks: (params: { conversation_id?: string; kind?: string; limit?: number } = {}) => {
+    const query = buildQuery({
+      conversation_id: params.conversation_id,
+      kind: params.kind,
+      limit: params.limit,
+    });
+    return request<JobAcquisitionTaskList>(query ? `/api/agent/background/tasks?${query}` : "/api/agent/background/tasks");
+  },
+  retryTaskNotify: (id: string) =>
+    request<{ task: JobAcquisitionTaskView }>(`/api/agent/background/tasks/${encodeURIComponent(id)}/retry-notify`, {
+      method: "POST",
+    }),
   goals: () => request<{ active: CareerGoalView | null; goals: CareerGoalView[] }>("/api/agent/goals"),
   saveGoal: (payload: Record<string, unknown>) =>
     request<{ goal: CareerGoalView; change_id: number | null }>("/api/agent/goals", {
@@ -1194,7 +1244,7 @@ export const careerOsApi = {
       body: JSON.stringify({ force }),
     }),
   controlBackgroundTask: (id: string, action: "pause" | "resume" | "cancel" | "approve" | "run") =>
-    request<{ task: BackgroundTaskView }>(`/api/agent/background/tasks/${encodeURIComponent(id)}/${action}`, {
+    request<{ task: JobAcquisitionTaskView }>(`/api/agent/background/tasks/${encodeURIComponent(id)}/${action}`, {
       method: "POST",
     }),
   inboxFeed: () => request<InboxFeedResponse>("/api/agent/inbox/feed"),

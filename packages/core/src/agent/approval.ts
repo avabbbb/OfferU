@@ -5,7 +5,7 @@ import { DOC_KIND, EVENT_KIND, JOB_ORDER, JOB_STATUS, MEMORY_KIND, TYPE_LABEL, i
 import type { CoreStore, DocKind, EventKind, JobStatus, MemoryKind, RecordType, StoredRecord } from "../types";
 import type { PermissionMode } from "./permission-mode";
 
-export type HighRiskRule = "delete" | "job_status" | "main_resume";
+export type HighRiskRule = "delete" | "job_status" | "main_resume" | "job_acquisition";
 
 export interface HighRiskClassification {
   highRisk: boolean;
@@ -127,6 +127,10 @@ export async function classifyHighRisk(
   if (toolName === "delete") {
     const target = await lookupTarget(store, args.type, args.id);
     return { highRisk: true, rule: "delete", target };
+  }
+
+  if (toolName === "run_job_acquisition") {
+    return { highRisk: true, rule: "job_acquisition" };
   }
 
   if (toolName !== "save") {
@@ -314,6 +318,19 @@ export async function buildApprovalPreview(
     content = buildJobStatusPreview(target, data);
   } else if (classified.rule === "main_resume" && target) {
     content = buildMainResumePreview(target, data);
+  } else if (classified.rule === "job_acquisition") {
+    const keywords = typeof args.query === "string" ? args.query.trim() : "";
+    const location = typeof args.location === "string" ? args.location.trim() : "";
+    const maxResults = typeof args.max_results === "number" ? args.max_results : 30;
+    content = {
+      action_label: `采集岗位：实习僧（最多 ${maxResults} 条）`,
+      preview_lines: [
+        `来源：实习僧`,
+        `关键词：${keywords || "（未提供）"}`,
+        ...(location ? [`城市：${location}`] : []),
+        `数量上限：${maxResults}`,
+      ],
+    };
   } else {
     if (!target && (toolName === "save" || toolName === "get")) {
       target = await lookupTarget(store, args.type, args.id);

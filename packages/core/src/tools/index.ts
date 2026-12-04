@@ -39,6 +39,7 @@ import { discoverPublicOpportunities } from "../agent/discovery-jobs";
 import { ingestJobEmails, syncConnectedMailbox, type RawInboxEmail } from "../agent/inbox-sync";
 import { buildInterviewPrepPlan, debriefInterviewAndEvolve } from "../agent/interview-evolution";
 import { materializeGroundedResumeDoc, runGroundedResumeWorkflow, runRoleIntelligence } from "../agent/role-intelligence";
+import { formatAcquisitionSummary, validateAcquisitionInput } from "../agent/job-acquisition";
 import { listDistilledSkills, upsertPersonalSpecialty } from "../agent/rsi";
 import { deleteCareerSchedule, listCareerSchedules, runCareerScheduleNow, toggleCareerSchedule, upsertCareerSchedule } from "../agent/schedules";
 import { exportSkillMarkdown, loadAllSkills, skillCatalog } from "../agent/skills";
@@ -508,6 +509,36 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
     },
     agent: true,
   },
+  {
+    name: "job_acquisition_status",
+    description: "只读查询实习僧采集来源是否就绪，以及当前会话/指定任务的最新采集状态与计数（不含原始 JD、Cookie 或 API key）。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        task_id: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "可选：后台任务 id（bgt_...）", title: "Task Id" },
+      },
+      title: "JobAcquisitionStatusIn",
+      type: "object",
+    },
+    agent: true,
+  },
+  {
+    name: "run_job_acquisition",
+    description: "确认后向后台队列提交一次实习僧岗位采集（v1 仅 shixiseng）；立即返回 queued + task_id，不阻塞对话，不伪造已入库结果。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        source_ids: { items: { type: "string" }, minItems: 1, maxItems: 1, type: "array", description: "v1 仅允许 [\"shixiseng\"]", title: "Source Ids" },
+        query: { minLength: 1, type: "string", description: "关键词；多个用逗号/顿号/分号/竖线/换行分隔，最多 5 个", title: "Query" },
+        location: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "城市（可选）", title: "Location" },
+        max_results: { default: 30, maximum: 100, minimum: 1, type: "integer", description: "最多抓取 1–100 条，默认 30", title: "Max Results" },
+      },
+      required: ["source_ids", "query"],
+      title: "RunJobAcquisitionIn",
+      type: "object",
+    },
+    agent: true,
+  },
 ];
 
 /** The ported tools (TOOL_SPECS), then the TS-only ones: what HTTP /api/tools and the CLI list. */
@@ -515,7 +546,7 @@ export const ALL_TOOL_SPECS: ToolSpec[] = [...TOOL_SPECS, ...TS_TOOL_SPECS.map((
 /** What agents (built-in Agent, external Agents via the CLI) see. */
 export const AGENT_TOOL_SPECS: ToolSpec[] = [...TOOL_SPECS, ...TS_TOOL_SPECS.filter((spec) => spec.agent).map(({ agent: _agent, ...spec }) => spec)];
 
-export type { ToolDeps } from "./deps";
+export type { JobAcquisitionToolDeps, ToolDeps } from "./deps";
 export type { JsonSchema, ToolSpec } from "./schema";
 export { validateArgs } from "./schema";
 export * from "./catalog";
@@ -670,6 +701,31 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
     queries: Array.isArray(a.queries) ? a.queries.map(String) : undefined,
     limitPerQuery: typeof a.limit_per_query === "number" ? a.limit_per_query : 5,
   }),
+  job_acquisition_status: async (a, d) => {
+    if (!d.jobAcquisition) throw new CoreError("当前运行环境不支持后台采集；请在桌面伴侣中使用。", "unsupported");
+    return d.jobAcquisition.status({
+      ...(typeof a.task_id === "string" && a.task_id.trim() ? { task_id: a.task_id.trim() } : {}),
+      ...(d.conversationId ? { conversationId: d.conversationId } : {}),
+    });
+  },
+  run_job_acquisition: async (a, d) => {
+    if (!d.jobAcquisition) throw new CoreError("当前运行环境不支持后台采集；请在桌面伴侣中使用。", "unsupported");
+    const input = validateAcquisitionInput(a);
+    if (!d.conversationId) throw new CoreError("后台采集必须在 Agent 会话中发起。", "invalid");
+    const task = await d.jobAcquisition.enqueue({
+      ...input,
+      conversationId: d.conversationId,
+      ...(d.runId ? { runId: d.runId } : {}),
+    });
+    return {
+      status: task.status === "queued" ? "queued" : task.status,
+      task_id: task.id,
+      ...input,
+      created_count: 0,
+      skipped_count: 0,
+      summary: formatAcquisitionSummary(input),
+    };
+  },
   prepare_interview: (a, d) => buildInterviewPrepPlan(d.store, Number(a.job_id)),
   debrief_interview: (a, d) => debriefInterviewAndEvolve(
     d.store,

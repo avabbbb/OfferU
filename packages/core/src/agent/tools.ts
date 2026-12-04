@@ -11,6 +11,8 @@ export interface AgentToolContext {
   signal?: AbortSignal;
   /** The run this call belongs to: with callId it keys the call's writes (ChangeRow.op). */
   runId?: string;
+  /** Conversation that owns this run (background acquisition / notification target). */
+  conversationId?: string;
 }
 
 export interface AgentToolResult {

@@ -162,6 +162,10 @@ export interface ConversationMessage {
   media_assets?: SharedByoaMediaAsset[];
   /** True when this message was synced via share_byoa_turn. */
   shared_byoa?: boolean;
+  /** Durable background-notification identity (idempotent delivery). */
+  notification_id?: string;
+  /** Background task that produced this message. */
+  background_task_id?: string;
 }
 
 export type ConversationEntryKind = "message" | "permission_mode" | "interrupted" | "approval_exec_start";
@@ -272,7 +276,7 @@ export function randomHex(chars: number): string {
 export const newRunId = () => `run_${randomHex(16)}`;
 export const nowUtc = () => new Date().toISOString().replace("Z", "+00:00");
 
-const SECRET_TEXT = /(sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+/=-]{8,}|api[_-]?key["']?\s*[=:]\s*["']?[A-Za-z0-9._-]{8,})/gi;
+const SECRET_TEXT = /((?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+/=-]{8,}|api[_-]?key["']?\s*[=:]\s*["']?[A-Za-z0-9._-]{8,})/gi;
 const SECRET_KEY = /^(api[_-]?key|authorization|password|secret|access[_-]?token|refresh[_-]?token|cookie)$/i;
 
 /**
@@ -839,6 +843,10 @@ export function cleanConversationMessages(messages: unknown): ConversationMessag
     if (toolCalls.length) cleaned.tool_calls = toolCalls;
     const mediaAssets = cleanSharedMedia(obj.media_assets);
     if (mediaAssets.length) cleaned.media_assets = mediaAssets;
+    const notificationId = typeof obj.notification_id === "string" ? obj.notification_id.trim().slice(0, 160) : "";
+    if (notificationId) cleaned.notification_id = notificationId;
+    const backgroundTaskId = typeof obj.background_task_id === "string" ? obj.background_task_id.trim().slice(0, 128) : "";
+    if (backgroundTaskId) cleaned.background_task_id = backgroundTaskId;
     out.push(cleaned);
   }
   return out.slice(-MAX_MESSAGES_PER_CONVERSATION);
