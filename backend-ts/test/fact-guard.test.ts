@@ -135,7 +135,7 @@ describe("fact-guard eval set", () => {
 // tailor_resume 的逐行核对（resume/verify.ts）也走同一套拔高判断；反例来自 2026-12-04 BYOA 真实改稿评测。
 describe("checkResumeFacts uses the clause-scoped inflation check", () => {
   const sources = [
-    "Iris 实习：主导 Iris 需求设计与原型验证，访谈 12 位重度用户",
+    "Iris 实习：主导 Iris 需求设计与原型验证，访谈 12 位重度用户，整理 3 版 PRD",
     "校园社团 · 宣传部：参与公众号运营，协助策划 2 场线下活动，每场约 150 人",
     "技能：熟练：Python、TypeScript、SQL；了解：Unity",
     "OfferU：独立开发本地求职工作台",
@@ -154,6 +154,10 @@ describe("checkResumeFacts uses the clause-scoped inflation check", () => {
     const detail = flagged("- 从 0 到 1 独立开发 OfferU 求职工作台");
     expect(detail).not.toContain("找不到：0");
     expect(detail).toContain("从0到1");
+  });
+  it("flags a number whose unit the profile does not back (3 版 → 3 倍)", () => {
+    expect(flagged("- Iris 上线后 DAU 增长 3 倍")).toContain("3 倍");
+    expect(flagged("- 宣传部：协助策划 2 场线下活动，单场约 150 人")).toBe("");
   });
   it("keeps honest rewrites clean", () => {
     expect(flagged("- 主导 Iris 需求设计与原型验证，深度访谈 12 位重度用户")).toBe("");

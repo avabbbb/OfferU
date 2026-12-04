@@ -8,6 +8,7 @@ import { candidateText as candidate, jobText } from "../research/job-eval";
 import { pyStr } from "../research/py";
 import { reconcileScan, type Finding } from "./reconcile";
 import { extractResumeItems } from "./resume-split";
+import { checkResumeFacts } from "../resume/verify";
 
 const truthy = (value: unknown) => value !== null && value !== undefined && value !== "" && value !== false && value !== 0
   && !(Array.isArray(value) && !value.length);
@@ -32,7 +33,8 @@ export async function applyAnswer(deps: ToolDeps, jobId: number, rawQuestion: st
   const chat = docs.find((doc) => doc.kind === "apply_chat");
   let resumeText = "";
   if (resume) resumeText = text(resume.body) || JSON.stringify(resume.resume ?? {});
-  const context = candidate(await store.first("profile"), await store.all("memory"))
+  const facts = candidate(await store.first("profile"), await store.all("memory"));
+  const context = facts
     + "\n\n岗位：\n" + jobText(job)
     + "\n\n定制简历：\n" + (resumeText.slice(0, 6000) || "（这个岗位还没有定制简历）");
   const history = text(chat?.body);
@@ -46,7 +48,12 @@ export async function applyAnswer(deps: ToolDeps, jobId: number, rawQuestion: st
     id: chat?.id,
     data: { kind: "apply_chat", job_id: job.id, title: `官网投递对话 · ${label(job)}`, body },
   }, ctx);
-  return { answer: reply, doc_id: saved.record.id, change_id: saved.change_id, used_resume: resume ? resume.id : null };
+  // 网申是对外材料：和简历同一套核对（只认已确认的档案和这份定制简历），找不到出处的数字和拔高说法照实标出来，候选人粘贴前看得到。
+  const { block, warn } = checkResumeFacts(reply, `${facts}\n\n${resumeText}`);
+  return {
+    answer: reply, doc_id: saved.record.id, change_id: saved.change_id, used_resume: resume ? resume.id : null,
+    ...(block.length || warn.length ? { checks: { block, warn } } : {}),
+  };
 }
 
 // ---------- draft_email ----------

@@ -83,6 +83,10 @@ export function checkResumeFacts(body: string, sources: string): CheckResult {
     if (!line) continue;
     const missing = missingIn(line, known);
     if (missing.length) block.push({ line, kind: "number", detail: "档案和原简历里找不到：" + missing.join("、") });
+    // 数字对得上、单位对不上也算编造（「3 版 PRD」不能替「增长 3 倍」作证）。
+    const guarded = ungroundedClaims(line, sources);
+    const misunit = guarded.metrics.filter((m) => !missing.some((n) => m.startsWith(n)));
+    if (misunit.length) block.push({ line, kind: "number", detail: "档案里没有这个数和单位：" + misunit.join("、") });
     // 拔高词按分句 + 同一件事核（fact-guard）：别的项目里的「主导」、否定句里的「主导」都不算出处。
     const louder = STRONG_VERBS.filter((v) => line.includes(v) && !sources.includes(v));
     const weakSource = WEAK_VERBS.some((v) => sources.includes(v));
@@ -90,7 +94,7 @@ export function checkResumeFacts(body: string, sources: string): CheckResult {
       warn.push({ line, kind: "verb", detail: "来源里没有这个说法：" + louder.join("、") + "（来源写的是参与/协助一类）" });
     }
     // 拔高词按分句 + 同一件事核（fact-guard）：别的项目里的「主导」、否定句里的「主导」、未确认记忆里的「带领」都不算出处。
-    const inflated = ungroundedClaims(line, sources).inflated.filter((term) => !(weakSource && louder.includes(term)));
+    const inflated = guarded.inflated.filter((term) => !(weakSource && louder.includes(term)));
     if (inflated.length) warn.push({ line, kind: "verb", detail: "档案里这件事没有这个说法：" + inflated.join("、") });
     const dropped = [...hedged].filter((n) => new RegExp(`(?<![\\p{Nd}.])${escapeRe(n)}(?![\\p{Nd}.])`, "u").test(line)
       && !HEDGES.some((h) => line.includes(h)));

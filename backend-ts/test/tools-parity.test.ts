@@ -211,4 +211,21 @@ describe("apply_answer", () => {
     await expect(callTool("apply_answer", { job_id: job.id, question: "x" }, store)).rejects.toMatchObject({ code: "unsupported" });
     await expect(callTool("apply_answer", { job_id: 99, question: "x" }, runtime)).rejects.toMatchObject({ code: "not_found" });
   });
+
+  // 2026-12-04 BYOA 真实网申评测：网申答案原先完全不核对；未确认的「带领 5 人」、单位对不上的「3 倍」要标出来。
+  it("flags numbers and inflation the confirmed profile cannot back", async () => {
+    store = new SqliteCoreStore(":memory:");
+    const reply = "我在 Iris 实习期间带领 5 人团队主导需求设计，迭代 3 版 PRD，DAU 增长 3 倍。";
+    const runtime = { store, llm: () => ({ async chat() { return reply; } }) };
+    await callTool("save", { type: "memory", data: { kind: "experience", title: "Iris", body: "主导 Iris 需求设计，参与 3 版 PRD 整理" } }, store, "你");
+    await callTool("save", { type: "memory", data: { kind: "experience", title: "推断", body: "带领 5 人团队，DAU 增长 3 倍" } }, store, "hark-eval");
+    const job = ((await callTool("save", { type: "job", data: { company: "米哈游", title: "AI 产品", jd: "AI 工具链" } }, store)) as { record: { id: number } }).record;
+    const out = await callTool("apply_answer", { job_id: job.id, question: "介绍一个项目" }, runtime, "OfferU Agent") as Record<string, any>;
+    const details = [...out.checks.block, ...out.checks.warn].map((c: { detail: string }) => c.detail).join(" | ");
+    expect(details).toContain("5");
+    expect(details).toContain("3 倍");
+    expect(details).toContain("带领");
+    const honest = { store, llm: () => ({ async chat() { return "我主导了 Iris 的需求设计，参与整理 3 版 PRD。"; } }) };
+    expect((await callTool("apply_answer", { job_id: job.id, question: "再说一个" }, honest, "OfferU Agent") as Record<string, any>).checks).toBeUndefined();
+  });
 });

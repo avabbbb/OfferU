@@ -635,7 +635,7 @@ export const TOOL_SPECS: ToolSpec[] = [
   },
   {
     "name": "apply_answer",
-    "description": "回答招聘官网的网申问题：用岗位 JD、这个岗位的定制简历、档案和记忆作答，问答追加到岗位下的 apply_chat 文档（一条改动，可撤销），返回回答。会调模型。没配模型时你自己写好，用 save 存成 kind=apply_chat 的文档。",
+    "description": "回答招聘官网的网申问题：用岗位 JD、这个岗位的定制简历、档案和记忆作答，问答追加到岗位下的 apply_chat 文档（一条改动，可撤销），返回回答。返回 checks 时，里面是档案找不到出处的数字或拔高说法，照实告诉用户并改掉，不要原样让用户粘贴。会调模型。没配模型时你自己写好，用 save 存成 kind=apply_chat 的文档。",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
