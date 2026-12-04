@@ -109,6 +109,8 @@ export interface GroundedTailoringWorkflowResult {
   role_intelligence_doc_id: number;
   reused_role_intelligence: boolean;
   resume_doc_id?: number;
+  /** 生成的简历里用户要补的地方（如抬头缺姓名），给外置 Agent 照实转告。 */
+  warnings?: string[];
   is_draft_only: boolean;
   draft_notice: string | null;
   conflicts_detected: string[];
@@ -1102,5 +1104,13 @@ export async function materializeGroundedResumeDoc(
     },
   }, ctx);
   result.resume_doc_id = savedDoc.record.id;
+  // 档案没有姓名时抬头只能写「候选人」：直接说出来，不靠 Agent 自己 get 才发现（冷启动复测 2026-12-05）。
+  const missingBasics = [
+    !String(profile?.name ?? "").trim() ? "姓名" : "",
+    contacts.length === 0 ? "电话 / 邮箱" : "",
+  ].filter(Boolean);
+  if (missingBasics.length) {
+    result.warnings = [`简历抬头缺${missingBasics.join("、")}（档案基本信息是空的，抬头暂写「候选人」）：问用户后存进档案（save type=profile），再重新生成`];
+  }
   return { resume_doc_id: savedDoc.record.id, change_id: savedDoc.change_id };
 }
