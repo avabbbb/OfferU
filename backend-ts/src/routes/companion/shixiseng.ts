@@ -126,7 +126,6 @@ export class ShixisengFetcher implements JobAcquisitionFetcher {
     const results: JobAcquisitionItem[] = [];
     const seen = new Set<string>();
     let successfulSearches = 0;
-    let lastSearchError: unknown;
 
     for (const keyword of input.keywords) {
       for (let page = 1; page <= MAX_PAGES_PER_KEYWORD && results.length < input.max_results; page += 1) {
@@ -135,14 +134,8 @@ export class ShixisengFetcher implements JobAcquisitionFetcher {
         url.searchParams.set("k", keyword);
         if (input.location) url.searchParams.set("city", input.location);
         url.searchParams.set("page", String(page));
-        let html: string;
-        try {
-          html = await this.fetchText(url.toString(), deadline);
-          successfulSearches += 1;
-        } catch (error) {
-          lastSearchError = error;
-          break;
-        }
+        const html = await this.fetchText(url.toString(), deadline);
+        successfulSearches += 1;
         const parsed = parseShixisengSearch(html);
         if (!parsed.length) break;
         for (const item of parsed) {
@@ -155,7 +148,8 @@ export class ShixisengFetcher implements JobAcquisitionFetcher {
       if (results.length >= input.max_results) break;
     }
 
-    if (successfulSearches === 0 || (!results.length && lastSearchError)) throw lastSearchError ?? new Error("未能完成任何搜索请求");
+    if (successfulSearches === 0) throw new Error("未能完成任何搜索请求");
+    if (Date.now() >= deadline && results.length < input.max_results) throw new Error("采集超时");
 
     let next = 0;
     const enrich = async () => {
