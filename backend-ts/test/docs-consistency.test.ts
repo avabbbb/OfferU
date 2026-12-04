@@ -97,6 +97,9 @@ describe("install docs and Skill match the TS runtime", () => {
     const tools = new Set(AGENT_TOOL_SPECS.map((spec) => spec.name));
     const fields = new Set<string>(Object.keys(DOC_KIND));
     for (const spec of ALL_TOOL_SPECS) schemaKeys(spec.inputSchema, fields);
+    // Output fields the tool descriptions promise (change_ids, said_at…) and the CLI error codes are real names too.
+    for (const spec of ALL_TOOL_SPECS) for (const match of (spec.description ?? "").matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)) fields.add(match[0]);
+    for (const match of read("packages/core/src/types.ts").match(/type CoreErrorCode = ([^;]+);/)?.[1].matchAll(/"([a-z_]+)"/g) ?? []) fields.add(match[1]);
     const prose = read(SKILL).replace(/https?:\/\/\S+/g, "");
     const unknown = [...new Set([...prose.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)].map((match) => match[0]))]
       .filter((word) => !tools.has(word) && !fields.has(word));

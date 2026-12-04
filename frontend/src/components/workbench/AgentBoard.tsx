@@ -49,7 +49,7 @@ function summaryText(rows: AgentBoardRow[]): string {
  * The single self-routing prompt: paste it into any Agent and it picks setup or reconnect.
  * The web build passes its own prompt (sync + `offeru sync pair`), since a local `offeru start` never sees the browser's data.
  */
-export function AgentConnectPrompt({ prompt = OFFERU_AGENT_CONNECT_PROMPT, description = "粘贴到 Claude Code、Codex、WorkBuddy 等任意 Agent。它会自己判断是首次安装还是重新连接。" }: { prompt?: string; description?: string } = {}) {
+export function AgentConnectPrompt({ prompt = OFFERU_AGENT_CONNECT_PROMPT, description = "粘贴到 Claude Code、Codex、WorkBuddy 等任意 Agent。它会自己判断是首次安装还是重新连接，读 OfferU Skill 后把能做的做完，只在投递、发信、登录这类事上停下来问你。在末尾写上这次的目标效果最好。" }: { prompt?: string; description?: string } = {}) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const copy = async () => {
     try {

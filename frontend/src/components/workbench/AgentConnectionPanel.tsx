@@ -174,8 +174,8 @@ export function AgentConnectionPanel({ embedded = false }: { embedded?: boolean 
           <AgentConnectPrompt
             prompt={bridge.active ? OFFERU_AGENT_CONNECT_PROMPT : offeruWebAgentConnectPrompt(window.location.origin)}
             description={bridge.active
-              ? "已直连本机 offeru.db：把这条提示词贴给 Claude Code、Codex、Antigravity 等任意本机 Agent，即可直接通过命令行读写当前网页数据。"
-              : "若暂不连接本机伴侣，可把这条提示词贴给任意 Agent，用你自己的 S3 / R2 存储桶接好端到端加密同步。"}
+              ? "已直连本机 offeru.db：把这条提示词贴给 Claude Code、Codex、Antigravity 等任意本机 Agent，它会读 OfferU Skill、通过命令行读写当前网页数据，把能做的做完，只在投递、发信、登录这类事上停下来问你。在末尾写上这次的目标效果最好。"
+              : "若暂不连接本机伴侣，可把这条提示词贴给任意 Agent：它用你自己的 S3 / R2 存储桶接好端到端加密同步，你只需登录和输入口令。"}
           />
           {bridge.active ? <AgentBoard /> : (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ou-radius-card)] border border-[var(--border)] p-4" data-testid="agent-board-desktop-only">

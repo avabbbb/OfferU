@@ -594,7 +594,7 @@ export const TOOL_SPECS: ToolSpec[] = [
   },
   {
     "name": "evaluate_jobs",
-    "description": "评估岗位值不值得投：每个岗位出一份评估报告（结论、JD 逐条要求对档案的命中和差距、来源真假、职级薪资、简历怎么改、面试准备、反问），存成岗位下的 evaluation 文档（重评覆盖同一份），0–100 分和三句理由写回 job.score / reasons，每步一条改动可撤销。不联网：公司、竞品、面经调研另存 research。add_job 存完就传 ids 评这一个；不传 ids 按顺序评没评过的，一次最多 limit 个（默认 3）。返回的 remaining 大于 0 就再调一次。会调模型，每个岗位几十秒。没配模型时你自己评：用 save 给 job 写 score（0–100）和 reasons（三句）。",
+    "description": "评估岗位值不值得投：每个岗位出一份评估报告（结论、JD 逐条要求对档案的命中和差距、来源真假、职级薪资、简历怎么改、面试准备、反问），存成岗位下的 evaluation 文档（重评覆盖同一份），0–100 分和三句理由写回 job.score / reasons，每步一条改动可撤销。不联网：公司、竞品、面经调研另存 research。add_job 存完就传 ids 评这一个；不传 ids 按顺序评没评过的，一次最多 limit 个（默认 3）。返回的 remaining 大于 0 就再调一次。会调模型，每个岗位几十秒。没配模型时：命令行会返回 handoff 让你按提示作答，照常走事实核对和硬门槛，优先用它；拿不到 handoff 的接入方式才自己评，用 save 给 job 写 score（0–100）和 reasons（三句）。",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
