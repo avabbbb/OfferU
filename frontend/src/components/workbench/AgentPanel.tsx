@@ -12,7 +12,7 @@ import { AgentAskPanel } from "./AgentAskPanel";
 import type { AgentInputAnswerResult } from "@/lib/agentAsk";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { applyRuntimeToolEvent, createInitialAgentStreamState, type AgentStreamState } from "@/lib/embeddedAgentStream";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui";
 import {
   AlertTriangle,
@@ -38,7 +38,6 @@ import {
   Sparkles,
   Square,
   Trash2,
-  Wrench,
   X,
 } from "lucide-react";
 import { Menu, Pill } from "@/components/ui";
@@ -59,7 +58,7 @@ import {
 } from "@/lib/api";
 import { configApi } from "@/lib/configApi";
 import { AGENT_COMPOSE_EVENT, drainAgentCompose } from "@/lib/agentCompose";
-import { presentAgentToolCall } from "@/lib/agentToolPresentation";
+import type { ToolExecutionState } from "@/lib/embeddedAgentStream";
 import { safeClientErrorMessage } from "@/lib/safe-error";
 import { AgentConnectionStatus } from "./AgentConnectionPanel";
 import { ExternalUrlLink } from "@/components/ExternalUrlLink";
@@ -89,7 +88,7 @@ import {
   type PermissionMode,
 } from "./AgentComposerControls";
 import { AnimatedPlaceholder, ComposerGrip, useComposerWidth } from "./AgentComposerChrome";
-import { AgentOrbIcon, AgentWorkingOrb } from "./AgentWorkingOrb";
+import { AgentOrbIcon } from "./AgentWorkingOrb";
 import { agentOrbState } from "@/lib/agentWorkingOrb";
 import { AgentAttachmentTray, AgentMessageAttachments, type SentAttachment } from "./AgentAttachmentTray";
 import { useComposerAttachments, type ComposerAttachment } from "./useComposerAttachments";
@@ -111,6 +110,8 @@ interface PanelMessage {
   attachments?: SentAttachment[];
   /** 这一轮的思考过程（只在本次会话里有，不落盘）。 */
   thinking?: { text: string; ms: number };
+  /** 这一轮跑过的工具步骤（流里收到的），画在这条回答正文前面。 */
+  steps?: Record<string, ToolExecutionState>;
   /** Run 中断 / 失败前已经流出的半截回答：本地保留，不在服务端对话里。 */
   partial?: "cancelled" | "failed";
   /** Run 在跑时用 Enter 插进去的话（服务端也存进了对话）。 */
@@ -742,6 +743,18 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
   };
 
   /** Ctrl+Enter / Cmd+Enter：按对话立即中止当前运行，等待槽位释放完成后发送新消息。 */
+  // 照 Tapnow 的停止键：只让服务端结束这一轮，流自己收尾，已经写出的半截回答照常留下（标「Run 已中断」）。
+  const stopRun = async () => {
+    const targetConvId = currentConvRef.current ?? conversationId;
+    const targetRunId = activeRunIdRef.current ?? activeRunId;
+    try {
+      if (targetConvId) await agentRuntimeApi.abortConversation(targetConvId);
+      else if (targetRunId) await agentRuntimeApi.abort(targetRunId);
+    } catch (err: any) {
+      setError(safeClientErrorMessage(err, "停止失败"));
+    }
+  };
+
   const interruptAndSend = async () => {
     if (composerAttachments.uploading) return;
     const rawInput = input;
@@ -945,10 +958,16 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
           const progress = progressForEvent(event, data?.payload?.operation);
           const usage = contextUsageFromEvent(data);
           if (usage) setContextUsage(usage);
+          // 照 Tapnow：第一步工具开始，这一段思考就算结束（「已思考 1s」），不必等到正文出来。
+          if ((event === "tool.started" || event === "runtime.tool_started") && streamed.reasoningStartedAt && !streamed.reasoningEndedAt) {
+            streamed.reasoningEndedAt = Date.now();
+          }
+          const reasoningEndedAt = streamed.reasoningEndedAt || undefined;
           patchTurn(turnId, (turn) => ({
             ...turn,
             toolStream: nextStream,
             progressText: progress ?? turn.progressText,
+            reasoningEndedAt: turn.reasoningStartedAt ? reasoningEndedAt : turn.reasoningEndedAt,
           }));
         },
         controller.signal,
@@ -984,6 +1003,7 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
         thinking: thinkingText
           ? { text: thinkingText, ms: Math.max(0, (streamed.reasoningEndedAt || Date.now()) - (streamed.reasoningStartedAt || Date.now())) }
           : undefined,
+        steps: Object.keys(streamState.toolExecutions).length > 0 ? streamState.toolExecutions : undefined,
       };
       if (response.conversation_id) {
         currentConvRef.current = response.conversation_id;
@@ -1477,6 +1497,7 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
   // 提醒和「接下来可以」每轮都会重算，只跟在最新一条回复下面，旧回复不重复贴。
   const guidanceMessageId = messages.reduce<string | undefined>((last, item) => (item.response ? item.id : last), undefined);
 
+  const lastAssistantIndex = messages.reduce((last, message, index) => (message.role === "assistant" && message.id !== "welcome" ? index : last), -1);
   return (
     <div className="offeru-agent-panel flex h-full min-h-0 flex-col" onKeyDown={onPanelKeyDown}>
       <div className="agent-head">
@@ -1583,36 +1604,38 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
       <div className="agent-thread-wrap">
       <div ref={scrollRef} onScroll={onThreadScroll} className="agent-thread custom-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-4">
         <div className="space-y-4">
-          {messages.map((message) => (
-            <PanelMessageBubble key={message.id} message={message} showGuidance={message.id === guidanceMessageId} onSuggestion={sendMessage}
+          {messages.map((message, index) => (
+            <PanelMessageBubble key={message.id} message={message}
+              fallbackSteps={inFlightTurns.length === 0 && index === lastAssistantIndex && !message.steps ? toolStream.toolExecutions : undefined} showGuidance={message.id === guidanceMessageId} onSuggestion={sendMessage}
               turnIndex={message.role === "user" ? turnIndexById.get(message.id) : undefined}
               onQuote={quoteIntoComposer}
               onBranch={conversationId && canBranchFrom(message) ? () => { void branchFromMessage(message); } : undefined}
               branchDisabled={branching || inFlightTurns.length > 0}
               alone={messages.length === 1 && inFlightTurns.length === 0} />
           ))}
-          {inFlightTurns.map((turn) => (
-            <div key={turn.id} id={"agent-turn-" + turn.id} data-testid="agent-inflight-turn" className="space-y-2">
-              {turn.reasoningText && turn.reasoningStartedAt && (
-                <AgentThinkingBlock text={turn.reasoningText} startedAt={turn.reasoningStartedAt} endedAt={turn.reasoningEndedAt ?? null} />
-              )}
-              {turn.streamingText && (
-                <div className="agent-msg agent-msg-assistant">
-                  <AgentMarkdown text={turn.streamingText} streaming />
-                </div>
-              )}
-              <ToolExecutionList executions={turn.toolStream.toolExecutions} />
-              <AgentRunPill
-                text={turn.progressText}
-                steps={Object.keys(turn.toolStream.toolExecutions).length}
-                streaming={Boolean(turn.streamingText)}
-                toolRunning={Object.values(turn.toolStream.toolExecutions).some((tool) => tool.status === "running")}
-              />
-            </div>
-          ))}
+          {inFlightTurns.map((turn) => {
+            const toolRunning = Object.values(turn.toolStream.toolExecutions).some((tool) => tool.status === "running");
+            const thinkingRow = turn.reasoningText && turn.reasoningStartedAt
+              ? <AgentThinkingBlock text={turn.reasoningText} startedAt={turn.reasoningStartedAt} endedAt={turn.reasoningEndedAt ?? null} />
+              : null;
+            return (
+              <div key={turn.id} id={"agent-turn-" + turn.id} data-testid="agent-inflight-turn" className="space-y-2">
+                {/* 照 Tapnow：思考 + 工具是一组，放在这一轮正文前面；跑的时候展开。 */}
+                <ToolExecutionList executions={turn.toolStream.toolExecutions} thinking={thinkingRow} live />
+                {turn.streamingText && (
+                  <div className="agent-msg agent-msg-assistant">
+                    <AgentMarkdown text={turn.streamingText} streaming />
+                  </div>
+                )}
+                {/* 还没思考、没工具、没正文时，只有一行灰色「思考中…」。 */}
+                {!toolRunning && !thinkingRow && !turn.streamingText && (
+                  <AgentRunPill text={turn.progressText} />
+                )}
+              </div>
+            );
+          })}
           {inFlightTurns.length === 0 && (
             <>
-              <ToolExecutionList executions={toolStream.toolExecutions} />
               <AgentOutputPanels
                 executions={toolStream.toolExecutions}
                 onPrompt={(prompt, jobId) => { void sendMessage(prompt, jobId); }}
@@ -1918,14 +1941,15 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
             )}
             <button
               type="button"
-              aria-label={working && !canSend ? "OfferU 正在处理" : working ? "插话（Enter）" : "发送"}
-              onClick={() => sendFromComposer()}
-              disabled={!canSend}
+              aria-label={working && !canSend ? "停止" : working ? "插话（Enter）" : "发送"}
+              title={working && !canSend ? "停止这一轮" : undefined}
+              onClick={() => (working && !canSend ? void stopRun() : sendFromComposer())}
+              disabled={!canSend && !working}
               data-working={working && !canSend ? "" : undefined}
               className="agent-composer-send"
             >
               {working && !canSend ? (
-                <PixelLoader />
+                <span className="agent-composer-stop" aria-hidden />
               ) : (
                 <>
                   <span className="agent-composer-send-label">{working ? "插话" : "发送"}</span>
@@ -1950,7 +1974,10 @@ function PanelMessageBubble({
   onBranch,
   branchDisabled,
   alone = false,
+  fallbackSteps,
 }: {
+  /** 读历史对话时：最后一轮的工具步骤只能从事件流重建，挂到最后一条回答上。 */
+  fallbackSteps?: Record<string, ToolExecutionState>;
   message: PanelMessage;
   showGuidance: boolean;
   onSuggestion: (prompt: string, jobId?: number | null) => void;
@@ -1979,9 +2006,17 @@ function PanelMessageBubble({
         {isUser && message.attachments && message.attachments.length > 0 && (
           <AgentMessageAttachments attachments={message.attachments} imageUrl={agentRuntimeApi.attachmentUrl} />
         )}
-        {!isUser && message.thinking && (
-          <AgentThinkingBlock text={message.thinking.text} startedAt={0} endedAt={message.thinking.ms} />
-        )}
+        {!isUser && (() => {
+          const thinkingRow = message.thinking ? <AgentThinkingBlock text={message.thinking.text} startedAt={0} endedAt={message.thinking.ms} /> : undefined;
+          const steps = message.steps ?? fallbackSteps;
+          if (steps && Object.keys(steps).length > 0) {
+            return <div className="agent-turn-steps"><ToolExecutionList executions={steps} thinking={thinkingRow} /></div>;
+          }
+          if (thinkingRow || (response?.tool_calls && response.tool_calls.length > 0)) {
+            return <div className="agent-turn-steps"><ToolCallList calls={response?.tool_calls ?? []} thinking={thinkingRow} /></div>;
+          }
+          return null;
+        })()}
         {isUser && message.steered && <span className="agent-msg-steer-tag" data-testid="agent-steer-tag">插话</span>}
         {!isUser && message.replyToPreview && (
           <p className="mb-1 flex items-center gap-1 text-xs text-[var(--ou-text-tertiary)]" data-testid="agent-reply-to">
@@ -2020,7 +2055,6 @@ function PanelMessageBubble({
               <CareerPathList paths={response.career_paths} />
             )}
             {response.job_cards && response.job_cards.length > 0 && <JobCardList jobs={response.job_cards} />}
-            {response.tool_calls && response.tool_calls.length > 0 && <ToolCallList calls={response.tool_calls} />}
             {response.next_steps && response.next_steps.length > 0 && (
               <ul className="space-y-1 pl-1 text-[length:var(--agent-fs-sm)] leading-relaxed text-[var(--foreground-soft)]">
                 {response.next_steps.map((step) => (
@@ -2032,16 +2066,6 @@ function PanelMessageBubble({
         )}
       </div>
     </div>
-  );
-}
-
-/** 5×5 像素格加载：亮着的格子按固定顺序游走，一步一格（steps），不是平滑渐变。 */
-const PIXEL_ORDER = [0, 1, 2, 3, 4, 9, 14, 19, 24, 23, 22, 21, 20, 15, 10, 5, 6, 7, 8, 13, 18, 17, 16, 11, 12];
-function PixelLoader() {
-  return (
-    <span className="agent-pixel" aria-hidden>
-      {Array.from({ length: 25 }, (_, cell) => <i key={cell} style={{ ["--p" as string]: PIXEL_ORDER.indexOf(cell) }} />)}
-    </span>
   );
 }
 
@@ -2168,11 +2192,8 @@ function JobCardList({ jobs }: { jobs: AgentJobCard[] }) {
   );
 }
 
-/**
- * 运行中：一个胶囊 = Thinking Orbs 点阵球（按阶段换形态）+ 静态的一行步骤 + 已用时间 / 步数。
- * 参考 Inspora 5-8 · Jakub Antalik「Thinking orbs」；胶囊与换场见 AgentWorkingOrb。
- */
-function AgentRunPill({ text, steps = 0, streaming, toolRunning }: { text: string; steps?: number; streaming?: boolean; toolRunning?: boolean }) {
+/** 运行中、还没有思考 / 工具 / 正文时的一行：照 Tapnow 只是一行灰字「◌ 思考中…」，≥3s 带秒数。 */
+function AgentRunPill({ text }: { text: string; steps?: number; streaming?: boolean; toolRunning?: boolean }) {
   const [startedAt] = useState(() => Date.now());
   const [now, setNow] = useState(startedAt);
   useEffect(() => {
@@ -2180,63 +2201,25 @@ function AgentRunPill({ text, steps = 0, streaming, toolRunning }: { text: strin
     return () => window.clearInterval(timer);
   }, []);
   const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
+  const label = (text || "思考中").replace(/[.。…]+$/, "");
   return (
-    <AgentWorkingOrb
-      testId="agent-run-pill"
-      label={text}
-      context={{ streaming, toolRunning }}
-      meta={<>{steps > 0 && <span className="ou-orb-meta-extra">{steps} 步 · </span>}{seconds}s</>}
-    />
-  );
-}
-
-function ToolCallList({ calls }: { calls: AgentResponse["tool_calls"] }) {
-  return (
-    <details className="ou-activity">
-      <summary>
-        <ChevronRight size={12} className="ou-chevron" aria-hidden />
-        已处理 · {calls.length} 次工具调用
-      </summary>
-      <ToolCallRows calls={calls} />
-    </details>
-  );
-}
-
-function ToolCallRows({ calls }: { calls: AgentResponse["tool_calls"] }) {
-  return (
-    <div className="agent-tool-group" role="list" aria-label="本轮工具调用">
-      {calls.map((call, index) => {
-        const presentation = presentAgentToolCall(call);
-        // 结果是给模型看的：出错时画错误卡片 / 一句话，成功时只留人话摘要，不再露 JSON 原文。
-        const failed = isToolFailure(call.result);
-        return (
-          <details key={call.tool + "-" + index} role="listitem" className="group ou-enter" data-status={failed ? "error" : undefined} open={failed || undefined} style={{ ["--i" as string]: index }}>
-            <summary className="agent-tool-row cursor-pointer list-none">
-              <span className="agent-tool-node" aria-hidden>
-                <Wrench size={9} strokeWidth={2} />
-              </span>
-              <span className="shrink-0 font-mono text-[11px] text-[var(--foreground)]">{call.tool}</span>
-              {presentation && (
-                <span className="min-w-0 flex-1 truncate text-[var(--foreground-muted)]">{presentation}</span>
-              )}
-              <span className="agent-tool-index" aria-label={`第 ${index + 1} 步，共 ${calls.length} 步`}>
-                {index + 1}/{calls.length}
-              </span>
-              <ChevronDown size={11} className="ml-auto shrink-0 text-[var(--foreground-muted)] transition-transform duration-[var(--dur-quick)] group-open:rotate-180" />
-            </summary>
-            <div className="agent-tool-detail space-y-1">
-              {presentation && (
-                <p className="text-[11.5px] leading-5 text-[var(--foreground-soft)]">{presentation}</p>
-              )}
-              {failed ? (
-                <AgentToolError result={call.result} />
-              ) : (
-                !presentation && <p className="text-[length:var(--agent-fs-xs)] leading-5 text-[var(--foreground-muted)]">已完成</p>
-              )}
-            </div>
-          </details>
-        );
-      })}
+    <div className="agent-steps" data-testid="agent-run-pill">
+      <div className="agent-step" data-status="running" role="status" aria-live="polite">
+        <span className="agent-step-spin" aria-hidden />
+        <span className="agent-step-text">{label}…{seconds >= 3 && ` · ${seconds}s`}</span>
+      </div>
     </div>
   );
 }
+
+// 已结束的一轮：和运行中用同一套步骤行（AgentStep），默认收成「✓ 已完成 N 步」，出错的一步单独露出。
+function ToolCallList({ calls, thinking }: { calls: AgentResponse["tool_calls"]; thinking?: ReactNode }) {
+  const executions = Object.fromEntries(
+    calls.map((call, index) => [
+      String(index),
+      { id: String(index), toolName: call.tool, args: call.args, result: call.result, status: isToolFailure(call.result) ? "error" : "done" } as ToolExecutionState,
+    ]),
+  );
+  return <ToolExecutionList executions={executions} thinking={thinking} />;
+}
+

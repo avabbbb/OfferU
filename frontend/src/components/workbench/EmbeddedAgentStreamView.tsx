@@ -1,10 +1,9 @@
 // Migrated from luyishui/OfferU @ 3a446ff, MIT. Tool reducer cases and view
 // remain upstream source; the event adapter binds the existing Career Runtime.
-import { useEffect, useState } from "react";
-import { CheckCircle2, ChevronRight, XCircle } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { ChevronDown, FileText, Globe, ListChecks, PenLine, Search, SquareTerminal, Trash2, type LucideIcon } from "lucide-react";
 import type { ToolExecutionState } from "@/lib/embeddedAgentStream";
 import { formatToolStep } from "@/lib/agentToolPresentation";
-import { AgentOrbIcon } from "./AgentWorkingOrb";
 import { AgentToolError } from "./AgentToolErrorCard";
 
 // 一组工具从首个开始到最后结束的秒数；运行中的工具按 now 计。
@@ -33,14 +32,23 @@ export function toolGroupSummary(rows: ToolExecutionState[], now: number): { tit
   };
 }
 
-export function ToolExecutionList({ executions }: { executions: Record<string, ToolExecutionState> }) {
+// 工具步骤，逐帧对照 Tapnow 录屏：
+// · 跑的时候这一组是展开的：标题「查阅了 3 项 ⌄」，下面一条细线，依次是「已思考 1s ›」、做完的每一步、
+//   最后一行正在跑的「◌ 正在抓取网页正文 · 17s」。
+// · 跑完自动收成一行「完成了 N 个操作 · 11s ›」；点开同一张清单。
+// · 全部一种灰，状态不靠颜色：没成功只在行尾写「(没成功)」，原因跟一行更淡的小字。
+// · 还没有任何一步做完时，不画标题，思考 / 正在跑的那一行直接露在外面。
+export function ToolExecutionList({ executions, thinking, live }: {
+  executions: Record<string, ToolExecutionState>;
+  /** 这一轮的思考行（AgentThinkingBlock），放进清单第一行。 */
+  thinking?: ReactNode;
+  /** 这一轮还在跑：清单默认展开；跑完自动收起（除非用户自己动过）。 */
+  live?: boolean;
+}) {
   const rows = Object.values(executions);
   const running = rows.some((tool) => tool.status === "running");
-  const failed = rows.some((tool) => tool.status === "error");
-  // Hark-style calm default: collapse noisy step logs into a single calm working/done pill;
-  // clicking expands full auditable tool provenance (zero black-box trade-off).
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
-  const open = manualOpen ?? false;
+  const open = manualOpen ?? Boolean(live);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!running) return;
@@ -48,66 +56,113 @@ export function ToolExecutionList({ executions }: { executions: Record<string, T
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [running]);
-  if (rows.length === 0) return null;
-  const summary = toolGroupSummary(rows, now);
+  if (rows.length === 0 && !thinking) return null;
+  const finished = rows.filter((tool) => tool.status !== "running");
+  const liveRows = rows.filter((tool) => tool.status === "running");
+  const failedRows = rows.filter((tool) => tool.status === "error");
+  const seconds = toolGroupSeconds(finished, now);
+  const label = (tool: ToolExecutionState) => {
+    const failed = tool.status === "error";
+    const full = formatToolStep(tool.toolName, tool.args, failed || tool.status === "running" ? "running" : "done", tool.result).title;
+    const name = full.split(/[：·]/)[0].trim();
+    return { full, name: tool.status === "running" ? name : failed ? "已" + stripVerb(name) : name };
+  };
+  const stepRow = (tool: ToolExecutionState) => {
+    const Icon = toolIcon(tool.toolName);
+    const { full, name } = label(tool);
+    return (
+      <div key={tool.id} role="listitem" data-status={tool.status} className="agent-step-item">
+        <div className="agent-step agent-step-sub" title={full}>
+          <Icon size={13} strokeWidth={1.5} className="agent-step-icon" aria-hidden />
+          <span className="agent-step-text">{name}{tool.status === "error" && " (没成功)"}</span>
+        </div>
+        {tool.status === "error" && <div className="agent-step-reason"><AgentToolError result={tool.result} /></div>}
+      </div>
+    );
+  };
+  const runningRow = (tool: ToolExecutionState) => {
+    const { full, name } = label(tool);
+    const elapsed = tool.startedAt ? Math.max(0, Math.round((now - tool.startedAt) / 1000)) : 0;
+    return (
+      <div key={tool.id} className="agent-step" data-status="running" role="status" aria-live="polite" title={full}>
+        <span className="agent-step-spin" aria-hidden />
+        <span className="agent-step-text">{name}…{elapsed >= 3 && ` · ${elapsed}s`}</span>
+      </div>
+    );
+  };
+  // 还没有做完的步骤：不画标题，思考 / 正在跑的行直接露出。
+  if (finished.length === 0) {
+    return (
+      <div className="agent-tool-group agent-steps" data-testid="agent-handoff-stream" data-running={running || undefined}>
+        {thinking}
+        {liveRows.map(runningRow)}
+      </div>
+    );
+  }
+  const headText = live
+    ? groupVerb(finished)
+    : `完成了 ${finished.length} 个操作${seconds > 0 ? ` · ${seconds}s` : ""}`;
   return (
-    <div className="agent-tool-group" data-testid="agent-handoff-stream" data-running={running || undefined}>
+    <div className="agent-tool-group agent-steps" data-testid="agent-handoff-stream" data-running={running || undefined}>
       <button
         type="button"
-        className="agent-tool-summary"
+        className="agent-step agent-step-fold"
         aria-expanded={open}
-        onClick={() => setManualOpen((prev) => !(prev ?? false))}
+        onClick={() => setManualOpen(!open)}
       >
-        {running ? (
-          <AgentOrbIcon state="working" />
-        ) : failed ? (
-          <XCircle size={12} className="shrink-0 text-[var(--primary-red)]" />
-        ) : (
-          <CheckCircle2 size={12} className="shrink-0 text-[var(--primary-green)]" />
-        )}
-        <span className="min-w-0 flex-1 truncate text-left" title={summary.title}>{summary.title}</span>
-        {summary.meta && (
-          <span className="shrink-0 tabular-nums text-[length:var(--agent-fs-xs)] text-[var(--foreground-muted)]">{summary.meta}</span>
-        )}
-        <ChevronRight
-          size={12}
-          className={"shrink-0 text-[var(--foreground-muted)] transition-transform duration-[var(--dur-quick)] " + (open ? "rotate-90" : "")}
-        />
+        <ListChecks size={13} strokeWidth={1.5} className="agent-step-icon" aria-hidden />
+        <span className="agent-step-text">{headText}</span>
+        <ChevronDown size={12} strokeWidth={1.5} className="agent-step-chevron" data-open={open || undefined} aria-hidden />
       </button>
-      {/* 出错的工具折叠时也露出错误卡片：用户不必展开就知道哪步失败、要不要自己处理。 */}
-      {rows.some((tool) => tool.status === "error") && (
-        <div className="agent-tool-errors" data-testid="agent-tool-errors">
-          {rows.filter((tool) => tool.status === "error").map((tool) => (
-            <AgentToolError key={tool.id} result={tool.result} toolName={tool.toolName} />
-          ))}
-        </div>
-      )}
       {open && (
-        <div className="agent-tool-list" role="list" aria-label="工具调用">
-          {rows.map((tool) => {
-            const label = tool.status === "running" ? "运行中" : tool.status === "error" ? "出错" : "完成";
-            const step = formatToolStep(tool.toolName, tool.args, tool.status, tool.result);
-            return (
-              <div key={tool.id} role="listitem" data-status={tool.status} className="agent-tool-row">
-                {tool.status === "running" ? (
-                  <AgentOrbIcon state="working" />
-                ) : tool.status === "error" ? (
-                  <XCircle size={12} className="shrink-0 text-[var(--primary-red)]" />
-                ) : (
-                  <CheckCircle2 size={12} className="shrink-0 text-[var(--primary-green)]" />
-                )}
-                <span className="min-w-0 flex-1 truncate text-[length:var(--agent-fs-xs)] text-[var(--foreground)]" title={tool.toolName}>
-                  {step.title}
-                  {step.detail && (
-                    <span className="ml-1.5 text-[var(--foreground-muted)]">· {step.detail}</span>
-                  )}
-                </span>
-                <span className="shrink-0 text-[length:var(--agent-fs-xs)] text-[var(--foreground-muted)]">{label}</span>
-              </div>
-            );
-          })}
+        <div className="agent-step-list" role="list" aria-label="工具调用">
+          {thinking}
+          {finished.map(stepRow)}
+          {liveRows.map(runningRow)}
         </div>
       )}
+      {!open && failedRows.length > 0 && (
+        <div className="agent-tool-errors" data-testid="agent-tool-errors">
+          {failedRows.map(stepRow)}
+        </div>
+      )}
+      {!open && liveRows.map(runningRow)}
     </div>
   );
+}
+
+// 跑的时候标题按动作归类（Tapnow「读取了 2 个节点」「修改画布 3 次」）；混着来就说「完成了 N 个操作」。
+function groupVerb(rows: ToolExecutionState[]): string {
+  const kinds = new Set(rows.map((tool) => toolKind(tool.toolName)));
+  const n = rows.length;
+  if (kinds.size === 1) {
+    const [kind] = [...kinds];
+    if (kind === "read") return `查阅了 ${n} 项`;
+    if (kind === "web") return `看了 ${n} 个网页`;
+    if (kind === "write") return `修改了 ${n} 处`;
+  }
+  return `完成了 ${n} 个操作`;
+}
+
+function toolKind(toolName: string): "read" | "web" | "write" | "other" {
+  const Icon = toolIcon(toolName);
+  if (Icon === Globe) return "web";
+  if (Icon === Search || Icon === FileText) return "read";
+  if (Icon === PenLine || Icon === Trash2) return "write";
+  return "other";
+}
+
+// 每类动作一枚线描图标：查=放大镜，读=文档，网页=地球，改=笔，删=垃圾桶，其余=终端。
+function toolIcon(toolName: string): LucideIcon {
+  if (toolName === "web_search" || toolName === "fetch_page" || toolName === "discover_opportunities") return Globe;
+  if (/delete/.test(toolName)) return Trash2;
+  if (/^(search|find_files|list|overview|changes|career_vault)$/.test(toolName)) return Search;
+  if (/^(get|read_file|tool_manual|skill_read)$/.test(toolName)) return FileText;
+  if (/^(save|add_|draft_|tailor_|apply_|split_|export_|career_|undo)/.test(toolName)) return PenLine;
+  return SquareTerminal;
+}
+
+// 「已检索档案与记录：后端实习」→「检索档案与记录：后端实习」。
+function stripVerb(title: string): string {
+  return title.replace(/^(正在|已完成|已)/, "");
 }

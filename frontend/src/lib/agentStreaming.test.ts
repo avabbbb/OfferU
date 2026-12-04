@@ -58,11 +58,11 @@ describe("createFrameBatcher", () => {
 
 describe("thinkingLabel", () => {
   it("counts while thinking, then reports the total", () => {
-    expect(thinkingLabel(1000, null, 1200)).toBe("思考中");
-    expect(thinkingLabel(1000, null, 4000)).toBe("思考中 · 3 秒");
-    expect(thinkingLabel(1000, 6000, 99999)).toBe("已思考 5 秒");
-    expect(thinkingLabel(0, 125000, 0)).toBe("已思考 2 分 5 秒");
-    expect(thinkingLabel(0, 120000, 0)).toBe("已思考 2 分");
+    expect(thinkingLabel(1000, null, 1200)).toBe("思考中…");
+    expect(thinkingLabel(1000, null, 4000)).toBe("思考中… · 3s");
+    expect(thinkingLabel(1000, 6000, 99999)).toBe("已思考 5s");
+    expect(thinkingLabel(0, 125000, 0)).toBe("已思考 2m 5s");
+    expect(thinkingLabel(0, 120000, 0)).toBe("已思考 2m");
     expect(thinkingLabel(0, 200, 0)).toBe("已思考");
   });
 });

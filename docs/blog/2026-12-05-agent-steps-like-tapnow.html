@@ -1,0 +1,30 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agent 工具步骤照 Tapnow 复刻 · 验收页</title><style>body{max-width:860px;margin:40px auto;padding:0 20px;font:15px/1.7 system-ui,sans-serif;color:#222}img{max-width:100%;border:1px solid #ddd;border-radius:10px}figure{margin:20px 0}figcaption{color:#777;font-size:13px}code{background:#f3f3f3;padding:1px 4px;border-radius:4px}h2{margin-top:36px}</style><body><h1>Agent 栏的工具步骤与对话框：照 Tapnow 录屏逐帧复刻</h1>
+<p>2026-12-05 · 交互验收页：<a href="./2026-12-05-agent-steps-like-tapnow.html">2026-12-05-agent-steps-like-tapnow.html</a> · 素材：<a href="./assets/agent-steps-tapnow-2026-12/">assets/agent-steps-tapnow-2026-12/</a></p>
+<h2>Why</h2>
+<p>用户给了一段 Tapnow 的录屏，要求右侧 Agent 栏的工具步骤和对话框照它做。改前的步骤是彩色胶囊卡片 + 像素加载动画，失败是红字大卡；用户气泡右下角被拉成一大段弧（「歪胶囊」）。</p>
+<h2>Before</h2>
+<li>每个工具一张卡，查询词、状态色、红色错误卡混在一起，跑长任务时一屏全是卡。</li>
+<li>思考是单独的折叠框，运行时是像素加载动画。</li>
+<li>用户气泡用了 <code>--ou-radius-check</code>（现为 999px）做右下角，再加 2px 硬投影。</li>
+<figure><img src="./assets/agent-steps-tapnow-2026-12/bubble-before-after.webp" alt="气泡改前改后" loading="lazy"><figcaption>气泡改前改后</figcaption></figure>
+<h2>Design</h2>
+<p>从录屏里逐帧量（3838×2366，第 136 秒）：正文、步骤、气泡、占位字同为 14px；步骤行距约 27px，标题行 32px；全部一种灰，状态不靠颜色；正在跑的那行文字上有一条亮光从左往右扫，约 83px/s；思考是组里第一行「已思考 1s ›」；停止键是灰圆 + 方块。</p>
+<h2>Implementation</h2>
+<li><code>EmbeddedAgentStreamView.tsx</code> 的 <code>ToolExecutionList</code> 改为一组步骤：标题行「完成了 N 个操作」+ 极淡竖线 + 子项；运行中自动展开，跑完收起；失败只写「(没成功)」+ 一行灰字原因；查询词进 tooltip。</li>
+<li><code>AgentThinkingBlock.tsx</code> 改为步骤行（运行中转圈「思考中… · Ns」，完成 Brain 图标「已思考 Ns」）；<code>thinkingLabel</code> 输出 <code>3s</code>、<code>2m 5s</code>。</li>
+<li><code>AgentPanel.tsx</code>：思考与工具放进同一组；第一个工具开始即结束思考计时；完成的消息保存 <code>steps</code>，读历史时从事件流重建；删除 <code>PixelLoader</code>；运行中发送键变「停止」。</li>
+<li><code>globals.css</code>：用户气泡四角 12px、6% 平涂、无阴影；输入框 12px 圆角、淡边、比底色浅一档；末尾 <code>.agent-step*</code> 一整块。</li>
+<h2>After</h2>
+<figure><img src="./assets/agent-steps-tapnow-2026-12/tapnow-vs-offeru-running.webp" alt="对比" loading="lazy"><figcaption>对比</figcaption></figure>
+<figure><img src="./assets/agent-steps-tapnow-2026-12/light-1440-1-running.webp" alt="运行中" loading="lazy"><figcaption>运行中</figcaption></figure>
+<figure><img src="./assets/agent-steps-tapnow-2026-12/light-1440-2-done.webp" alt="完成后收起" loading="lazy"><figcaption>完成后收起</figcaption></figure>
+<figure><img src="./assets/agent-steps-tapnow-2026-12/light-1440-3-expanded.webp" alt="展开" loading="lazy"><figcaption>展开</figcaption></figure>
+<h2>Eval</h2>
+<li><code>frontend</code>：<code>tsc --noEmit</code> 通过；<code>vitest run src/components/workbench src/lib</code> 61 个文件 334 个用例全部通过；<code>build:web</code> 通过。</li>
+<li>截图是 Playwright 真实渲染、样板数据，浅色与深色、1440 与 390 宽各一套。</li>
+<h2>Limitations</h2>
+<li>只改了 Agent 栏的步骤、思考、气泡和输入框；侧栏墨线、切页动效、今天页「更多」等改动没有一起推。</li>
+<li><code>--ou-radius-check</code> 还用在引用条、流式光标、排队行、技能焦点环上，没有逐一审计。</li>
+<li>思考秒数取自前端计时，模型不回思考事件时显示 1s。</li>
+<h2>Lessons</h2>
+<p>量录屏要量像素和帧，不要凭感觉：字号、行距、光带速度一量就清楚，之前「差很多」主要差在颜色太多、卡片太重。</p></body></html>
