@@ -30,7 +30,13 @@ const GENERIC = new Set([
 ]);
 
 const squash = (text: string) => text.toLowerCase().replace(/\s+/g, "").replace(/％/g, "%").replace(/×/g, "x");
-const metricKey = (raw: string) => squash(raw).replace(/\+$/, "");
+/** Classifier synonyms a rewrite may swap freely (3 次 ↔ 3 场, 50 人 ↔ 50 名); every other unit must match exactly. */
+const UNIT_SYNONYM: Record<string, string> = { "名": "人", "位": "人", "场": "次" };
+const metricKey = (raw: string) => {
+  const key = squash(raw).replace(/\+$/, "");
+  const unit = key.slice(-1);
+  return UNIT_SYNONYM[unit] ? key.slice(0, -1) + UNIT_SYNONYM[unit] : key;
+};
 
 /** Distinctive words of a text: latin/digit runs and CJK bigrams, minus generic ones and inflation terms. */
 function distinctive(text: string): Set<string> {

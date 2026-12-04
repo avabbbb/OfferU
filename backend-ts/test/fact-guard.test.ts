@@ -2,6 +2,7 @@
 // - 「参与→主导」「SQL（基础）→精通 SQL」通过了 grounded 定制的事实否决（只查数字）；
 // - evaluate_jobs 的打招呼语「带动 GMV 提升 35%」原样写进 job.greeting；
 // - Agent 写的未确认记忆（国家奖学金，confirmed=false）进了 evaluate_jobs 的 prompt。
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { evaluateResumeRubricDeterministically, ungroundedClaims, type LlmClient, type LlmMessage } from "@offeru/core";
 
@@ -117,5 +118,16 @@ describe("evaluate_jobs greeting and memory gate", () => {
     const { out, got } = await run("您好，我是北京测试大学的张测试，参与过 3 次大促活动执行，希望进一步沟通。");
     expect(out.items[0].greeting).toContain("参与过 3 次大促");
     expect(got.record.greeting).toContain("参与过 3 次大促");
+  });
+});
+
+// 误拦 / 漏拦评测集（2026-12-04）：h* 是正常的专业改写，必须放行；f* 是编造或拔高，必须拦。
+// 新反例或新误拦先加进 fixtures/fact-guard-cases.json，再改 fact-guard.ts。
+describe("fact-guard eval set", () => {
+  type Case = { id: string; expect: "pass" | "flag"; evidence: string; claim: string };
+  const cases = JSON.parse(readFileSync(new URL("./fixtures/fact-guard-cases.json", import.meta.url), "utf8")) as Case[];
+  it.each(cases.map((c) => [c.id, c] as const))("%s", (_id, c) => {
+    const found = ungroundedClaims(c.claim, c.evidence);
+    expect(found.metrics.length + found.inflated.length > 0 ? "flag" : "pass").toBe(c.expect);
   });
 });

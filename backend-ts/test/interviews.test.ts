@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
-import { CONSENT_VERSION, DEFAULT_SCORING_SKILL, type ConfigStore, type StoredConfig } from "@offeru/core";
+import { CONSENT_VERSION, DEFAULT_SCORING_SKILL, saveRecord, type ConfigStore, type StoredConfig } from "@offeru/core";
 
 import { createApp } from "../src/app";
 import { nodeConsentFile } from "../src/routes/companion/consent-file";
@@ -172,6 +172,27 @@ describe("/api/interviews (routes/interviews.py) with the configured model", () 
     expect(extracted.body).toMatchObject({ experience_id: collected.body.id, questions_count: 1 });
     expect((await call("GET", "/api/interview/questions?company=字节")).body[0]).toMatchObject({ question_text: "介绍一个项目", category: "project", frequency: 1 });
     expect((await call("POST", "/api/interview/extract", { experience_id: 999 })).status).toBe(404);
+  });
+
+  // 权限原则 2026-12-04：Agent 推断、用户没确认的经历不能进面试回答的证据。
+  it("generate-answer only feeds confirmed memories to the model", async () => {
+    const { call, store, provider } = setup([
+      JSON.stringify({ rounds: [], questions: [{ question_text: "介绍一个项目", round_type: "department", category: "project", difficulty: 3 }] }),
+      "参考回答",
+    ]);
+    const collected = await call("POST", "/api/interview/collect", { company: "字节", role: "后端", raw_text: "一面问了项目和算法题，二面聊系统设计" });
+    await call("PUT", "/api/config/", DEEPSEEK);
+    await call("POST", "/api/interview/extract", { experience_id: collected.body.id });
+    await saveRecord(store, { type: "profile", data: { name: "张测试" } }, { actor: "你", now: "2026-12-04T12:00:00", today: "2026-12-04" });
+    await saveRecord(store, { type: "memory", data: { kind: "experience", title: "OfferU", body: "独立开发求职 Agent" } }, { actor: "你", now: "2026-12-04T12:00:00", today: "2026-12-04" });
+    await saveRecord(store, { type: "memory", data: { kind: "experience", title: "推断", body: "主导千万级 GMV 增长项目" } }, { actor: "hark-eval", now: "2026-12-04T12:00:00", today: "2026-12-04" });
+    const listed = (await call("GET", "/api/interview/questions?company=字节")).body;
+    const questionId = listed[0].question_id ?? listed[0].id;
+    const answered = await call("POST", "/api/interview/generate-answer", { question_id: questionId });
+    expect(answered.status).toBe(200);
+    const prompt = provider.calls.map((c) => String(c.init?.body ?? "")).join("\n");
+    expect(prompt).toContain("独立开发求职 Agent");
+    expect(prompt).not.toContain("千万级 GMV");
   });
 });
 

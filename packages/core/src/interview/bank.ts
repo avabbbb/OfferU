@@ -211,7 +211,9 @@ export async function generateBankAnswer(store: CoreStore, args: Args, llm: LlmC
   const question = index >= 0 ? questions[index] : undefined;
   if (!doc || !question) throw new CoreError("题目不存在", "not_found");
   if (!(await store.first("profile"))) throw new CoreError("请先创建个人档案");
+  // 只用用户确认过的经历：Agent 推断、待确认的记忆不能替候选人在面试里作证（权限原则 2026-12-04）。
   const bullets = (await store.all("memory"))
+    .filter((memory) => memory.confirmed !== false)
     .map((memory) => ({ kind: String(memory.kind ?? "note"), text: String(memory.body || memory.title || "").trim() }))
     .filter((item) => item.text)
     .map((item) => `- [${item.kind}] ${item.text}`)

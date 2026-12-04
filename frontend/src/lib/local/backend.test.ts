@@ -439,9 +439,10 @@ describe("in-page local-web Agent permissions, approval loop, and abort contract
     const scripted = createBrowserScriptedLlm([]);
     const backend = await createInPageApp(prefix, scripted.llm);
 
+    // 默认 edit 下仍弹卡的写入：覆盖主简历、删除（权限原则 2026-12-04）。
     const jobRes = await backend.call("POST", "/api/tools/save", {
-      type: "job",
-      data: { company: "米哈游", title: "游戏客户端", status: "applied" },
+      type: "doc",
+      data: { kind: "resume", title: "米哈游主简历", body: "原版" },
     });
     const memRes = await backend.call("POST", "/api/tools/save", {
       type: "memory",
@@ -453,7 +454,7 @@ describe("in-page local-web Agent permissions, approval loop, and abort contract
     scripted.pushTurns(
       {
         calls: [
-          { id: "web_allow_job", name: "save", args: { type: "job", id: jobId, data: { status: "interview" } } },
+          { id: "web_allow_job", name: "save", args: { type: "doc", id: jobId, data: { body: "米哈游新版" } } },
           { id: "web_deny_mem", name: "delete", args: { type: "memory", id: memId } },
         ],
       },
@@ -485,7 +486,7 @@ describe("in-page local-web Agent permissions, approval loop, and abort contract
       ok: true,
       continuation: { ok: true, assistant_message: "已更新米哈游为面试并保留了面经。" },
     });
-    expect((await backend.store.get("job", jobId))?.status).toBe("interview");
+    expect(String((await backend.store.get("doc", jobId))?.body)).toContain("米哈游新版");
     expect(await backend.store.get("memory", memId)).not.toBeNull();
 
     // Abort an active turn waiting at LLM gate via POST /api/agent/runtime/conversations/:id/abort
