@@ -41,11 +41,9 @@ export function AgentThinkingBlock({ text, startedAt, endedAt }: {
     <div className="agent-thinking agent-step-item" data-state={thinking ? "active" : "done"} data-testid="agent-thinking">
       <button type="button" className="agent-thinking__head agent-step" data-status={thinking ? "running" : "done"} aria-expanded={open}
         onClick={() => { userToggled.current = true; setOpen((value) => !value); }}>
-        {thinking
-          ? <span className="agent-step-spin" aria-hidden />
-          : <Brain size={13} strokeWidth={1.5} aria-hidden className="agent-step-icon agent-thinking__icon" />}
+        <Brain size={14} strokeWidth={1.5} aria-hidden className="agent-step-icon agent-thinking__icon" />
         <span className="agent-step-text agent-thinking__label">{label}</span>
-        <ChevronDown size={12} strokeWidth={1.5} aria-hidden className="agent-step-chevron" data-open={open || undefined} />
+        <ChevronDown size={14} strokeWidth={1.5} aria-hidden className="agent-step-chevron" data-open={open || undefined} />
       </button>
       {open && text && (
         <div ref={bodyRef} className="agent-thinking__body custom-scrollbar" data-testid="agent-thinking-body">{text}</div>

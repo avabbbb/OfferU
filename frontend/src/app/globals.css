@@ -2788,3 +2788,19 @@ body {
 .offeru-agent-panel .agent-composer-send[data-working] { background: color-mix(in srgb, var(--ou-text-primary) 10%, transparent); color: var(--ou-text-primary); }
 .offeru-agent-panel .agent-composer-send[data-working]:hover { background: color-mix(in srgb, var(--ou-text-primary) 16%, transparent); }
 .offeru-agent-panel .agent-composer-stop { display: block; width: 0.75rem; height: 0.75rem; border-radius: 0.1875rem; background: currentColor; animation: agent-step-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+
+/* ── 2026-12-05 第二轮：按同一比例叠图重量（Tapnow 原帧字高 32px、行距 70px、标题到第一行 82px，
+   即行距 ≈ 2.2 倍字高）。步骤固定 14px，行距 30px，标题行 36px；图标 14px；正在跑的行用动作图标，不用转圈。 */
+.offeru-agent-panel .agent-steps { font-size: 14px; }
+.offeru-agent-panel .agent-step, .offeru-agent-panel .agent-thinking__head { height: 30px; font-size: 14px; gap: 9px; }
+.offeru-agent-panel .agent-step-fold { height: 36px; }
+.offeru-agent-panel .agent-step-list { margin: 0 0 4px 6.5px; padding-left: 14px; }
+.offeru-agent-panel .agent-step-reason { margin: -6px 0 6px 23px; }
+.offeru-agent-panel .agent-thinking__body { margin-left: 23px; }
+.offeru-agent-panel .agent-step-time { flex: none; margin-left: 2px; color: var(--step-ink); font-variant-numeric: tabular-nums; }
+.offeru-agent-panel .agent-step-spin { display: none; }
+/* 输入框：Tapnow 占位字一行 + 底栏，比原来矮一截。 */
+.offeru-agent-panel .agent-composer textarea { min-height: 2.75rem; }
+.offeru-agent-panel .agent-steps, .offeru-agent-panel .agent-step, .offeru-agent-panel .agent-thinking__head { font-size: 13.5px; }
+.offeru-agent-panel .agent-composer { border-color: color-mix(in srgb, var(--ou-text-primary) 7%, transparent); }
+.offeru-agent-panel .agent-composer-attach { border-color: color-mix(in srgb, var(--ou-text-primary) 8%, transparent); background: color-mix(in srgb, var(--ou-text-primary) 4%, transparent); }

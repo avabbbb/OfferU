@@ -1851,7 +1851,7 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
           <textarea
             value={input}
             onChange={(event) => setInput(event.target.value)}
-            rows={3}
+            rows={2}
             placeholder={
               working
                 ? "Enter 插话 · Tab 排队 · Ctrl+Enter 立即打断重发"
