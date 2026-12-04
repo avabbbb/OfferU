@@ -288,7 +288,7 @@ export class BackgroundTaskLedger {
   /** Mark a terminal task as ready for durable conversation delivery (idempotent). */
   async markNotificationPending(id: string): Promise<BackgroundTask | null> {
     const current = await this.store.getTask(id);
-    if (!current || !current.conversation_id) return null;
+    if (!current || !current.conversation_id || (current.status !== "completed" && current.status !== "failed")) return null;
     if (current.notify?.status === "delivered") return current;
     const base: TaskNotificationState = current.notify ?? {
       status: "pending",
