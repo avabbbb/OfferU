@@ -2,7 +2,7 @@
 // ported from backend/app/core/tools.py. Writes go through saveRecord, one undoable change each.
 
 import { label, stable } from "../labels";
-import { findJobByUrl, knownTags, mergeAutoTags, saveRecord } from "../operations";
+import { findJobByUrl, jobsByUrl, knownTags, mergeAutoTags, saveRecord } from "../operations";
 import { CoreError, isCoreError, type Json, type StoredRecord } from "../types";
 import { autoTags, extractIntake, guessIntake, hireFromUrl } from "./job-intake";
 import { officialKind } from "../research/official-sources";
@@ -150,8 +150,16 @@ export async function addJob(deps: ToolDeps, rawText: string, sourceUrl?: string
     notes: [warn, how ? `投递方式：${how}` : null].filter(Boolean).join("\n") || null,
   };
   if (!data.company && !data.title) data.title = guessIntake(source).title;
-  Object.assign(data, mergeAutoTags(url ? await findJobByUrl(store, url) : null, auto));
+  Object.assign(data, mergeAutoTags(url ? await findJobByUrl(store, url, data) : null, auto));
   const saved = await saveRecord(store, { type: "job", data: compact(data) }, ctx);
+  // 链接撞上了公司 / 岗位名明显不同的已存岗位：没合并，另存一条，并告诉用户（可能是列表页链接，或同一链接换了岗位）。
+  const clash = url && !saved.existed
+    ? (await jobsByUrl(store, url)).filter((job) => job.id !== saved.record.id).map((job) => `#${job.id}「${label(job)}」`)
+    : [];
+  if (clash.length) {
+    const note = `这个链接已存过 ${clash.join("、")}，但公司或岗位名对不上，没合并，另存成了新岗位；如果其实是同一个岗位，删掉多的那条即可。`;
+    warn = [warn, note].filter(Boolean).join("\n");
+  }
   const out: Json = {
     record: saved.record,
     change_ids: saved.change_id ? [saved.change_id] : [],

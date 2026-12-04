@@ -207,16 +207,56 @@ export function jobUrlKey(value: unknown): string {
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
       .join("&");
-    return host + path + (query ? `?${query}` : "");
+    // 单页招聘站把岗位编号放在 hash 路由里（米哈游 jobs.mihoyo.com/#/position/7783）：#/、#!/ 开头的 hash 是路由，
+    // 要算进 key，否则不同岗位会撞成同一个；普通锚点（#apply、#top）不影响是哪个岗位，照旧丢掉。
+    // 只有 hash 路由的链接结果变了，tools-parity.json 里的 Python 用例（都不带 hash）不受影响。
+    const route = /^#!?\//.test(url.hash) ? url.hash.replace(/\/+$/, "") : "";
+    return host + path + (query ? `?${query}` : "") + route;
   } catch {
     return "";
   }
 }
 
-export async function findJobByUrl(store: CoreStore, url: unknown): Promise<StoredRecord | null> {
+/** All jobs saved under the same URL key (normally zero or one). */
+export async function jobsByUrl(store: CoreStore, url: unknown): Promise<StoredRecord[]> {
   const key = jobUrlKey(url);
-  if (!key) return null;
-  return (await store.all("job")).find((job) => jobUrlKey(job.url) === key) ?? null;
+  if (!key) return [];
+  return (await store.all("job")).filter((job) => jobUrlKey(job.url) === key);
+}
+
+const nameKey = (value: unknown): string =>
+  (typeof value === "string" ? value : "").toLowerCase().replace(/[（(][^）)]*[）)]/g, "").replace(/[\s\p{P}\p{S}]+/gu, "");
+
+function bigrams(text: string): Set<string> {
+  const chars = [...text];
+  const out = new Set<string>();
+  for (let index = 0; index < chars.length - 1; index += 1) out.add(chars[index] + chars[index + 1]);
+  if (chars.length === 1) out.add(chars[0]);
+  return out;
+}
+
+/** Two names clearly differ: both present, neither contains the other, and they share under half their character pairs. */
+function namesClash(a: unknown, b: unknown): boolean {
+  const x = nameKey(a);
+  const y = nameKey(b);
+  if (!x || !y || x.includes(y) || y.includes(x)) return false;
+  const [bx, by] = [bigrams(x), bigrams(y)];
+  const shared = [...bx].filter((item) => by.has(item)).length;
+  return shared / Math.min(bx.size, by.size) < 0.5;
+}
+
+/**
+ * Same URL but the incoming company or title clearly is a different job (a shared list page, a URL whose job id
+ * the key could not see). Merging would silently answer existed:true with someone else's job, so it is not merged.
+ */
+export function jobConflicts(existing: Json, data: Json): boolean {
+  return namesClash(existing.company, data.company) || namesClash(existing.title, data.title);
+}
+
+/** The saved job this URL (and, when given, this company/title) refers to; a same-URL job that clearly conflicts is not it. */
+export async function findJobByUrl(store: CoreStore, url: unknown, data?: Json): Promise<StoredRecord | null> {
+  const matches = await jobsByUrl(store, url);
+  return matches.find((job) => !data || !jobConflicts(job, data)) ?? null;
 }
 
 /** 重复存同一个岗位：只补原来空着的字段，JD 更长才换；不动投递状态。 */
@@ -366,7 +406,7 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
 
   let existed = false;
   if (type === "job" && id === undefined && data.url) {
-    const previous = await findJobByUrl(store, data.url);
+    const previous = await findJobByUrl(store, data.url, data);
     if (previous) {
       existed = true;
       id = previous.id;

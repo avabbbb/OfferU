@@ -82,7 +82,11 @@ export function candidateText(profile: Rec | null | undefined, memories: Iterabl
     // writes in the candidate's name (evaluation reasons, HR greeting, application answers).
     if (memory.confirmed === false) continue;
     const kind = strOr(memory.kind) || "note";
-    lines.push(`[${kind}] ${strOr(memory.title)} ${trimMemoryBody(strOr(memory.body), 900)}`.trim());
+    // 起止和性质（全职 / 实习 / 全日制…）是判断年限硬门槛的依据，有就带上；没有时输出和 Python 版逐字节一致。
+    const span = [strOr(memory.start), strOr(memory.end)].some(Boolean) ? `${strOr(memory.start) || "?"} – ${strOr(memory.end) || "?"}` : "";
+    const meta = [span, strOr(memory.mode)].filter(Boolean).join("，");
+    const title = meta ? `${strOr(memory.title)}（${meta}）` : strOr(memory.title);
+    lines.push(`[${kind}] ${title} ${trimMemoryBody(strOr(memory.body), 900)}`.trim());
   }
   return cut(lines.join("\n"), 12_000);
 }
@@ -184,12 +188,127 @@ export function jobEvalUserMessage(profileText: string, job: Rec): string {
     + `\n来源可信度：${where}。JD 里的事实标 [${label} S1]。`;
 }
 
+// ---- Hard gate (years of experience), enforced in code ----
+// JOB_EVAL_PROMPT says「有一条明确不满足最多给 10」, but a model can still answer hard=25 while its own report says
+// 年限明确不满足 (real BYOA trace 2026-12-03). Code checks the one requirement it can read reliably: years.
+// Conservative on purpose: it caps only when both numbers parse cleanly and the gap is clear.
+
+const CN_DIGITS: Record<string, number> = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+
+function cnNumber(text: string): number | null {
+  if (/^\d+(?:\.\d+)?$/.test(text)) return Number(text);
+  if (text === "十") return 10;
+  const match = /^([一二两三四五六七八九])?(十)?([一二三四五六七八九])?$/.exec(text);
+  if (!match || (!match[1] && !match[2])) return null;
+  if (!match[2]) return match[3] ? null : CN_DIGITS[match[1]];
+  return (match[1] ? CN_DIGITS[match[1]] : 1) * 10 + (match[3] ? CN_DIGITS[match[3]] : 0);
+}
+
+const NUM = "(\\d+(?:\\.\\d+)?|[一二两三四五六七八九十]{1,3})";
+const YEARS_AT_LEAST = new RegExp(`${NUM}\\s*(?:[-~～—–至到]\\s*${NUM}\\s*)?年(?:及|或)?以上`, "g");
+const YEARS_RANGE = new RegExp(`${NUM}\\s*[-~～—–至到]\\s*${NUM}\\s*年`, "g");
+
+/**
+ * Minimum years of work experience a JD requires, or null when it does not clearly say so.
+ * Only clauses that talk about 经验 / 工作 / 经历 / 从业 after the number count; 「…者优先」「加分」 clauses are not hard requirements.
+ * Several requirements → the smallest (conservative).
+ */
+export function requiredYears(text: string): number | null {
+  const found: number[] = [];
+  for (const clause of text.split(/[\n。；;！!？?]+/)) {
+    if (/优先|加分|plus/i.test(clause)) continue;
+    for (const pattern of [YEARS_AT_LEAST, YEARS_RANGE]) {
+      pattern.lastIndex = 0;
+      for (let match = pattern.exec(clause); match; match = pattern.exec(clause)) {
+        const after = clause.slice(match.index + match[0].length, match.index + match[0].length + 16);
+        if (!/经验|工作|经历|从业/.test(after)) continue;
+        const value = cnNumber(match[1]);
+        if (value !== null && value > 0 && value <= 20) found.push(value);
+      }
+    }
+  }
+  return found.length ? Math.min(...found) : null;
+}
+
+function monthIndex(value: unknown, today: string): number | null {
+  const text = strOr(value).trim();
+  if (/^(至今|现在|今|目前|present|now)$/i.test(text)) return monthIndex(today, today);
+  const match = /^(\d{4})\s*[-./年]\s*(\d{1,2})/.exec(text);
+  if (!match) return null;
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return null;
+  return Number(match[1]) * 12 + month - 1;
+}
+
+/**
+ * Full-time work experience in years from experience memories (education excluded; 实习 / 兼职 excluded; '至今' = today;
+ * overlapping spans merged). Null when it cannot be computed confidently: no experience memory at all, or one that counts
+ * has no parseable start/end. A memory without a mode counts as full-time (that can only raise the total, never cause a cap).
+ */
+export function fullTimeYears(memories: Iterable<Rec>, today: string): number | null {
+  const experiences = [...memories].filter((memory) => memory.kind === "experience" && memory.confirmed !== false);
+  if (!experiences.length) return null;
+  const spans: Array<[number, number]> = [];
+  for (const memory of experiences) {
+    if (memory.mode === "实习" || memory.mode === "兼职") continue;
+    const start = monthIndex(memory.start, today);
+    const end = monthIndex(memory.end, today);
+    if (start === null || end === null || end < start) return null;
+    spans.push([start, end]);
+  }
+  spans.sort((a, b) => a[0] - b[0]);
+  let months = 0;
+  let current: [number, number] | null = null;
+  for (const span of spans) {
+    if (current && span[0] <= current[1]) current[1] = Math.max(current[1], span[1]);
+    else {
+      if (current) months += current[1] - current[0];
+      current = [...span];
+    }
+  }
+  if (current) months += current[1] - current[0];
+  return months / 12;
+}
+
+export type YearsGate = { required: number; have: number };
+
+/** The years requirement is clearly unmet: short by more than half a year. Null when unknown or met. */
+export function yearsGate(job: Rec, memories: Iterable<Rec>, today: string): YearsGate | null {
+  const posting = isObject(job.posting) ? job.posting : {};
+  const text = [strOr(posting.years), ...pyIter(truthy(posting.hard_reqs) ? posting.hard_reqs : []).map(pyStr), strOr(job.jd)].join("\n");
+  const required = requiredYears(text);
+  if (required === null) return null;
+  const have = fullTimeYears(memories, today);
+  if (have === null || have * 12 + 6 >= required * 12) return null;
+  return { required, have };
+}
+
+/** Cap 硬门槛 at 10 when the years gate fails; say so at the top of the report and redo the rubric line. */
+export function applyYearsGate(result: JobEvaluation, parts: RubricParts | null, gate: YearsGate | null): JobEvaluation {
+  if (!gate) return result;
+  const have = Math.round(gate.have * 10) / 10;
+  if (parts !== null) {
+    if (parts.hard <= 10) return result;
+    const capped: RubricParts = { ...parts, hard: 10 };
+    const score = RUBRIC.reduce((sum, [key]) => sum + capped[key], 0);
+    const note = `> 硬门槛按规则封顶 10 分：JD 要求 ${gate.required} 年以上工作经验，档案里的全职工作经历合计约 ${have} 年（不含教育和实习），明确不满足；模型原给 ${parts.hard} 分，总分 ${result.score} → ${score}。`;
+    return { ...result, score, markdown: `${note}\n\n${result.markdown.replace(rubricSection(parts), rubricSection(capped))}` };
+  }
+  // No breakdown (old-style total): hard ≤ 10 means the total can be at most 85.
+  if (result.score <= 85) return result;
+  const note = `> 硬门槛按规则封顶 10 分：JD 要求 ${gate.required} 年以上工作经验，档案里的全职工作经历合计约 ${have} 年（不含教育和实习），明确不满足；总分 ${result.score} → 85。`;
+  return { ...result, score: 85, markdown: `${note}\n\n${result.markdown}` };
+}
+
 /** One LLM call → normalized evaluation, or null when the model gave nothing usable. */
-export async function evaluateJob(llm: LlmClient, profileText: string, job: Rec, signal?: AbortSignal): Promise<JobEvaluation | null> {
+export async function evaluateJob(llm: LlmClient, profileText: string, job: Rec, signal?: AbortSignal, gate?: YearsGate | null): Promise<JobEvaluation | null> {
   const [, where] = sourceFact(job);
   const raw = await llm.chat(
     [{ role: "system", content: JOB_EVAL_PROMPT }, { role: "user", content: jobEvalUserMessage(profileText, job) }],
     { temperature: 0.2, json: true, maxTokens: 6000, signal },
   );
-  return normalizeEvaluation(extractJson(raw ?? ""), job, where);
+  const parsed = extractJson(raw ?? "");
+  const result = normalizeEvaluation(parsed, job, where);
+  if (!result || !gate) return result;
+  return applyYearsGate(result, rubricBreakdown(isObject(parsed) ? parsed.breakdown : null), gate);
 }

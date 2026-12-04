@@ -3,12 +3,12 @@
 // Each job's evaluation doc + job score are written in one transaction.
 
 import type { LlmClient } from "../llm";
-import { label } from "../labels";
+import { label, stable } from "../labels";
 import { saveRecord, saveRecordInTx } from "../operations";
 import type { CoreContext, CoreStore, StoredRecord } from "../types";
 import { CoreError } from "../types";
 import { describeUngrounded, ungroundedClaims } from "./fact-guard";
-import { candidateText, evaluateJob, type JobEvaluation } from "./job-eval";
+import { candidateText, evaluateJob, yearsGate, type JobEvaluation } from "./job-eval";
 import { truthy } from "./py";
 
 export type EvaluateItem = { id: number; label: string; score: number; reasons: string[]; greeting: string; doc_id: number };
@@ -96,20 +96,28 @@ async function existingEvaluationDoc(store: CoreStore, jobId: number): Promise<S
   return (await store.all("doc", jobId)).find((doc) => doc.kind === "evaluation");
 }
 
+/**
+ * Write the evaluation doc and the job's score, skipping any record whose stored content is already exactly this.
+ * Handoff reruns (CLI without a model: answered prompts replay each round) evaluate the same jobs again with the
+ * same answers; without this every round re-wrote every answered job (9 jobs / 5 rounds → 58 changes, not 18).
+ */
 async function persist(store: CoreStore, job: StoredRecord, result: JobEvaluation, ctx: CoreContext): Promise<{ docId: number; changeIds: number[] }> {
   return store.transaction(async () => {
     const old = await existingEvaluationDoc(store, job.id);
-    const doc = await saveRecordInTx(store, {
-      type: "doc",
-      id: old?.id,
-      data: { kind: "evaluation", job_id: job.id, title: `岗位评估 · ${label(job)}`, body: result.markdown },
-    }, ctx);
-    const scored = await saveRecordInTx(store, {
-      type: "job",
-      id: job.id,
-      data: { score: result.score, reasons: result.reasons, ...(result.greeting ? { greeting: result.greeting } : {}) },
-    }, ctx);
-    return { docId: doc.record.id, changeIds: [doc.change_id, scored.change_id].filter((id): id is number => id !== null) };
+    const title = `岗位评估 · ${label(job)}`;
+    const sameDoc = old !== undefined && old.body === result.markdown && old.title === title;
+    const doc = sameDoc
+      ? { record: old, change_id: null }
+      : await saveRecordInTx(store, {
+        type: "doc",
+        id: old?.id,
+        data: { kind: "evaluation", job_id: job.id, title, body: result.markdown },
+      }, ctx);
+    const current = (await store.get("job", job.id)) ?? job;
+    const scoreData = { score: result.score, reasons: result.reasons, ...(result.greeting ? { greeting: result.greeting } : {}) };
+    const sameScore = Object.entries(scoreData).every(([key, value]) => stable(current[key]) === stable(value));
+    const scored = sameScore ? { change_id: null } : await saveRecordInTx(store, { type: "job", id: job.id, data: scoreData }, ctx);
+    return { docId: doc.record.id, changeIds: [doc.change_id, scored.change_id].filter((id): id is number => id !== null && id !== undefined) };
   });
 }
 
@@ -137,7 +145,8 @@ export async function* runEvaluation(
     yield { type: "done", count: 0, change_ids: [], items: [], failed: [], remaining };
     return;
   }
-  const profileText = candidateText(await store.first("profile"), await store.all("memory"));
+  const memories = await store.all("memory");
+  const profileText = candidateText(await store.first("profile"), memories);
   const total = jobs.length;
   const changeIds: number[] = [];
   const items: EvaluateItem[] = [];
@@ -164,7 +173,7 @@ export async function* runEvaluation(
     const existing = shared.get(key);
     if (existing) return { outcome: existing, owner: false };
     const outcome = (async (): Promise<Outcome> => {
-      const raw = await evaluateJob(llm, profileText, job, options.signal);
+      const raw = await evaluateJob(llm, profileText, job, options.signal, yearsGate(job, memories, options.context().today));
       if (!raw) return null;
       const result = guardGreeting(raw, profileText);
       const { docId, changeIds: written } = await persist(store, job, result, options.context());
