@@ -26,10 +26,50 @@ export interface InterviewPrepPlan {
   reused_role_intelligence_doc_id: number | null;
   confirmed_evidence_ids: number[];
   past_review_ids: number[];
-  focus_areas: Array<{ area: string; source: "common_ground" | "role_delta" | "evidence_gap" | "past_review"; prompt: string }>;
+  focus_areas: Array<{ area: string; source: "jd" | "common_ground" | "role_delta" | "evidence_gap" | "past_review"; prompt: string }>;
   self_intro_points: string[];
+  /** Questions this job is likely to ask: the evaluation report's 「面试准备」 section, else one per JD requirement. */
+  likely_questions: string[];
   candidate_questions: string[];
+  evaluation_doc_id: number | null;
+  /** The plan is read-only: what the caller does with it. */
+  next: string;
   generated_at: string;
+}
+
+/** Bullet lines of one `## 标题` section of a Markdown report, tags like [inference S2] stripped. */
+function reportSection(body: string, title: string): string[] {
+  const lines = body.replace(/\r\n/g, "\n").split("\n");
+  const start = lines.findIndex((line) => /^##\s/.test(line) && line.includes(title));
+  if (start < 0) return [];
+  const out: string[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^#{1,2}\s/.test(line)) break;
+    const m = /^\s*[-*]\s+(.+)$/.exec(line);
+    if (m) out.push(m[1].replace(/\s*\[(?:official|community|inference|gap)[^\]]*\]\s*$/i, "").trim());
+  }
+  return out.filter(Boolean);
+}
+
+/** JD requirement lines: posting.hard_reqs / responsibilities when add_job split them, else numbered JD lines. */
+function jdRequirements(job: StoredRecord): string[] {
+  const posting = (job.posting && typeof job.posting === "object" ? job.posting : {}) as Record<string, unknown>;
+  const list = (value: unknown) => (Array.isArray(value) ? value.map((x) => String(x ?? "").trim()).filter(Boolean) : []);
+  const fromPosting = [...list(posting.hard_reqs), ...list(posting.responsibilities)];
+  if (fromPosting.length) return fromPosting;
+  return String(job.jd ?? "").split("\n")
+    .map((line) => line.trim())
+    .filter((line) => /^\d{1,2}\s*[、.，,)）]/.test(line))
+    .map((line) => line.replace(/^\d{1,2}\s*[、.，,)）]\s*/, "").replace(/[；;。]$/, ""));
+}
+
+/** Latin words and CJK bigrams, for a cheap "is this memory about this JD" overlap. */
+function grams(text: string): Set<string> {
+  const t = text.toLowerCase();
+  const out = new Set<string>();
+  for (const m of t.matchAll(/[a-z][a-z0-9+#.-]{1,}/g)) out.add(m[0]);
+  for (const run of t.match(/[\u4e00-\u9fff]+/g) ?? []) for (let i = 0; i + 1 < run.length; i++) out.add(run.slice(i, i + 2));
+  return out;
 }
 
 export interface InterviewDebriefAnalysis {
@@ -62,6 +102,17 @@ export async function buildInterviewPrepPlan(store: CoreStore, jobId: number): P
   const pastReviews = allDocs.filter((d) => d.kind === "review").sort((a, b) => b.id - a.id).slice(0, 5);
 
   const focusAreas: InterviewPrepPlan["focus_areas"] = [];
+  // The target job's own requirements come first (cold BYOA run 2026-12-05: the plan ignored the JD and the evaluation).
+  const requirements = jdRequirements(job);
+  for (const req of requirements.slice(0, 4)) {
+    focusAreas.push({
+      area: req.length > 60 ? `${req.slice(0, 60)}…` : req,
+      source: "jd",
+      prompt: `JD 原文要求「${req}」：准备 1 个真实经历（背景-动作-可核查结果）；档案里没有就照实说边界和打算怎么补。`,
+    });
+  }
+  const evaluationDoc = [...jobDocs].sort((a, b) => b.id - a.id).find((d) => d.kind === "evaluation") ?? null;
+  const evaluationBody = String(evaluationDoc?.body ?? "");
   if (ri) {
     for (const cg of ri.common_ground.slice(0, 3)) {
       focusAreas.push({
@@ -111,11 +162,27 @@ export async function buildInterviewPrepPlan(store: CoreStore, jobId: number): P
     return `${window.trim()}…`;
   };
 
-  const selfIntroPoints = confirmedFacts
+  // Intro points: the confirmed facts closest to this JD (experience / project before skill lists), not the newest four.
+  const jobGrams = grams([job.title, job.jd, ...requirements].filter(Boolean).map(String).join("\n"));
+  const kindWeight: Record<string, number> = { experience: 3, project: 2, education: 0.5, award: 1, skill: 0 };
+  const relevance = (m: StoredRecord) => {
+    const g = grams(`${String(m.title ?? "")}\n${String(m.body ?? "")}`);
+    let hit = 0;
+    for (const w of g) if (jobGrams.has(w)) hit += 1;
+    return hit + (kindWeight[String(m.kind ?? "")] ?? 0);
+  };
+  const selfIntroPoints = [...confirmedFacts]
+    .sort((a, b) => relevance(b) - relevance(a) || b.id - a.id)
     .slice(0, 4)
     .map((m) => `[memory #${m.id}] ${String(m.title ?? "")}：${trimSentence(String(m.body ?? ""), 140)}`);
 
-  const candidateQuestions = [
+  const fromReport = reportSection(evaluationBody, "面试准备");
+  const likelyQuestions = fromReport.length
+    ? fromReport.slice(0, 8)
+    : requirements.slice(0, 6).map((req) => `结合你的经历谈谈：${req}`);
+
+  const askBack = reportSection(evaluationBody, "反问");
+  const candidateQuestions = askBack.length ? askBack.slice(0, 5) : [
     `围绕「${String(job.title ?? "该岗位")}」前 90 天最重要的交付指标是什么？`,
     ri?.role_delta[0]?.skill
       ? `团队目前在「${ri.role_delta[0].skill}」上遇到的最大瓶颈是什么？`
@@ -130,7 +197,12 @@ export async function buildInterviewPrepPlan(store: CoreStore, jobId: number): P
     past_review_ids: pastReviews.map((r) => r.id),
     focus_areas: focusAreas,
     self_intro_points: selfIntroPoints,
+    likely_questions: likelyQuestions,
     candidate_questions: candidateQuestions,
+    evaluation_doc_id: evaluationDoc?.id ?? null,
+    next: "这是只读方案，库里什么都没写：按它整理成面试题文档后 save(type=doc, data={kind:\"note\", job_id, title:\"面试准备 · …\", body})；只用已确认的经历，缺的标【待补：…】。"
+      + (ri ? "" : " 还没有岗位情报：需要同级对标时先跑 run_role_intelligence。")
+      + (evaluationDoc ? "" : " 还没有评估报告：先 evaluate_jobs，题目会更贴这个岗位。"),
     generated_at: new Date().toISOString(),
   };
 }

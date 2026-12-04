@@ -219,8 +219,25 @@ export function scoreRoleRelevance(targetTitle: string, targetJd: string, candid
   return Number(Math.max(titleScore, overallScore).toFixed(2));
 }
 
+/** Job families that are different work, not different levels (cold BYOA run 2026-12-05: 解决方案架构师 was read as a +2 PM). */
+const ROLE_FAMILIES: Array<{ id: string; re: RegExp }> = [
+  { id: "解决方案 / 售前", re: /解决方案|售前|presales|pre-sales|solution\s*(architect|engineer)|forward\s*deployed|\bfde\b/i },
+  { id: "产品", re: /产品经理|产品负责人|产品策划|产品工程师|产品专家|产品总监|product\s*(manager|owner|engineer)|\bpm\b/i },
+  { id: "运营", re: /运营/ },
+  { id: "算法", re: /算法|机器学习|深度学习|research\s*scientist/i },
+  { id: "研发", re: /开发工程师|研发工程师|后端|前端|全栈|客户端|software\s*engineer|developer/i },
+  { id: "设计", re: /设计师|交互设计|视觉设计|designer/i },
+  { id: "销售", re: /销售|客户经理|商务|account\s*(manager|executive)/i },
+];
+
+/** The job family a title belongs to, or null when the title names none of them. Checked in order: 产品解决方案架构师 is 解决方案. */
+export function roleFamily(title: string): string | null {
+  return ROLE_FAMILIES.find((family) => family.re.test(title))?.id ?? null;
+}
+
 export function classifyBenchmarkTier(title: string, text: string, hint: RoleBenchmarkTier = "peer"): RoleBenchmarkTier {
-  const titleAndHead = `${title} ${text.slice(0, 220)}`;
+  // 「解决方案架构师」「方案架构师」是职能名，不是职级。
+  const titleAndHead = `${title} ${text.slice(0, 220)}`.replace(/(解决方案|方案|售前)架构师|solution\s*architect/gi, "$1方案岗");
   if (PLUS2_TIER_RE.test(titleAndHead)) return "+2";
   if (PLUS1_TIER_RE.test(titleAndHead)) return "+1";
   return hint === "target" ? "peer" : hint;
@@ -267,6 +284,11 @@ export function validateJdSample(params: {
     if (expired) excludedReason = "岗位已下线或招聘已结束";
     else if (cleanText.length < 40) excludedReason = "正文过短，缺少有效职责或要求";
     else if (relevance < 0.25) excludedReason = `岗位方向相关性不足（score=${relevance}）`;
+    else {
+      const want = roleFamily(params.targetTitle);
+      const got = roleFamily(params.label.replace(/^.*?#\d+\s*/, ""));
+      if (want && got && want !== got) excludedReason = `职能不同（目标是${want}岗，这是${got}岗），不能当职级对标`;
+    }
   }
 
   return {
@@ -316,6 +338,12 @@ export function computeSampleQuality(
     confidence = "low";
     if (!meta.webSearchUsed) reasons.push("未启用联网搜索，且本地有效对照岗位不足。");
     reasons.push(`有效完整对照 JD 仅 ${validFullJds.length} 份（另有摘要 ${snippetsOnly.length} 份，已排除 ${excluded.length} 份过期或无关样本），严禁将搜索摘要数量等同于完整 JD 样本。`);
+  }
+
+  // 对照样本全是用户自己收藏的岗位：那是用户的投递清单，不是按职级检索的同类岗位，最多 medium。
+  if (confidence === "high" && valid.length > 0 && valid.every((s) => s.kind === "local_peer_jd")) {
+    confidence = "medium";
+    reasons.push("对照样本全部来自你自己收藏的岗位，不是按同类岗位和职级专门检索的，职级对标只能参考。");
   }
 
   return {
@@ -416,7 +444,12 @@ export async function runRoleIntelligence(
     }),
   ];
 
-  for (const p of allJobs.filter((j) => j.id !== job.id && String(j.jd ?? "").trim().length > 20).slice(0, 6)) {
+  const localPool = allJobs
+    .filter((j) => j.id !== job.id && String(j.jd ?? "").trim().length > 20)
+    .map((j) => ({ j, score: scoreRoleRelevance(targetTitle, targetJd, label(j), String(j.jd ?? "")) }))
+    .sort((a, b) => b.score - a.score || b.j.id - a.j.id)
+    .map((x) => x.j);
+  for (const p of localPool.slice(0, 6)) {
     samples.push(validateJdSample({
       sample_id: nextSampleId(),
       label: `本地对照岗位 #${p.id} ${label(p)}`,
@@ -689,8 +722,13 @@ export function evaluateResumeRubricDeterministically(
         ? "生成要点未绑定任何已确认记忆证据，触发事实门控拦截"
         : null;
 
-  const hasNumbers = /\d+%|\d+[kKwW万+]|\d+次|\d+个/.test(joined);
-  const matchedKw = targetKeywords.filter((k) => k.length >= 2 && joined.toLowerCase().includes(k.toLowerCase()));
+  const hasNumbers = /\d+(?:\.\d+)?\s*(?:%|[kKwW万+]|倍|次|个|项|天|人|名|场|家)/.test(joined);
+  // Role-intelligence keywords are phrases (「把零散 Prompt/Workflow 沉淀为可复制内部能力」); a phrase counts when one of its
+  // parts (≥ 2 chars, split on spaces, slashes and joiners) appears. Whole-phrase matching hit 0 on honest bullets.
+  const lowerJoined = joined.toLowerCase();
+  const kwParts = (k: string) => k.toLowerCase().split(/[\s、，,/／与和及的为把将·()（）→-]+/).filter((p) => [...p].length >= 2);
+  const matchedKw = targetKeywords.filter((k) => k.length >= 2
+    && (lowerJoined.includes(k.toLowerCase()) || kwParts(k).some((part) => lowerJoined.includes(part))));
   const kwRatio = targetKeywords.length ? matchedKw.length / Math.min(8, targetKeywords.length) : 0.7;
 
   const sFact = factVeto ? 1 : citedIds.length >= 2 ? 5 : 4;
@@ -846,10 +884,10 @@ export async function runGroundedResumeWorkflow(
   const tailoredBullets = memories.length === 0
     ? []
     : parsed.tailored_bullets.map((b) => String(b ?? "").trim()).filter(Boolean).slice(0, 10);
-  const socraticAsks = [
+  const socraticAsks = dedupeAsks([
     ...(Array.isArray(parsed.socratic_asks) ? parsed.socratic_asks.map(String) : []),
     ...mapping.filter((m) => m.quadrant === "gap_important" && m.follow_up_question).map((m) => m.follow_up_question!),
-  ].map((s) => s.trim()).filter((s, i, arr) => s && arr.indexOf(s) === i).slice(0, 4);
+  ]).slice(0, 4);
 
   const targetKeywords = [
     ...riSpec.common_ground.map((x) => x.skill),
@@ -890,16 +928,63 @@ export async function runGroundedResumeWorkflow(
   };
 }
 
+/**
+ * Follow-up questions without near-duplicates: the gap rows' follow_up_question often restates a socratic ask with a
+ * clause cut (cold BYOA run 2026-12-05). One is dropped when its punctuation-free text is inside another's, or when they
+ * share most of their bigrams; the longer one stays.
+ */
+export function dedupeAsks(asks: readonly string[]): string[] {
+  const norm = (text: string) => text.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
+  const bi = (text: string) => {
+    const out = new Set<string>();
+    for (let i = 0; i + 1 < text.length; i++) out.add(text.slice(i, i + 2));
+    return out;
+  };
+  const kept: string[] = [];
+  for (const raw of asks.map((a) => String(a ?? "").trim()).filter(Boolean)) {
+    const n = norm(raw);
+    const b = bi(n);
+    const twin = kept.findIndex((k) => {
+      const kn = norm(k);
+      if (kn.includes(n) || n.includes(kn)) return true;
+      const kb = bi(kn);
+      let shared = 0;
+      for (const g of b) if (kb.has(g)) shared += 1;
+      return shared / Math.max(1, Math.min(b.size, kb.size)) >= 0.8;
+    });
+    if (twin < 0) kept.push(raw);
+    else if (raw.length > kept[twin].length) kept[twin] = raw;
+  }
+  return kept;
+}
+
 type GroundedSectionType = "education" | "work" | "internship" | "project" | "skills" | "awards";
 const GROUNDED_SECTION_TITLE: Record<GroundedSectionType, string> = {
   education: "教育经历", work: "工作经历", internship: "实习经历", project: "项目经历", skills: "专业技能", awards: "荣誉奖项",
 };
 const GROUNDED_SECTION_ORDER: GroundedSectionType[] = ["education", "work", "internship", "project", "awards", "skills"];
 
-function groundedSectionOf(m: StoredRecord): GroundedSectionType | null {
+/** YYYY-MM of a memory date, or null (至今 / empty / free text). */
+const monthOf = (value: unknown): string | null => {
+  const m = /^(\d{4})(?:[-./年](\d{1,2}))?/.exec(String(value ?? "").trim());
+  return m ? `${m[1]}-${String(m[2] ?? "01").padStart(2, "0")}` : null;
+};
+
+/**
+ * Which resume section a confirmed memory goes under. An experience with no mode used to land in 实习经历 even when it
+ * started after graduation (cold BYOA run 2026-12-05: a full-time job since 2025-07 printed as 实习经历).
+ * No mode: starts at or after the latest education end → 工作经历; otherwise 实习经历.
+ */
+export function groundedSectionOf(m: StoredRecord, all: readonly StoredRecord[] = []): GroundedSectionType | null {
   switch (String(m.kind ?? "")) {
     case "education": return "education";
-    case "experience": return m.mode === "全职" || m.mode === "兼职" ? "work" : "internship";
+    case "experience": {
+      if (m.mode === "全职" || m.mode === "兼职") return "work";
+      if (m.mode === "实习") return "internship";
+      const graduated = all.filter((x) => x.kind === "education").map((x) => monthOf(x.end)).filter((x): x is string => Boolean(x)).sort().pop();
+      const start = monthOf(m.start);
+      return graduated && start && start >= graduated ? "work" : "internship";
+    }
     case "project": return "project";
     case "award": return "awards";
     case "skill": return "skills";
@@ -972,7 +1057,7 @@ export async function materializeGroundedResumeDoc(
   }
 
   const sections = GROUNDED_SECTION_ORDER.map((type) => {
-    const found = memories.filter((m) => groundedSectionOf(m) === type);
+    const found = memories.filter((m) => groundedSectionOf(m, memories) === type);
     const keep = type === "education" || type === "skills" ? found : found.filter((m) => bulletsFor.has(m.id));
     if (!keep.length) return null;
     const items = type === "skills"

@@ -160,9 +160,14 @@ export async function draftEmail(deps: ToolDeps, jobId: number, resumeId?: numbe
   const sign = [name, profile.phone, profile.email].filter(truthy).map(pyStr).join("\n");
   // 只有真的导出了附件才写「简历见附件」：附件缺了，正文不替它打包票，结果里列进 missing。
   const attached = Boolean(attachment);
-  const body = (`您好：\n\n我是${name || "（姓名）"}${intro ? "，" + intro : ""}，想应聘贵司「${title}」岗位${attached ? "，简历见附件" : ""}。\n\n`
-    + `期待您的回复，谢谢！\n\n${sign}`).trimEnd();
+  // 评估时写好、过了事实核对的打招呼语就是现成的自我介绍：有就用它，不再写「我是（姓名）」的空壳（冷启动实测 2026-12-05）。
+  const greeting = text(job.greeting).replace(/^\s*(您好|你好|HR\s*您好)[，,：:！!\s]*/i, "").trim();
+  const opening = greeting
+    ? `${greeting}${/[。！!.]$/.test(greeting) ? "" : "。"}${attached ? "简历见附件。" : ""}`
+    : `我是${name || "（姓名）"}${intro ? "，" + intro : ""}，想应聘贵司「${title}」岗位${attached ? "，简历见附件" : ""}。`;
+  const body = (`您好：\n\n${opening}\n\n期待您的回复，谢谢！\n\n${sign}`).trimEnd();
   const missing: string[] = [];
+  if (!name) missing.push("姓名：档案里没有，问用户后存进档案（save type=profile, data.name），落款和附件名才完整");
   if (!resume) missing.push("简历：还没有可用的简历，先 tailor_resume 或新建一份");
   else if (!attached) missing.push(`附件：${attachError ?? "简历 PDF 没导出来"}`);
   for (const field of subjectTodo) missing.push(`标题里的「${field}」：档案里没有，补上或手动改`);

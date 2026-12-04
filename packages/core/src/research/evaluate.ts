@@ -11,7 +11,7 @@ import { describeUngrounded, ungroundedClaims } from "./fact-guard";
 import { candidateText, evaluateJob, yearsGate, type JobEvaluation } from "./job-eval";
 import { truthy } from "./py";
 
-export type EvaluateItem = { id: number; label: string; score: number; reasons: string[]; greeting: string; doc_id: number };
+export type EvaluateItem = { id: number; label: string; score: number; reasons: string[]; greeting: string; doc_id: number; checks?: string[] };
 
 export type EvaluateEvent =
   | { type: "start"; total: number }
@@ -39,7 +39,7 @@ export type EvaluateOptions = {
 /** Model calls in flight per evaluate call: enough to overlap latency, small enough for free-tier rate limits. */
 export const EVALUATE_CONCURRENCY = 2;
 
-type Outcome = { result: JobEvaluation; docId: number; changeIds: number[] } | null;
+type Outcome = { result: JobEvaluation; checks: string[]; docId: number; changeIds: number[] } | null;
 
 /**
  * Evaluations in flight, per store, keyed by job + the inputs it reads (job version, candidate text).
@@ -126,10 +126,54 @@ async function persist(store: CoreStore, job: StoredRecord, result: JobEvaluatio
  * A greeting with an unsupported number or an upgraded ownership word is not written; the report says why.
  */
 export function guardGreeting(result: JobEvaluation, profileText: string): JobEvaluation {
-  if (!result.greeting) return result;
-  const why = describeUngrounded(ungroundedClaims(result.greeting, profileText));
-  if (!why) return result;
-  return { ...result, greeting: "", markdown: `> 打招呼语没写入：${why}。补进档案后重新评估，或自己改写。\n\n${result.markdown}` };
+  return guardEvaluation(result, profileText, "").result;
+}
+
+/** A line of the report that speaks for the candidate: tagged as a judgment drawn from the profile. */
+const PROFILE_CLAIM_LINE = /\[inference S2\]\s*$/;
+
+/**
+ * Everything the evaluation says about the candidate goes through the fact guard (cold BYOA run 2026-12-05:
+ * reasons like 「带领 5 名成员团队」 were written to the job card unchecked).
+ * - greeting: profile evidence only; blocked whole.
+ * - reasons: profile + JD (a reason may quote the JD's 「3 年」); an unsupported reason is replaced, not kept.
+ * - report: lines tagged [inference S2] are checked against profile + JD; flagged lines are listed on top, not rewritten.
+ * Returns the guarded result plus one line per check for the caller (the CLI Agent sees why, not just an empty field).
+ */
+export function guardEvaluation(result: JobEvaluation, profileText: string, jobText: string): { result: JobEvaluation; checks: string[] } {
+  const checks: string[] = [];
+  const notes: string[] = [];
+  let greeting = result.greeting;
+  if (greeting) {
+    const why = describeUngrounded(ungroundedClaims(greeting, profileText));
+    if (why) {
+      greeting = "";
+      notes.push(`> 打招呼语没写入：${why}。补进档案后重新评估，或自己改写。`);
+      checks.push(`打招呼语没写入：${why}`);
+    }
+  }
+  const evidence = `${profileText}\n${jobText}`;
+  const reasons = result.reasons.map((reason, index) => {
+    const why = describeUngrounded(ungroundedClaims(reason, evidence));
+    if (!why) return reason;
+    checks.push(`第 ${index + 1} 条理由没写入（${why}）：${reason}`);
+    return "（这条理由含档案里没有的说法，已拦下）";
+  });
+  const flaggedLines: string[] = [];
+  for (const line of result.markdown.split("\n")) {
+    if (!PROFILE_CLAIM_LINE.test(line)) continue;
+    const why = describeUngrounded(ungroundedClaims(line.replace(PROFILE_CLAIM_LINE, ""), evidence));
+    if (why) flaggedLines.push(`${line.replace(/^[-\s]+/, "").replace(PROFILE_CLAIM_LINE, "").trim()}（${why}）`);
+  }
+  if (flaggedLines.length) {
+    notes.push(`> 报告里这些判断在档案里没有出处，请核对：\n${flaggedLines.map((line) => `> - ${line}`).join("\n")}`);
+    checks.push(...flaggedLines.map((line) => `报告里没有出处的判断：${line}`));
+  }
+  if (!checks.length) return { result, checks };
+  return {
+    result: { ...result, greeting, reasons, markdown: `${notes.join("\n\n")}\n\n${result.markdown}` },
+    checks,
+  };
 }
 
 /** Run a prepared evaluation. Throws CoreError when no job got a usable evaluation (nothing written). */
@@ -175,9 +219,10 @@ export async function* runEvaluation(
     const outcome = (async (): Promise<Outcome> => {
       const raw = await evaluateJob(llm, profileText, job, options.signal, yearsGate(job, memories, options.context().today));
       if (!raw) return null;
-      const result = guardGreeting(raw, profileText);
+      const jobText = [job.jd, job.notes].filter(truthy).map(String).join("\n");
+      const { result, checks } = guardEvaluation(raw, profileText, jobText);
       const { docId, changeIds: written } = await persist(store, job, result, options.context());
-      return { result, docId, changeIds: written };
+      return { result, checks, docId, changeIds: written };
     })().finally(() => shared.delete(key));
     shared.set(key, outcome);
     return { outcome, owner: true };
@@ -208,6 +253,7 @@ export async function* runEvaluation(
     if (owner) changeIds.push(...done.changeIds);
     const item: EvaluateItem = {
       id: job.id, label: label(job), score: done.result.score, reasons: done.result.reasons, greeting: done.result.greeting || "", doc_id: done.docId,
+      ...(done.checks.length ? { checks: done.checks } : {}),
     };
     items.push(item);
     yield { type: "job", index, total, ...item };

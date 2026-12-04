@@ -636,13 +636,14 @@ async function mailToday(store: CoreStore, today: string): Promise<Overview["mai
 
 export async function overview(store: CoreStore, ctx: CoreContext): Promise<Overview> {
   return epochCached(store, `overview:${ctx.today}`, async () => {
-    const [jobs, rawEvents, profile, docs, recent, mail] = await Promise.all([
+    const [jobs, rawEvents, profile, docs, recent, mail, memories] = await Promise.all([
       store.all("job"),
       store.all("event"),
       store.first("profile"),
       store.all("doc"),
       changesView(store, 5),
       mailToday(store, ctx.today),
+      store.all("memory"),
     ]);
     const jobsById = new Map(jobs.map((job) => [job.id, job]));
     const events = rawEvents
@@ -704,7 +705,11 @@ export async function overview(store: CoreStore, ctx: CoreContext): Promise<Over
         link: event.job_id ? `/jobs/${event.job_id}` : "/",
       };
     } else if (!profile?.name) {
-      nextStep = { title: "先建档案", why: "填好基本信息和经历，简历和网申都从这里取", link: "/profile" };
+      // 经历已经在档案里（导入的简历或确认过的记忆），缺的只是基本信息：别让 Agent 以为要从头建档（冷启动实测 2026-12-05）。
+      const hasExperience = memories.some((m) => m.confirmed !== false && ["experience", "project", "education"].includes(String(m.kind)));
+      nextStep = hasExperience
+        ? { title: "补上姓名和联系方式", why: "经历已经在档案里，简历抬头、网申和投递邮件还缺姓名、电话、邮箱", link: "/profile" }
+        : { title: "先建档案", why: "填好基本信息和经历，简历和网申都从这里取", link: "/profile" };
     } else if (!docs.some((doc) => doc.kind === "resume")) {
       nextStep = { title: "写一份简历", why: "从档案生成一份，再按岗位改", link: "/resume" };
     } else if (!jobs.length) {

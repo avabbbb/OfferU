@@ -103,6 +103,9 @@ function guessHead(source: string): Json {
   return compact({ company, title: cleanTitle || null, city: city || null });
 }
 
+/** JD text for sameness checks: no whitespace, no punctuation. */
+const squashJd = (value: unknown): string => String(value ?? "").replace(/[\s\p{P}\p{S}]+/gu, "");
+
 /**
  * 贴链接、JD 或只写「公司 岗位」建岗位。sourceUrl 是贴来的 JD 文字原本所在的页面：
  * 只记成 job.url（来源和按链接去重都靠它），不抓取、不联网找。
@@ -131,6 +134,25 @@ export async function addJob(deps: ToolDeps, rawText: string, sourceUrl?: string
     warn = guardWarning(findings);
   }
   url = url ?? sourceUrl ?? null;
+  // 同一链接已经存过、JD 也一样：不用再让模型拆一遍（重复存只会补空字段），直接告诉调用方用已有岗位。
+  // 冷启动实测 2026-12-05：没配模型时这一步白白多答一轮 handoff，答完才知道 existed。
+  if (url && !page) {
+    const same = (await jobsByUrl(store, url)).find((job) => {
+      const saved = squashJd(job.jd);
+      const pasted = squashJd(source);
+      return saved.length > 0 && pasted.length > 0 && (saved === pasted || saved.includes(pasted));
+    });
+    if (same) {
+      const out: Json = {
+        record: same,
+        change_ids: [],
+        existed: true,
+        guard: guardInfo,
+        warning: [warn, `这个链接和 JD 已经存过：#${same.id}「${label(same)}」，没有新建也没有改动；直接用这个岗位（评估、定制简历都传 ${same.id}）。`].filter(Boolean).join("\n"),
+      };
+      return out;
+    }
+  }
   const known = await knownTags(store);
   const fields: Json = deps.llm ? await extractIntake(deps.llm, source, known) : { ...guessIntake(source), ...guessHead(source) };
   const posting = (fields.posting ?? {}) as Json;
@@ -156,6 +178,9 @@ export async function addJob(deps: ToolDeps, rawText: string, sourceUrl?: string
   const clash = url && !saved.existed
     ? (await jobsByUrl(store, url)).filter((job) => job.id !== saved.record.id).map((job) => `#${job.id}「${label(job)}」`)
     : [];
+  if (saved.existed && !clash.length) {
+    warn = [warn, `这个链接已经存过：合并进了 #${saved.record.id}「${label(saved.record)}」（只补了原来空着的字段），没有新建。`].filter(Boolean).join("\n");
+  }
   if (clash.length) {
     const note = `这个链接已存过 ${clash.join("、")}，但公司或岗位名对不上，没合并，另存成了新岗位；如果其实是同一个岗位，删掉多的那条即可。`;
     warn = [warn, note].filter(Boolean).join("\n");

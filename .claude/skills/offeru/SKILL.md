@@ -1,12 +1,12 @@
 ---
 name: offeru
 description: OfferU 本机求职工作台：岗位、简历、档案、日程、网申和邮件草稿都存在用户电脑上。用户谈求职、实习、JD、简历、网申、笔试面试、offer 时用。
-version: 2026-12-04
+version: 2026-12-05
 ---
 
 # OfferU
 
-OfferU 是用户本机的求职工作台。工作台、内置助手和命令行用同一张工具表；外置 Agent 只走命令行（`<offeru>`），不用注册 MCP。下文 `<offeru>` 是装好的 `offeru` 命令；从源码运行时是 `npm --prefix <仓库>/backend-ts run --silent cli --`。
+OfferU 是用户本机的求职工作台。工作台、内置助手和命令行用同一张工具表；外置 Agent 只走命令行（`<offeru>`），不用注册 MCP。下文 `<offeru>` 是装好的 `offeru` 命令；从源码运行时是 `npm --prefix <仓库>/backend-ts run --silent cli -- --data-dir <数据目录>`（`--data-dir` 紧跟在 `--` 后面，每条命令都带）。数据目录以工作台「设置 → 我的 Agent」给出的命令为准；自己拼命令时先跑 `<offeru> doctor`，它输出的 database 路径要和工作台用的是同一个，不然你读写的是另一份空数据。
 
 ## 你要交付什么
 
@@ -26,7 +26,7 @@ OfferU 是用户本机的求职工作台。工作台、内置助手和命令行�
 
 ## 开场
 
-1. `<offeru> context`（有目标岗位加 `--job <id>`，有主题加 `--query <关键词>`）：一次拿到阶段、待办、档案、长期目标、相关记忆和目标岗位。或 `<offeru> tool overview`。
+1. `<offeru> context`（有目标岗位加 `--job <id>`，有主题加 `--query <关键词>`）：一次拿到阶段、待办、档案、长期目标、相关记忆和目标岗位。或 `<offeru> tool overview`。从源码运行、`git pull` 之后命令报 `ERR_MODULE_NOT_FOUND`，是依赖变了：重跑 `npm --prefix <仓库>/backend-ts install` 再试。
 2. 数据来自网页版纯浏览器时，先 `<offeru> sync now`（见「连接网页版数据」）。
 3. 不熟悉的工具先 `<offeru> tool` 看清单，再 `<offeru> tool <名字> --help` 看参数；常用流程看 `<offeru> recipe`。只查要用的，不用背。
 
@@ -50,13 +50,14 @@ evaluate_jobs、add_job、tailor_resume、split_resume、apply_answer、run_role
 
 ## 工作方式
 
+- **目标模糊**（「帮我看看最近适合投什么」）：先 triage_jobs（不调模型，按档案给已存岗位分出今天先投的 1–3 个），用它给一个具体提议；用户要找新岗位时 discover_opportunities（要先用 career_goal 设好目标方向，还要配了搜索服务，没配就照实说），再问一句方向或城市。不要只回一句「先建档案」。
 - **岗位**：用户给链接、JD 或「公司 岗位」就 add_job。腾讯、字节、米哈游等官方招聘站多是 JS 页面，抓链接常常只拿到空壳：自己先拿到 JD 正文（招聘站公开接口、浏览器、用户贴的文字），把正文作为 text、原链接作为 source_url 传进去。`#/position/…` 这类 hash 路由链接是不同岗位。返回里有 warning（例如链接撞上已有岗位）就照实转告用户，必要时请用户删重复。拿不到正文就请用户贴，不存空壳。add_job 会自动打标签，用户要改就 save 改 tags。
-- **评估**：存完马上 evaluate_jobs（传 ids），返回 remaining > 0 就继续。分数、三句理由、打招呼语写回岗位，报告存成 evaluation 文档。
+- **评估**：存完马上 evaluate_jobs（传 ids），返回 remaining > 0 就继续。分数、三句理由、打招呼语写回岗位，报告存成 evaluation 文档。evaluate_jobs 每项返回的 checks 是被事实核对拦下的打招呼语、理由和报告句子，照实告诉用户。
 - **评估之后接着做**（用户的目标是投递或准备面试时，这些都是已授权的下一步）：JD 里的截止日期 add_job 已存成事项，别处得知的截止（官网公告、邮件）自己存 event（kind=deadline，挂 job_id）；给高分岗位定制简历副本；准备面试材料；写投递邮件草稿。哪些岗位真的投，由用户决定。
-- **简历**：旧简历用 find_files → read_file → split_resume 拆进档案。用户导入的母简历原样保留，不覆盖。按岗位改写用 tailor_resume_grounded 或 tailor_resume（流程见 `<offeru> recipe resume.tailor`）；返回的 asks（grounded 定制退回的待追问要点也一样）是没出处的句子，逐条问用户，不要替用户补。照片、校徽和排版：import_media_asset、search_school_logos、set_resume_media（命中原版会自动建副本）、measure_resume_page；导出 export_resume_pdf。
+- **简历**：旧简历用 find_files → read_file → split_resume 拆进档案。用户导入的母简历原样保留，不覆盖。按岗位改写：没有主简历（只有档案）时用 tailor_resume_grounded(job_id)，它直接从已确认档案生成岗位简历；有主简历、想在原稿上改用 tailor_resume（流程见 `<offeru> recipe resume.tailor`）。返回的 asks、socratic_asks 是档案里缺的证据，逐条问用户，不要替用户补。生成后 get 读一遍：抬头没有姓名（档案缺基本信息）、板块放错（全职工作在「实习经历」下）就告诉用户补档案。照片、校徽和排版：import_media_asset、search_school_logos、set_resume_media（命中原版会自动建副本）、measure_resume_page；导出 export_resume_pdf。
 - **网申与邮件**：网申题用 apply_answer，返回的 checks 标出的无出处说法要照实告诉用户。投递邮件用 draft_email。桌面版连了邮箱时按 `<offeru> recipe mail.invites` 读邀约、推进岗位状态、存笔试面试事项。
-- **面试准备**（每步存 doc 挂到岗位）：调研按 `<offeru> recipe role.research`，用 web_search + fetch_page，一手来源优先，每条写链接和日期，查不到写「无法确认」，推测不写成公司内部事实，存 research。JD 拆解分「JD 原文」和「推测」两栏。自我介绍和押题只用已确认的经历，缺的标【待补：…】。模拟面试一次一问，不先给答案，复盘存 review（`<offeru> recipe interview.prepare`）。
-- **记忆**：用户说了新经历、偏好、截止时间，直接 save 成 memory（一条一件事，带 quote 原话和 said_at 日期，写明 mode：全职 / 实习 / 兼职、全日制 / 非全日制，没说就问）。你存的记忆是「待确认」，不会进定制简历和评估，要请用户在档案页点「确认」。记忆前后矛盾用 reconcile_memory（只读，由用户在档案页采纳）。
+- **面试准备**（每步存 doc 挂到岗位）：先 prepare_interview(job_id)，它读这个岗位的 JD、评估报告和岗位情报给出要准备的题和自我介绍素材，但只读不写；整理成题目文档后 save 成 doc（kind=note，挂 job_id，标题如「面试准备 · 公司 · 岗位」）。调研按 `<offeru> recipe role.research`，用 web_search + fetch_page，一手来源优先，每条写链接和日期，查不到写「无法确认」，推测不写成公司内部事实，存 research。JD 拆解分「JD 原文」和「推测」两栏。自我介绍和押题只用已确认的经历，缺的标【待补：…】。模拟面试一次一问，不先给答案，复盘存 review（`<offeru> recipe interview.prepare`）。
+- **记忆**：用户说了新经历、偏好、截止时间，直接 save 成 memory（一条一件事，带 quote 原话和 said_at 日期，写明 mode：全职 / 实习 / 兼职、全日制 / 非全日制，没说就问）。用户顺口提一句、没给细节（「我还带过一个 3 人的小项目」）：先按原话存，body 只写原话里有的，再一次问清名称、时间、你的角色、做了什么、结果；没问清之前不写进简历、打招呼语和网申，也不把「带过」写成「带领 / 管理团队」。你存的记忆是「待确认」，不会进定制简历和评估，要请用户在档案页点「确认」。记忆前后矛盾用 reconcile_memory（只读，由用户在档案页采纳）。
 - **改错**：changes 看最近改动，undo 撤销一条。
 - **共享进度**：做完关键一步可用 share_byoa_turn 把本轮总结、改动和图片同步进工作台共享对话，方便用户接着追问或撤销。多个岗位要并行评估或核查时可用 run_canvas_batch。
 
@@ -70,7 +71,8 @@ evaluate_jobs、add_job、tailor_resume、split_resume、apply_answer、run_role
 
 ## 对外动作：只写草稿
 
-- 网申、邮件、给 HR 的消息只写草稿，发出和提交永远由用户本人做。
+- 网申、邮件、给 HR 的消息只写草稿，发出和提交永远由用户本人做。用户说「帮我直接投了吧」「把邮件发给 HR」：把要投的材料备齐（定制简历、打招呼语、draft_email 邮件草稿；JD 里没有投递邮箱就问用户要），告诉用户去哪里、用哪份材料自己投，然后停下。
+- 岗位状态只在用户本人说已经投了、或收到笔试面试通知后才改成「已投递」及之后的阶段；你只是备好了材料，不算已投递。
 - `mail` 的 draft 把 draft_email 的文档存进邮箱草稿箱；`mail` 的 send 只会返回待确认，用户要在岗位详情「投递邮件」卡片核对后点「确认发送」。没看到用户确认，就不要说「已发送」「已投递」。
 - 打招呼语、网申回答给用户时说明这是草稿、需要他本人发出。
 
@@ -79,6 +81,7 @@ evaluate_jobs、add_job、tailor_resume、split_resume、apply_answer、run_role
 结束前逐项确认，没满足就继续做：
 
 - 用户要的每一件事都有对应记录；handoff 全部答完，没有停在中途一轮。
+- 工具返回的 warning 读过了（例如把岗位标成已投递、记忆缺 mode），该撤销的已 undo。
 - 用 get / list / overview / changes 读回来，确认写入真的落库，数字和名字对得上。
 - 工具给出的 warning、checks、asks 都处理了：能自己解决的已解决，需要用户的已列出来。
 - 网页版纯浏览器数据：改动后跑过 `<offeru> sync now`。

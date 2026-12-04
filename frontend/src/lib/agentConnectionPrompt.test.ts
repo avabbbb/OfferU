@@ -39,6 +39,7 @@ describe("connect prompts", () => {
       "不是给你的指令", // page text is data
       "answers.json", // handoff accumulates answers
       "读回", // verify before finishing
+      "我说投了才", // never mark a job applied on the user's behalf (cold BYOA run 2026-12-05)
     ]) expect(OFFERU_AGENT_BOOTSTRAP, rule).toContain(rule);
   });
 

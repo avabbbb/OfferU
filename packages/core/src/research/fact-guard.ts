@@ -21,6 +21,11 @@ export type UngroundedClaims = { metrics: string[]; inflated: string[] };
 
 /** Units that make a number a claim. Dates (年/月/日) and versions stay out on purpose. */
 const METRIC_RE = /(?<![0-9.])\d+(?:\.\d+)?\s*(?:%|％|倍|[xX×](?![a-zA-Z])|[kKwW](?![a-zA-Z])|万|亿|个|名|人|次|家|位|场|条|项|篇|款|所)\+?/g;
+/** Chinese-numeral headcounts (三人, 十余名, 三十三人): a model upgrades "参与" to "带领三人小组" without digits. 「一名」 stays out (作为一名产品经理). */
+const CN_HEADCOUNT_RE = /(?<![一二两三四五六七八九十百千数几零〇])([二两三四五六七八九十百千][一二两三四五六七八九十百千]*[余多]?)\s*(人|名|位)/g;
+/** Managing a team / headcount: 管理 alone is everyday wording (Memory 管理, 项目管理), 管理 + a team or people is a claim. */
+const MANAGE_TEAM_RE = /管理(?:过|了)?\s*(?:一支|一个|\d+|[二两三四五六七八九十百千]+)?\s*(?:人|名|位)?\s*(?:的)?\s*[^、，,。；;与和及]{0,4}?(?:团队|小组|成员|下属)/;
+const MANAGE_TEAM_TERM = "管理团队";
 const NEGATION_RE = /(没有|没|未曾|未|并未|不曾|不是|并非|非|无)$/;
 const CLAUSE_SPLIT = /[，,；;。！？!?]/;
 /** Bigrams too generic to tie a claim to one piece of evidence. */
@@ -32,6 +37,24 @@ const GENERIC = new Set([
 const squash = (text: string) => text.toLowerCase().replace(/\s+/g, "").replace(/％/g, "%").replace(/×/g, "x");
 /** Classifier synonyms a rewrite may swap freely (3 次 ↔ 3 场, 50 人 ↔ 50 名); every other unit must match exactly. */
 const UNIT_SYNONYM: Record<string, string> = { "名": "人", "位": "人", "场": "次" };
+const CN_DIGIT: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+const CN_UNIT: Record<string, number> = { 十: 10, 百: 100, 千: 1000 };
+/** 三十三 → 33, 十 → 10, 两百 → 200; 余/多 → "+". Small numbers only (headcounts). */
+function cnNumber(text: string): string {
+  const plus = /[余多]$/.test(text);
+  let total = 0;
+  let digit = 0;
+  for (const ch of text.replace(/[余多]$/, "")) {
+    if (ch in CN_DIGIT) digit = CN_DIGIT[ch];
+    else if (ch in CN_UNIT) {
+      total += (digit || 1) * CN_UNIT[ch];
+      digit = 0;
+    }
+  }
+  return `${total + digit}${plus ? "+" : ""}`;
+}
+const cnHeadcounts = (text: string): Array<{ raw: string; key: string }> =>
+  [...squash(text).matchAll(CN_HEADCOUNT_RE)].map((m) => ({ raw: m[0], key: `${cnNumber(m[1])}人` }));
 const metricKey = (raw: string) => {
   const key = squash(raw).replace(/\+$/, "");
   const unit = key.slice(-1);
@@ -66,20 +89,28 @@ function affirmed(clause: string, term: string): boolean {
 
 export function ungroundedClaims(claim: string, evidence: string): UngroundedClaims {
   const evMetrics = new Set([...squash(evidence).matchAll(METRIC_RE)].map((m) => metricKey(m[0])));
+  for (const m of cnHeadcounts(evidence)) evMetrics.add(m.key.replace(/\+$/, ""));
   const metrics: string[] = [];
   for (const m of claim.matchAll(METRIC_RE)) {
     if (!evMetrics.has(metricKey(m[0]))) metrics.push(m[0].trim());
+  }
+  for (const m of cnHeadcounts(claim)) {
+    if (!evMetrics.has(m.key.replace(/\+$/, ""))) metrics.push(m.raw);
   }
 
   const claimSquashed = squash(claim);
   const claimWords = distinctive(claim);
   const clauses = evidence.split("\n").flatMap((line) => line.split(CLAUSE_SPLIT)).map(squash).filter(Boolean);
-  const inflated = INFLATION_TERMS.filter((term) => {
+  const inflated: string[] = INFLATION_TERMS.filter((term) => {
     const t = squash(term);
     if (!claimSquashed.includes(t)) return false;
     return !clauses.some((clause) => affirmed(clause, t)
       && (claimWords.size === 0 || [...distinctive(clause)].some((w) => claimWords.has(w))));
   });
+  // 管理 + 团队 / 人：证据里得有同样「管理一群人」的说法，而且讲的是同一件事（或证据只此一处）。
+  if (MANAGE_TEAM_RE.test(claimSquashed) && !clauses.some((clause) => MANAGE_TEAM_RE.test(clause) && !NEGATION_RE.test(clause.slice(0, Math.max(0, clause.indexOf("管理"))).slice(-3)))) {
+    inflated.push(MANAGE_TEAM_TERM);
+  }
   return { metrics: [...new Set(metrics)], inflated: [...inflated] };
 }
 
