@@ -230,7 +230,7 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
   async runTaskById(id: string, options: { manualTrigger?: boolean } = {}): Promise<BackgroundTask> {
     const existing = await this.deps.taskStore.getTask(id);
     if (!existing) throw new CoreError(`后台任务 ${id} 不存在`, "not_found");
-    if (existing.status !== "queued") return existing;
+    if (existing.status !== "queued" || this.activeIds.has(id)) return existing;
 
     const policy = await this.deps.getPolicy().catch(() => defaultAutonomyPolicy());
     const today = todayIso();
@@ -238,9 +238,8 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
     const claimed = await this.ledger.claim(id);
     if (!claimed) return (await this.deps.taskStore.getTask(id)) ?? existing;
     this.activeIds.add(id);
-    const engine = this.deps.resolveEngine(policy);
-
     try {
+      const engine = this.deps.resolveEngine(policy);
       const budget = checkAutonomyBudget(policy, usage, {
         manualTrigger: options.manualTrigger,
         requiresWrite: WRITE_TASK_KINDS.has(claimed.kind),
@@ -261,7 +260,7 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
       }
       // Respect user pause/cancel that happened while running!
       const current = await this.deps.taskStore.getTask(id);
-      if (current && (current.status === "cancelled" || current.status === "paused")) {
+      if (current && (current.status !== "running" || current.attempts !== claimed.attempts)) {
         return current;
       }
       if (outcome.needs_approval) {
@@ -287,7 +286,7 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
     } catch (cause) {
       const msg = cause instanceof Error ? cause.message : String(cause);
       const current = await this.deps.taskStore.getTask(id);
-      if (current && current.status === "cancelled") return current;
+      if (current && (current.status !== "running" || current.attempts !== claimed.attempts)) return current;
       const failed = await this.ledger.transition(id, "failed", { error: msg.slice(0, 400) });
       await this.handleTerminal(failed);
       return failed;
