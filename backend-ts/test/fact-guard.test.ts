@@ -25,6 +25,41 @@ describe("ungroundedClaims", () => {
   });
 });
 
+// 反例回归（2026-12-04，HEAD 16d7f80b 实测全部漏检）：同数字异单位、跨项目拔高、否定句、倍/名/个单位未覆盖。
+describe("ungroundedClaims counterexamples", () => {
+  it("a bare number in the evidence does not license the same number with another unit", () => {
+    expect(ungroundedClaims("推动业务 GMV 提升 35%", "参与 35 个客户的需求调研").metrics).toEqual(["35%"]);
+    expect(ungroundedClaims("调研 35 个客户", "参与 35 个客户的需求调研").metrics).toEqual([]);
+  });
+
+  it("checks 倍 / 名 / 个 / 次 units, not only % and 万", () => {
+    expect(ungroundedClaims("系统性能提升 10 倍", "优化了系统性能").metrics).toEqual(["10 倍"]);
+    expect(ungroundedClaims("培训 500 名客户", "参与客户培训").metrics).toEqual(["500 名"]);
+    expect(ungroundedClaims("培训 500 名客户", "参与客户培训，覆盖 500 名客户").metrics).toEqual([]);
+    expect(ungroundedClaims("毕业于 2025 年", "2025 年本科毕业").metrics).toEqual([]); // 年份不是指标
+  });
+
+  it("an ownership word from another project does not move to this one", () => {
+    const evidence = "Iris · 主导需求设计与原型验证\nOfferU · 参与 Agent 工具开发";
+    expect(ungroundedClaims("主导 OfferU Agent 工具开发", evidence).inflated).toEqual(["主导"]);
+    expect(ungroundedClaims("主导 Iris 原型验证", evidence).inflated).toEqual([]);
+    // 同一行里两个项目也按分句归属。
+    expect(ungroundedClaims("主导 OfferU", "主导 Iris，参与 OfferU").inflated).toEqual(["主导"]);
+  });
+
+  it("a negated ownership word is not evidence for it", () => {
+    expect(ungroundedClaims("主导团队建设", "没有主导过团队，参与团队周会组织").inflated).toEqual(["主导"]);
+    expect(ungroundedClaims("独立完成数据看板", "未独立完成，协助搭建数据看板").inflated).toEqual(["独立"]);
+  });
+
+  it("does not block honest professional rewrites", () => {
+    const evidence = "某测试电商公司 · 运营实习生\n参与 3 次大促活动执行，负责活动页数据复盘\n技能：SQL（基础）、Excel";
+    expect(ungroundedClaims("参与 3 次大促活动执行，并负责活动数据复盘", evidence)).toEqual({ metrics: [], inflated: [] });
+    expect(ungroundedClaims("使用 SQL 与 Excel 完成大促数据复盘", evidence)).toEqual({ metrics: [], inflated: [] });
+    expect(ungroundedClaims("独立负责 Agent Runtime 工具调用设计", "Iris：独立负责 Agent Runtime 的工具调用设计").inflated).toEqual([]);
+  });
+});
+
 describe("grounded tailoring fact veto", () => {
   it("vetoes 参与→主导 and 基础→精通 even with no number involved", () => {
     const mapping = [{ requirement: "运营", quadrant: "full_match" as const, matched_memory_ids: [1], authentic_phrasing: "", scoped_bullet: "" }];

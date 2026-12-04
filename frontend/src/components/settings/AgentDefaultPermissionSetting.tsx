@@ -143,9 +143,8 @@ export function AgentDefaultPermissionSetting({
         }
       >
         <div className="mt-3 space-y-2 rounded-lg border border-[var(--ou-tone-red-border)] bg-[var(--ou-tone-red-bg)] px-3 py-2.5 text-sm text-[var(--ou-tone-red-text)]">
-          <p className="font-semibold">以下高风险操作将直接执行，只能在「最近改动」里撤销（删除记录仍会先弹卡确认）：</p>
+          <p className="font-semibold">以下操作将直接执行，只能在「最近改动」里撤销（删除记录仍会先弹卡确认）：</p>
           <ul className="list-disc space-y-1 pl-5 text-xs">
-            <li>修改岗位投递状态（包括改成未通过 / 不投了）</li>
             <li>覆盖主简历内容</li>
           </ul>
         </div>
@@ -157,7 +156,7 @@ export function AgentDefaultPermissionSetting({
             disabled={saving}
             onChange={(event) => setAgreed(event.target.checked)}
           />
-          <span>我已了解上述高风险操作将直接执行且不再确认（删除除外），确认将新建对话默认权限设为完全权限。</span>
+          <span>我已了解上述操作将直接执行且不再确认（删除除外），确认将新建对话默认权限设为完全权限。</span>
         </label>
         {confirmFullOpen && error && (
           <p role="alert" className="ou-settings-error mt-2">

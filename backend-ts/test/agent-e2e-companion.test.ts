@@ -292,8 +292,8 @@ describe("Companion E2E over real Node TCP + disk SQLite", () => {
     const { instance, llm } = await startCompanion({ dbFile, configFile });
 
     const jobRes = await httpJson(instance.baseUrl, "POST", "/api/tools/save", {
-      type: "job",
-      data: { company: "字节跳动", title: "后端开发", status: "applied" },
+      type: "doc",
+      data: { kind: "resume", title: "字节跳动 主简历", body: "原版" }, // 默认模式仍弹卡的写入：覆盖主简历（权限原则 2026-12-04）
     });
     const docRes = await httpJson(instance.baseUrl, "POST", "/api/tools/save", {
       type: "doc",
@@ -313,7 +313,7 @@ describe("Companion E2E over real Node TCP + disk SQLite", () => {
     llm.pushTurns(
       {
         calls: [
-          { id: "c_allow_job", name: "save", args: { type: "job", id: jobId, data: { status: "rejected" } } },
+          { id: "c_allow_job", name: "save", args: { type: "doc", id: jobId, data: { body: "新版主简历" } } },
           { id: "c_deny_doc", name: "delete", args: { type: "doc", id: docId } },
         ],
       },
@@ -337,7 +337,7 @@ describe("Companion E2E over real Node TCP + disk SQLite", () => {
     expect(switchRes.status).toBe(200);
     expect(switchRes.body).toMatchObject({ ok: true, permission_mode: "full", persisted: true });
     // The switch runs nothing on its own: card 1 still decides.
-    expect((await instance.store.get("job", jobId))?.status).toBe("applied");
+    expect(String((await instance.store.get("doc", jobId))?.body)).not.toContain("新版主简历");
 
     const answerRes = await httpJson(instance.baseUrl, "POST", `/api/agent/runtime/runs/${runId}/input-requests/${req1Id}/answer`, {
       answer_id: "ans_e2e_mixed",
@@ -345,7 +345,7 @@ describe("Companion E2E over real Node TCP + disk SQLite", () => {
     });
     expect(answerRes.status).toBe(200);
     expect(answerRes.body.ok).toBe(true);
-    expect((await instance.store.get("job", jobId))?.status).toBe("rejected");
+    expect(String((await instance.store.get("doc", jobId))?.body)).toContain("新版主简历");
     const batchLine = String(llm.seen[1].messages.at(-1)?.content).split("\n").find((line) => line.startsWith("{"));
     expect(JSON.parse(batchLine!).batch_results.map((r: { tool_call_id: string; status: string }) => [r.tool_call_id, r.status])).toEqual([
       ["c_allow_job", "executed"],
@@ -406,15 +406,15 @@ describe("Companion E2E over real Node TCP + disk SQLite", () => {
     });
 
     const jobRes = await httpJson(boot1.instance.baseUrl, "POST", "/api/tools/save", {
-      type: "job",
-      data: { company: "小红书", title: "前端", status: "applied" },
+      type: "doc",
+      data: { kind: "resume", title: "小红书 主简历", body: "原版" }, // 默认模式仍弹卡的写入：覆盖主简历（权限原则 2026-12-04）
     });
     const jobId = jobRes.body.record.id as number;
 
     // 1) Start crash conversation and reach approval card
     boot1.llm.pushTurns({
       calls: [
-        { id: "call_disk_ok", name: "save", args: { type: "job", id: jobId, data: { status: "rejected" } } },
+        { id: "call_disk_ok", name: "save", args: { type: "doc", id: jobId, data: { body: "新版主简历" } } },
         { id: "call_disk_lost", name: "add_job", args: { text: "小红书 前端 二面岗" } },
       ],
     });
@@ -454,7 +454,7 @@ describe("Companion E2E over real Node TCP + disk SQLite", () => {
     ).catch(() => undefined);
     await crashTool.gate.waitEntered();
 
-    expect((await boot1.instance.store.get("job", jobId))?.status).toBe("rejected");
+    expect(String((await boot1.instance.store.get("doc", jobId))?.body)).toContain("新版主简历");
     const preRunsStore = new SqliteAgentRunStore(boot1.instance.store);
     const preEntries = await preRunsStore.listConversationEntries(convId);
     expect(
@@ -506,9 +506,9 @@ describe("Companion E2E over real Node TCP + disk SQLite", () => {
 
     // Verify no duplicate writes happened for call_disk_ok
     const jobChanges = (await boot2.instance.store.changes(50)).filter(
-      (c) => c.type === "job" && c.record_id === jobId && c.op === `${runId}:call_disk_ok`,
+      (c) => c.type === "doc" && c.record_id === jobId && c.op === `${runId}:call_disk_ok`,
     );
     expect(jobChanges).toHaveLength(1);
-    expect((await boot2.instance.store.get("job", jobId))?.status).toBe("rejected");
+    expect(String((await boot2.instance.store.get("doc", jobId))?.body)).toContain("新版主简历");
   });
 });

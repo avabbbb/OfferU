@@ -96,7 +96,7 @@ frontend/src/lib/demo/    展示站 demo 的 BrowserDemoStore（网页版复用�
 
 ### 5.2 内置 Agent 的权限档位与确认卡
 
-- 三档（`packages/core/src/agent/sandbox.ts`、`host.ts`）：`read_only` 只放行读类工具（写工具对模型隐藏，调用也回 `read_only`）；`edit` 写入直接生效可撤销，删除、把投递状态改成 rejected / closed 或往回改、覆盖主简历先弹确认卡（`approval.ts` 的 `classifyHighRisk`）；投递状态沿 saved → applied → test → interview → offer 往前推不弹卡，与 `sync_inbox_emails` 直接前推的口径一致；`full` 只有删除仍弹卡（`needsApproval`），包括等卡时切到 `full` 后模型重新发起的同一删除。档位记在对话上（`permission_mode` 条目）。另外 Agent 本来就不能把状态往回改或改出 offer / rejected / closed（`operations.ts` 的 `statusMoveError`），这类调用即使在卡上批准也会被拒。
+- 三档（`packages/core/src/agent/sandbox.ts`、`host.ts`）：`read_only` 只放行读类工具（写工具对模型隐藏，调用也回 `read_only`）；`edit` 写入直接生效可撤销，只有删除、覆盖主简历先弹确认卡（`approval.ts` 的 `classifyHighRisk` + `needsApproval`）；投递状态变更（含 rejected / closed）仍分类为 `job_status` 供预览与收件箱同步口径一致，但不弹卡（权限原则 2026-12-04）；`full` 只有删除仍弹卡（`needsApproval`），包括等卡时切到 `full` 后模型重新发起的同一删除。档位记在对话上（`permission_mode` 条目）。另外 Agent 本来就不能把状态往回改或改出 offer / rejected / closed（`operations.ts` 的 `statusMoveError`），这类调用即使在卡上批准也会被拒。
 - 切档在当前 Run 里从下一次工具调用起生效：降级立刻拦写入，升级让后续调用按新档走（模型在下一轮收到一条「[权限变更]」说明，工具列表随之变化）；回答确认卡 / Ask、中断恢复都按对话当前档位续跑，并沿用原 Run 的 `model` / `llm_config_id` / `reasoning_effort` / `max_steps`（建 Run 时记在 `llm_runtime.run_options`，续跑时请求里显式给的值优先）。已在确认卡上等着的操作不会因切档自动执行，仍由用户在卡上决定；卡在 `read_only` 下被批准，写入回 `read_only` 不执行。
 - 确认卡只挂起需要确认的调用和排在它后面的写入（保持写入顺序，确认后按原顺序执行）；同批里的只读调用照常执行，不进确认批次。占位结果写明哪些待确认、哪些已执行、哪些因顺序挂起。挂起后这一轮结束，模型在用户处理卡之后才继续。
 - 只读模式照常匹配并注入 Skill，技能块注明当前只读，写入由 runtime 拦。

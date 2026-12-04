@@ -50,12 +50,12 @@ export const PERMISSION_MODE_META: Record<PermissionMode, { label: string; short
   edit: {
     label: "可修改",
     shortHint: "常规写入直接生效并可撤销；高风险操作会先弹卡确认",
-    hint: "常规写入和投递状态往前推直接生效并可撤销；删除、把状态改成未通过 / 不投了或往回改、覆盖主简历会先弹卡确认",
+    hint: "常规写入和投递状态变更直接生效并可撤销；只有删除记录、覆盖主简历会先弹卡确认",
   },
   full: {
     label: "完全权限",
     shortHint: "除删除外直接执行，删除仍会确认",
-    hint: "改投递状态与覆盖主简历直接执行，删除记录仍会先弹卡确认",
+    hint: "覆盖主简历也直接执行，删除记录仍会先弹卡确认",
   },
 };
 
@@ -146,9 +146,8 @@ export function FullPermissionConfirmDialog({
       }
     >
       <div className="mt-3 space-y-2 rounded-lg border border-[var(--ou-tone-red-border)] bg-[var(--ou-tone-red-bg)] px-3 py-2.5 text-sm text-[var(--ou-tone-red-text)]">
-        <p className="font-semibold">以下高风险操作将直接执行，只能在「最近改动」里撤销：</p>
+        <p className="font-semibold">以下操作将直接执行，只能在「最近改动」里撤销：</p>
         <ul className="list-disc space-y-1 pl-5 text-xs">
-          <li>修改岗位投递状态（包括改成未通过 / 不投了）</li>
           <li>覆盖主简历内容</li>
         </ul>
       </div>

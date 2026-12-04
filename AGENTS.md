@@ -37,8 +37,9 @@
 - 规则只在 `packages/core`（纯 TypeScript，不 import React、DOM、`node:*`）；HTTP 只在 `backend-ts`，`src/app.ts` 的 `createApp(deps)` 是唯一 Hono 应用，路径和 JSON 形状保持稳定。
 - 同一个 app 三种运行形态：网页版（IndexedDB）、Cloudflare Worker（只发静态文件和转发模型请求，**不存任何用户数据**，不加 D1 / KV / DO / R2）、桌面伴侣（Node + SQLite，唯一有本机能力的地方）。本机专属能力只放 `backend-ts/src/routes/companion/`，别处回 501，不假装成功。
 - 数据只有 5 种 type：profile / memory / job / event / doc。加工具 / 路由：core 写规则 → 工具表登记 → 每个工具 / 路由一条契约用例 + 一条走 HTTP 的测试。前端只通过 `frontend/src/lib/core.ts` 调工具。
-- 写操作直接生效，记一条 change，可以撤销。不加确认流程；只有对外发送和批量删除需要用户点头。
-  - **待用户决定**：#238 已为内置 Agent 加了三档权限与审批卡（见 [2026-12-03 博客](./docs/blog/2026-12-03-agent-permission-switch-and-fewer-confirmations.md)），与上面「不加确认流程」不一致。以哪条为准由用户决定，决定前两边都不要擅自改。
+- **权限原则（用户 2026-12-04 拍板）**：写操作直接生效，记一条 change，可以撤销，不到处加确认卡。#238 的三档权限保留为可选的高级控制，默认 `edit` 只在三处点头：**删除记录、覆盖主简历、对外发送 / 提交网申**；投递状态（含未通过 / 不投了）直接生效可撤销，回退和改出 offer / rejected / closed 仍只有用户能做（`statusMoveError`）。细节见 ARCHITECTURE §5.2。
+  - **新个人事实先待确认**：Agent 从对话推断出的经历写成 `confirmed=false` 的候选记忆，不阻塞任务、集中给用户确认；未确认的不进简历、打招呼语、网申回答和面试回答的证据。用户确认过的不重复问。
+  - **事实门控分三层**：代码只做确定性边界（`research/fact-guard.ts`：数字须同单位出现在证据里；主导 / 独立 / 精通等须在同一条、未被否定、讲同一件事的证据里出现），语义与项目归属交给模型，缺证据的新经历交给用户。不靠堆正则和关键词黑名单求绝对正确；新反例先写进 `backend-ts/test/fact-guard.test.ts` 再修。
 - 没有 Python 后端了（tag `python-backend-final` 只作考古），不要再加 Python 代码。
 - 测试环境，没有真实用户：旧代码和旧数据可以直接删，不写迁移和兼容层；不写防御性代码和只为覆盖率的测试。
 

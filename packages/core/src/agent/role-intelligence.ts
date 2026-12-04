@@ -667,9 +667,12 @@ export function evaluateResumeRubricDeterministically(
   const ungroundedMetrics: string[] = [];
   const inflatedTerms: string[] = [];
   if (confirmedEvidenceText !== undefined && bullets.length > 0) {
-    const found = ungroundedClaims(joined, confirmedEvidenceText);
-    ungroundedMetrics.push(...found.metrics);
-    inflatedTerms.push(...found.inflated);
+    // 逐条检查：拔高词要和「这一条」讲的是同一件事的证据对上，整段拼起来查会让别的要点的词替它作证。
+    for (const bullet of bullets) {
+      const found = ungroundedClaims(bullet, confirmedEvidenceText);
+      ungroundedMetrics.push(...found.metrics);
+      for (const term of found.inflated) if (!inflatedTerms.includes(term)) inflatedTerms.push(term);
+    }
   }
 
   const factVeto = fabricatedIds.length > 0

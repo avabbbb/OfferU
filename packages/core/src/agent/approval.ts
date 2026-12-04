@@ -94,11 +94,15 @@ export function isForwardJobStatus(current: unknown, next: unknown): boolean {
 }
 
 /**
- * Whether a classified call waits for a card under this permission mode:
- * edit asks for every high-risk rule; full still asks before any delete; read_only never reaches a write.
+ * Whether a classified call waits for a card under this permission mode (AGENTS.md 权限原则, decided 2026-12-04):
+ * internal writes apply directly with a change + undo; only deletes and overwriting the master resume ask.
+ * edit (default) asks for delete / main_resume; full still asks before any delete; read_only never reaches a write.
+ * job_status is still classified (so the card preview and inbox sync agree on direction) but never asks:
+ * moving a job back, to rejected or to closed is an ordinary, undoable progress update.
  */
 export function needsApproval(mode: PermissionMode, classified: HighRiskClassification): boolean {
   if (!classified.highRisk) return false;
+  if (classified.rule === "job_status") return false;
   if (mode === "edit") return true;
   if (mode === "full") return classified.rule === "delete";
   return false;

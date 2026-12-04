@@ -274,13 +274,14 @@ describe("Part 4 unit contracts: input model, validation, freshness, reconcile, 
 describe("Part 4 AC1: mixed batch suspension in edit mode vs direct execution in full mode", () => {
   it("executes low-risk prefix, suspends remaining calls with placeholders into one approval card in edit mode, and runs all directly in full mode", async () => {
     const seam = openSeam();
-    const job = (await saveRecord(seam.store, { type: "job", data: { company: "字节", title: "后端", status: "applied" } }, USER_CTX)).record;
+    // 默认模式下仍弹卡的两类写入：覆盖主简历、删除（权限原则 2026-12-04）。
+    const job = (await saveRecord(seam.store, { type: "doc", data: { kind: "resume", title: "字节 · 后端 主简历", body: "原版" } }, USER_CTX)).record;
     const doc = (await saveRecord(seam.store, { type: "doc", data: { kind: "note", title: "旧草稿", body: "旧" } }, USER_CTX)).record;
     seam.pushTurns(
       {
         calls: [
           { id: "call_low_1", name: "save", args: { type: "memory", data: { kind: "note", title: "前置笔记", body: "低风险1" } } },
-          { id: "call_high_1", name: "save", args: { type: "job", id: job.id, data: { status: "rejected" }, reason: "邮件通知未通过" } },
+          { id: "call_high_1", name: "save", args: { type: "doc", id: job.id, data: { body: "新版" }, reason: "邮件通知未通过" } },
           { id: "call_low_2", name: "save", args: { type: "memory", data: { kind: "note", title: "中间笔记", body: "低风险2" } } },
           { id: "call_high_2", name: "delete", args: { type: "doc", id: doc.id, reason: "旧草稿" } },
         ],
@@ -306,7 +307,7 @@ describe("Part 4 AC1: mixed batch suspension in edit mode vs direct execution in
     // Low-risk 1 executed; high-risk 1, low-risk 2, high-risk 2 did NOT execute
     const memories = await seam.store.all("memory");
     expect(memories.map((m) => m.title)).toEqual(["前置笔记"]);
-    expect((await seam.store.get("job", job.id))?.status).toBe("applied");
+    expect(String((await seam.store.get("doc", job.id))?.body)).toContain("原版");
     expect(await seam.store.get("doc", doc.id)).not.toBeNull();
 
     // One approval card containing the 2 high-risk items and full 3-call approval_batch
@@ -316,7 +317,7 @@ describe("Part 4 AC1: mixed batch suspension in edit mode vs direct execution in
     expect(card.question).toBe("这一步需要你确认");
     expect(card.allow_skip).toBe(false);
     expect(card.approval?.map((item) => [item.tool_call_id, item.rule])).toEqual([
-      ["call_high_1", "job_status"],
+      ["call_high_1", "main_resume"],
       ["call_high_2", "delete"],
     ]);
     expect(card.approval?.[0].action_label).toContain("字节 · 后端");
@@ -340,13 +341,13 @@ describe("Part 4 AC1: mixed batch suspension in edit mode vs direct execution in
 
     // Full mode runs the writes directly; only the delete still waits for one confirmation
     const fullSeam = openSeam();
-    const fJob = (await saveRecord(fullSeam.store, { type: "job", data: { company: "腾讯", title: "后端", status: "applied" } }, USER_CTX)).record;
+    const fJob = (await saveRecord(fullSeam.store, { type: "doc", data: { kind: "resume", title: "主简历", body: "原版" } }, USER_CTX)).record;
     const fDoc = (await saveRecord(fullSeam.store, { type: "doc", data: { kind: "note", title: "全权草稿", body: "x" } }, USER_CTX)).record;
     fullSeam.pushTurns(
       {
         calls: [
           { id: "f1", name: "save", args: { type: "memory", data: { kind: "note", title: "全权笔记1", body: "1" } } },
-          { id: "f2", name: "save", args: { type: "job", id: fJob.id, data: { status: "rejected" } } },
+          { id: "f2", name: "save", args: { type: "doc", id: fJob.id, data: { body: "全权新版" } } },
           { id: "f3", name: "save", args: { type: "memory", data: { kind: "note", title: "全权笔记2", body: "2" } } },
           { id: "f4", name: "delete", args: { type: "doc", id: fDoc.id } },
         ],
@@ -360,7 +361,7 @@ describe("Part 4 AC1: mixed batch suspension in edit mode vs direct execution in
     expect(fullRes.status).toBe(200);
     expect(fullRes.body.input_request).toMatchObject({ kind: "approval", approval: [expect.objectContaining({ tool_call_id: "f4", rule: "delete" })] });
     expect((await fullSeam.store.all("memory")).map((m) => m.title).sort()).toEqual(["全权笔记1", "全权笔记2"]);
-    expect((await fullSeam.store.get("job", fJob.id))?.status).toBe("rejected");
+    expect(String((await fullSeam.store.get("doc", fJob.id))?.body)).toContain("全权新版");
     expect(await fullSeam.store.get("doc", fDoc.id)).not.toBeNull();
     const fullAnswer = await fullSeam.call("POST", `/api/agent/runtime/runs/${fullRes.body.run.id}/input-requests/${fullRes.body.input_request.request_id}/answer`, {
       answer_id: "full_del",
@@ -375,13 +376,16 @@ describe("Part 4 AC1: mixed batch suspension in edit mode vs direct execution in
 describe("Part 4 AC2: partial allow/deny, ordered mid-low-risk execution & re-classification, and continuation", () => {
   it("runs allowed items and mid low-risk in order while skipping denied items, detects escalated low-risk, and supports subsequent card", async () => {
     const seam = openSeam();
-    const job = (await saveRecord(seam.store, { type: "job", data: { company: "阿里", title: "Java", status: "applied" } }, USER_CTX)).record;
+    const job = (await saveRecord(seam.store, { type: "doc", data: { kind: "resume", title: "主简历", body: "原版" } }, USER_CTX)).record;
+    const targetJob = (await saveRecord(seam.store, { type: "job", data: { company: "阿里", title: "Java" } }, USER_CTX)).record;
+    // 挂起时是岗位定制简历（低风险）；同批次里 c_mid_low_ok 把它的 job_id 清空后，它变成主简历 → 重新分类为高风险。
+    const tailored = (await saveRecord(seam.store, { type: "doc", data: { kind: "resume", title: "阿里定制", body: "定制", job_id: targetJob.id } }, USER_CTX)).record;
     const doc = (await saveRecord(seam.store, { type: "doc", data: { kind: "note", title: "保留文档", body: "不能删" } }, USER_CTX)).record;
     seam.pushTurns({
       calls: [
-        { id: "c_high_allow", name: "save", args: { type: "job", id: job.id, data: { status: "rejected" } } },
-        { id: "c_mid_low_ok", name: "save", args: { type: "memory", data: { kind: "note", title: "中间记忆", body: "应该执行" } } },
-        { id: "c_mid_low_escalated", name: "save", args: { type: "job", id: job.id, data: { status: "applied", notes: "意外带了旧status" } } },
+        { id: "c_high_allow", name: "save", args: { type: "doc", id: job.id, data: { body: "新版主简历" } } },
+        { id: "c_mid_low_ok", name: "save", args: { type: "doc", id: tailored.id, data: { job_id: null } } },
+        { id: "c_mid_low_escalated", name: "save", args: { type: "doc", id: tailored.id, data: { body: "意外覆盖" } } },
         { id: "c_high_deny", name: "delete", args: { type: "doc", id: doc.id } },
       ],
     });
@@ -413,9 +417,9 @@ describe("Part 4 AC2: partial allow/deny, ordered mid-low-risk execution & re-cl
     expect(answered.body).toMatchObject({ ok: true, duplicate: false });
 
     // Verify DB state after batch execution
-    expect((await seam.store.get("job", job.id))?.status).toBe("rejected");
-    const memories = await seam.store.all("memory");
-    expect(memories.map((m) => m.title)).toEqual(["中间记忆"]);
+    expect(String((await seam.store.get("doc", job.id))?.body)).toContain("新版主简历");
+    expect((await seam.store.get("doc", tailored.id))?.job_id ?? null).toBeNull();
+    expect(String((await seam.store.get("doc", tailored.id))?.body)).not.toContain("意外覆盖");
     expect(await seam.store.get("doc", doc.id)).not.toBeNull(); // denied delete did not run
 
     // Model received all 4 batch results in order in continuation turn
@@ -462,9 +466,9 @@ describe("Part 4 AC3: optimistic freshness lock against external & same-ms edits
   it("refuses execution with stale_record when target record changed (even in same ms) before allow", async () => {
     const seam = openSeam();
     const fixedCtx: CoreContext = { actor: "你", now: "2026-12-01T12:00:00.000", today: "2026-12-01" };
-    const job = (await saveRecord(seam.store, { type: "job", data: { company: "美团", title: "后端", status: "applied" } }, fixedCtx)).record;
+    const job = (await saveRecord(seam.store, { type: "doc", data: { kind: "resume", title: "主简历", body: "原版" } }, fixedCtx)).record;
     seam.pushTurns(
-      { calls: [{ id: "c_stale_job", name: "save", args: { type: "job", id: job.id, data: { status: "rejected" } } }] },
+      { calls: [{ id: "c_stale_job", name: "save", args: { type: "doc", id: job.id, data: { body: "Agent 新版" } } }] },
       { text: "发现记录已被外部修改，已提醒重新查看。" },
     );
 
@@ -473,7 +477,7 @@ describe("Part 4 AC3: optimistic freshness lock against external & same-ms edits
     const reqId = first.body.input_request.request_id as string;
 
     // External same-millisecond update before user approves
-    const mutated = (await saveRecord(seam.store, { type: "job", id: job.id, data: { status: "rejected", notes: "HR 邮件通知未过" } }, fixedCtx)).record;
+    const mutated = (await saveRecord(seam.store, { type: "doc", id: job.id, data: { body: "用户刚改的版本" } }, fixedCtx)).record;
     expect(mutated.updated_at > job.updated_at).toBe(true);
 
     const res = await seam.call("POST", `/api/agent/runtime/runs/${runId}/input-requests/${reqId}/answer`, {
@@ -484,7 +488,7 @@ describe("Part 4 AC3: optimistic freshness lock against external & same-ms edits
     expect(res.body.continuation.assistant_message).toBe("发现记录已被外部修改，已提醒重新查看。");
 
     // Target record was NOT overwritten
-    expect((await seam.store.get("job", job.id))?.status).toBe("rejected");
+    expect(String((await seam.store.get("doc", job.id))?.body)).toContain("用户刚改的版本");
 
     const contText = String(seam.seen[1].messages.at(-1)?.content);
     expect(contText).toContain("stale_record");
@@ -646,10 +650,10 @@ describe("Part 4 AC5: abort expires pending approval card & crash reconciliation
       // A write after the pending one is held for the card (a read would already have run while the card waited).
       companionHandlers: { add_job: crashTool.handler },
     });
-    const job = (await saveRecord(firstSeam.store, { type: "job", data: { company: "百度", title: "C++", status: "applied" } }, USER_CTX)).record;
+    const job = (await saveRecord(firstSeam.store, { type: "doc", data: { kind: "resume", title: "主简历", body: "原版" } }, USER_CTX)).record;
     firstSeam.pushTurns({
       calls: [
-        { id: "call_commit_ok", name: "save", args: { type: "job", id: job.id, data: { status: "rejected" } } },
+        { id: "call_commit_ok", name: "save", args: { type: "doc", id: job.id, data: { body: "百度版主简历" } } },
         { id: "call_crash_mid", name: "add_job", args: { text: "百度 C++ 二面岗" } },
       ],
     });
@@ -667,7 +671,7 @@ describe("Part 4 AC5: abort expires pending approval card & crash reconciliation
     await crashTool.gate.waitEntered();
 
     // Verify change committed once and both approval_exec_start entries landed before restart
-    expect((await firstSeam.store.get("job", job.id))?.status).toBe("rejected");
+    expect(String((await firstSeam.store.get("doc", job.id))?.body)).toContain("百度版主简历");
     const preEntries = await firstSeam.agentRuns.listConversationEntries(convId);
     expect(preEntries.filter((e) => e.kind === "approval_exec_start").map((e) => (e.data as { tool_call_id: string }).tool_call_id))
       .toEqual(["call_commit_ok", "call_crash_mid"]);
@@ -694,8 +698,8 @@ describe("Part 4 AC5: abort expires pending approval card & crash reconciliation
     expect(committedChange).toBeDefined();
     expect(content).toContain(String(committedChange!.id));
 
-    // Job status write was never repeated
-    const allStatusChanges = (await secondSeam.store.changes(20)).filter((c) => c.type === "job" && c.record_id === job.id && c.actor === AGENT_CTX.actor);
+    // Master-resume write was never repeated
+    const allStatusChanges = (await secondSeam.store.changes(20)).filter((c) => c.type === "doc" && c.record_id === job.id && c.actor === AGENT_CTX.actor);
     expect(allStatusChanges).toHaveLength(1);
   });
 

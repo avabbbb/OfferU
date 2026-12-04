@@ -23,7 +23,7 @@ function openSeam(...args: Parameters<typeof createAgentSeam>): AgentSeam {
 const answer = (seam: AgentSeam, runId: string, requestId: string, answerId: string, decisions: Record<string, string>) =>
   seam.call("POST", `/api/agent/runtime/runs/${runId}/input-requests/${requestId}/answer`, { answer_id: answerId, decisions });
 
-describe("job status in edit: forward moves run directly, the rest ask", () => {
+describe("job status in edit: every status move runs directly and stays undoable", () => {
   it("forward-only rule matches inbox sync's direction", () => {
     expect(isForwardJobStatus("saved", "applied")).toBe(true);
     expect(isForwardJobStatus("applied", "interview")).toBe(true);
@@ -36,7 +36,7 @@ describe("job status in edit: forward moves run directly, the rest ask", () => {
     expect(isForwardJobStatus("offer", "offer")).toBe(false);
   });
 
-  it("applied → interview → offer saves without a card; backwards and rejected / closed raise one", async () => {
+  it("no status move raises a card (权限原则 2026-12-04); regressions and frozen jobs stay a user-only edit", async () => {
     const seam = openSeam();
     const job = (await saveRecord(seam.store, { type: "job", data: { company: "字节", title: "后端", status: "applied" } }, USER_CTX)).record;
     seam.pushTurns(
@@ -58,14 +58,12 @@ describe("job status in edit: forward moves run directly, the rest ask", () => {
         { id: "close", name: "save", args: { type: "job", id: other.id, data: { status: "closed" } } },
       ],
     });
-    const risky = await seam.call("POST", "/api/agent/runtime/runs", { message: "整理状态", initial_permission_mode: "edit" });
-    expect(risky.body.input_request.kind).toBe("approval");
-    expect(risky.body.input_request.approval.map((i: { tool_call_id: string; rule: string }) => [i.tool_call_id, i.rule])).toEqual([
-      ["back", "job_status"],
-      ["rej", "job_status"],
-      ["close", "job_status"],
-    ]);
-    expect((await seam.store.get("job", other.id))?.status).toBe("interview");
+    seam.pushTurns({ text: "状态已整理。" });
+    const moved = await seam.call("POST", "/api/agent/runtime/runs", { message: "整理状态", initial_permission_mode: "edit" });
+    expect(moved.body.input_request).toBeNull();
+    // interview → applied is refused by statusMoveError (回退只有用户能做), → closed applies directly;
+    // offer is frozen for the agent, so → rejected is refused rather than carded.
+    expect((await seam.store.get("job", other.id))?.status).toBe("closed");
     expect((await seam.store.get("job", job.id))?.status).toBe("offer");
   });
 });

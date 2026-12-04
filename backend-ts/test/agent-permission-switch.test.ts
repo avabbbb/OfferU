@@ -113,8 +113,9 @@ describe("P0-1 upgrade while a run is executing", () => {
 
 describe("P0-1 switches while an approval card waits", () => {
   async function waitingCard(seam: AgentSeam, convId: string) {
-    const job = (await saveRecord(seam.store, { type: "job", data: { company: "阿里", title: "Java", status: "applied" } }, USER_CTX)).record;
-    seam.pushTurns({ calls: [{ id: "c_status", name: "save", args: { type: "job", id: job.id, data: { status: "rejected" } } }] });
+    // 主简历覆盖是默认模式下仍会弹卡的写入（权限原则 2026-12-04：岗位状态变更不再弹卡）。
+    const job = (await saveRecord(seam.store, { type: "doc", data: { kind: "resume", title: "主简历", body: "原版" } }, USER_CTX)).record;
+    seam.pushTurns({ calls: [{ id: "c_status", name: "save", args: { type: "doc", id: job.id, data: { body: "卡片里的新版" } } }] });
     await newConversation(seam, convId);
     const first = await seam.call("POST", "/api/agent/runtime/runs", { message: "改状态", conversation_id: convId, initial_permission_mode: "edit" });
     expect(first.body.input_request.kind).toBe("approval");
@@ -131,7 +132,7 @@ describe("P0-1 switches while an approval card waits", () => {
       decisions: { c_status: "allow" },
     });
     expect(answered.status).toBe(200);
-    expect((await seam.store.get("job", job.id))?.status).toBe("applied");
+    expect(String((await seam.store.get("doc", job.id))?.body)).toContain("原版");
     const contText = String(seam.seen[1].messages.at(-1)?.content);
     expect(contText).toContain("read_only");
     expect(answered.body.continuation.run.llm_runtime.permission_mode).toBe("read_only");
@@ -141,11 +142,11 @@ describe("P0-1 switches while an approval card waits", () => {
   it("edit → full: the pending card is not executed by the switch; after the user allows it, later non-delete high-risk calls need no card", async () => {
     const seam = openSeam();
     const { job, runId, requestId } = await waitingCard(seam, "conv_card_up");
-    const resume = (await saveRecord(seam.store, { type: "doc", data: { kind: "resume", title: "主简历", body: "原版" } }, USER_CTX)).record;
+    const resume = (await saveRecord(seam.store, { type: "doc", data: { kind: "resume", title: "主简历二", body: "原版" } }, USER_CTX)).record;
     await switchMode(seam, "conv_card_up", "full");
 
     // The switch alone runs nothing; the card is still waiting for the user.
-    expect((await seam.store.get("job", job.id))?.status).toBe("applied");
+    expect(String((await seam.store.get("doc", job.id))?.body)).toContain("原版");
     const stillPending = await seam.call("GET", `/api/agent/runtime/runs/${runId}`);
     expect(stillPending.body.final_result?.input_request?.status ?? "pending").toBe("pending");
 
@@ -159,7 +160,7 @@ describe("P0-1 switches while an approval card waits", () => {
     });
     expect(answered.status).toBe(200);
     expect(answered.body.continuation.input_request).toBeNull();
-    expect((await seam.store.get("job", job.id))?.status).toBe("rejected");
+    expect(String((await seam.store.get("doc", job.id))?.body)).toContain("卡片里的新版");
     expect(answered.body.continuation.assistant_message).toBe("完全权限下直接覆盖了主简历。");
     expect(String((await seam.store.get("doc", resume.id))?.body)).toContain("新版主简历");
   });
@@ -174,9 +175,10 @@ describe("P0-2 an approval card holds only the writes behind it", () => {
     };
     const seam = openSeam({ companionHandlers: { read_file: readFile } });
     const job = (await saveRecord(seam.store, { type: "job", data: { company: "美团", title: "后端", status: "applied" } }, USER_CTX)).record;
+    const resume = (await saveRecord(seam.store, { type: "doc", data: { kind: "resume", title: "主简历", body: "原版" } }, USER_CTX)).record;
     seam.pushTurns({
       calls: [
-        { id: "c_high", name: "save", args: { type: "job", id: job.id, data: { status: "rejected" } } },
+        { id: "c_high", name: "save", args: { type: "doc", id: resume.id, data: { body: "新版" } } },
         { id: "c_get", name: "get", args: { type: "job", id: job.id } },
         { id: "c_write", name: "save", args: { type: "memory", data: { kind: "note", title: "排在后面的写入", body: "x" } } },
         { id: "c_file", name: "read_file", args: { path: "notes.txt" } },
@@ -191,7 +193,7 @@ describe("P0-2 an approval card holds only the writes behind it", () => {
     ]);
     expect(fileReads).toBe(1);
     expect(await seam.store.all("memory")).toHaveLength(0);
-    expect((await seam.store.get("job", job.id))?.status).toBe("applied");
+    expect(String((await seam.store.get("doc", resume.id))?.body)).toContain("原版");
 
     const entries = await seam.agentRuns.listConversationEntries(first.body.conversation_id);
     const tools = Object.fromEntries(entries
@@ -212,7 +214,7 @@ describe("P0-2 an approval card holds only the writes behind it", () => {
       decisions: { c_high: "allow" },
     });
     expect(answered.status).toBe(200);
-    expect((await seam.store.get("job", job.id))?.status).toBe("rejected");
+    expect(String((await seam.store.get("doc", resume.id))?.body)).toContain("新版");
     expect((await seam.store.all("memory")).map((m) => m.title)).toEqual(["排在后面的写入"]);
     const payload = JSON.parse(String(seam.seen[1].messages.at(-1)?.content).split("\n").find((line) => line.startsWith("{"))!);
     expect(payload.batch_results.map((r: { tool_call_id: string; status: string }) => [r.tool_call_id, r.status])).toEqual([
