@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { resolve } from "node:path";
+import { resolve, join } from "node:path";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 
 import { describe, expect, it } from "vitest";
 
@@ -73,11 +75,36 @@ describe("Dreaming-driven Agent Harness V1 (Memory Integrity, NOOP, Safety & A/B
     expect(check.secret_leaks).toEqual([]);
   });
 
-  it("emits honest NOOP with 0 file writes when repo memory is already clean & up to date", () => {
-    const dry = runNodeJson<DreamRunResult>("scripts/dream/dream.mjs", ["--dry-run", "--json"]);
-    expect(dry.status).toBe("NOOP");
-    expect(dry.writes).toBe(0);
-    expect(dry.actions).toEqual([]);
+  it("emits honest NOOP on a clean checkpoint and reports pending commits without writing", () => {
+    // The live checkout can legitimately contain newer commits than its memory checkpoint.
+    // Exercise both cases in a disposable Git repository rather than assuming CI HEAD is clean.
+    const root = mkdtempSync(join(tmpdir(), "offeru-dream-noop-"));
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    const commit = (message: string) => git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-m", message);
+    try {
+      git("init", "-q");
+      mkdirSync(join(root, "memory"));
+      for (const name of ["MEMORY.md", "STATE.md", "LESSONS.md"]) writeFileSync(join(root, "memory", name), "# Test memory\n");
+      commit("Initial fixture");
+      const checkpoint = JSON.stringify({ version: 1, last_commit: git("rev-parse", "--short", "HEAD"), processed_journals: [], core_hashes: {} });
+      const checkpointPath = join(root, "memory", ".checkpoint.json");
+      writeFileSync(checkpointPath, checkpoint);
+      const args = ["--root", root, "--dry-run", "--json"];
+      const clean = runNodeJson<DreamRunResult>("scripts/dream/dream.mjs", args);
+      expect(clean.status).toBe("NOOP");
+      expect(clean.writes).toBe(0);
+      expect(clean.actions).toEqual([]);
+      expect(clean.post_check_ok).toBe(true);
+
+      commit("New work");
+      const pending = runNodeJson<DreamRunResult>("scripts/dream/dream.mjs", args);
+      expect(pending.status).toBe("DRY_RUN");
+      expect(pending.writes).toBe(0);
+      expect(pending.actions.length).toBeGreaterThan(0);
+      expect(readFileSync(checkpointPath, "utf8")).toBe(checkpoint);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("proves Dynamic Dreaming + Recall (Arm D) beats Baseline (Arm A) and Static Memory (Arm B) across 30 cases & 2 cross-session rounds", () => {

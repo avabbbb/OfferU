@@ -1,0 +1,216 @@
+// Durable terminal notification for background tasks. Deterministic template,
+// zero LLM calls: a completed/failed task writes one assistant message into the
+// originating conversation and the model-context entry stream in one transaction.
+// Idempotent across retries/restarts by notification_id + deterministic entry id.
+
+import { CoreError, type Json } from "../types";
+import {
+  type BackgroundTask,
+  type BackgroundTaskLedger,
+  type TaskNotificationState,
+} from "./background-tasks";
+import { safeRedact } from "./safe-redact";
+import {
+  cleanConversationMessages,
+  type AgentRunStore,
+  type ConversationMessage,
+} from "./run-state";
+
+export interface TaskNotifierDeps {
+  ledger: BackgroundTaskLedger;
+  runs: AgentRunStore;
+  /** True when a user turn / approval / Ask is active for this conversation. */
+  isConversationBusy(conversationId: string): Promise<boolean>;
+  now?: () => string;
+  maxBusyRetries?: number;
+  maxDeliveryAttempts?: number;
+  busyDelaysMs?: number[];
+}
+
+const DEFAULT_BUSY_DELAYS = [2_000, 4_000, 8_000, 15_000, 30_000];
+
+const asObject = (value: unknown): Json =>
+  value && typeof value === "object" && !Array.isArray(value) ? value as Json : {};
+
+const asNumber = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : 0;
+
+const asStrings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.map((item) => String(item)).filter(Boolean) : [];
+
+/** Deterministic, already-safe summary. Never includes raw JD / credentials. */
+export function formatTaskNotification(task: BackgroundTask): string {
+  const result = asObject(task.result);
+  const payload = asObject(task.payload);
+  const outcome = typeof result.outcome_status === "string"
+    ? result.outcome_status
+    : task.status;
+  const statusLabel = outcome === "completed"
+    ? "已完成"
+    : outcome === "partial"
+      ? "部分完成"
+      : outcome === "failed" || task.status === "failed"
+        ? "失败"
+        : outcome;
+  const sources = asStrings(payload.source_ids);
+  const sourceLabel = sources.length ? sources.map((source) => source === "shixiseng" ? "实习僧" : source).join("、") : "实习僧";
+  const keywords = asStrings(payload.keywords).join("、")
+    || asStrings(payload.query).join("、")
+    || (typeof payload.query === "string" ? payload.query : "");
+  const location = typeof payload.location === "string" ? payload.location.trim() : "";
+  const total = asNumber(result.total_fetched);
+  const created = asNumber(result.created_count);
+  const skipped = asNumber(result.skipped_count);
+  const batch = typeof result.batch_tag === "string" ? result.batch_tag.trim() : "";
+  const warnings = asStrings(result.warnings);
+  const error = String(task.error || result.error || "").trim();
+  const nextStep = outcome === "failed"
+    ? "请检查失败原因后重试，或调整关键词/城市再试。"
+    : "可去岗位页 Inbox 查看新岗位，或让助手继续筛选。";
+
+  return safeRedact([
+    `后台采集${statusLabel}：${sourceLabel}`,
+    keywords ? `关键词：${keywords}` : "",
+    location ? `城市：${location}` : "",
+    `总抓取：${total}｜新增：${created}｜跳过：${skipped}`,
+    batch ? `批次：${batch}` : "",
+    warnings.length ? `警告：${warnings.join("；")}` : "",
+    error ? `错误：${error}` : "",
+    nextStep,
+  ].filter(Boolean).join("\n"));
+}
+
+export class TaskNotifier {
+  private readonly now: () => string;
+  private readonly maxBusyRetries: number;
+  private readonly maxDeliveryAttempts: number;
+  private readonly busyDelays: number[];
+
+  constructor(private readonly deps: TaskNotifierDeps) {
+    this.now = deps.now ?? (() => new Date().toISOString());
+    this.maxBusyRetries = Math.max(1, deps.maxBusyRetries ?? 20);
+    this.maxDeliveryAttempts = Math.max(1, deps.maxDeliveryAttempts ?? 3);
+    this.busyDelays = deps.busyDelaysMs?.length ? deps.busyDelaysMs : DEFAULT_BUSY_DELAYS;
+  }
+
+  /** Terminal hook: prepare the durable notification, then attempt one delivery. */
+  async onTaskTerminal(task: BackgroundTask): Promise<BackgroundTask | null> {
+    if (task.kind !== "job_acquisition" || !task.conversation_id) return null;
+    if (task.status !== "completed" && task.status !== "failed") return null;
+    const pending = await this.deps.ledger.markNotificationPending(task.id);
+    if (!pending) return null;
+    return this.deliverTask(pending);
+  }
+
+  /** Retry due notifications. Safe to call from every scheduler tick / restart. */
+  async deliverPending(now = this.now()): Promise<BackgroundTask[]> {
+    const tasks = await this.deps.ledger.store.listPendingNotifications(50);
+    const out: BackgroundTask[] = [];
+    for (const task of tasks) {
+      if (task.notify?.next_attempt_at && task.notify.next_attempt_at > now) {
+        out.push(task);
+        continue;
+      }
+      const next = await this.deliverTask(task, now);
+      if (next) out.push(next);
+    }
+    return out;
+  }
+
+  async deliverTask(task: BackgroundTask, now = this.now()): Promise<BackgroundTask | null> {
+    const notify = task.notify;
+    if (!notify || !task.conversation_id) return task;
+    if (notify.status === "delivered" || notify.status === "failed_permanent") return task;
+
+    let busy = false;
+    try {
+      busy = await this.deps.isConversationBusy(task.conversation_id);
+    } catch {
+      // Unknown state: never interrupt a possibly active user turn.
+      busy = true;
+    }
+    if (busy) {
+      const busyRetries = notify.busy_retries + 1;
+      if (busyRetries > this.maxBusyRetries) {
+        return this.deps.ledger.patchNotification(task.id, {
+          status: "failed_permanent",
+          busy_retries: busyRetries,
+          last_error: "session_busy_retry_exhausted",
+        });
+      }
+      const delay = this.busyDelays[Math.min(busyRetries - 1, this.busyDelays.length - 1)];
+      return this.deps.ledger.patchNotification(task.id, {
+        status: "pending",
+        busy_retries: busyRetries,
+        next_attempt_at: new Date(Date.parse(now) + delay).toISOString(),
+        last_error: "session_busy",
+      });
+    }
+
+    const content = formatTaskNotification(task);
+    const notificationId = notify.idempotency_key || `bg_notify:v1:${task.id}`;
+    const entryId = notify.entry_id || `entry_bg_notify_${task.id}`;
+    const conversationId = task.conversation_id;
+
+    try {
+      await this.deps.runs.transaction(async () => {
+        const conversation = await this.deps.runs.getConversation(conversationId);
+        if (!conversation) throw new CoreError("目标会话已删除", "not_found");
+        const entries = await this.deps.runs.listConversationEntries(conversationId);
+        const entryExists = entries.some((entry) => entry.id === entryId);
+        const messages = cleanConversationMessages(conversation.messages);
+        const messageExists = messages.some((message) => message.notification_id === notificationId);
+        // Only structured delivery receipts are authoritative. A queued reply
+        // mentioning a task id must not suppress its later terminal notification.
+        {
+          if (!entryExists) {
+            await this.deps.runs.appendConversationEntry(conversationId, {
+              id: entryId,
+              kind: "message",
+              created_at: now,
+              data: { role: "assistant", content },
+            });
+          }
+          if (!messageExists) {
+            const nextMessage: ConversationMessage = {
+              role: "assistant",
+              content,
+              notification_id: notificationId,
+              background_task_id: task.id,
+            };
+            await this.deps.runs.putConversation({
+              ...conversation,
+              updated_at: now,
+              messages: cleanConversationMessages([...messages, nextMessage]),
+            });
+          }
+        }
+      });
+
+      return this.deps.ledger.patchNotification(task.id, {
+        status: "delivered",
+        delivered_at: now,
+        next_attempt_at: null,
+        last_error: "",
+      } satisfies Partial<TaskNotificationState>);
+    } catch (cause) {
+      const message = safeRedact(cause instanceof Error ? cause.message : String(cause)).slice(0, 400);
+      const attempts = notify.delivery_attempts + 1;
+      const missingConversation = cause instanceof CoreError && cause.code === "not_found";
+      if (missingConversation || attempts >= this.maxDeliveryAttempts) {
+        return this.deps.ledger.patchNotification(task.id, {
+          status: "failed_permanent",
+          delivery_attempts: attempts,
+          last_error: message,
+        });
+      }
+      const delay = this.busyDelays[Math.min(attempts - 1, this.busyDelays.length - 1)];
+      return this.deps.ledger.patchNotification(task.id, {
+        status: "pending",
+        delivery_attempts: attempts,
+        next_attempt_at: new Date(Date.parse(now) + delay).toISOString(),
+        last_error: message,
+      });
+    }
+  }
+}

@@ -30,6 +30,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "web_search", "fetch_page",
   "reconcile_memory", "export_data",
   "triage_jobs", "discover_opportunities", "prepare_interview", "career_vault",
+  "job_acquisition_status",
   "tool_manual", "skill_read",
   "request_user_input",
 ]);

@@ -55,6 +55,7 @@ import {
   type AgentRunRecord,
   type AgentToolCall,
   type AgentRunResponse,
+  careerOsApi,
 } from "@/lib/api";
 import { configApi } from "@/lib/configApi";
 import { AGENT_COMPOSE_EVENT, drainAgentCompose } from "@/lib/agentCompose";
@@ -116,6 +117,8 @@ interface PanelMessage {
   steered?: boolean;
   /** Hark 式引用回复摘要（当本条回答响应较早消息或运行中转向时展示）。 */
   replyToPreview?: string;
+  /** 后台任务完成通知的稳定身份，用于轮询合并去重。 */
+  notificationId?: string;
 }
 
 function appendContinuationFallback(
@@ -341,6 +344,10 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
   const [toolStream, setToolStream] = useState(createInitialAgentStreamState);
   const [progressText, setProgressText] = useState("");
   const [error, setError] = useState("");
+  const [backgroundPendingIds, setBackgroundPendingIds] = useState<string[]>([]);
+  const [backgroundFailure, setBackgroundFailure] = useState("");
+  const [backgroundFailureTaskId, setBackgroundFailureTaskId] = useState("");
+  const backgroundHadPendingRef = useRef(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [contextUsage, setContextUsage] = useState<AgentContextUsage | null>(null);
   useEffect(() => setContextUsage(null), [conversationId]);
@@ -1155,6 +1162,7 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
           content: message.content,
           attachments: message.role === "user" ? message.attachments : undefined,
           replyToPreview: message.role === "assistant" ? message.reply_to_preview : undefined,
+          notificationId: message.notification_id,
         }))
       );
       const runResult = await agentRuntimeApi.runs({
@@ -1190,6 +1198,53 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
       }
     }
   };
+
+  useEffect(() => {
+    if (!conversationId) {
+      setBackgroundPendingIds([]);
+      setBackgroundFailure("");
+      setBackgroundFailureTaskId("");
+      backgroundHadPendingRef.current = false;
+      return;
+    }
+    let cancelled = false;
+    let timer: number | null = null;
+    const poll = async () => {
+      try {
+        const result = await careerOsApi.backgroundTasks({
+          conversation_id: conversationId,
+          kind: "job_acquisition",
+          limit: 10,
+        });
+        if (cancelled) return;
+        setBackgroundPendingIds(result.pending_task_ids);
+        setBackgroundFailure(result.latest_notification_failure?.error || "");
+        setBackgroundFailureTaskId(result.latest_notification_failure?.task_id || "");
+        if (result.has_pending) {
+          backgroundHadPendingRef.current = true;
+          if (timer === null) {
+            timer = window.setInterval(() => { void poll(); }, 2500);
+          }
+        } else {
+          if (timer !== null) {
+            window.clearInterval(timer);
+            timer = null;
+          }
+          if (backgroundHadPendingRef.current && !loading && inFlightTurns.length === 0) {
+            backgroundHadPendingRef.current = false;
+            void loadConversation(conversationId);
+          }
+        }
+      } catch {
+        // Keep the current conversation visible; the next tick retries.
+      }
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearInterval(timer);
+    };
+  }, [conversationId, loading, inFlightTurns.length]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1654,6 +1709,35 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
       {permissionNotice && (
         <div role="status" className="agent-notice px-3 py-2 text-[length:var(--agent-fs-xs)] text-[var(--foreground-soft)]">
           {permissionNotice}
+        </div>
+      )}
+
+      {backgroundPendingIds.length > 0 && !backgroundFailure && (
+        <div role="status" className="agent-notice px-3 py-2 text-[length:var(--agent-fs-xs)] text-[var(--foreground-soft)]">
+          后台采集中…完成后会自动在这里显示结果。
+        </div>
+      )}
+
+      {backgroundFailure && (
+        <div role="alert" className="agent-notice agent-notice-warn space-y-2 px-3 py-3 text-[length:var(--ou-type-xs)]">
+          <p className="font-semibold text-[var(--foreground)]">后台通知投递失败</p>
+          <p className="break-words text-[var(--primary-red)]">{backgroundFailure}</p>
+          {backgroundFailureTaskId && (
+            <button
+              type="button"
+              className="ou-button ou-button-primary ou-button-sm"
+              onClick={() => {
+                void careerOsApi.retryTaskNotify(backgroundFailureTaskId)
+                  .then(() => {
+                    setBackgroundFailure("");
+                    if (conversationId) void loadConversation(conversationId);
+                  })
+                  .catch((cause: unknown) => setError(safeClientErrorMessage(cause, "重试推送失败")));
+              }}
+            >
+              重试推送
+            </button>
+          )}
         </div>
       )}
 

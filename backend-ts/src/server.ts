@@ -23,8 +23,9 @@ import { nodeMail } from "./routes/companion/mail";
 import { NodeSuperAgentRuntime } from "./routes/companion/super-agent";
 import { SqliteBackgroundTaskStore } from "./routes/companion/background-store";
 import { CompanionAutonomyScheduler } from "./routes/companion/scheduler";
+import { ShixisengFetcher } from "./routes/companion/shixiseng";
 import { resolveReasoningEngine } from "./routes/career-os";
-import { defaultAutonomyPolicy, normalizeAutonomyPolicy, withHotCache } from "@offeru/core";
+import { CoreError, TaskNotifier, defaultAutonomyPolicy, executeJobAcquisitionTask, listAcquisitionSources, normalizeAutonomyPolicy, withHotCache, type AcquisitionInput } from "@offeru/core";
 import { llmFromEnv } from "./llm-env";
 import { openStore } from "./store";
 import { createMcpHttpHandler } from "./mcpHttp";
@@ -57,6 +58,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
     config,
     search,
     fetch,
+    jobAcquisitionFetcher: new ShixisengFetcher(),
     companion,
     files,
     renderer,
@@ -90,9 +92,88 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
       resolveEngine: (policy) => resolveReasoningEngine(deps, policy),
       search,
       mail: () => deps.mail?.client() ?? null,
+      jobAcquisition: deps.jobAcquisitionFetcher
+        ? async (task, ctx) => ({
+          result: await executeJobAcquisitionTask(deps.store, task, deps.jobAcquisitionFetcher!, ctx, async () => {
+            const current = await taskStore.getTask(task.id);
+            return current?.status === "running" && current.attempts === task.attempts;
+          }),
+          tokens_used: 0,
+        })
+        : undefined,
       autoStart: true,
     });
     deps.autonomyScheduler = scheduler;
+    if (deps.agentRuns) {
+      const notifier = new TaskNotifier({
+        ledger: scheduler.ledger,
+        runs: deps.agentRuns,
+        isConversationBusy: (conversationId) => agentHost(deps).isConversationBusy(conversationId),
+      });
+      scheduler.setNotifier(notifier);
+      deps.taskNotifier = notifier;
+    }
+    const ledgers = scheduler.ledger;
+    const shixisengEnabled = !["0", "false", "off"].includes(String(process.env.OFFERU_ENABLE_SHIXISENG || "").trim().toLowerCase());
+    deps.jobAcquisition = {
+      sources: () => listAcquisitionSources().map((source) => ({
+        ...source,
+        enabled: shixisengEnabled,
+        ready: shixisengEnabled,
+        note: shixisengEnabled ? source.note : "OFFERU_ENABLE_SHIXISENG=false，已关闭实习僧采集。",
+      })),
+      enqueue: async (input: AcquisitionInput & { conversationId?: string; runId?: string }) => {
+        if (!shixisengEnabled) throw new CoreError("实习僧采集未启用（OFFERU_ENABLE_SHIXISENG=false）", "invalid");
+        const { task } = await ledgers.enqueue({
+          kind: "job_acquisition",
+          title: `实习僧岗位采集：${input.keywords.join("、")}`,
+          trigger: "manual",
+          dedup_key: `job:${input.conversationId || ""}:${input.keywords.join(",")}:${input.location}:${input.max_results}`,
+          conversation_id: input.conversationId,
+          origin_run_id: input.runId,
+          payload: {
+            source_ids: input.source_ids,
+            query: input.keywords.join("、"),
+            keywords: input.keywords,
+            location: input.location,
+            max_results: input.max_results,
+          },
+        });
+        void scheduler.tick({ manualTrigger: true }).catch(() => undefined);
+        return task;
+      },
+      status: async (filter: { task_id?: string; conversationId?: string; limit?: number }) => {
+        const tasks = filter.task_id
+          ? [await ledgers.store.getTask(filter.task_id)]
+          : filter.conversationId
+            ? await ledgers.store.listTasksByConversation(filter.conversationId, filter.limit ?? 5)
+            : await ledgers.store.listTasksByStatus(["queued", "running", "completed", "failed"], filter.limit ?? 5);
+        const jobTasks = tasks.filter((task): task is NonNullable<typeof task> => Boolean(task) && task!.kind === "job_acquisition");
+        const summaries = jobTasks.map((task) => ({
+          task_id: task.id,
+          status: task.status,
+          outcome_status: task.result?.outcome_status ?? null,
+          total_fetched: task.result?.total_fetched ?? 0,
+          created_count: task.result?.created_count ?? 0,
+          skipped_count: task.result?.skipped_count ?? 0,
+          batch_tag: task.result?.batch_tag ?? "",
+          warnings: Array.isArray(task.result?.warnings) ? task.result.warnings : [],
+          error: task.error,
+          notification_status: task.notify?.status ?? "none",
+          updated_at: task.updated_at,
+        }));
+        const failed = jobTasks.find((task) => task.notify?.status === "failed_permanent");
+        if (filter.task_id && !jobTasks.length) throw new CoreError("找不到这个采集任务", "not_found");
+        return {
+          sources: deps.jobAcquisition!.sources(),
+          tasks: summaries,
+          latest_notification_failure: failed
+            ? { task_id: failed.id, error: failed.notify?.last_error || "通知投递失败" }
+            : null,
+          summary: summaries.length ? `最近 ${summaries.length} 条采集任务` : "还没有采集任务",
+        };
+      },
+    };
     void scheduler.recoverOnStartup().catch((cause) => console.error("background task recovery failed", cause));
   }
   const app = createApp(deps);

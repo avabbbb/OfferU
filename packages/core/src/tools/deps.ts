@@ -1,9 +1,17 @@
 import type { AgentConversations } from "../agent/run-state";
+import type { BackgroundTask } from "../agent/background-tasks";
+import type { AcquisitionInput, AcquisitionSource } from "../agent/job-acquisition";
 import type { LlmClient } from "../llm";
 import type { MailClient } from "../mail/account";
 import type { FileSource, FileStore } from "../resume/render";
 import type { CoreContext, CoreStore } from "../types";
 import type { HttpFetch, SearchClient } from "./net";
+
+export interface JobAcquisitionToolDeps {
+  sources(): AcquisitionSource[];
+  enqueue(input: AcquisitionInput & { conversationId?: string; runId?: string }): Promise<BackgroundTask>;
+  status(input: { task_id?: string; conversationId?: string; limit?: number }): Promise<unknown>;
+}
 
 /**
  * Everything a tool may need, injected by the runtime. Browser: IndexedDB
@@ -41,4 +49,9 @@ export type ToolDeps = {
   mail?: MailClient | null;
   /** Agent tool call id: a stable operation key for the write a tool makes (resume dedupe). */
   callId?: string;
+  /** Current conversation/run for tools that enqueue conversation-bound work. */
+  conversationId?: string;
+  runId?: string;
+  /** Companion-only job acquisition adapter; absent = unsupported on web / Worker. */
+  jobAcquisition?: JobAcquisitionToolDeps | null;
 };

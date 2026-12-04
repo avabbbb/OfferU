@@ -10,8 +10,11 @@
 import type { ChatMessage } from "./llm";
 
 const PHONE_CN = /(?<!\d)1[3-9]\d{9}(?!\d)/g;
+const PHONE_FORMATTED = /(?<!\d)(?:\+?86[ \t.-]?)?1[3-9]\d(?:[ \t.-]?\d){8}(?!\d)/g;
 const PHONE_INTL = /\+\d{1,3}[\s-]?\d{6,14}/g;
+const PHONE_INTL_REDACT = /\+\d{1,3}[ \t-]?\d{6,14}/g;
 const EMAIL = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+const EMAIL_REDACT = /[A-Za-z0-9._%+\-\u00c0-\u024f\u0400-\u04ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff10-\uff19\uff21-\uff5a]+(?:@|＠)[A-Za-z0-9\-\u00c0-\u024f\u0400-\u04ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff10-\uff19\uff21-\uff5a]+[.．][A-Za-z\u00c0-\u024f\u0400-\u04ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff21-\uff5a]{2,}/g;
 const ID_CARD = /(?<!\d)\d{17}[\dXx](?!\d)/g;
 const BANK_CARD = /(?<!\d)\d{4}\s?\d{4}\s?\d{4}\s?\d{4}\s?\d{0,3}(?!\d)/g;
 // Fast single-pass pre-check: skips all 5 regex passes on clean text (zero allocation).
@@ -33,6 +36,20 @@ export function desensitize(text: string): { text: string; mapping: PiiMapping }
   if (!text || !QUICK_PII.test(text)) return { text, mapping: {} };
   const vault = new PiiSessionVault();
   return { text: vault.maskText(text), mapping: vault.mapping };
+}
+
+/**
+ * Irreversible PII masking for user-visible text (notifications, previews).
+ * The reversible desensitize/restore vault above is for LLM input; this
+ * function never keeps a mapping and deliberately does not touch the vault.
+ */
+export function redactPii(text: string): string {
+  if (!text) return text;
+  let out = text.replace(PHONE_FORMATTED, "[REDACTED_PHONE]");
+  out = out.replace(PHONE_INTL_REDACT, "[REDACTED_PHONE]");
+  out = out.replace(PHONE_CN, "[REDACTED_PHONE]");
+  if (!out.includes("@") && !out.includes("＠")) return out;
+  return out.replace(EMAIL_REDACT, "[REDACTED_EMAIL]");
 }
 
 export function restore(text: string, mapping: PiiMapping): string {

@@ -32,6 +32,7 @@ import {
   type MailClient,
   type ReasoningEngine,
   type SearchClient,
+  type TaskNotifier,
 } from "@offeru/core";
 import type { AutonomySchedulerController } from "../career-os";
 
@@ -44,6 +45,15 @@ export interface AutonomySchedulerDeps {
   resolveEngine: (policy: AutonomyPolicy) => ReasoningEngine | null;
   search?: () => SearchClient | null;
   mail?: () => MailClient | null;
+  /** Durable terminal-notification engine; wired after the scheduler exists. */
+  notifier?: TaskNotifier | null;
+  /** Job acquisition execution (P9a); absent means the task fails honestly. */
+  jobAcquisition?: (task: BackgroundTask, ctx: { actor: string; now: string; today: string }) => Promise<{
+    result: Json;
+    tokens_used: number;
+    needs_approval?: boolean;
+    counted_run?: boolean;
+  }>;
   /** Optional hook to auto-start timer on companion boot. */
   autoStart?: boolean;
 }
@@ -54,6 +64,7 @@ const WRITE_TASK_KINDS = new Set<BackgroundTaskKind>([
   "follow_up_draft",
   "skill_distillation",
   "mail_scan",
+  "job_acquisition",
 ]);
 
 export class CompanionAutonomyScheduler implements AutonomySchedulerController {
@@ -62,6 +73,7 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private activeIds = new Set<string>();
   private running = false;
+  private ticking = false;
   private lastScheduledTickMs = 0;
   private lastCompletedFingerprint = "";
 
@@ -74,8 +86,15 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
     return this.running;
   }
 
+  setNotifier(notifier: TaskNotifier | null): void {
+    this.deps.notifier = notifier;
+  }
+
   async recoverOnStartup(): Promise<BackgroundTask[]> {
-    return this.ledger.recoverInterrupted();
+    const recovered = await this.ledger.recoverInterrupted({ maxAttempts: 3 });
+    await this.reconcileTerminalNotifications();
+    await this.deps.notifier?.deliverPending();
+    return recovered;
   }
 
   start(): void {
@@ -119,6 +138,31 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
   }
 
   async tick(options: { manualTrigger?: boolean; forceReasoning?: boolean } = {}): Promise<{ processed: BackgroundTask[]; enqueued: BackgroundTask[]; skipped_reason?: string }> {
+    if (this.ticking) return { processed: [], enqueued: [], skipped_reason: "已有后台任务在执行" };
+    this.ticking = true;
+    try {
+      const result = await this.tickInternal(options);
+      await this.reconcileTerminalNotifications();
+      await this.deps.notifier?.deliverPending();
+      return result;
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  private async reconcileTerminalNotifications(): Promise<void> {
+    const terminal = await this.deps.taskStore.listTasksNeedingNotification();
+    for (const task of terminal) {
+      if (task.kind !== "job_acquisition" || !task.conversation_id) continue;
+      try {
+        await this.ledger.markNotificationPending(task.id);
+      } catch {
+        // One bad row must not suppress other pending deliveries; retry next tick.
+      }
+    }
+  }
+
+  private async tickInternal(options: { manualTrigger?: boolean; forceReasoning?: boolean } = {}): Promise<{ processed: BackgroundTask[]; enqueued: BackgroundTask[]; skipped_reason?: string }> {
     const policy = await this.deps.getPolicy().catch(() => defaultAutonomyPolicy());
     if (!options.manualTrigger) {
       const intervalMs = Math.max(1, policy.tick_minutes) * 60_000;
@@ -166,9 +210,8 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
       if (!disc.deduplicated) enqueued.push(disc.task);
     }
 
-    // Drain queued tasks up to max_concurrent_background.
-    const all = await this.deps.taskStore.listTasks(50);
-    const queued = all.filter((t) => t.status === "queued").reverse();
+    // Drain queued tasks up to max_concurrent_background (not only the newest page).
+    const queued = (await this.deps.taskStore.listTasksByStatus(["queued"], 1000)).reverse();
     const processed: BackgroundTask[] = [];
     for (const task of queued) {
       if (this.activeIds.size >= policy.max_concurrent_background) break;
@@ -187,35 +230,37 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
   async runTaskById(id: string, options: { manualTrigger?: boolean } = {}): Promise<BackgroundTask> {
     const existing = await this.deps.taskStore.getTask(id);
     if (!existing) throw new CoreError(`后台任务 ${id} 不存在`, "not_found");
-    if (existing.status !== "queued") return existing;
+    if (existing.status !== "queued" || this.activeIds.has(id)) return existing;
 
     const policy = await this.deps.getPolicy().catch(() => defaultAutonomyPolicy());
     const today = todayIso();
     const usage = await this.deps.taskStore.getDailyUsage(today);
-    const budget = checkAutonomyBudget(policy, usage, {
-      manualTrigger: options.manualTrigger,
-      requiresWrite: WRITE_TASK_KINDS.has(existing.kind),
-    });
-    if (!budget.allowed) {
-      return this.ledger.transition(id, "paused", { error: budget.reason || "超出预算上限" });
-    }
-
+    const claimed = await this.ledger.claim(id);
+    if (!claimed) return (await this.deps.taskStore.getTask(id)) ?? existing;
     this.activeIds.add(id);
-    const engine = this.deps.resolveEngine(policy);
-    await this.ledger.transition(id, "running", { executor: engine?.name ?? "rules_only", error: "" });
-
     try {
+      const engine = this.deps.resolveEngine(policy);
+      const budget = checkAutonomyBudget(policy, usage, {
+        manualTrigger: options.manualTrigger,
+        requiresWrite: WRITE_TASK_KINDS.has(claimed.kind),
+      });
+      if (!budget.allowed) {
+        return this.ledger.transition(id, "paused", { error: budget.reason || "超出预算上限" });
+      }
+      const prepared = await this.ledger.patchRunning(id, { executor: engine?.name ?? "rules_only", error: "" });
+      if (!prepared || prepared.status !== "running") return prepared ?? claimed;
+
       const ctx = { actor: AGENT_ACTOR, now: nowIso(), today };
-      const outcome = await this.executeTaskBody(existing, engine, policy, usage, ctx, Boolean(options.manualTrigger));
+      const outcome = await this.executeTaskBody(prepared, engine, policy, usage, ctx, Boolean(options.manualTrigger));
       if (outcome.counted_run !== false) {
         await this.deps.taskStore.addDailyUsage(today, 1, outcome.tokens_used);
       }
-      if (existing.kind === "proactive_reasoning" && typeof existing.payload?.fingerprint === "string") {
-        this.lastCompletedFingerprint = existing.payload.fingerprint;
+      if (claimed.kind === "proactive_reasoning" && typeof claimed.payload?.fingerprint === "string") {
+        this.lastCompletedFingerprint = claimed.payload.fingerprint;
       }
       // Respect user pause/cancel that happened while running!
       const current = await this.deps.taskStore.getTask(id);
-      if (current && (current.status === "cancelled" || current.status === "paused")) {
+      if (current && (current.status !== "running" || current.attempts !== claimed.attempts)) {
         return current;
       }
       if (outcome.needs_approval) {
@@ -225,18 +270,35 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
           requires_approval: true,
         });
       }
-      return this.ledger.transition(id, "completed", {
+      const outcomeStatus = outcome.result && typeof outcome.result === "object" && !Array.isArray(outcome.result)
+        ? outcome.result.outcome_status
+        : undefined;
+      const failedOutcome = outcomeStatus === "failed";
+      const terminal = await this.ledger.transition(id, failedOutcome ? "failed" : "completed", {
         result: outcome.result,
         tokens_used: outcome.tokens_used,
+        ...(failedOutcome
+          ? { error: String(outcome.result.error || "采集失败").slice(0, 400) }
+          : {}),
       });
+      await this.handleTerminal(terminal);
+      return terminal;
     } catch (cause) {
       const msg = cause instanceof Error ? cause.message : String(cause);
       const current = await this.deps.taskStore.getTask(id);
-      if (current && current.status === "cancelled") return current;
-      return this.ledger.transition(id, "failed", { error: msg.slice(0, 400) });
+      if (current && (current.status !== "running" || current.attempts !== claimed.attempts)) return current;
+      const failed = await this.ledger.transition(id, "failed", { error: msg.slice(0, 400) });
+      await this.handleTerminal(failed);
+      return failed;
     } finally {
       this.activeIds.delete(id);
     }
+  }
+
+  private async handleTerminal(task: BackgroundTask): Promise<void> {
+    if (task.kind !== "job_acquisition" || !task.conversation_id) return;
+    if (task.status !== "completed" && task.status !== "failed") return;
+    await this.deps.notifier?.onTaskTerminal(task);
   }
 
   private async executeTaskBody(
@@ -276,6 +338,22 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
       const queries = Array.isArray(payload.queries) ? payload.queries.map(String) : undefined;
       const discovered = await discoverPublicOpportunities(this.deps.store, this.deps.search?.(), { queries });
       return { result: discovered as unknown as Json, tokens_used: 0 };
+    }
+
+    if (kind === "job_acquisition") {
+      if (!this.deps.jobAcquisition) {
+        return {
+          result: {
+            outcome_status: "failed",
+            error: "当前运行环境未启用实习僧采集执行器",
+            total_fetched: 0,
+            created_count: 0,
+            skipped_count: 0,
+          },
+          tokens_used: 0,
+        };
+      }
+      return this.deps.jobAcquisition(task, ctx);
     }
 
     if (kind === "follow_up_draft") {

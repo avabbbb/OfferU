@@ -528,6 +528,19 @@ export class AgentHost {
     }
   }
 
+  /**
+   * Read-only busy probe for the background notifier. A turn is in flight when
+   * this process has a phase, or when the latest run waits for approval/Ask.
+   */
+  async isConversationBusy(conversationId: string): Promise<boolean> {
+    const id = String(conversationId || "").trim();
+    if (!id) return false;
+    if (this.conversationPhase.has(id)) return true;
+    const [latest] = await this.state.listRuns({ conversation_id: id, limit: 1 });
+    if (!latest) return false;
+    return (await this.state.pendingInputRequests(latest.id)).length > 0;
+  }
+
   /** GET /api/agent/runtime — EmbeddedAgentRuntimeProvider.status(). */
   status(): Json {
     return {
@@ -1265,6 +1278,8 @@ export class AgentHost {
         softLimit: maxSteps,
         hardLimit: maxSteps + 1,
         signal: activeRun.controller.signal,
+        runId,
+        conversationId: convId,
         reasoningEffort: options.reasoning_effort || "",
         takeSteering: () => {
           const taken = activeRun.steering.splice(0, activeRun.steering.length);
@@ -1346,7 +1361,6 @@ export class AgentHost {
         streamGuard: this.deps.streamGuard,
         compaction: this.deps.compaction ?? compactionPolicyFor(contextWindow),
         onSavePoint: (messages) => state.store.putSession(runId, messages),
-        runId,
         emit: async (event) => {
           switch (event.type) {
             case "text_delta": {
@@ -1684,7 +1698,12 @@ export class AgentHost {
       }
       let execRes: AgentToolResult;
       try {
-        execRes = await tool.execute(args, { callId: item.tool_call_id, runId, signal });
+        execRes = await tool.execute(args, {
+          callId: item.tool_call_id,
+          runId,
+          signal,
+          conversationId: run.conversation_id,
+        });
       } catch (cause) {
         const failure = classifyToolError(cause, item.tool);
         execRes = { text: JSON.stringify(failure), isError: true, details: failure };
