@@ -57,11 +57,11 @@ export const SOURCE_DEFINITIONS: readonly SourceDefinition[] = [
   {
     id: "moka",
     label: "Moka",
-    session_kind: "browser",
+    session_kind: "http",
     default_enabled: true,
     requires_login: false,
-    capabilities: caps({ max_pages: 5 }),
-    note: "Moka 官网公开职位；租户配置与 AES 参数按站点读取。",
+    capabilities: caps({ max_pages: 5, requests_per_minute: 200 }),
+    note: "Moka 官网公开职位；匿名 JSON + AES-CBC 响应解密，租户配置按站点读取。",
   },
   {
     id: "ats_greenhouse",
