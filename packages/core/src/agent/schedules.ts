@@ -4,6 +4,7 @@
 // persisted cleanly in existing `doc(kind="note", schedule_spec: {...})` — zero schema migration,
 // works identically in Browser IndexedDB, Companion SQLite, S3/R2 Sync, and Obsidian Career Vault.
 
+import { nowIso as localNowIso } from "../labels";
 import { deleteRecord, overview, saveRecord } from "../operations";
 import { CoreError, type CoreContext, type CoreStore, type StoredRecord } from "../types";
 import type { ReasoningEngine } from "./autonomy";
@@ -70,33 +71,36 @@ export function computeNextRunIso(
   spec: Pick<CareerScheduleSpec, "cadence" | "time_of_day" | "day_of_week" | "interval_hours">,
   nowIso: string,
 ): string {
-  const base = new Date(nowIso.includes("T") ? nowIso : `${nowIso}T09:00:00`);
-  if (Number.isNaN(base.getTime())) return `${nowIso.slice(0, 10)}T${spec.time_of_day || "09:00"}`;
+  // nowIso 是用户时区的墙钟；这里只做墙钟上的日历运算，统一按 UTC 字段算，跟进程时区无关。
+  const raw = String(nowIso ?? "");
+  const wall = /([Zz]|[+-]\d{2}:?\d{2})$/.test(raw) && !Number.isNaN(Date.parse(raw)) ? localNowIso(new Date(raw)) : raw;
+  const base = new Date(`${wall.includes("T") ? wall.slice(0, 19) : `${wall}T09:00:00`}Z`);
+  if (Number.isNaN(base.getTime())) return `${raw.slice(0, 10)}T${spec.time_of_day || "09:00"}`;
+  const fmt = (d: Date) => d.toISOString().slice(0, 16);
 
   if (spec.cadence === "interval_hours") {
     const hrs = Math.max(1, Math.min(168, Math.trunc(Number(spec.interval_hours) || 6)));
-    const next = new Date(base.getTime() + hrs * 3600_000);
-    return `${next.getFullYear()}-${pad2(next.getMonth() + 1)}-${pad2(next.getDate())}T${pad2(next.getHours())}:${pad2(next.getMinutes())}`;
+    return fmt(new Date(base.getTime() + hrs * 3600_000));
   }
 
   const [hh, mm] = (spec.time_of_day || "09:00").split(":").map((v) => Number(v) || 0);
   const candidate = new Date(base.getTime());
-  candidate.setHours(hh, mm, 0, 0);
-  if (candidate.getTime() <= base.getTime()) candidate.setDate(candidate.getDate() + 1);
+  candidate.setUTCHours(hh, mm, 0, 0);
+  if (candidate.getTime() <= base.getTime()) candidate.setUTCDate(candidate.getUTCDate() + 1);
 
   if (spec.cadence === "weekdays") {
-    while (candidate.getDay() === 0 || candidate.getDay() === 6) {
-      candidate.setDate(candidate.getDate() + 1);
+    while (candidate.getUTCDay() === 0 || candidate.getUTCDay() === 6) {
+      candidate.setUTCDate(candidate.getUTCDate() + 1);
     }
   } else if (spec.cadence === "weekly") {
     const wantedIsoDay = Math.max(1, Math.min(7, Math.trunc(Number(spec.day_of_week) || 5)));
     const wantedJsDay = wantedIsoDay === 7 ? 0 : wantedIsoDay;
-    for (let i = 0; i < 7 && candidate.getDay() !== wantedJsDay; i += 1) {
-      candidate.setDate(candidate.getDate() + 1);
+    for (let i = 0; i < 7 && candidate.getUTCDay() !== wantedJsDay; i += 1) {
+      candidate.setUTCDate(candidate.getUTCDate() + 1);
     }
   }
 
-  return `${candidate.getFullYear()}-${pad2(candidate.getMonth() + 1)}-${pad2(candidate.getDate())}T${pad2(candidate.getHours())}:${pad2(candidate.getMinutes())}`;
+  return fmt(candidate);
 }
 
 /** Natural-language parser turning a plain Chinese/English instruction into a structured schedule spec. */

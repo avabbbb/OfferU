@@ -71,7 +71,9 @@ export function parseDemoPackage(raw: unknown): DemoPackage {
 }
 
 export function packageFilename(now = new Date()): string {
-  const stamp = now.toISOString().slice(0, 16).replace(/[-:T]/g, "");
+  // 文件名用用户本地时间，不用 UTC（香港凌晨导出不该标成前一天）。
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}${pad(now.getHours())}${pad(now.getMinutes())}`;
   return `offeru-demo-${stamp}.json`;
 }
 

@@ -3,6 +3,7 @@
 
 import { CoreError, type CoreContext, type CoreStore, type Json } from "../types";
 import { findJobByUrl, saveRecord } from "../operations";
+import { todayIso } from "../labels";
 import type { BackgroundTask } from "./background-tasks";
 
 export type AcquisitionSourceId = "shixiseng";
@@ -130,7 +131,7 @@ export function formatAcquisitionSummary(input: AcquisitionInput): string {
 }
 
 function batchTag(task: BackgroundTask, today: string): string {
-  const date = today.replace(/[^0-9]/g, "").slice(0, 8) || new Date().toISOString().slice(0, 10).replace(/-/g, "");
+  const date = today.replace(/[^0-9]/g, "").slice(0, 8) || todayIso().replace(/-/g, "");
   const suffix = task.id.replace(/[^A-Za-z0-9]/g, "").slice(-6) || "000000";
   return `采集批次:${date}-${suffix}`;
 }

@@ -103,11 +103,84 @@ export function brief(record: StoredRecord): StoredRecord & { label: string } {
   return out;
 }
 
-export function todayIso(now = new Date()): string {
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+// ---------------------------------------------------------------------------
+// 用户时区。「今天」「现在几点」是给用户看的墙钟，不能跟着进程时区走（容器 / CI / 远端 Agent 常是 UTC，
+// 香港凌晨 01:17 会被算成前一天）。解析顺序：setUserTimeZone() 显式设置 → OFFERU_TZ → TZ → Intl 默认 → UTC。
+// 存储用的 toISOString() UTC 时间戳不走这里。
+
+let explicitTimeZone: string | null = null;
+const formatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function zonedFormatter(timeZone: string): Intl.DateTimeFormat | null {
+  const cached = formatterCache.get(timeZone);
+  if (cached) return cached;
+  try {
+    const formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    formatterCache.set(timeZone, formatter);
+    return formatter;
+  } catch {
+    return null;
+  }
+}
+
+function validTimeZone(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  let value = raw.trim();
+  if (value.startsWith(":")) value = value.slice(1); // POSIX TZ=":Asia/Hong_Kong"
+  if (!value) return null;
+  return zonedFormatter(value) ? value : null;
+}
+
+/** 显式设置用户时区（如来自设置 / 档案）；传 null 清除，回到环境变量解析。无效值返回 false 且不生效。 */
+export function setUserTimeZone(timeZone: string | null): boolean {
+  if (timeZone === null) {
+    explicitTimeZone = null;
+    return true;
+  }
+  const valid = validTimeZone(timeZone);
+  if (!valid) return false;
+  explicitTimeZone = valid;
+  return true;
+}
+
+/** 当前用户时区（IANA 名）。 */
+export function userTimeZone(): string {
+  const env = typeof process !== "undefined" && process?.env ? process.env : {};
+  return explicitTimeZone
+    ?? validTimeZone(env.OFFERU_TZ)
+    ?? validTimeZone(env.TZ)
+    ?? validTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone)
+    ?? "UTC";
+}
+
+/** date 在 timeZone 里的墙钟各字段。 */
+export function zonedParts(date: Date, timeZone = userTimeZone()): { year: string; month: string; day: string; hour: string; minute: string; second: string } {
+  const formatter = zonedFormatter(timeZone) ?? zonedFormatter("UTC")!;
+  const parts: Record<string, string> = {};
+  for (const part of formatter.formatToParts(date)) parts[part.type] = part.value;
+  return {
+    year: parts.year,
+    month: parts.month,
+    day: parts.day,
+    hour: parts.hour === "24" ? "00" : parts.hour,
+    minute: parts.minute,
+    second: parts.second,
+  };
+}
+
+/** 用户时区里的今天，YYYY-MM-DD。 */
+export function todayIso(now = new Date(), timeZone = userTimeZone()): string {
+  const p = zonedParts(now, timeZone);
+  return `${p.year}-${p.month}-${p.day}`;
 }
 
 export function dayOf(value: unknown): string | null {
@@ -115,15 +188,25 @@ export function dayOf(value: unknown): string | null {
   return value.slice(0, 10);
 }
 
+/** 纯日历加减天数（YYYY-MM-DD 进、YYYY-MM-DD 出），与时区无关。 */
 export function addDays(iso: string, days: number): string {
-  const date = new Date(`${iso}T12:00:00`);
-  date.setDate(date.getDate() + days);
-  return todayIso(date);
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  const date = m ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))) : new Date(`${todayIso()}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
 }
 
-export function nowIso(date = new Date()): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+/** 用户时区里的当前墙钟，YYYY-MM-DDTHH:mm:ss（不带偏移）。 */
+export function nowIso(date = new Date(), timeZone = userTimeZone()): string {
+  const p = zonedParts(date, timeZone);
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}`;
+}
+
+/** timeZone 在 date 时刻相对 UTC 的偏移（分钟，东正西负）。 */
+export function timeZoneOffsetMinutes(date = new Date(), timeZone = userTimeZone()): number {
+  const p = zonedParts(date, timeZone);
+  const asUtc = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour), Number(p.minute), Number(p.second));
+  return Math.round((asUtc - Math.floor(date.getTime() / 1000) * 1000) / 60_000);
 }
 
 export function stable(value: unknown): string {

@@ -13,6 +13,7 @@ import { preferenceRules } from "./agent/prompt";
 import { listDistilledSkills } from "./agent/rsi";
 import { listCareerSchedules } from "./agent/schedules";
 import { exportCareerVault } from "./career-vault";
+import { userTimeZone } from "./labels";
 import { overview } from "./operations";
 import { CoreError, isCoreError, type CoreContext, type CoreStore, type Json, type StoredRecord } from "./types";
 
@@ -26,6 +27,8 @@ export interface ByoaContextPack {
   schema_version: "offeru.byoa.context.v1";
   generated_at: string;
   today: string;
+  /** IANA 时区；today / generated_at 都是这个时区的墙钟。 */
+  timezone: string;
   overview: {
     stage: string;
     next_step: { title: string; why: string; link: string };
@@ -79,7 +82,7 @@ export async function buildByoaContextPack(
   const query = typeof options.query === "string" && options.query.trim() ? options.query.trim().slice(0, 200) : null;
   const maxMemories = Math.max(5, Math.min(60, Math.trunc(options.maxMemories ?? 25)));
 
-  const cacheKey = `byoa:ctx:${ctx.today}:${jobId ?? ""}:${query ?? ""}:${maxMemories}`;
+  const cacheKey = `byoa:ctx:${ctx.today}:${userTimeZone()}:${jobId ?? ""}:${query ?? ""}:${maxMemories}`;
   const cached = await epochCached(store, cacheKey, async () => {
     const [view, profile, goal, memIndex, prefs, specialties, schedules, vault, jobDetail] = await Promise.all([
       overview(store, ctx),
@@ -127,6 +130,7 @@ export async function buildByoaContextPack(
       schema_version: "offeru.byoa.context.v1" as const,
       generated_at: ctx.now,
       today: view.today,
+      timezone: userTimeZone(),
       overview: {
         stage: view.stage,
         next_step: view.next_step,
