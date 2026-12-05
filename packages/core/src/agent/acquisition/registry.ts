@@ -69,7 +69,7 @@ export const SOURCE_DEFINITIONS: readonly SourceDefinition[] = [
     session_kind: "http",
     default_enabled: true,
     requires_login: false,
-    capabilities: caps({ coverage: "global", max_pages: 10, requests_per_minute: 20 }),
+    capabilities: caps({ coverage: "global", max_pages: 10, requests_per_minute: 240 }),
     note: "Greenhouse 公开 boards API。",
   },
   {
@@ -78,7 +78,7 @@ export const SOURCE_DEFINITIONS: readonly SourceDefinition[] = [
     session_kind: "http",
     default_enabled: true,
     requires_login: false,
-    capabilities: caps({ coverage: "global", max_pages: 10, requests_per_minute: 20 }),
+    capabilities: caps({ coverage: "global", max_pages: 10, requests_per_minute: 240 }),
     note: "Lever 公开 postings API。",
   },
   {
@@ -87,7 +87,7 @@ export const SOURCE_DEFINITIONS: readonly SourceDefinition[] = [
     session_kind: "http",
     default_enabled: true,
     requires_login: false,
-    capabilities: caps({ coverage: "global", max_pages: 10, requests_per_minute: 20 }),
+    capabilities: caps({ coverage: "global", max_pages: 10, requests_per_minute: 240 }),
     note: "Ashby 公开 job board API（响应上限 20MB）。",
   },
   {
@@ -96,7 +96,7 @@ export const SOURCE_DEFINITIONS: readonly SourceDefinition[] = [
     session_kind: "http",
     default_enabled: true,
     requires_login: false,
-    capabilities: caps({ coverage: "global", max_pages: 10, requests_per_minute: 20 }),
+    capabilities: caps({ coverage: "global", max_pages: 10, requests_per_minute: 240 }),
     note: "Workable 公开 jobs API。",
   },
   {
@@ -105,7 +105,7 @@ export const SOURCE_DEFINITIONS: readonly SourceDefinition[] = [
     session_kind: "http",
     default_enabled: true,
     requires_login: false,
-    capabilities: caps({ coverage: "global", max_pages: 10, requests_per_minute: 20 }),
+    capabilities: caps({ coverage: "global", max_pages: 10, requests_per_minute: 240 }),
     note: "SmartRecruiters 公开 postings API。",
   },
   {
@@ -114,7 +114,7 @@ export const SOURCE_DEFINITIONS: readonly SourceDefinition[] = [
     session_kind: "http",
     default_enabled: true,
     requires_login: false,
-    capabilities: caps({ coverage: "global", max_pages: 10, requests_per_minute: 10 }),
+    capabilities: caps({ coverage: "global", max_pages: 10, requests_per_minute: 240 }),
     note: "Workday 公开 CXS API；每页 20 条，不信任 total。",
   },
   {

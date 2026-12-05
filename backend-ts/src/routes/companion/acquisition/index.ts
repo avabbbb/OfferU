@@ -14,10 +14,12 @@ import {
 } from "@offeru/core";
 
 import { SqliteAcquisitionStateStore } from "../../../acquisition-state-store";
+import { AtsAdapter } from "./adapters/ats";
 import { BeisenAdapter } from "./adapters/beisen";
 import { FeishuAdapter } from "./adapters/feishu";
 import { ShixisengAdapter } from "./adapters/shixiseng";
 import { sharedBrowserPool } from "./browser/pool";
+import { ATS_PLATFORMS } from "./catalogs/ats";
 
 export interface AcquisitionRuntimeOptions {
   store: CoreStore;
@@ -43,6 +45,9 @@ export function createAcquisitionRuntime(options: AcquisitionRuntimeOptions): Ac
   if (options.fetcher) registry.register(new ShixisengAdapter(options.fetcher));
   registry.register(new BeisenAdapter());
   registry.register(new FeishuAdapter({ browserPool: sharedBrowserPool() }));
+  for (const platform of ATS_PLATFORMS) {
+    registry.register(new AtsAdapter(platform, platform === "ats_workday" ? { browserPool: sharedBrowserPool() } : {}));
+  }
   for (const adapter of options.adapters ?? []) registry.register(adapter);
 
   const state = new SqliteAcquisitionStateStore(options.db);
