@@ -1753,7 +1753,7 @@ input {
   background: #cbd5e1;
 }
 
-/* ── v4 Notebook Companion（手账陪伴风，ref 《我要做计划》× OfferU 奶蛙）──────
+/* ── v4 Notebook Companion（手账陪伴风，ref 《我要做计划》× OfferU 笑弧标）──────
  * 与网页版 frontend/src/styles/design-tokens.css v4 保持完全一致：
  * 温暖 20px 方格手账纸画布 + 1.5px 利落手绘墨线卡片 + 奶油黄高光选中态 + 活页环 + 糖果荧光胶带标签。 */
 :root:not([data-theme="dark"]) {
@@ -1814,10 +1814,10 @@ input {
   :root:not([data-theme="dark"]) { --ou-motion-fast: 0ms; --ou-motion-base: 0ms; }
 }
 
-.brand-mascot {
+.brand-logo {
   width: 30px;
   height: 30px;
-  object-fit: contain;
+  color: var(--text-main);
   display: block;
   margin: 0 auto 4px;
   flex-shrink: 0;
@@ -1977,7 +1977,7 @@ input {
 }
 :root:not([data-theme="dark"]) .text-action:hover { background: var(--ou-paper-warm); color: var(--ou-text-primary); }
 
-/* 当前页活页卡片 + 奶蛙手账贴士卡 */
+/* 当前页活页卡片 + 使用小贴士卡 */
 :root:not([data-theme="dark"]) .cart-hero-card {
   position: relative;
   margin-top: 6px;

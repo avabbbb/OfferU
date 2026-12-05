@@ -32,3 +32,8 @@
 - 浅色模式没动。
 - 选中态的奶油黄、Agent 紫在纯灰底上比原来略跳，先保持，看用户反馈。
 - 插件里蓝色的链接字与「读取中」胶囊仍是蓝色，和网页版墨黑主色不一致，未改。
+
+## 补充：插件图标换成 OfferU 笑弧标
+插件左上角原来是奶蛙头像（12-03 已决定弃用奶蛙）。现在换成内联 SVG：粗笔画「U」+ 黄色笑弧，取自 `frontend/public/offeru-mark.svg` 字标。「U」用 `currentColor` 跟随 `--text-main`，深浅色自动切换；「奶蛙手账贴士」改名「使用小贴士」。`static/mascot.webp` 暂留未删。
+
+![插件笑弧标（浅/深）](assets/dark-neutral-2026-12/extension-logo-mark.webp)
