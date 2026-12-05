@@ -10,6 +10,7 @@ import {
   type TaskNotificationState,
 } from "./background-tasks";
 import { safeRedact } from "./safe-redact";
+import { sourceLabel } from "./acquisition/registry";
 import {
   cleanConversationMessages,
   type AgentRunStore,
@@ -45,6 +46,10 @@ function agentAlreadyReported(messages: ConversationMessage[], task: BackgroundT
   const batchSuffix = batchTag.includes("-") ? batchTag.slice(batchTag.lastIndexOf("-") + 1) : "";
   return messages.some((message) => {
     if (message.role !== "assistant") return false;
+    // Our own wait/final notifications are not Agent reports; a wait message
+    // must never suppress the eventual final message.
+    if (message.background_task_id === task.id) return false;
+    if (message.notification_id?.startsWith("bg_notify:")) return false;
     const identity = message.content.includes(task.id)
       || Boolean(batchTag && message.content.includes(batchTag))
       || Boolean(batchSuffix && message.content.includes(batchSuffix));
@@ -59,34 +64,52 @@ export function formatTaskNotification(task: BackgroundTask): string {
   const outcome = typeof result.outcome_status === "string"
     ? result.outcome_status
     : task.status;
-  const statusLabel = outcome === "completed"
-    ? "已完成"
-    : outcome === "partial"
-      ? "部分完成"
-      : outcome === "failed" || task.status === "failed"
-        ? "失败"
-        : outcome;
+  const waiting = task.status === "waiting_user_action" || outcome === "waiting_user_action";
+  const statusLabel = waiting
+    ? "等待你的操作"
+    : outcome === "completed"
+      ? "已完成"
+      : outcome === "partial"
+        ? "部分完成"
+        : outcome === "failed" || task.status === "failed"
+          ? "失败"
+          : outcome;
   const sources = asStrings(payload.source_ids);
-  const sourceLabel = sources.length ? sources.map((source) => source === "shixiseng" ? "实习僧" : source).join("、") : "实习僧";
+  const sourceNames = sources.length ? sources.map((source) => sourceLabel(source)).join("、") : "实习僧";
+  const rawActions = Array.isArray(result.actions_required)
+    ? result.actions_required
+    : result.action_required !== undefined
+      ? [result.action_required]
+      : [];
+  const actions = rawActions.filter((action): action is Json => Boolean(action) && typeof action === "object" && !Array.isArray(action));
   const keywords = asStrings(payload.keywords).join("、")
     || asStrings(payload.query).join("、")
     || (typeof payload.query === "string" ? payload.query : "");
   const location = typeof payload.location === "string" ? payload.location.trim() : "";
   const total = asNumber(result.total_fetched);
   const created = asNumber(result.created_count);
+  const updated = asNumber(result.updated_count);
   const skipped = asNumber(result.skipped_count);
   const batch = typeof result.batch_tag === "string" ? result.batch_tag.trim() : "";
   const warnings = asStrings(result.warnings);
   const error = String(task.error || result.error || "").trim();
-  const nextStep = outcome === "failed"
-    ? "请检查失败原因后重试，或调整关键词/城市再试。"
-    : "可去岗位页 Inbox 查看新岗位，或让助手继续筛选。";
+  const nextStep = waiting
+    ? "处理完后在对话里说「继续」，会重新运行本次来源。"
+    : outcome === "failed"
+      ? "请检查失败原因后重试，或调整关键词/城市再试。"
+      : "可去岗位页 Inbox 查看新岗位，或让助手继续筛选。";
+  const actionLines = actions.map((action) => {
+    const source = String(action.source ?? "");
+    const message = String(action.message ?? "").trim();
+    return `${sourceLabel(source)}：${message || "需要你处理"}`;
+  });
 
   return safeRedact([
-    `后台采集${statusLabel}：${sourceLabel}`,
+    `后台采集${statusLabel}：${sourceNames}`,
     keywords ? `关键词：${keywords}` : "",
     location ? `城市：${location}` : "",
-    `总抓取：${total}｜新增：${created}｜跳过：${skipped}`,
+    actionLines.length ? `需要你处理：\n${actionLines.join("\n")}` : "",
+    !waiting ? `总抓取：${total}｜新增：${created}${updated ? `｜更新：${updated}` : ""}｜跳过：${skipped}` : "",
     batch ? `批次：${batch}` : "",
     warnings.length ? `警告：${warnings.join("；")}` : "",
     error ? `错误：${error}` : "",
@@ -110,7 +133,7 @@ export class TaskNotifier {
   /** Terminal hook: prepare the durable notification, then attempt one delivery. */
   async onTaskTerminal(task: BackgroundTask): Promise<BackgroundTask | null> {
     if (task.kind !== "job_acquisition" || !task.conversation_id) return null;
-    if (task.status !== "completed" && task.status !== "failed") return null;
+    if (task.status !== "completed" && task.status !== "failed" && task.status !== "waiting_user_action") return null;
     const pending = await this.deps.ledger.markNotificationPending(task.id);
     if (!pending) return null;
     return this.deliverTask(pending);
@@ -161,7 +184,15 @@ export class TaskNotifier {
       });
     }
 
-    const content = formatTaskNotification(task);
+    const notificationTask = notify.phase && notify.payload
+      ? {
+        ...task,
+        status: notify.phase === "wait" ? "waiting_user_action" as const : task.status,
+        result: notify.payload,
+        ...(notify.phase === "wait" ? { error: "" } : {}),
+      }
+      : task;
+    const content = formatTaskNotification(notificationTask);
     const notificationId = notify.idempotency_key || `bg_notify:v1:${task.id}`;
     const entryId = notify.entry_id || `entry_bg_notify_${task.id}`;
     const conversationId = task.conversation_id;
@@ -174,7 +205,7 @@ export class TaskNotifier {
         const entryExists = entries.some((entry) => entry.id === entryId);
         const messages = cleanConversationMessages(conversation.messages);
         const messageExists = messages.some((message) => message.notification_id === notificationId);
-        const agentReported = agentAlreadyReported(messages, task);
+        const agentReported = task.status !== "waiting_user_action" && agentAlreadyReported(messages, task);
 
         // Four-branch repair: entry-only, message-only, both, or neither.
         // Skip entirely when the creating Agent run already reported this task.

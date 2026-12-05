@@ -24,8 +24,9 @@ import { NodeSuperAgentRuntime } from "./routes/companion/super-agent";
 import { SqliteBackgroundTaskStore } from "./routes/companion/background-store";
 import { CompanionAutonomyScheduler } from "./routes/companion/scheduler";
 import { ShixisengFetcher } from "./routes/companion/shixiseng";
+import { createAcquisitionRuntime, envSourceEnabled } from "./routes/companion/acquisition";
 import { resolveReasoningEngine } from "./routes/career-os";
-import { CoreError, TaskNotifier, defaultAutonomyPolicy, executeJobAcquisitionTask, listAcquisitionSources, normalizeAutonomyPolicy, withHotCache, type AcquisitionInput } from "@offeru/core";
+import { CoreError, TaskNotifier, consentStatus, defaultAutonomyPolicy, normalizeAutonomyPolicy, withHotCache, type AcquisitionInput } from "@offeru/core";
 import { llmFromEnv } from "./llm-env";
 import { openStore } from "./store";
 import { createMcpHttpHandler } from "./mcpHttp";
@@ -81,6 +82,17 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
     ...overrides,
   };
   if (!("autonomyScheduler" in overrides)) {
+    const sourceEnabled = (id: Parameters<typeof envSourceEnabled>[0]) => envSourceEnabled(id);
+    const acquisition = createAcquisitionRuntime({
+      store: hotStore,
+      db: store.db,
+      fetcher: deps.jobAcquisitionFetcher,
+      sourceEnabled,
+      consent: async () => {
+        const record = deps.consent ? await deps.consent.load().catch(() => null) : null;
+        return consentStatus(record).agreed === true;
+      },
+    });
     const taskStore = new SqliteBackgroundTaskStore(store);
     const scheduler = new CompanionAutonomyScheduler({
       store: hotStore,
@@ -92,12 +104,14 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
       resolveEngine: (policy) => resolveReasoningEngine(deps, policy),
       search,
       mail: () => deps.mail?.client() ?? null,
-      jobAcquisition: deps.jobAcquisitionFetcher
-        ? async (task, ctx) => ({
-          result: await executeJobAcquisitionTask(deps.store, task, deps.jobAcquisitionFetcher!, ctx),
+      jobAcquisition: async (task, ctx) => {
+        const result = await acquisition.service.executeTask(task, ctx);
+        return {
+          result,
           tokens_used: 0,
-        })
-        : undefined,
+          needs_user_action: result.outcome_status === "waiting_user_action",
+        };
+      },
       autoStart: true,
     });
     deps.autonomyScheduler = scheduler;
@@ -111,21 +125,23 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
       deps.taskNotifier = notifier;
     }
     const ledgers = scheduler.ledger;
-    const shixisengEnabled = !["0", "false", "off"].includes(String(process.env.OFFERU_ENABLE_SHIXISENG || "").trim().toLowerCase());
     deps.jobAcquisition = {
-      sources: () => listAcquisitionSources().map((source) => ({
-        ...source,
-        enabled: shixisengEnabled,
-        ready: shixisengEnabled,
-        note: shixisengEnabled ? source.note : "OFFERU_ENABLE_SHIXISENG=false，已关闭实习僧采集。",
-      })),
+      sources: () => acquisition.sources(),
       enqueue: async (input: AcquisitionInput & { conversationId?: string; runId?: string }) => {
-        if (!shixisengEnabled) throw new CoreError("实习僧采集未启用（OFFERU_ENABLE_SHIXISENG=false）", "invalid");
+        const labels = input.source_ids.map((id) => acquisition.registry.definition(id)?.label ?? id).join("、");
         const { task } = await ledgers.enqueue({
           kind: "job_acquisition",
-          title: `实习僧岗位采集：${input.keywords.join("、")}`,
+          title: `${labels}岗位采集：${input.keywords.join("、")}`,
           trigger: "manual",
-          dedup_key: `job:${input.conversationId || ""}:${input.keywords.join(",")}:${input.location}:${input.max_results}`,
+          dedup_key: [
+            "job",
+            input.conversationId || "",
+            [...input.source_ids].sort().join("+"),
+            input.keywords.join(","),
+            input.location,
+            input.max_results,
+            input.hire_type,
+          ].join(":"),
           conversation_id: input.conversationId,
           origin_run_id: input.runId,
           payload: {
@@ -134,6 +150,9 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
             keywords: input.keywords,
             location: input.location,
             max_results: input.max_results,
+            hire_type: input.hire_type,
+            include_login_sources: input.include_login_sources,
+            include_boss: input.include_boss,
           },
         });
         void scheduler.tick({ manualTrigger: true }).catch(() => undefined);
@@ -144,7 +163,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
           ? [await ledgers.store.getTask(filter.task_id)]
           : filter.conversationId
             ? await ledgers.store.listTasksByConversation(filter.conversationId, filter.limit ?? 5)
-            : await ledgers.store.listTasksByStatus(["queued", "running", "completed", "failed"], filter.limit ?? 5);
+            : await ledgers.store.listTasksByStatus(["queued", "running", "waiting_user_action", "completed", "failed"], filter.limit ?? 5);
         const jobTasks = tasks.filter((task): task is NonNullable<typeof task> => Boolean(task) && task!.kind === "job_acquisition");
         const summaries = jobTasks.map((task) => ({
           task_id: task.id,
@@ -152,11 +171,15 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
           outcome_status: task.result?.outcome_status ?? null,
           total_fetched: task.result?.total_fetched ?? 0,
           created_count: task.result?.created_count ?? 0,
+          updated_count: task.result?.updated_count ?? 0,
           skipped_count: task.result?.skipped_count ?? 0,
           batch_tag: task.result?.batch_tag ?? "",
           warnings: Array.isArray(task.result?.warnings) ? task.result.warnings : [],
+          actions_required: Array.isArray(task.result?.actions_required) ? task.result.actions_required : [],
+          source_results: Array.isArray(task.result?.source_results) ? task.result.source_results : [],
           error: task.error,
           notification_status: task.notify?.status ?? "none",
+          notification_phase: task.notify?.phase ?? null,
           updated_at: task.updated_at,
         }));
         const failed = jobTasks.find((task) => task.notify?.status === "failed_permanent");

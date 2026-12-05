@@ -511,7 +511,7 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
   },
   {
     name: "job_acquisition_status",
-    description: "只读查询实习僧采集来源是否就绪，以及当前会话/指定任务的最新采集状态与计数（不含原始 JD、Cookie 或 API key）。",
+    description: "只读查询 14 个岗位来源是否就绪/已开启，以及当前会话/指定任务的最新采集状态、分源计数与待用户处理动作（不含原始 JD、Cookie 或 API key）。",
     inputSchema: {
       additionalProperties: false,
       properties: {
@@ -524,14 +524,27 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
   },
   {
     name: "run_job_acquisition",
-    description: "确认后向后台队列提交一次实习僧岗位采集（v1 仅 shixiseng）；立即返回 queued + task_id，不阻塞对话，不伪造已入库结果。",
+    description: "向后台队列提交一次多来源岗位采集（最多 14 个来源）；立即返回 queued + task_id，不阻塞对话，不伪造已入库结果。登录态风控站默认关闭，未开启/未同意时挂起等待用户操作。",
     inputSchema: {
       additionalProperties: false,
       properties: {
-        source_ids: { items: { type: "string" }, minItems: 1, maxItems: 1, type: "array", description: "v1 仅允许 [\"shixiseng\"]", title: "Source Ids" },
+        source_ids: {
+          items: {
+            enum: ["shixiseng", "beisen", "feishu", "moka", "ats_greenhouse", "ats_lever", "ats_ashby", "ats_workable", "ats_smartrecruiters", "ats_workday", "boss", "zhilian", "job51", "liepin"],
+            type: "string",
+          },
+          minItems: 1,
+          maxItems: 14,
+          type: "array",
+          description: "来源 id 列表，可多选；登录态站（boss/zhilian/job51/liepin）需用户已开启并同意条款",
+          title: "Source Ids",
+        },
         query: { minLength: 1, type: "string", description: "关键词；多个用逗号/顿号/分号/竖线/换行分隔，最多 5 个", title: "Query" },
         location: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "城市（可选）", title: "Location" },
-        max_results: { default: 30, maximum: 100, minimum: 1, type: "integer", description: "最多抓取 1–100 条，默认 30", title: "Max Results" },
+        max_results: { default: 30, maximum: 100, minimum: 1, type: "integer", description: "每个来源最多抓取 1–100 条，默认 30", title: "Max Results" },
+        hire_type: { enum: ["intern", "campus", "experienced", "any"], type: "string", default: "any", description: "招聘类型；默认 any", title: "Hire Type" },
+        include_login_sources: { type: "boolean", default: false, description: "是否允许自动纳入已开启且已登录的登录态来源（旧字段 include_boss 仍兼容）", title: "Include Login Sources" },
+        include_boss: { type: "boolean", default: false, description: "兼容旧调用的别名：true 等价于 include_login_sources=true", title: "Include Boss" },
       },
       required: ["source_ids", "query"],
       title: "RunJobAcquisitionIn",

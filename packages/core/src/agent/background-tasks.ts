@@ -21,6 +21,7 @@ export type BackgroundTaskStatus =
   | "running"
   | "paused"
   | "waiting_approval"
+  | "waiting_user_action"
   | "completed"
   | "failed"
   | "cancelled";
@@ -31,6 +32,10 @@ export interface TaskNotificationState {
   status: "none" | "pending" | "delivering" | "delivered" | "failed_permanent";
   idempotency_key: string;
   entry_id: string;
+  /** A waiting task notifies once in `wait`, then once again in `final` after resume. */
+  phase?: "wait" | "final";
+  /** Result snapshot for this phase, so a delayed wait still renders its own actions. */
+  payload?: Json;
   delivery_attempts: number;
   busy_retries: number;
   next_attempt_at: string | null;
@@ -85,10 +90,11 @@ export interface BackgroundTaskStore {
 }
 
 const VALID_TRANSITIONS: Readonly<Record<BackgroundTaskStatus, readonly BackgroundTaskStatus[]>> = {
-  queued: ["running", "paused", "waiting_approval", "cancelled", "failed"],
-  running: ["completed", "failed", "paused", "waiting_approval", "cancelled", "queued"],
+  queued: ["running", "paused", "waiting_approval", "waiting_user_action", "cancelled", "failed"],
+  running: ["completed", "failed", "paused", "waiting_approval", "waiting_user_action", "cancelled", "queued"],
   paused: ["queued", "cancelled"],
   waiting_approval: ["queued", "cancelled", "completed"],
+  waiting_user_action: ["queued", "cancelled", "failed", "completed"],
   completed: [],
   failed: ["queued"],
   cancelled: [],
@@ -99,7 +105,20 @@ export const ACTIVE_TASK_STATUSES: ReadonlySet<BackgroundTaskStatus> = new Set([
   "running",
   "paused",
   "waiting_approval",
+  "waiting_user_action",
 ]);
+
+/** The notification a task should have right now, based on status + attempt. */
+export function taskNotificationPhase(task: BackgroundTask): { phase: "wait" | "final"; key: string; entryId: string } | null {
+  if (task.status !== "waiting_user_action" && task.status !== "completed" && task.status !== "failed") return null;
+  const phase = task.status === "waiting_user_action" ? "wait" : "final";
+  const attempt = Math.max(1, task.attempts || 1);
+  return {
+    phase,
+    key: `bg_notify:${phase}:v1:${task.id}:${attempt}`,
+    entryId: `entry_bg_notify_${phase}_${task.id}_${attempt}`,
+  };
+}
 
 export function assertTaskTransition(taskId: string, from: BackgroundTaskStatus, to: BackgroundTaskStatus): void {
   if (from === to) return;
@@ -175,9 +194,10 @@ export class MemoryBackgroundTaskStore implements BackgroundTaskStore {
 
   async listTasksNeedingNotification(): Promise<BackgroundTask[]> {
     return [...this.tasks.values()]
-      .filter((task) => (task.status === "completed" || task.status === "failed")
-        && Boolean(task.conversation_id)
-        && (!task.notify || task.notify.status === "none"))
+      .filter((task) => {
+        const expected = taskNotificationPhase(task);
+        return Boolean(expected && task.conversation_id && task.notify?.idempotency_key !== expected.key);
+      })
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id.localeCompare(a.id))
       .map((task) => structuredClone(task));
   }
@@ -285,31 +305,43 @@ export class BackgroundTaskLedger {
     return next;
   }
 
-  /** Mark a terminal task as ready for durable conversation delivery (idempotent). */
-  async markNotificationPending(id: string): Promise<BackgroundTask | null> {
+  /**
+   * Mark a task ready for durable conversation delivery (idempotent per phase).
+   * `wait` notifies when a run needs the user; `final` notifies when the same
+   * task later finishes. The attempt number makes repeated waits distinct.
+   */
+  async markNotificationPending(id: string, phase?: "wait" | "final"): Promise<BackgroundTask | null> {
     const current = await this.store.getTask(id);
     if (!current || !current.conversation_id) return null;
-    if (current.notify?.status === "delivered") return current;
-    const base: TaskNotificationState = current.notify ?? {
-      status: "pending",
-      idempotency_key: `bg_notify:v1:${id}`,
-      entry_id: `entry_bg_notify_${id}`,
-      delivery_attempts: 0,
-      busy_retries: 0,
-      next_attempt_at: null,
-      delivered_at: null,
-      last_error: "",
-    };
-    if (current.notify && (current.notify.status === "pending" || current.notify.status === "delivering")) return current;
-    const retryAfterPermanentFailure = current.notify?.status === "failed_permanent";
+    const expected = taskNotificationPhase(current);
+    if (!expected || (phase && phase !== expected.phase)) return current;
+    if (current.notify?.idempotency_key === expected.key) {
+      if (current.notify.status === "delivered" || current.notify.status === "pending" || current.notify.status === "delivering") {
+        return current;
+      }
+    }
+    // A still-undelivered wait instruction must not be replaced by the final
+    // message. Deliver the wait first; the next reconcile adds the final.
+    if (
+      current.notify?.phase === "wait"
+      && expected.phase === "final"
+      && (current.notify.status === "pending" || current.notify.status === "delivering")
+    ) {
+      return current;
+    }
     const next: BackgroundTask = {
       ...current,
       notify: {
-        ...base,
         status: "pending",
-        ...(retryAfterPermanentFailure
-          ? { delivery_attempts: 0, busy_retries: 0, next_attempt_at: null, last_error: "" }
-          : {}),
+        idempotency_key: expected.key,
+        entry_id: expected.entryId,
+        phase: expected.phase,
+        payload: current.result ?? {},
+        delivery_attempts: 0,
+        busy_retries: 0,
+        next_attempt_at: null,
+        delivered_at: null,
+        last_error: "",
       },
       updated_at: this.now(),
     };

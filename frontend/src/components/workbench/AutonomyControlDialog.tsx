@@ -25,6 +25,7 @@ const TASK_STATUS_META: Record<BackgroundTaskView["status"], { label: string; to
   running: { label: "运行中", tone: "purple" },
   paused: { label: "已暂停", tone: "gray" },
   waiting_approval: { label: "待你审批", tone: "orange" },
+  waiting_user_action: { label: "等你处理", tone: "orange" },
   completed: { label: "已完成", tone: "green" },
   failed: { label: "失败", tone: "red" },
   cancelled: { label: "已取消", tone: "gray" },

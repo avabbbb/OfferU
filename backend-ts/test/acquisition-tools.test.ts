@@ -1,0 +1,108 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { callCoreTool, listAcquisitionSources, type BackgroundTask } from "@offeru/core";
+
+import { toolDeps } from "../src/tools";
+import { SqliteCoreStore } from "../src/store";
+
+function task(): BackgroundTask {
+  return {
+    id: "bgt_tool1",
+    kind: "job_acquisition",
+    title: "岗位采集",
+    trigger: "manual",
+    dedup_key: "tool",
+    status: "queued",
+    requires_approval: false,
+    approved_at: null,
+    executor: "",
+    payload: {},
+    result: null,
+    error: "",
+    tokens_used: 0,
+    attempts: 0,
+    recovered_from_crash: false,
+    created_at: "2026-12-05T10:00:00.000Z",
+    updated_at: "2026-12-05T10:00:00.000Z",
+    started_at: null,
+    finished_at: null,
+  };
+}
+
+describe("run_job_acquisition tool contract", () => {
+  it("passes multiple sources and the new hints to the companion", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    const enqueue = vi.fn(async (_input: unknown) => task());
+    const deps = toolDeps({
+      store,
+      jobAcquisition: {
+        sources: () => listAcquisitionSources(),
+        enqueue,
+        status: async () => ({}),
+      },
+    }, "agent", undefined, undefined, "conv_42");
+
+    const result = await callCoreTool("run_job_acquisition", {
+      source_ids: ["shixiseng", "beisen", "boss"],
+      query: "AI 产品经理",
+      location: "上海",
+      hire_type: "intern",
+      include_login_sources: true,
+    }, deps) as Record<string, unknown>;
+
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueue.mock.calls[0][0]).toMatchObject({
+      source_ids: ["shixiseng", "beisen", "boss"],
+      keywords: ["AI 产品经理"],
+      location: "上海",
+      hire_type: "intern",
+      include_login_sources: true,
+      conversationId: "conv_42",
+    });
+    expect(result).toMatchObject({ status: "queued", task_id: "bgt_tool1" });
+    expect(String(result.summary)).toContain("北森");
+    store.close();
+  });
+
+  it("keeps include_boss as a compatibility alias", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    const enqueue = vi.fn(async (_input: unknown) => task());
+    const deps = toolDeps({
+      store,
+      jobAcquisition: {
+        sources: () => listAcquisitionSources(),
+        enqueue,
+        status: async () => ({}),
+      },
+    }, "agent", undefined, undefined, "conv_43");
+
+    await callCoreTool("run_job_acquisition", {
+      source_ids: ["shixiseng"],
+      query: "算法",
+      include_boss: true,
+    }, deps);
+
+    expect(enqueue.mock.calls[0][0]).toMatchObject({ include_login_sources: true, include_boss: true });
+    store.close();
+  });
+
+  it("rejects unknown sources before enqueueing", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    const enqueue = vi.fn(async (_input: unknown) => task());
+    const deps = toolDeps({
+      store,
+      jobAcquisition: {
+        sources: () => listAcquisitionSources(),
+        enqueue,
+        status: async () => ({}),
+      },
+    }, "agent", undefined, undefined, "conv_44");
+
+    await expect(callCoreTool("run_job_acquisition", {
+      source_ids: ["shixiseng", "nope"],
+      query: "算法",
+    }, deps)).rejects.toThrow(/source_ids|未知来源|nope/);
+    expect(enqueue).not.toHaveBeenCalled();
+    store.close();
+  });
+});

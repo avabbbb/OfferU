@@ -1,0 +1,21 @@
+{
+  "Code": 200,
+  "Message": "operation success",
+  "Count": 1,
+  "Data": [
+    {
+      "Id": "live-190853050",
+      "JobAdId": 190853050,
+      "JobAdName": "高级算法设计师（导航）(J11097)",
+      "CategoryId": "2",
+      "Duty": "负责融合导航的算法研究。",
+      "Require": "博士学历，导航/通信相关专业。",
+      "LocNames": [],
+      "DetailAddress": null,
+      "Salary": null,
+      "Degree": null,
+      "PostDate": "0001-01-01T00:00:00",
+      "ChangeDate": "2026-08-26T10:28:36"
+    }
+  ]
+}

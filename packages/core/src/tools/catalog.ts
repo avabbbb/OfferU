@@ -54,8 +54,8 @@ export const TOOL_BRIEFS: Record<string, string> = {
   measure_resume_page: "测算简历 A4 单页高度、填充率与溢出风险（伴侣走 Playwright 实测，离线回退确定性估算）。",
   share_byoa_turn: "把外部 BYOA Agent 的对话回合、工具轨迹与多模态素材同步写入 OfferU 共享对话（零表迁移，可继续人工编辑）。",
   run_canvas_batch: "纯 BYOA 一键驱动 OfferU 100 并发画布批量执行多岗评估或核查，支持自动同步摘要进对话。",
-  job_acquisition_status: "只读查实习僧来源是否就绪，以及当前会话/指定任务最近采集状态与计数。",
-  run_job_acquisition: "确认后在后台采集实习僧岗位（v1 单源），立即返回 queued + task_id，不阻塞对话。",
+  job_acquisition_status: "只读查 14 个岗位来源是否就绪/已开启，以及当前会话/指定任务最近采集状态、分源计数与待处理动作。",
+  run_job_acquisition: "在后台采集多来源岗位（最多 14 源），立即返回 queued + task_id，不阻塞对话；登录态站未开启/未同意时挂起等待操作。",
 };
 
 /** Capability index groups, in the order the system prompt lists them. */

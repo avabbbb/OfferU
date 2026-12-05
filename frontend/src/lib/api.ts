@@ -1052,7 +1052,7 @@ export interface BackgroundTaskView {
   title: string;
   trigger: "schedule" | "event" | "manual";
   dedup_key: string;
-  status: "queued" | "running" | "paused" | "waiting_approval" | "completed" | "failed" | "cancelled";
+  status: "queued" | "running" | "paused" | "waiting_approval" | "waiting_user_action" | "completed" | "failed" | "cancelled";
   requires_approval: boolean;
   executor: string;
   error: string;

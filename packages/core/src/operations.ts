@@ -198,6 +198,17 @@ export function jobUrlKey(value: unknown): string {
     if (boss) return `boss:${boss[1]}`;
     const xhs = host.endsWith("xiaohongshu.com") ? /(?:explore|item).([0-9A-Za-z]+)/.exec(path) : null;
     if (xhs) return `xhs:${xhs[1]}`;
+    // 智联/51job/猎聘：只认明确的详情页路径，搜索页或未知路径继续走通用 URL key，避免把不同岗位误判成同一个。
+    const zhilian = host.endsWith("zhaopin.com")
+      ? /^\/(?:jobdetail\/)?((?:CC[0-9A-Z]+J[0-9A-Z]+)|(?:[0-9]{6,}))\.htm$/i.exec(path)
+      : null;
+    if (zhilian) return `zhilian:${zhilian[1].toLowerCase()}`;
+    const job51 = /^(?:jobs\.)?51job\.com$/i.test(host)
+      ? /^\/(?!company(?:\/|$))[a-z0-9_-]+\/([0-9]{6,})\.html$/i.exec(path)
+      : null;
+    if (job51) return `job51:${job51[1]}`;
+    const liepin = host.endsWith("liepin.com") ? /\/(?:job|a)\/([0-9]+)\.shtml$/i.exec(path) : null;
+    if (liepin) return `liepin:${liepin[1]}`;
     const tracking: Record<string, true> = {
       lid: true, securityid: true, ka: true, spm: true, from: true, share: true,
       sessionid: true, xsec_token: true, xsec_source: true, share_from_user_hidden: true,
@@ -259,6 +270,17 @@ export async function findJobByUrl(store: CoreStore, url: unknown, data?: Json):
   return matches.find((job) => !data || !jobConflicts(job, data)) ?? null;
 }
 
+function instantAfter(left: unknown, right: unknown): boolean {
+  const a = typeof left === "string" ? left : "";
+  const b = typeof right === "string" ? right : "";
+  if (!a) return false;
+  if (!b) return true;
+  const am = Date.parse(a);
+  const bm = Date.parse(b);
+  if (Number.isFinite(am) && Number.isFinite(bm)) return am > bm;
+  return a > b;
+}
+
 /** 重复存同一个岗位：只补原来空着的字段，JD 更长才换；不动投递状态。 */
 export function mergeSavedJob(existing: Json, data: Json): Json {
   const out: Json = {};
@@ -267,6 +289,11 @@ export function mergeSavedJob(existing: Json, data: Json): Json {
     const old = existing[key];
     if (old === null || old === undefined || old === "" || (Array.isArray(old) && !old.length)) out[key] = value;
     else if (key === "jd" && String(value).length > String(old).length) out[key] = value;
+    else if (key === "last_seen_at" && instantAfter(value, old)) out[key] = value;
+    else if (key === "also_seen_on" && Array.isArray(value)) {
+      const merged = [...new Set([...(Array.isArray(old) ? old : []), ...value])];
+      if (merged.length !== (Array.isArray(old) ? old.length : 0)) out[key] = merged;
+    }
     else if ((key === "tags" || key === "auto_tags") && stable(value) !== stable(old)) out[key] = value;
   }
   return out;
@@ -378,6 +405,8 @@ export type SaveOptions = {
   fromResume?: boolean;
   /** created_at for a new record (vault import keeps the file's); ignored on update. */
   createdAt?: string;
+  /** Acquisition already deduped: keep a distinct cross-source record even when URLs match. */
+  skipUrlDedup?: boolean;
 };
 
 /** All-or-nothing: the record write and its change-log row commit together. */
@@ -405,7 +434,7 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
   }
 
   let existed = false;
-  if (type === "job" && id === undefined && data.url) {
+  if (type === "job" && id === undefined && data.url && !options.skipUrlDedup) {
     const previous = await findJobByUrl(store, data.url, data);
     if (previous) {
       existed = true;

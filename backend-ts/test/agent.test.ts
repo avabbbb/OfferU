@@ -420,6 +420,6 @@ describe("runtime + browser-shaped store", () => {
     expect(events.at(-1)).toMatchObject({ type: "recovery.interrupted", payload: { resume_available: true } });
     // records/changes untouched by the new tables
     const tables = store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map((row: any) => row.name);
-    expect(tables).toEqual(["agent_conversation_entries", "agent_conversations", "agent_input_requests", "agent_run_events", "agent_runs", "agent_sessions", "changes", "records"]);
+    expect(tables).toEqual(["acquisition_source_state", "agent_conversation_entries", "agent_conversations", "agent_input_requests", "agent_run_events", "agent_runs", "agent_sessions", "changes", "records"]);
   });
 });

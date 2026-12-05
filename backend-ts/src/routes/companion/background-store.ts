@@ -2,7 +2,7 @@
 // Lives in the same offeru.db file as SqliteCoreStore & SqliteAgentRunStore (CREATE TABLE IF NOT EXISTS).
 
 import type { BackgroundTask, BackgroundTaskStatus, BackgroundTaskStore } from "@offeru/core";
-import { ACTIVE_TASK_STATUSES } from "@offeru/core";
+import { ACTIVE_TASK_STATUSES, taskNotificationPhase } from "@offeru/core";
 
 import type { SqliteCoreStore } from "../../store";
 
@@ -106,11 +106,14 @@ export class SqliteBackgroundTaskStore implements BackgroundTaskStore {
 
   async listTasksNeedingNotification(): Promise<BackgroundTask[]> {
     const rows = this.db.prepare(
-      "SELECT data FROM background_tasks WHERE status IN ('completed','failed') AND conversation_id <> '' ORDER BY updated_at DESC, rowid DESC",
+      "SELECT data FROM background_tasks WHERE status IN ('completed','failed','waiting_user_action') AND conversation_id <> '' ORDER BY updated_at DESC, rowid DESC",
     ).all() as DataRow[];
     return rows
       .map((row) => JSON.parse(row.data) as BackgroundTask)
-      .filter((task) => !task.notify || task.notify.status === "none");
+      .filter((task) => {
+        const expected = taskNotificationPhase(task);
+        return Boolean(expected && task.notify?.idempotency_key !== expected.key);
+      });
   }
 
   async getDailyUsage(day: string): Promise<{ day: string; runs: number; tokens: number }> {
