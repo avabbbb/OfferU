@@ -1,4 +1,4 @@
-import { nowIso, todayIso } from "@offeru/core";
+import { nowIso, syncUserTimeZoneFromStore, todayIso } from "@offeru/core";
 import {
   changesView,
   deleteRecord,
@@ -35,6 +35,7 @@ function argsOf(value: Record<string, unknown> | undefined): Record<string, unkn
 
 export async function demoTool<T = unknown>(name: string, rawArgs: Record<string, unknown> = {}, actor = "你"): Promise<T> {
   await demoStore.ready();
+  await syncUserTimeZoneFromStore(demoStore);
   const args = argsOf(rawArgs);
   const ctx = context(actor);
   try {

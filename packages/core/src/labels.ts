@@ -105,7 +105,11 @@ export function brief(record: StoredRecord): StoredRecord & { label: string } {
 
 // ---------------------------------------------------------------------------
 // 用户时区。「今天」「现在几点」是给用户看的墙钟，不能跟着进程时区走（容器 / CI / 远端 Agent 常是 UTC，
-// 香港凌晨 01:17 会被算成前一天）。解析顺序：setUserTimeZone() 显式设置 → OFFERU_TZ → TZ → Intl 默认 → UTC。
+// 香港凌晨 01:17 会被算成前一天）。解析顺序（userTimeZoneSource() 给出命中的是哪一级）：
+//   profile  档案 profile.timezone（入口启动 / 每次调用经 syncUserTimeZoneFromStore → setUserTimeZone 同步）
+//   env      OFFERU_TZ → TZ
+//   system   Intl 默认（进程 / 浏览器的系统时区）
+//   default  以上都没有或都无效 → UTC
 // 存储用的 toISOString() UTC 时间戳不走这里。
 
 let explicitTimeZone: string | null = null;
@@ -140,6 +144,11 @@ function validTimeZone(raw: unknown): string | null {
   return zonedFormatter(value) ? value : null;
 }
 
+/** 规范化一个 IANA 时区名（去空白、去 POSIX 前导冒号）；无效返回 null。 */
+export function normalizeTimeZone(raw: unknown): string | null {
+  return validTimeZone(raw);
+}
+
 /** 显式设置用户时区（如来自设置 / 档案）；传 null 清除，回到环境变量解析。无效值返回 false 且不生效。 */
 export function setUserTimeZone(timeZone: string | null): boolean {
   if (timeZone === null) {
@@ -152,14 +161,31 @@ export function setUserTimeZone(timeZone: string | null): boolean {
   return true;
 }
 
+export type UserTimeZoneSource = "profile" | "env" | "system" | "default";
+
+function resolveUserTimeZone(): { timeZone: string; source: UserTimeZoneSource } {
+  if (explicitTimeZone) return { timeZone: explicitTimeZone, source: "profile" };
+  const env = typeof process !== "undefined" && process?.env ? process.env : {};
+  const fromEnv = validTimeZone(env.OFFERU_TZ) ?? validTimeZone(env.TZ);
+  if (fromEnv) return { timeZone: fromEnv, source: "env" };
+  let system: string | null = null;
+  try {
+    system = validTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  } catch {
+    system = null;
+  }
+  if (system) return { timeZone: system, source: "system" };
+  return { timeZone: "UTC", source: "default" };
+}
+
 /** 当前用户时区（IANA 名）。 */
 export function userTimeZone(): string {
-  const env = typeof process !== "undefined" && process?.env ? process.env : {};
-  return explicitTimeZone
-    ?? validTimeZone(env.OFFERU_TZ)
-    ?? validTimeZone(env.TZ)
-    ?? validTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone)
-    ?? "UTC";
+  return resolveUserTimeZone().timeZone;
+}
+
+/** 当前用户时区来自哪一级：profile（档案设置）| env（OFFERU_TZ / TZ）| system（系统默认）| default（兜底 UTC）。 */
+export function userTimeZoneSource(): UserTimeZoneSource {
+  return resolveUserTimeZone().source;
 }
 
 /** date 在 timeZone 里的墙钟各字段。 */

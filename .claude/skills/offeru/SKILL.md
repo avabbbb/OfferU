@@ -27,6 +27,7 @@ OfferU 是用户本机的求职工作台。工作台、内置助手和命令行�
 ## 开场
 
 1. `<offeru> context`（有目标岗位加 `--job <id>`，有主题加 `--query <关键词>`）：一次拿到阶段、待办、档案、长期目标、相关记忆和目标岗位。或 `<offeru> tool overview`。从源码运行、`git pull` 之后命令报 `ERR_MODULE_NOT_FOUND`，是依赖变了：重跑 `npm --prefix <仓库>/backend-ts install` 再试。
+   context 里的 `today` 按 `timezone` 算。`timezone_source` 是 `default`，或是 `system` / `env` 但 `timezone` 是 `UTC` 而用户不像在 UTC，先问用户在哪个城市，存成 IANA 时区名：`<offeru> tool save '{"type":"profile","data":{"timezone":"Asia/Shanghai"}}'`（立即生效，优先于 OFFERU_TZ / TZ；传 null 清除）。
 2. 数据来自网页版纯浏览器时，先 `<offeru> sync now`（见「连接网页版数据」）。
 3. 不熟悉的工具先 `<offeru> tool` 看清单，再 `<offeru> tool <名字> --help` 看参数；常用流程看 `<offeru> recipe`。只查要用的，不用背。
 

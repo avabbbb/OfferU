@@ -38,7 +38,7 @@
 
 谁调用的工具，就记谁的名字（actor）：网页是「你」，命令行取 `--actor`（看板装 Skill 时按 Agent 填好，如 codex），没有就 `OFFERU_ACTOR`，再没有是 agent；内置 Agent 是「助手」。
 
-「今天」和工具上下文里的 `now` 是用户时区的墙钟，不跟进程时区走（容器、CI、远端 Agent 常是 UTC）：时区按 `OFFERU_TZ` → `TZ` → 系统默认（`Intl`）解析，无效值跳过；`context` 输出带 `timezone`。截止日、还剩几天、新鲜度、定时任务下次运行都按它算；存储用的 `toISOString()` UTC 时间戳不变。
+「今天」和工具上下文里的 `now` 是用户时区的墙钟，不跟进程时区走（容器、CI、远端 Agent 常是 UTC）：时区按 档案 `profile.timezone`（设置页「时区」或 `save` 档案写入，IANA 名，无效值直接拒绝）→ `OFFERU_TZ` → `TZ` → 系统默认（`Intl`）→ `UTC` 解析，环境变量里的无效值跳过；每个入口（CLI、companion / HTTP、浏览器版、MCP、后台巡检）启动和每次调用前都从档案同步，改了立即生效。`context` 输出带 `timezone` 和 `timezone_source`（`profile` / `env` / `system` / `default`）。截止日、还剩几天、新鲜度、定时任务下次运行都按它算；存储用的 `toISOString()` UTC 时间戳不变。
 
 ## 3. 数据模型
 

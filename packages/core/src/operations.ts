@@ -15,7 +15,9 @@ import {
   dayOf,
   isRecordType,
   label,
+  normalizeTimeZone,
   plain,
+  setUserTimeZone,
   stable,
 } from "./labels";
 import type {
@@ -129,7 +131,40 @@ function isIsoDateTime(value: string): boolean {
     && Number(hh) < 24 && Number(mm) < 60 && Number(ss) < 60;
 }
 
+/** 档案 timezone：IANA 名，null / 空串表示清除（回到环境变量 / 系统时区）。返回规范化后的值。 */
+export function checkProfileTimeZone(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string" && !value.trim()) return null;
+  const valid = typeof value === "string" ? normalizeTimeZone(value) : null;
+  if (!valid) {
+    throw new CoreError(
+      `profile.timezone 不是有效的时区：${JSON.stringify(value)}。要填 IANA 时区名，例如 Asia/Shanghai、Asia/Hong_Kong、America/Los_Angeles；传 null 清除`,
+    );
+  }
+  return valid;
+}
+
+/**
+ * 把档案里的 timezone 同步到当前进程的用户时区（setUserTimeZone）。每个入口启动时、以及每次请求 / 工具调用前都调一次，
+ * 所以别的进程（CLI、另一个窗口）改了档案，这边下一次调用就跟上。档案没设或读失败：清掉显式设置，回到 OFFERU_TZ → TZ → 系统。
+ */
+export async function syncUserTimeZoneFromStore(store: Pick<CoreStore, "first">): Promise<string | null> {
+  let timeZone: string | null = null;
+  try {
+    const profile = await store.first("profile");
+    timeZone = normalizeTimeZone(profile?.timezone);
+  } catch {
+    timeZone = null;
+  }
+  setUserTimeZone(timeZone);
+  return timeZone;
+}
+
 async function checkRecord(type: RecordType, data: Json, creating: boolean, store: CoreStore): Promise<void> {
+  if (type === "profile" && "timezone" in data) {
+    const timezone = checkProfileTimeZone(data.timezone);
+    data.timezone = timezone;
+  }
   if (type === "job") {
     oneOf(data.status, JOB_STATUS, "job.status");
     if (creating && !stringValue(data.company) && !stringValue(data.title)) {
@@ -487,6 +522,7 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
     op: ctx.op,
   });
   bumpStoreEpoch(store);
+  if (type === "profile" && "timezone" in data) setUserTimeZone(normalizeTimeZone(record.timezone)); // 改了立即生效
   return { record, change_id: changeId, existed, ...(openEvents ? { open_events: openEvents } : {}) };
 }
 

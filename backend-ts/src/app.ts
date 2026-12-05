@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { isCoreError, USER_ACTOR, withHotCache, ModelCallLimiter, limitLlm, MemoryAgentRunStore } from "@offeru/core";
+import { isCoreError, syncUserTimeZoneFromStore, USER_ACTOR, withHotCache, ModelCallLimiter, limitLlm, MemoryAgentRunStore } from "@offeru/core";
 
 import { BodyTooLarge, STATUS_OF, jsonBody, type AppDeps, type AppEnv } from "./app-context";
 import { registerRoutes } from "./routes";
@@ -89,6 +89,10 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
         });
       }
       return c.body(null, 204, headers);
+    }
+    // 用户时区以档案 profile.timezone 为准：每个请求前从库里同步（别的进程 / CLI 改了也立即跟上）。
+    if (deps.storage !== "none" && deps.store && c.req.path.startsWith("/api/")) {
+      await syncUserTimeZoneFromStore(deps.store);
     }
     await next();
     if (allowOrigin(origin)) {

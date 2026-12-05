@@ -22,6 +22,7 @@ import {
   runProactiveReasoningLoop,
   saveRecord,
   syncConnectedMailbox,
+  syncUserTimeZoneFromStore,
   todayIso,
   type AutonomyPolicy,
   type BackgroundTask,
@@ -124,6 +125,7 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
   }
 
   private async enqueueSignalTask(trigger: "schedule" | "event" | "manual", reason: string): Promise<BackgroundTask | null> {
+    await syncUserTimeZoneFromStore(this.deps.store);
     const ctx = { actor: AGENT_ACTOR, now: nowIso(), today: todayIso() };
     const signals = await detectProactiveSignals(this.deps.store, ctx);
     const dedupKey = `proactive:${signals.fingerprint}`;
@@ -171,6 +173,7 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
       }
       this.lastScheduledTickMs = Date.now();
     }
+    await syncUserTimeZoneFromStore(this.deps.store); // 后台巡检不经 HTTP，也按档案时区算「今天」
     const today = todayIso();
     const usage = await this.deps.taskStore.getDailyUsage(today);
     const budget = checkAutonomyBudget(policy, usage, { manualTrigger: options.manualTrigger, requiresWrite: true });

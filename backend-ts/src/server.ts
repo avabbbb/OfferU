@@ -25,7 +25,7 @@ import { SqliteBackgroundTaskStore } from "./routes/companion/background-store";
 import { CompanionAutonomyScheduler } from "./routes/companion/scheduler";
 import { ShixisengFetcher } from "./routes/companion/shixiseng";
 import { resolveReasoningEngine } from "./routes/career-os";
-import { CoreError, TaskNotifier, defaultAutonomyPolicy, executeJobAcquisitionTask, listAcquisitionSources, normalizeAutonomyPolicy, withHotCache, type AcquisitionInput } from "@offeru/core";
+import { CoreError, TaskNotifier, defaultAutonomyPolicy, executeJobAcquisitionTask, listAcquisitionSources, normalizeAutonomyPolicy, syncUserTimeZoneFromStore, withHotCache, type AcquisitionInput } from "@offeru/core";
 import { llmFromEnv } from "./llm-env";
 import { openStore } from "./store";
 import { createMcpHttpHandler } from "./mcpHttp";
@@ -42,6 +42,8 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
   // Wrap in L1 HotCachedCoreStore BEFORE passing to sync / scheduler / PDF export / tools so
   // every subsystem shares the exact same cache & invalidation epoch (zero stale reads after sync!).
   const hotStore = withHotCache(store);
+  // 启动即按档案 profile.timezone 设用户时区（之后每个 /api 请求、后台巡检前还会再同步）。
+  void syncUserTimeZoneFromStore(hotStore);
   const config = nodeConfigRuntime();
   const files = "files" in overrides ? overrides.files : nodeFileStore(filesDirFor(dbPath()));
   const renderer = "renderer" in overrides ? overrides.renderer : playwrightRenderer();
