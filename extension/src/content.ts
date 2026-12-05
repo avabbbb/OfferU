@@ -811,12 +811,12 @@ function createFloatingDock(): void {
       color: #b45309;
     }
     .dock.theme-dark .compact {
-      background: rgba(28, 28, 32, 0.92);
-      color: #f3f4f6;
+      background: rgba(28, 28, 28, 0.92);
+      color: #f4f4f4;
       box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 8px 24px rgba(0, 0, 0, 0.42);
     }
     .dock.theme-dark .brand {
-      color: #f3f4f6;
+      color: #f4f4f4;
     }
     .dock.theme-dark .mini-btn {
       background: transparent;
@@ -826,45 +826,45 @@ function createFloatingDock(): void {
       background: rgba(255, 255, 255, 0.08);
     }
     .dock.theme-dark .mini-icon {
-      color: #a1a1aa;
+      color: #a2a2a2;
     }
     .dock.theme-dark .panel {
-      background: rgba(28, 28, 32, 0.94);
+      background: rgba(28, 28, 28, 0.94);
       box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 16px 36px rgba(0, 0, 0, 0.48);
     }
     .dock.theme-dark .action-btn {
       border-color: transparent;
-      background: #2c2c32;
-      color: #e5e7eb;
+      background: #2c2c2c;
+      color: #e7e7e7;
     }
     .dock.theme-dark .action-btn.primary {
-      background: #f5f5f7;
+      background: #f5f5f5;
       border-color: transparent;
-      color: #1d1d1f;
+      color: #1d1d1d;
     }
     .dock.theme-dark .smart-fill-btn {
       border: 0;
-      background: #f5f5f7;
-      color: #1d1d1f;
+      background: #f5f5f5;
+      color: #1d1d1d;
     }
     .dock.theme-dark .smart-fill-btn:hover:not([disabled]) {
       background: #ffffff;
     }
     .dock.theme-dark .smart-fill-link {
-      color: #e5e7eb;
+      color: #e7e7e7;
       background: rgba(255, 255, 255, 0.08);
     }
     .dock.theme-dark .smart-fill-nav {
-      color: #9ca3af;
+      color: #a2a2a2;
     }
     .dock.theme-dark .smart-fill-nav button {
-      border-color: #52525b;
-      background: #3f3f46;
-      color: #e5e7eb;
+      border-color: #535353;
+      background: #404040;
+      color: #e7e7e7;
     }
     .dock.theme-dark .smart-fill-checklist {
-      border-color: #52525b;
-      background: rgba(39, 39, 42, 0.65);
+      border-color: #535353;
+      background: rgba(39, 39, 39, 0.65);
     }
     .dock.theme-dark .smart-fill-checklist-item {
       border-color: #7f1d1d;
@@ -877,10 +877,10 @@ function createFloatingDock(): void {
       color: #fca5a5;
     }
     .dock.theme-dark .meta {
-      color: #9ca3af;
+      color: #a2a2a2;
     }
     .dock.theme-dark .meta.meta-secondary {
-      color: #9ca3af;
+      color: #a2a2a2;
     }
     .dock.theme-dark .meta.meta-secondary.ok {
       color: #4ade80;
@@ -946,11 +946,11 @@ function createFloatingDock(): void {
       opacity: 1;
     }
     .dock.theme-dark.mode-edge .compact {
-      background: rgba(28, 28, 32, 0.94);
+      background: rgba(28, 28, 28, 0.94);
       box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 6px 18px rgba(0, 0, 0, 0.45);
     }
     .dock.theme-dark.mode-edge .brand {
-      color: #f3f4f6;
+      color: #f4f4f4;
     }
     .dock.mode-edge.side-left .compact-inner,
     .dock.mode-edge.side-right .compact-inner,

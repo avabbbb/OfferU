@@ -34,7 +34,7 @@
 | 暖纸启动页与统一加载态 | v4.7 | [v47-loading-splash-2026-12/](../blog/assets/v47-loading-splash-2026-12/) | v4.7 showcase HTML | 真实渲染 |
 | Agent 侧栏取代对话页、手账今天页、输入框墨迹对齐、浅色加载页 | 2026-12-04 | [agent-rail-2026-12/](../blog/assets/agent-rail-2026-12/)（7 张 webp + 1 段 webm，共约 590 KB） | [2026-12-04 博客](../blog/2026-12-04-agent-rail-replaces-chat-page.md)、同名 HTML 验收页 | 真实渲染（Playwright） · 样板数据；改前图为 `3720c65` |
 | Agent 工具步骤、思考行、用户气泡、输入框照 Tapnow 复刻 | 2026-12-05 | [agent-steps-tapnow-2026-12/](../blog/assets/agent-steps-tapnow-2026-12/)（5 张 webp，共约 200 KB） | [2026-12-05 博客](../blog/2026-12-05-agent-steps-like-tapnow.md)、同名 HTML 验收页 | 真实渲染（Playwright） · 样板数据；对比帧取自用户提供的 Tapnow 录屏 |
-| 深色模式改纯中性灰（照 Tapnow） | 2026-12-05 | [dark-neutral-2026-12/](../blog/assets/dark-neutral-2026-12/)（2 张 webp，约 115 KB） | [2026-12-05 博客](../blog/2026-12-05-dark-mode-neutral-like-tapnow.md) | 真实渲染（Playwright） · 样板数据 |
+| 深色模式改纯中性灰（照 Tapnow） | 2026-12-05 | [dark-neutral-2026-12/](../blog/assets/dark-neutral-2026-12/)（4 张 webp，约 170 KB） | [2026-12-05 博客](../blog/2026-12-05-dark-mode-neutral-like-tapnow.md) | 真实渲染（Playwright） · 样板数据 |
 | 简历工作室 Notion 式标签 | v5.0 | [v50-resume-studio-2026-12/](../blog/assets/v50-resume-studio-2026-12/) | v5.0 showcase HTML | 真实渲染 · 样板数据 |
 
 `golden-3s-2026-12/naiwa-thinking.webp` 同时被前端页面引用（`frontend/src/app/page.tsx` 等），移动前先改代码。

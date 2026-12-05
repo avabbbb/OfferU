@@ -2804,3 +2804,9 @@ body {
 .offeru-agent-panel .agent-steps, .offeru-agent-panel .agent-step, .offeru-agent-panel .agent-thinking__head { font-size: 13.5px; }
 .offeru-agent-panel .agent-composer { border-color: color-mix(in srgb, var(--ou-text-primary) 7%, transparent); }
 .offeru-agent-panel .agent-composer-attach { border-color: color-mix(in srgb, var(--ou-text-primary) 8%, transparent); background: color-mix(in srgb, var(--ou-text-primary) 4%, transparent); }
+
+/* 右侧 Agent 栏和左侧栏同一圈墨线（2026-12-05 用户指出）：旧规则把左边框设成透明，只剩 0.5px 的 ring，
+   于是右栏上、右、下是粗墨线、左边几乎看不见，四边粗细不一。手机整屏抽屉不要边框。 */
+@media (min-width: 48rem) {
+  .context-rail.offeru-context-rail { border: var(--ou-border-ink) !important; }
+}

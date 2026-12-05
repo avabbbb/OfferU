@@ -20,7 +20,15 @@
 - tsc 通过；vitest `src/lib src/app` 43 文件 259 用例通过；`build:web` 通过。
 - 截图用 Playwright 在 1440 宽、2 倍屏实拍，样板数据。
 
+### 补充（同日下午）
+- 插件弹窗与页面里的浮层（`static/popup.css`、根目录 `popup.css`、`src/content.ts` 的深色规则）同样去蓝调，共 176 + 22 处，底色取同一组 Tapnow 值。蓝色的「打开 OfferU」字色与状态色没动。
+- 用户指出右侧 Agent 栏左边框几乎看不见：旧规则把左边框设成透明，只剩 0.5px 的 ring。现在 ≥48rem 时四边都是和左侧栏一样的墨线，手机整屏抽屉不加边框。
+
+![插件弹窗：左旧（偏蓝）右新](assets/dark-neutral-2026-12/extension-popup-before-after.webp)
+
+![Agent 栏左边框补上](assets/dark-neutral-2026-12/rail-left-border-after.webp)
+
 ## Limitations
 - 浅色模式没动。
 - 选中态的奶油黄、Agent 紫在纯灰底上比原来略跳，先保持，看用户反馈。
-- 插件（Shadow DOM 里的局部 Token）还是旧深色，没有同步。
+- 插件里蓝色的链接字与「读取中」胶囊仍是蓝色，和网页版墨黑主色不一致，未改。
