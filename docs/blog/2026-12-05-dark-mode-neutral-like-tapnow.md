@@ -1,0 +1,26 @@
+# 深色模式改成 Tapnow 那种纯中性灰
+
+> 2026-12-05 · 用户：「深色模式的颜色也是他那个更好看，能否改成他的配色」
+
+## Why
+旧深色底是偏蓝的炭灰（页面 `#16171b`、侧栏 `#1c1e24`、次要字 `#959aa8`），和 Tapnow 录屏放在一起看，我们发冷发蓝，Tapnow 是不带色相的纯灰，更干净。
+
+## Before / After
+![左：旧深色（偏蓝）；右：新深色（纯中性灰）](assets/dark-neutral-2026-12/rail-before-after.webp)
+
+![今天页，新深色](assets/dark-neutral-2026-12/today-dark-after.webp)
+
+## Design / Implementation
+- 只改 `frontend/src/styles/design-tokens.css` 的深色块，组件一行没动。
+- 所有低饱和的灰（R/G/B 差 ≤ 22）按亮度换成纯灰，共 83 处；彩色（橙、紫、九色状态、奶油黄）保持不变。
+- 关键几档直接取 Tapnow 原帧实测值：页面 `#141414`、侧栏 / Agent 栏 `#1c1c1c`、卡片 `#1e1e1e`、输入框 / 控件 `#252525`、次要字 `#909090`、正文 `#f2f2f2`（原来偏暖的 `#f4f2ec`）。
+- 渲染后取色：Agent 栏 `(28,28,28)`、输入框 `(36,36,36)`，和 Tapnow 一致。
+
+## Eval
+- tsc 通过；vitest `src/lib src/app` 43 文件 259 用例通过；`build:web` 通过。
+- 截图用 Playwright 在 1440 宽、2 倍屏实拍，样板数据。
+
+## Limitations
+- 浅色模式没动。
+- 选中态的奶油黄、Agent 紫在纯灰底上比原来略跳，先保持，看用户反馈。
+- 插件（Shadow DOM 里的局部 Token）还是旧深色，没有同步。
