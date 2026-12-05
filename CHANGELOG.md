@@ -12,6 +12,7 @@
 
 ## 未发布（main）
 
+- 修复：GitHub Pages 展示站从 11-30 起每次部署都失败（页面内跑的 backend-ts 源码引用 `fast-png`/`jpeg-js`/`@offeru/sync`，而 Pages 只装 frontend 依赖）。frontend 补上这两个图片编解码依赖，Vite `dedupe` 让它们和 `@offeru/sync` 都从 frontend 解析；在没有 `backend-ts/node_modules` 的环境里 `VITE_SHOWCASE=true npm run build` 与 `build:web` 均已通过。没改 workflow。
 - 测试：两类历史 bug 改成属性测试。`redaction.property.test.ts`：敏感字段里长得像机器 id 的凭据（da670fc 那类）必须被抹掉、嵌套任意深度也一样、`sk-`/`Bearer` 不出现在自由文本、脱敏幂等、真机器 id 在普通字段可读；回退 da670fc 后测试当场给出反例 `password: run_000000`。`fact-guard.property.test.ts`：同数不同单位不算出处、量词同义可互换、否定句和别的项目里的「主导」不算出处、证据越多旗子只减不增；两处变异（去掉单位、去掉否定判断）均被抓到。
 - 修复：main 的 Build & Release 连续红灯。`react-router-dom` 升到 7.18.7（修 6 个 high 级 advisory，`npm audit --omit=dev` 归零）；Tauri `Cargo.lock` 中 `cookie` 0.18.2→0.18.3（RUSTSEC-2026-0594）、`url` 2.5.8→2.5.9（RUSTSEC-2026-0592）及其依赖 `form_urlencoded` 1.2.3，仅补丁版本；`test-budget` 在 push 的浅克隆里取不到 `HEAD~1` 会崩溃而不是检查，现在先补一层历史再比；README 与测试标题里「auto-submit / auto-send」措辞被产品声明审计误判，改为不含歧义的说法（审计规则未放松）。
 - 工程：文本消融第一刀。8 份引用已删 Python 后端的 `statemachine-*` Skill 移出 Agent 加载路径（归档到 `docs/archive/2026-12/`），其中仍成立的不变式改成 fast-check 属性测试 `backend-ts/test/invariants.property.test.ts`；`architecture-boundaries` 新增 Worker 不绑存储、5 种 type、无 Python、Skill 不得引用已删代码四道门禁；AGENTS.md 删掉已由测试执行的重复规则，新增「修 bug 先写反例」。

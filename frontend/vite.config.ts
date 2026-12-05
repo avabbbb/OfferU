@@ -147,8 +147,9 @@ export default defineConfig(({ mode }) => {
         "next/link": path.resolve(__dirname, "src/compat/next-link.tsx"),
         "next/navigation": path.resolve(__dirname, "src/compat/next-navigation.ts"),
       },
-      // One copy of hono / core for the page and the backend-ts sources it imports.
-      dedupe: ["hono", "@offeru/core"],
+      // One copy of hono / core / sync / image codecs for the page and the backend-ts sources it imports;
+      // resolving them from frontend/ keeps the Pages build working without backend-ts/node_modules.
+      dedupe: ["hono", "@offeru/core", "@offeru/sync", "fast-png", "jpeg-js"],
     },
     define: {
       "import.meta.env.VITE_APP_VERSION": JSON.stringify(APP_VERSION),
