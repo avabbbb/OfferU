@@ -73,7 +73,7 @@ internal/
 !docs/CONTRIBUTING.md
 !docs/sync.md
 !docs/vault.md
-# 状态图被 .agents/skills/statemachine-* 引用，单独版本化
+# 状态图（不变式现由 backend-ts/test/invariants.property.test.ts 执行），单独版本化
 !docs/design/
 docs/design/*
 !docs/design/statecharts.md

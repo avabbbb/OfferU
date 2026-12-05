@@ -246,4 +246,53 @@ describe("architecture boundaries & DAG invariants", () => {
     if (/@heroui\//.test(pkg)) violations.push("frontend/package.json");
     expect(violations).toEqual([]);
   });
+  // AGENTS.md: the Worker only serves static files and relays model calls — it stores no user data.
+  it("the Cloudflare Worker binds no storage (no D1 / KV / Durable Objects / R2 / queues)", () => {
+    const toml = readFileSync(join(ROOT, "backend-ts/wrangler.toml"), "utf8")
+      .split(/\r?\n/)
+      .filter((line) => !line.trim().startsWith("#"))
+      .join("\n");
+    expect(toml).not.toMatch(/\[\[?\s*(d1_databases|kv_namespaces|durable_objects|r2_buckets|queues|hyperdrive|vectorize)/);
+  });
+
+  // AGENTS.md: there is no Python backend any more (tag python-backend-final is archaeology only).
+  // test/fixtures/**/gen_*.py are the frozen scripts that produced the parity goldens from that tag.
+  it("no Python source in runtime trees", () => {
+    const pyFiles: string[] = [];
+    const scan = (dir: string) => {
+      for (const ent of readdirSync(dir, { withFileTypes: true })) {
+        if (ent.name === "node_modules" || ent.name === "dist" || ent.name === "target" || ent.name === "fixtures" || ent.name.startsWith(".")) continue;
+        const full = join(dir, ent.name);
+        if (ent.isDirectory()) scan(full);
+        else if (ent.name.endsWith(".py")) pyFiles.push(toPosix(relative(ROOT, full)));
+      }
+    };
+    for (const area of ["backend-ts", "packages", "frontend/src", "extension/src"]) scan(join(ROOT, area));
+    expect(pyFiles).toEqual([]);
+  });
+
+  // AGENTS.md: data has exactly five record types.
+  it("record types are exactly profile / memory / job / event / doc", () => {
+    const labels = readFileSync(join(ROOT, "packages/core/src/labels.ts"), "utf8");
+    expect(labels).toMatch(/RECORD_TYPES:\s*readonly RecordType\[\]\s*=\s*\["profile",\s*"memory",\s*"job",\s*"event",\s*"doc"\]/);
+  });
+
+  // Doc rot lint: agent-loaded skills must not point at code that no longer exists.
+  // (Eight statemachine-* skills cited backend/app/*.py:line for months after Python was deleted.)
+  it("agent-loaded skills never cite the deleted Python backend", () => {
+    const stale: string[] = [];
+    for (const dir of [".agents/skills", ".claude/skills", ".copilot"]) {
+      const scan = (d: string) => {
+        let entries;
+        try { entries = readdirSync(d, { withFileTypes: true }); } catch { return; }
+        for (const ent of entries) {
+          const full = join(d, ent.name);
+          if (ent.isDirectory()) scan(full);
+          else if (ent.name.endsWith(".md") && /\bbackend\/(app|tests)\/|\.py:\d/.test(readFileSync(full, "utf8"))) stale.push(toPosix(relative(ROOT, full)));
+        }
+      };
+      scan(join(ROOT, dir));
+    }
+    expect(stale).toEqual([]);
+  });
 });

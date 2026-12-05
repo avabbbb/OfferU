@@ -311,9 +311,9 @@ const SUITE_CONFIG = {
       || f === "README.md"
       || f === "README_ZH.md"
       || f === "AGENTS.md"
-      || f.startsWith(".agents/skills/offeru/")
-      || f.startsWith(".claude/skills/offeru/")
-      || f === ".copilot/SKILL.md"
+      || f.startsWith(".agents/")
+      || f.startsWith(".claude/")
+      || f.startsWith(".copilot/")
       || f === "frontend/src/lib/api.ts"
       || f === "frontend/src/lib/apiBase.ts",
     fixedSmoke: [
@@ -331,6 +331,18 @@ const SUITE_CONFIG = {
           || /^packages\/core\/src\/(?:index|types|labels|data|operations|hot-store|llm|llm-reasoning|llm-presets|llm-config)\.ts$/.test(f)
           || /^packages\/core\/src\/(?:mail|tools\/deps|agent\/(?:loop|sandbox|tools))/.test(f),
         tests: ["backend-ts/test/architecture-boundaries.test.ts"],
+        reason: "explicit-owner",
+      },
+      {
+        // Agent-loaded skills (doc-rot lint) and the Worker's bindings (stores no user data).
+        match: (f) => f.startsWith(".agents/") || f.startsWith(".claude/") || f.startsWith(".copilot/") || f === "backend-ts/wrangler.toml",
+        tests: ["backend-ts/test/architecture-boundaries.test.ts"],
+        reason: "explicit-owner",
+      },
+      {
+        // Invariants turned into properties: job URL key, status moves, duplicate-save merge, zoned today, change/undo.
+        match: (f) => /^packages\/core\/src\/(?:operations|labels)\.ts$/.test(f) || f === "backend-ts/src/store.ts",
+        tests: ["backend-ts/test/invariants.property.test.ts"],
         reason: "explicit-owner",
       },
       {

@@ -4,6 +4,10 @@
 
 > 状态：**归档索引**。这里的内容只用于考古，不覆盖 `docs/` 下的当前文档。当前入口：[docs/README.md](../README.md)。演进脉络见 [发展历史](./development-history.md)。
 
+## 2026-12-06 第八次归档（文本消融第一刀）
+
+- `.agents/skills/statemachine-*`（8 份，约 27 KB）移到 [2026-12/statemachine-skills/](./2026-12/statemachine-skills/)。它们逐行引用已删除的 Python 后端（`backend/app/*.py:行号`），Agent 每次开机都会看到却只能拿到错误坐标。仍成立的不变式改成了可执行测试：`backend-ts/test/invariants.property.test.ts`（撤销模型、岗位状态、岗位 URL 去重、重复存岗合并、用户时区「今天」）与 `architecture-boundaries.test.ts` 新增的「Skill 不得引用已删除的 Python 后端」门禁。Agent Run 的生命周期早已由 `agent-run-model.test.ts` 覆盖。
+
 ## 2026-11-30 第七次归档
 
 - `docs/perf/tailor-latency.md`（Python 后端时期 `app/core/tailor.py` 耗时定位记录，已随 Python 后端过期）移到 [2026-11/tailor-latency-2026-11-05.md](./2026-11/tailor-latency-2026-11-05.md)；同轮同步清理 `docs/DESIGN.md` 过时的 `pywebview` 桌面小球章节以及 `PRD.md` / `DESIGN.md` 中已完成的简历合一“待演进”旧表述。

@@ -12,6 +12,7 @@
 
 ## 未发布（main）
 
+- 工程：文本消融第一刀。8 份引用已删 Python 后端的 `statemachine-*` Skill 移出 Agent 加载路径（归档到 `docs/archive/2026-12/`），其中仍成立的不变式改成 fast-check 属性测试 `backend-ts/test/invariants.property.test.ts`；`architecture-boundaries` 新增 Worker 不绑存储、5 种 type、无 Python、Skill 不得引用已删代码四道门禁；AGENTS.md 删掉已由测试执行的重复规则，新增「修 bug 先写反例」。
 - 文档：新增 `SOUL.md`（Agent 协作理念）；`AGENTS.md` 按 SOD 六节重写为导航入口，合并与报告细则移到 `docs/DEVELOPMENT.md`；新增 `docs/assets/INDEX.md` 素材索引。只改文档，不改代码。
 
 ## 历史：0.4.0 Release Candidate（已被 0.2.0 内测 demo 取代）
