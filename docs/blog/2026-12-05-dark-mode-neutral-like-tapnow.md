@@ -37,3 +37,10 @@
 插件左上角原来是奶蛙头像（12-03 已决定弃用奶蛙）。现在换成内联 SVG：粗笔画「U」+ 黄色笑弧，取自 `frontend/public/offeru-mark.svg` 字标。「U」用 `currentColor` 跟随 `--text-main`，深浅色自动切换；「奶蛙手账贴士」改名「使用小贴士」。`static/mascot.webp` 暂留未删。
 
 ![插件笑弧标（浅/深）](assets/dark-neutral-2026-12/extension-logo-mark.webp)
+
+## 补充：全站去掉奶蛙
+README logo、favicon / apple-touch-icon、Agent 头像、加载占位、错误页、配对页统一换成 OfferU 笑弧标：新组件 `frontend/src/components/brand/OfferUMark.tsx` 取代 `NaiwaThinking`，「U」跟随 `--ou-text-primary`，笑弧用 `--ou-brand-smile`，只在 Agent 运行中来回描一遍（尊重 reduced-motion）。启动 splash 去掉奶蛙，只留字标。「奶蛙档案巡检」「奶蛙睡前体检」等文案去掉奶蛙。`frontend/public/mascot/` 原图保留未删（唯一原件），只是不再引用。
+
+![README 图标与侧栏 Agent 头像（浅/深）](assets/dark-neutral-2026-12/brand-mark-site.webp)
+
+验证：frontend tsc 通过，vitest 70 文件 370 测试全过，build:web 通过。

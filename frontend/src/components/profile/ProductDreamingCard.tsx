@@ -21,7 +21,7 @@ const OP_SHORT: Record<ProductDreamActionView["op"], string> = {
 
 /**
  * Local-First Product Dreaming Card on /profile — 3-Layer Progressive Disclosure:
- * - Layer 0 (default): quiet 1-line hand-drawn strip ("奶蛙档案巡检") — zero rainbow tech pills.
+ * - Layer 0 (default): quiet 1-line hand-drawn strip ("档案巡检") — zero rainbow tech pills.
  * - Layer 1 (expanded): concise action list with plain-Chinese reason + confirm/skip + 1-click undo.
  * - Layer 2 (on demand): click "核对原话对比" per item to inspect verbatim before/after text.
  */
@@ -105,14 +105,14 @@ export function ProductDreamingCard() {
   return (
     <section
       className="ou-sheet space-y-3 px-4 py-3"
-      aria-label="奶蛙档案巡检（Product Dreaming）"
+      aria-label="档案巡检（Product Dreaming）"
       data-testid="product-dreaming-card"
     >
       {/* Layer 0: Quiet single-row hand-drawn entry strip */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
           <MoonStar size={14} aria-hidden className="shrink-0 text-[var(--ou-text-secondary)]" />
-          <strong className="text-sm font-semibold text-[var(--ou-text-primary)]">奶蛙档案巡检</strong>
+          <strong className="text-sm font-semibold text-[var(--ou-text-primary)]">档案巡检</strong>
           <span className="text-[var(--ou-text-secondary)]">
             {preview
               ? preview.status === "NOOP"

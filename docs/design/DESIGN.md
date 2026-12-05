@@ -2,9 +2,9 @@
 
 > **求职工作台 · Agent 协作 · v4 Notebook Companion 手账陪伴风设计套件（2026-12-01 起）**
 >
-> 像一本摊开在书桌上的奶蛙求职计划本：底面是温暖 24px 方格手账纸（`#fcfbf7`，`--ou-bg-wash`），侧栏与核心卡片用 `1.5px` 利落手绘墨线（`#23252a`）和实心纸面偏移投影稳稳立住；当前页、分段切换、岗位匹配分圆章与进度条涂上奶油黄荧光笔高光（`#fff2b2`），关键焦点卡缀以活页螺旋环与彩色打卡圆圈。一屏最多一个墨黑主按钮，橙/珊瑚提醒紧急，紫色属于 Agent。
+> 像一本摊开在书桌上的求职计划本：底面是温暖 24px 方格手账纸（`#fcfbf7`，`--ou-bg-wash`），侧栏与核心卡片用 `1.5px` 利落手绘墨线（`#23252a`）和实心纸面偏移投影稳稳立住；当前页、分段切换、岗位匹配分圆章与进度条涂上奶油黄荧光笔高光（`#fff2b2`），关键焦点卡缀以活页螺旋环与彩色打卡圆圈。一屏最多一个墨黑主按钮，橙/珊瑚提醒紧急，紫色属于 Agent。
 >
-> 主参考：[我要做计划（手账陪伴风）](https://www.woyaozuojihua.com/#/) × OfferU 奶蛙；辅参考 Inspora Product。v3 Glass 已归档到 [archive/visual-system-v3.md](archive/visual-system-v3.md)，v2 Minimal 在 [archive/visual-system-v2.md](archive/visual-system-v2.md)。
+> 主参考：[我要做计划（手账陪伴风）](https://www.woyaozuojihua.com/#/) × OfferU；辅参考 Inspora Product。v3 Glass 已归档到 [archive/visual-system-v3.md](archive/visual-system-v3.md)，v2 Minimal 在 [archive/visual-system-v2.md](archive/visual-system-v2.md)。
 
 | | |
 | --- | --- |
@@ -22,6 +22,8 @@
 
 ---
 
+> 品牌标记（2026-12-05）：奶蛙已弃用。Agent 头像、加载、错误页、favicon、README logo 与插件侧栏统一用 OfferU 笑弧标（`frontend/src/components/brand/OfferUMark.tsx`：「U」跟随文字色 + `--ou-brand-smile` 笑弧，运行中笑弧描一遍）。
+
 ## v4 改了什么 · 怎么看
 
 | | v3 Glass（已归档） | v4 Notebook Companion（现行） |
@@ -31,8 +33,8 @@
 | 嵌套子块 | 透明层叠加 | 暖米纸 `#f7f4ec` + 柔和软边（绝无双层粗黑框） |
 | 选中态 | 实白胶囊 | 奶油黄 `#fff2b2` + `1.5px` 墨线 + 偏移投影 |
 | 标签 `.ou-pill` | 全圆角胶囊 | 6px 圆角糖果荧光胶带（珊瑚 / 天空 / 薄荷 / 奶油 / 薰衣草） |
-| 陪伴原语 | 无 | 奶蛙贴纸徽章、实时 7 天求职周历圆点、活页螺旋环、圆形打卡圈、圆形匹配分印章 |
-| 浏览器插件 | 浅灰玻璃 / 默认空白岗位页 | 同步手账方格纸 + 奶蛙侧栏 + 当前招聘页活页卡 + 深浅双色主题 |
+| 陪伴原语 | 无 | 实时 7 天求职周历圆点、活页螺旋环、圆形打卡圈、圆形匹配分印章 |
+| 浏览器插件 | 浅灰玻璃 / 默认空白岗位页 | 同步手账方格纸 + OfferU 笑弧标侧栏 + 当前招聘页活页卡 + 深浅双色主题 |
 
 不变：墨黑主按钮（一屏一个）、橙/珊瑚 = 紧急 / 委托、紫 = Agent、九色语义标签、字号阶梯、动效 Token、`design:audit` 零新增违规与 HIG 无障碍要求。
 

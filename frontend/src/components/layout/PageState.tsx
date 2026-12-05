@@ -1,6 +1,6 @@
 import { RotateCw } from "lucide-react";
 
-import { NaiwaThinking } from "@/components/brand/NaiwaThinking";
+import { OfferUMark } from "@/components/brand/OfferUMark";
 import { OfferULogo } from "@/components/brand/OfferULogo";
 import { Button } from "@/components/ui";
 import { safeClientErrorMessage } from "@/lib/safe-error";
@@ -11,7 +11,7 @@ export function PageLoading({ label = "正在翻开这一页…", rows = 3 }: { 
     <div className="ou-page-default py-8" role="status" aria-live="polite" data-testid="page-loading">
       <span className="sr-only">{label}</span>
       <div className="flex items-center gap-3">
-        <NaiwaThinking size={36} bubble={false} />
+        <OfferUMark size={36} bubble={false} />
         <div className="space-y-1.5">
           <div className="ou-skeleton h-5 w-36" aria-hidden="true" />
           <p className="text-[length:var(--ou-type-xs)] text-[var(--ou-text-tertiary)]">{label}</p>

@@ -2,7 +2,7 @@
 
 // Agent 的五种状态（待机 / 运行中 / 等你确认 / 完成 / 出错）只从真实数据推出来：
 // 最近一次 Run 的状态、它有没有待回答的问题、有没有排队等确认的操作，以及本页正在做的 Agent 工作（Dreaming、一键定制）。
-// 奶蛙头像只在「运行中」动。
+// 笑弧标只在「运行中」动。
 import { useSyncExternalStore } from "react";
 import useSWR from "swr";
 

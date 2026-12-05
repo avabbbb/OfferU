@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
-import { NaiwaThinking } from "@/components/brand/NaiwaThinking";
+import { OfferUMark } from "@/components/brand/OfferUMark";
 import { OfferULogo } from "@/components/brand/OfferULogo";
 import { Button } from "@/components/ui";
 import { LOCAL_BRIDGE_BASE, bridgeActive, pairLocalBridgeWithCode } from "@/lib/bridge";
@@ -57,7 +57,7 @@ export default function PairPage() {
           aria-hidden="true"
           className="absolute -top-2 h-3.5 w-12 -rotate-2 rounded-sm border border-[var(--ou-nb-butter-border)] bg-[var(--ou-nb-butter-bg)]"
         />
-        {!error && <NaiwaThinking size={68} />}
+        {!error && <OfferUMark size={68} />}
         <OfferULogo compact />
         <p
           role={error ? "alert" : "status"}

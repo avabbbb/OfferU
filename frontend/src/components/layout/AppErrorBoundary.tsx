@@ -1,7 +1,7 @@
 import { Component, useState, type ErrorInfo, type ReactNode } from "react";
 import { Copy, Download, RotateCw } from "lucide-react";
 
-import { NaiwaThinking } from "@/components/brand/NaiwaThinking";
+import { OfferUMark } from "@/components/brand/OfferUMark";
 import { Button, StatusIsland, type IslandState } from "@/components/ui";
 import { isChunkLoadError, reloadOnceForStaleChunk } from "@/lib/chunkReload";
 import { downloadUserDataExport } from "@/lib/dataExport";
@@ -69,7 +69,7 @@ function RecoveryCard({ error }: { error: Error }) {
 
   return (
     <section className="ou-glass-card w-full max-w-md p-6" role="alert" data-testid="app-error-boundary" data-kind={stale ? "stale-chunk" : "render"}>
-      <NaiwaThinking size={56} />
+      <OfferUMark size={56} />
       <h1 className="mt-4 text-[length:var(--ou-type-page)] font-semibold leading-tight text-[var(--ou-text-primary)]">
         {stale ? "OfferU 刚更新了版本" : "这一页没能打开"}
       </h1>

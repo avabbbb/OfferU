@@ -196,7 +196,7 @@ export async function previewProductDreaming(store: CoreStore): Promise<ProductD
         .trim();
       const nextBody = cleanedBody.includes(stageText)
         ? cleanedBody
-        : `${cleanedBody}（奶蛙核对投递看板：${company} 当前已进入「${stageText}」，自动纠偏旧时间状态）`;
+        : `${cleanedBody}（已核对投递看板：${company} 当前已进入「${stageText}」，自动纠偏旧时间状态）`;
 
       actions.push({
         id: `correct-${m.id}`,
@@ -245,8 +245,8 @@ export async function previewProductDreaming(store: CoreStore): Promise<ProductD
 
   const status = actions.length > 0 ? "READY" : "NOOP";
   const headline = status === "NOOP"
-    ? "🌙 奶蛙睡前体检完毕：你的个人求职档案干干净净，没有重复草稿、过时进度或待晋升证据，今晚安心休息（NOOP · 0 改动）！"
-    : `🌙 奶蛙睡前体检发现了 ${actions.length} 条可优化记忆（全部 0-Token 本机算完，由你逐条点头才写入，随时 1 秒撤销）`;
+    ? "🌙 睡前体检完毕：你的个人求职档案干干净净，没有重复草稿、过时进度或待晋升证据，今晚安心休息（NOOP · 0 改动）！"
+    : `🌙 睡前体检发现了 ${actions.length} 条可优化记忆（全部 0-Token 本机算完，由你逐条点头才写入，随时 1 秒撤销）`;
 
   return {
     status,

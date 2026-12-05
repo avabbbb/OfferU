@@ -2309,26 +2309,19 @@ body {
 .rs-empty-actions { display: flex; gap: 0.75rem; margin-top: 1.5rem; }
 .rs-empty-note { margin-top: 1rem; color: var(--ou-text-tertiary); font-size: var(--ou-type-sm); }
 
-/* 奶蛙思考加载（NaiwaThinking 组件 + index.html splash 共用）。 */
-.naiwa-think { position: relative; display: inline-block; width: var(--naiwa-size, 72px); height: var(--naiwa-size, 72px); flex-shrink: 0; }
-.naiwa-think__svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.naiwa-think .nw-head { transform-box: view-box; transform-origin: 512px 900px; animation: nw-sway 3.6s ease-in-out infinite; }
-.naiwa-think .nw-pupil { fill: #1a1b1b; transform-box: fill-box; transform-origin: center; animation: nw-look 3.6s ease-in-out infinite; }
-.naiwa-think .nw-lid rect { fill: #fbd97b; }
-.naiwa-think .nw-lid line { stroke: #1a1b1b; stroke-width: 26; stroke-linecap: round; }
-.naiwa-think .nw-lid { animation: nw-lid 3.6s ease-in-out infinite; }
-.naiwa-think .nw-mouth { stroke: #1a1b1b; stroke-width: 30; stroke-linecap: round; transform-box: view-box; transform-origin: 495px 553px; animation: nw-hmm 3.6s ease-in-out infinite; }
-.naiwa-think__bubble { position: absolute; top: -12%; right: -30%; display: flex; gap: 4px; padding: 5px 7px; border-radius: 999px; background: #fff; box-shadow: 0 2px 8px rgba(17, 24, 39, 0.1); }
-.naiwa-think__bubble::after { content: ""; position: absolute; left: 2px; bottom: -6px; width: 7px; height: 7px; border-radius: 50%; background: #fff; }
-.naiwa-think__bubble i { width: 5px; height: 5px; border-radius: 50%; background: #5b3a1e; opacity: 0.25; animation: nw-dot 1.2s ease-in-out infinite; }
-.naiwa-think__bubble i:nth-child(2) { animation-delay: 0.2s; }
-.naiwa-think__bubble i:nth-child(3) { animation-delay: 0.4s; }
-@keyframes nw-sway { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
-@keyframes nw-look { 0%, 8% { transform: translate(0, 0); } 18%, 44% { transform: translate(18px, -24px); } 47% { transform: translate(18px, -24px) scaleY(0.06); } 50% { transform: translate(18px, -24px); } 56%, 76% { transform: translate(-16px, -22px); } 88%, 100% { transform: translate(0, 0); } }
-@keyframes nw-lid { 0%, 8% { transform: translateY(0); } 18% { transform: translateY(70px); } 44% { transform: translateY(70px); } 47% { transform: translateY(142px); } 50% { transform: translateY(70px); } 76% { transform: translateY(70px); } 88%, 100% { transform: translateY(0); } }
-@keyframes nw-hmm { 0%, 8% { transform: rotate(0deg); } 18%, 44% { transform: rotate(-7deg) translateX(-6px); } 56%, 76% { transform: rotate(5deg) translateX(8px); } 88%, 100% { transform: rotate(0deg); } }
-@keyframes nw-dot { 0%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
-@media (prefers-reduced-motion: reduce) { .naiwa-think .nw-head, .naiwa-think .nw-pupil, .naiwa-think .nw-lid, .naiwa-think .nw-mouth, .naiwa-think__bubble i { animation: none; } .naiwa-think__bubble i { opacity: 1; } }
+/* OfferU 笑弧标（OfferUMark 组件）：U 跟随文字色，笑弧暖金；运行中笑弧来回描一遍。 */
+.ou-mark { position: relative; display: inline-block; width: var(--ou-mark-size, 72px); height: var(--ou-mark-size, 72px); flex-shrink: 0; color: var(--ou-text-primary); }
+.ou-mark__svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.ou-mark__u { stroke: currentColor; stroke-width: 3.6; stroke-linecap: round; stroke-linejoin: round; }
+.ou-mark__smile { stroke: var(--ou-brand-smile); stroke-width: 2.8; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 0; }
+.ou-mark.is-active .ou-mark__smile { animation: ou-mark-smile 1.8s cubic-bezier(0.25, 0.1, 0.25, 1) infinite; }
+.ou-mark__bubble { position: absolute; top: -12%; right: -30%; display: flex; gap: 4px; padding: 5px 7px; border-radius: 999px; background: var(--ou-bg-floating); border: var(--ou-border-soft); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08); }
+.ou-mark__bubble i { width: 5px; height: 5px; border-radius: 50%; background: var(--ou-text-secondary); opacity: 0.25; animation: ou-mark-dot 1.2s ease-in-out infinite; }
+.ou-mark__bubble i:nth-child(2) { animation-delay: 0.2s; }
+.ou-mark__bubble i:nth-child(3) { animation-delay: 0.4s; }
+@keyframes ou-mark-smile { 0% { stroke-dashoffset: 1; opacity: 0.45; } 45%, 78% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: -1; opacity: 0.45; } }
+@keyframes ou-mark-dot { 0%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
+@media (prefers-reduced-motion: reduce) { .ou-mark.is-active .ou-mark__smile, .ou-mark__bubble i { animation: none; } .ou-mark__bubble i { opacity: 0.6; } }
 
 /* ── 岗位画廊视图（JobsGallery，参考 Inspora · Alim Joldaspayev「new portfolio」，配色走 Glass）──
  * 一排朝消失点退去的画框：舞台给透视，轨道 preserve-3d，帧的位姿由 lib/jobGallery 的 framePose 算好写进内联 transform，
@@ -2682,7 +2675,6 @@ body {
 .offeru-sidebar-agent:focus-visible { outline: none; box-shadow: var(--ou-ring-focus); }
 /* 标签放进 20px 整像素文字槽，和 18px 图标同一条中线。 */
 .offeru-nav-link > span:last-child { line-height: 1.25rem; }
-.naiwa-think.is-still .nw-head, .naiwa-think.is-still .nw-pupil, .naiwa-think.is-still .nw-lid, .naiwa-think.is-still .nw-mouth { animation: none; }
 
 /* 手机 / 平板竖屏：Agent 栏是整屏抽屉，盖在底栏之上（2026-12-04：去掉「对话」页，Agent 只在这条栏里）。 */
 @media (max-width: 47.99rem) {

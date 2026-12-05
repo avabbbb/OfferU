@@ -18,7 +18,7 @@
     <div id="root">
       <!-- 内联 splash：Vite 打包 JS 加载完成前即渲染，React mount 时无缝替换。
            v4.7 Notebook Companion Option A：与 design-tokens.css 保持完全一致的 24px 暖米方格纸、
-           1.5px 手绘墨线便签卡、淡黄手账胶带、托腮奶蛙与 OfferU 暖金微笑弧线（只有浅色：应用本身只在根节点挂 .dark 时才暗，不跟系统深色，加载页也不能跟）。 -->
+           1.5px 手绘墨线便签卡、淡黄手账胶带与 OfferU 暖金微笑弧线（只有浅色：应用本身只在根节点挂 .dark 时才暗，不跟系统深色，加载页也不能跟）。 -->
       <style>
         .offeru-splash {
           --sp-paper: #fcfbf7;
@@ -142,50 +142,10 @@
           .offeru-splash__bar::after { animation: none; }
           .offeru-splash__bar::after { width: 100%; opacity: 0.45; }
         }
-        .naiwa-think { position: relative; display: inline-block; width: var(--naiwa-size, 72px); height: var(--naiwa-size, 72px); flex-shrink: 0; }
-        .naiwa-think__svg { display: block; width: 100%; height: 100%; overflow: visible; }
-        .naiwa-think .nw-head { transform-box: view-box; transform-origin: 512px 900px; animation: nw-sway 3.6s ease-in-out infinite; }
-        .naiwa-think .nw-pupil { fill: #1a1b1b; transform-box: fill-box; transform-origin: center; animation: nw-look 3.6s ease-in-out infinite; }
-        .naiwa-think .nw-lid rect { fill: #fbd97b; }
-        .naiwa-think .nw-lid line { stroke: #1a1b1b; stroke-width: 26; stroke-linecap: round; }
-        .naiwa-think .nw-lid { animation: nw-lid 3.6s ease-in-out infinite; }
-        .naiwa-think .nw-mouth { stroke: #1a1b1b; stroke-width: 30; stroke-linecap: round; transform-box: view-box; transform-origin: 495px 553px; animation: nw-hmm 3.6s ease-in-out infinite; }
-        .naiwa-think__bubble { position: absolute; top: -10%; right: -28%; display: flex; gap: 4px; padding: 5px 7px; border-radius: 999px; background: #fff; border: 1px solid rgba(32, 34, 38, 0.14); box-shadow: 0 2px 6px rgba(17, 24, 39, 0.08); }
-        .naiwa-think__bubble::after { content: ""; position: absolute; left: 2px; bottom: -6px; width: 7px; height: 7px; border-radius: 50%; background: #fff; border: 1px solid rgba(32, 34, 38, 0.14); }
-        .naiwa-think__bubble i { width: 5px; height: 5px; border-radius: 50%; background: #5b3a1e; opacity: 0.25; animation: nw-dot 1.2s ease-in-out infinite; }
-        .naiwa-think__bubble i:nth-child(2) { animation-delay: 0.2s; }
-        .naiwa-think__bubble i:nth-child(3) { animation-delay: 0.4s; }
-        @keyframes nw-sway { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
-        @keyframes nw-look { 0%, 8% { transform: translate(0, 0); } 18%, 44% { transform: translate(18px, -24px); } 47% { transform: translate(18px, -24px) scaleY(0.06); } 50% { transform: translate(18px, -24px); } 56%, 76% { transform: translate(-16px, -22px); } 88%, 100% { transform: translate(0, 0); } }
-        @keyframes nw-lid { 0%, 8% { transform: translateY(0); } 18%, 44% { transform: translateY(70px); } 47% { transform: translateY(142px); } 50% { transform: translateY(70px); } 76% { transform: translateY(70px); } 88%, 100% { transform: translateY(0); } }
-        @keyframes nw-hmm { 0%, 8% { transform: rotate(0deg); } 18%, 44% { transform: rotate(-7deg) translateX(-6px); } 56%, 76% { transform: rotate(5deg) translateX(8px); } 88%, 100% { transform: rotate(0deg); } }
-        @keyframes nw-dot { 0%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
-        @media (prefers-reduced-motion: reduce) { .naiwa-think .nw-head, .naiwa-think .nw-pupil, .naiwa-think .nw-lid, .naiwa-think .nw-mouth, .naiwa-think__bubble i { animation: none; } .naiwa-think__bubble i { opacity: 1; } }
       </style>
       <div class="offeru-splash" role="status" aria-label="OfferU 正在加载">
         <div class="offeru-splash__card">
           <span class="offeru-splash__tape" aria-hidden="true"></span>
-          <div class="naiwa-think" style="--naiwa-size: 84px">
-            <svg class="naiwa-think__svg" viewBox="0 0 1024 1024" aria-hidden="true">
-              <defs>
-                <clipPath id="nw-eye-l"><circle cx="222" cy="328" r="126" /></clipPath>
-                <clipPath id="nw-eye-r"><circle cx="800" cy="386" r="126" /></clipPath>
-              </defs>
-              <g class="nw-head">
-                <image href="/mascot/naiwa-think-base.webp" width="1024" height="1024" />
-                <g clip-path="url(#nw-eye-l)">
-                  <circle class="nw-pupil" cx="222" cy="330" r="78" />
-                  <g class="nw-lid"><rect x="80" y="-80" width="290" height="268" /><line x1="80" y1="188" x2="370" y2="188" /></g>
-                </g>
-                <g clip-path="url(#nw-eye-r)">
-                  <circle class="nw-pupil" cx="800" cy="387" r="79" />
-                  <g class="nw-lid"><rect x="660" y="-22" width="290" height="268" /><line x1="660" y1="246" x2="950" y2="246" /></g>
-                </g>
-                <line class="nw-mouth" x1="380" y1="537" x2="610" y2="570" />
-              </g>
-            </svg>
-            <span class="naiwa-think__bubble" aria-hidden="true"><i></i><i></i><i></i></span>
-          </div>
           <div class="offeru-splash__brand" aria-hidden="true">
             <span>Offer</span><span class="offeru-splash__u"><span>U</span><svg class="offeru-splash__smile" viewBox="0 0 28 9" fill="none"><path d="M3 2.2C7.8 7.4 20.2 7.4 25 2.2" /></svg></span>
           </div>

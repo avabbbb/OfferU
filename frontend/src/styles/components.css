@@ -960,7 +960,7 @@ button.ou-tag:hover { background: var(--ou-bg-selected); color: var(--ou-text-pr
 @media (max-width: 30rem) { .ou-segmented-cards { grid-template-columns: minmax(0, 1fr); } }
 
 
-/* ── Notebook Companion v4 Reusable Primitives (ref: 《我要做计划》× OfferU 奶蛙) ── */
+/* ── Notebook Companion v4 Reusable Primitives (ref: 《我要做计划》× OfferU) ── */
 .ou-spiral-card {
   position: relative;
   margin-top: var(--ou-space-2);
@@ -1178,7 +1178,7 @@ button.ou-tag:hover { background: var(--ou-bg-selected); color: var(--ou-text-pr
 }
 
 /* ── Agent 状态（头像 + 文字标签，2026-12-04）──
-   头像是仓库原有托腮奶蛙（NaiwaThinking），只在「运行中」动；状态写成文字标签，不画新表情。
+   头像是 OfferU 笑弧标（OfferUMark），只在「运行中」动；状态写成文字标签，不画新表情。
    状态行一律顶对齐、20px 文字槽，标签 21px 高：同一行的名字、标签、标签字的墨迹中心误差 ≤ 0.5px（tools/agent_align 复测）。 */
 .ou-agent-row { display: flex; align-items: flex-start; gap: var(--ou-space-2); min-width: 0; line-height: var(--ou-row-text); }
 .ou-agent-name { position: relative; top: var(--ou-optical-latin); display: inline-block; font-size: var(--ou-type-body); font-weight: 650; line-height: var(--ou-row-text); color: var(--ou-text-primary); }
