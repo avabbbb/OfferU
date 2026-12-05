@@ -41,7 +41,7 @@ function spawnBoss(cmd: string[], args: string[], stderr: "ignore" | "pipe"): Ch
 }
 
 /** Run `boss <args>` and parse its stdout as JSON. */
-export async function runBossJson(args: string[], timeoutSeconds = 90): Promise<Record<string, unknown>> {
+export async function runBossJson(args: string[], timeoutSeconds = 90, signal?: AbortSignal): Promise<Record<string, unknown>> {
   const cmd = bossCommand();
   if (!cmd) throw new CoreError(NOT_BUNDLED);
   const proc = spawnBoss(cmd, args, "pipe");
@@ -54,8 +54,16 @@ export async function runBossJson(args: string[], timeoutSeconds = 90): Promise<
   });
   let timer: NodeJS.Timeout | undefined;
   const timedOut = new Promise<"timeout">((resolve) => { timer = setTimeout(() => resolve("timeout"), timeoutSeconds * 1000); });
-  const outcome = await Promise.race([exited, timedOut]);
+  const aborted = signal ? new Promise<"aborted">((resolve) => {
+    if (signal.aborted) resolve("aborted");
+    else signal.addEventListener("abort", () => resolve("aborted"), { once: true });
+  }) : null;
+  const outcome = await Promise.race(aborted ? [exited, timedOut, aborted] : [exited, timedOut]);
   clearTimeout(timer);
+  if (outcome === "aborted") {
+    proc.kill();
+    throw new CoreError("boss 命令已取消", "conflict");
+  }
   if (outcome === "timeout") {
     proc.kill();
     throw new CoreError(`boss 命令 ${timeoutSeconds} 秒没有返回`);
@@ -64,6 +72,16 @@ export async function runBossJson(args: string[], timeoutSeconds = 90): Promise<
     return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
   } catch {
     throw new CoreError("boss 命令没有输出 JSON");
+  }
+}
+
+/** Capability probe: null when the CLI is absent or does not answer schema. */
+export async function bossSchema(signal?: AbortSignal): Promise<Record<string, unknown> | null> {
+  if (!bossCommand()) return null;
+  try {
+    return await runBossJson(["schema", "--json"], 20, signal);
+  } catch {
+    return null;
   }
 }
 

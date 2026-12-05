@@ -88,11 +88,29 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
       db: store.db,
       fetcher: deps.jobAcquisitionFetcher,
       sourceEnabled,
+      sourceTimeoutMs: 15 * 60_000,
+      dataDir: dirname(dbPath()),
       consent: async () => {
         const record = deps.consent ? await deps.consent.load().catch(() => null) : null;
         return consentStatus(record).agreed === true;
       },
     });
+    deps.boardLogin = async (source) => {
+      const profile = acquisition.boardProfile(source);
+      if (!profile) throw new CoreError(`未知登录态来源：${source}`, "not_found");
+      return {
+        view: () => acquisition.sidecar.status(profile),
+        start: () => acquisition.sidecar.startLogin(profile),
+        cancel: async () => {
+          await acquisition.sidecar.cancelLogin(source);
+          return acquisition.sidecar.status(profile);
+        },
+        logout: async () => {
+          await acquisition.sidecar.logout(source);
+          return acquisition.sidecar.status(profile);
+        },
+      };
+    };
     const taskStore = new SqliteBackgroundTaskStore(store);
     const scheduler = new CompanionAutonomyScheduler({
       store: hotStore,
