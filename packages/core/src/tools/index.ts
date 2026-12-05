@@ -771,7 +771,7 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
     const taskId = typeof a.task_id === "string" ? a.task_id.trim() : "";
     const action = a.action === "resume" || a.action === "cancel" ? a.action : null;
     if (!taskId || !action) throw new CoreError("task_id 和 action（resume/cancel）必填", "invalid");
-    return d.jobAcquisition.control({ task_id: taskId, action });
+    return d.jobAcquisition.control({ task_id: taskId, action, ...(d.conversationId ? { conversationId: d.conversationId } : {}) });
   },
   prepare_interview: (a, d) => buildInterviewPrepPlan(d.store, Number(a.job_id)),
   debrief_interview: (a, d) => debriefInterviewAndEvolve(

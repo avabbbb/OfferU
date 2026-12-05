@@ -54,10 +54,12 @@ describe("saveListJobs", () => {
         : { ok: true, json: async () => ({ record: { id: ++id } }) },
     );
     vi.stubGlobal("fetch", fetchMock);
-    const result = await saveListJobs(SERVER, cards);
+    const result = await saveListJobs(SERVER, cards, "ingest-secret");
     expect(result.ok).toBe(true);
     expect(result.ids).toEqual([1, 2]);
     expect(result.message).toContain("跳过 1 个");
+    expect(fetchMock.mock.calls[1][0]).toBe(SERVER + "/api/companion/ingest/jobs");
+    expect(fetchMock.mock.calls[1][1].headers["x-offeru-ingest-token"]).toBe("ingest-secret");
     const body = JSON.parse(fetchMock.mock.calls[1][1].body);
     expect(body).toMatchObject({ type: "job", data: { title: "A", company: "C", source: "boss" } });
     expect(body.data.notes).toContain("列表页");

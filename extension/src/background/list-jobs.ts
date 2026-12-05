@@ -89,7 +89,7 @@ function allowed(card: ListCard): boolean {
   }
 }
 
-export async function saveListJobs(serverUrl: string, cards: ListCard[]): Promise<SaveListResult> {
+export async function saveListJobs(serverUrl: string, cards: ListCard[], ingestToken?: string): Promise<SaveListResult> {
   const picked = cards.filter(allowed).slice(0, MAX_BATCH);
   if (!picked.length) return { ok: false, message: "没有可存的岗位：只支持 BOSS 直聘和小红书的卡片" };
   let consent: { agreed?: boolean };
@@ -102,13 +102,14 @@ export async function saveListJobs(serverUrl: string, cards: ListCard[]): Promis
   if (!consent.agreed) {
     return { ok: false, message: "登录态平台采集还没开启：先在 OfferU 设置里读完风险告知并同意" };
   }
-  const headers = { "content-type": "application/json", "x-offeru-actor": encodeURIComponent("插件") };
+  const headers: Record<string, string> = { "content-type": "application/json", "x-offeru-actor": encodeURIComponent("插件") };
+  if (ingestToken) headers["x-offeru-ingest-token"] = ingestToken;
   const ids: number[] = [];
   const failed: string[] = [];
   let existed = 0;
   for (const card of picked) {
     try {
-      const resp = await fetch(serverUrl + "/api/tools/save", {
+      const resp = await fetch(serverUrl + "/api/companion/ingest/jobs", {
         method: "POST",
         headers,
         body: JSON.stringify({ type: "job", data: cardToJob(card) }),

@@ -380,10 +380,35 @@ describe("scheduler waiting_user_action integration", () => {
     expect(waiting.result?.outcome_status).toBe("waiting_user_action");
     expect(waiting.payload.pending_source_ids).toEqual(["boss"]);
 
-    const resumed = await scheduler.ledger.resume(enqueued.task.id, {
-      payload: { ...waiting.payload, source_ids: ["boss"], pending_source_ids: undefined },
-    });
+    // Any resume path (Agent tool, generic task API, future UI) selects only the suspended sources.
+    const resumed = await scheduler.ledger.resume(enqueued.task.id);
     expect(resumed.status).toBe("queued");
     expect(resumed.payload.source_ids).toEqual(["boss"]);
+    expect(resumed.payload.pending_source_ids).toBeUndefined();
+  });
+
+  it("clears an empty pending marker without narrowing the sources", async () => {
+    const store = openSqlite();
+    const taskStore = new SqliteBackgroundTaskStore(store);
+    const scheduler = new CompanionAutonomyScheduler({
+      store,
+      taskStore,
+      getPolicy: async () => defaultAutonomyPolicy(),
+      resolveEngine: () => null,
+      jobAcquisition: async () => ({ result: { outcome_status: "completed", source_results: [] }, tokens_used: 0, needs_user_action: false }),
+      autoStart: false,
+    });
+    const enqueued = await scheduler.ledger.enqueue({
+      kind: "job_acquisition",
+      title: "岗位采集",
+      trigger: "manual",
+      dedup_key: "scheduler-empty-marker",
+      payload: { source_ids: ["boss", "zhilian"], pending_source_ids: [] },
+    });
+    await scheduler.ledger.transition(enqueued.task.id, "waiting_user_action");
+    const resumed = await scheduler.ledger.resume(enqueued.task.id);
+    expect(resumed.payload.source_ids).toEqual(["boss", "zhilian"]);
+    expect(resumed.payload.pending_source_ids).toBeUndefined();
+    store.close();
   });
 });

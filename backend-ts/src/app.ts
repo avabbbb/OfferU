@@ -14,6 +14,14 @@ export function isBridgeOrigin(origin: string | undefined | null): boolean {
   return Boolean(origin && BRIDGE_ORIGIN.test(origin));
 }
 
+/** Constant-time comparison for local secrets (length is not secret; contents are). */
+function sameSecret(supplied: string, expected: string): boolean {
+  if (!supplied || supplied.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < supplied.length; i += 1) diff |= supplied.charCodeAt(i) ^ expected.charCodeAt(i);
+  return diff === 0;
+}
+
 export function allowOrigin(origin: string | undefined | null): boolean {
   if (isBridgeOrigin(origin)) return true;
   if (!origin) return false;
@@ -83,7 +91,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
         Object.assign(headers, {
           "Access-Control-Allow-Origin": origin!,
           "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-          "Access-Control-Allow-Headers": "Content-Type, X-OfferU-Actor, X-OfferU-Pairing, Authorization",
+          "Access-Control-Allow-Headers": "Content-Type, X-OfferU-Actor, X-OfferU-Pairing, X-OfferU-Ingest-Token, Authorization",
           "Access-Control-Max-Age": "600",
           "Access-Control-Allow-Private-Network": "true",
         });
@@ -103,6 +111,20 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   // /api/health is read-only probe; /api/ui/pair trades a one-time high-entropy code minted by `offeru start`.
   app.use("/api/*", async (c, next) => {
     const origin = c.req.header("origin");
+    const writes = c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.method !== "OPTIONS";
+    // Cross-site writes never reach any /api route (tools, login windows, task control). This is a
+    // CSRF guard, not the extension auth: extensions are allowed through only with the ingest token.
+    if (writes && origin) {
+      const extension = origin.startsWith("chrome-extension://") || origin.startsWith("moz-extension://");
+      if (extension) {
+        const supplied = c.req.header("x-offeru-ingest-token") || "";
+        if (!deps.ingestToken || !sameSecret(supplied, deps.ingestToken())) {
+          return c.json({ detail: "请求被拒绝：浏览器插件缺少有效的本机采集 Token", code: "forbidden" }, 403);
+        }
+      } else if (!allowOrigin(origin)) {
+        return c.json({ detail: "请求被拒绝：写操作只能从本机 OfferU 发起", code: "forbidden" }, 403);
+      }
+    }
     if (isBridgeOrigin(origin) && c.req.path !== "/api/health" && c.req.path !== "/api/ui/pair") {
       const supplied = c.req.header("x-offeru-pairing") || "";
       if (!deps.pairingToken || !supplied || supplied !== deps.pairingToken()) {
@@ -112,6 +134,11 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     await next();
   });
 
+  // Companion-only write path: web/Worker answer 501 honestly instead of 404.
+  if (!deps.ingestToken) {
+    app.post("/api/companion/ingest/jobs", (c) => c.json({ detail: "采集写入只在本机 OfferU 里可用", code: "unsupported" }, 501));
+  }
+
   app.get("/api/pairing", (c) => {
     const origin = c.req.header("origin");
     if (!deps.pairingToken || (origin && !allowOrigin(origin)) || isBridgeOrigin(origin)) {
@@ -119,6 +146,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     }
     return c.json({
       token: deps.pairingToken(),
+      ingest_token: deps.ingestToken?.(),
       backend: `http://${c.req.header("host") || "127.0.0.1:8767"}`,
     });
   });

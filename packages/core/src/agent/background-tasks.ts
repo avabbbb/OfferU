@@ -268,9 +268,16 @@ export class BackgroundTaskLedger {
     if (!current) throw new CoreError(`后台任务 ${id} 不存在`, "not_found");
     assertTaskTransition(id, current.status, status);
     const at = this.now();
+    const terminal = ["completed", "failed", "cancelled"].includes(status);
+    let payload = patch.payload ?? current.payload;
+    if (terminal && payload && typeof payload === "object" && !Array.isArray(payload) && "pending_source_ids" in payload) {
+      const { pending_source_ids: _pending, ...rest } = payload as Record<string, Json>;
+      payload = rest as Json;
+    }
     const next: BackgroundTask = {
       ...current,
       ...patch,
+      payload,
       status,
       updated_at: at,
       ...(status === "running" && !current.started_at ? { started_at: at } : {}),
@@ -376,7 +383,22 @@ export class BackgroundTaskLedger {
     if (!["waiting_user_action", "paused", "failed", "waiting_approval"].includes(current.status)) {
       throw new CoreError(`任务当前状态为 ${current.status}，不能恢复`, "conflict");
     }
-    return this.transition(id, "queued", { error: "", ...patch });
+    // Acquisition tasks remember which sources suspended, so a resume retries only those instead
+    // of re-running sources that already completed and possibly duplicating hours of work.
+    const payload = current.payload && typeof current.payload === "object" && !Array.isArray(current.payload)
+      ? current.payload as Record<string, Json>
+      : {};
+    const pending = current.kind === "job_acquisition" && Array.isArray(payload.pending_source_ids)
+      ? (payload.pending_source_ids as Json[]).map(String).filter(Boolean)
+      : [];
+    const hasMarker = current.kind === "job_acquisition" && "pending_source_ids" in payload;
+    const { pending_source_ids: _pendingIds, ...withoutPending } = payload;
+    // Dropping the marker even when empty keeps a stale wait from narrowing a later retry.
+    const selective = hasMarker
+      ? { payload: { ...withoutPending, ...(pending.length ? { source_ids: pending } : {}) } as Json }
+      : {};
+    // The narrowed payload wins over a generic caller patch.
+    return this.transition(id, "queued", { error: "", ...patch, ...selective });
   }
 
   async approve(id: string): Promise<BackgroundTask> {

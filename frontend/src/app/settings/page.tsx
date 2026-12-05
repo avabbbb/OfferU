@@ -82,7 +82,7 @@ const SECTIONS: Array<{ key: SectionKey; title: string; group: string; icon: Rea
   { key: "models", title: "模型服务", group: "连接", icon: <Cpu size={16} />, description: "内置 Agent 使用的模型服务、并发上限和兜底方式。" },
   { key: "mail", title: "邮箱", group: "连接", icon: <Mail size={16} />, description: "读邀约邮件更新看板，投递邮件写好草稿，你确认后自己发出。桌面版用授权码直连，网页版用浏览器插件。" },
   { key: "accounts", title: "账号与来源", group: "连接", icon: <UserRound size={16} />, description: "求职平台登录，以及 OfferU 读取岗位的数据来源。" },
-  { key: "collect", title: "登录态采集", group: "连接", icon: <ShieldAlert size={16} />, description: "BOSS / 小红书等登录态采集的风险说明与同意。" },
+  { key: "collect", title: "登录态采集", group: "连接", icon: <ShieldAlert size={16} />, description: "BOSS、智联、51job、猎聘与小红书登录态采集的风险说明与同意。" },
   { key: "data", title: "数据", group: "数据与隐私", icon: <Database size={16} />, description: "本机存储、云同步、备份恢复与导出。" },
   { key: "about", title: "关于", group: "支持", icon: <Info size={16} />, description: "版本、运行身份与界面提示。" },
   { key: "feedback", title: "报告问题", group: "支持", icon: <LifeBuoy size={16} />, description: "生成一份本地诊断包，发给我们排查。" },

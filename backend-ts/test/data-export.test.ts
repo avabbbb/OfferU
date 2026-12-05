@@ -1,6 +1,6 @@
 // 「导出全部数据」(docs/vault.md §5): every persisted thing out to plain files and back, with the keys
 // sealed in .offeru/secrets.enc. Round trip through the real core, the HTTP routes and the folder.
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -175,6 +175,23 @@ describe("export everything", () => {
     expect(leaks(files)).toEqual([]);
     expect(JSON.parse(asText(byPath(files).get(".offeru/vault.json")!))).toMatchObject({ secrets: null, secrets_left_out: summary.secret_items });
     await expect(exportBundle(deps, { now: NOW, passphrase: "short" })).rejects.toMatchObject({ code: "invalid" });
+  });
+});
+
+describe("login-board profiles stay local", () => {
+  it("never writes Chromium profiles or acquisition state into an export", async () => {
+    const deps = await seeded();
+    const data = tempDir();
+    const profile = join(data, "profiles", "boss", "Default");
+    mkdirSync(profile, { recursive: true });
+    writeFileSync(join(profile, "Cookies"), "wt2=secret; zp_stoken=secret");
+    writeFileSync(join(data, "offeru.db"), "not exported either");
+
+    const out = join(data, "export");
+    await exportDataToDir(deps, out, { now: NOW });
+    const paths = readDataFolder(out).map((file) => file.path);
+    expect(paths.some((path) => path.startsWith("profiles/") || path.includes("acquisition_source_state"))).toBe(false);
+    expect(paths.some((path) => path === "offeru.db")).toBe(false);
   });
 });
 

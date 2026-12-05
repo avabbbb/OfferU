@@ -5,7 +5,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { pairingToken } from "./pairing";
+import { ingestToken, pairingToken } from "./pairing";
 import { dbPath } from "./paths";
 import { createApp, type AppDeps } from "./app";
 import { SqliteAgentRunStore } from "./agent-store";
@@ -52,6 +52,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
   const deps: AppDeps = {
     store: hotStore,
     pairingToken,
+    ingestToken,
     runtime: "node",
     storage: "sqlite",
     // The model comes from the user's saved settings (/api/config); OFFERU_LLM_* env vars are a dev fallback only.
@@ -158,22 +159,11 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
           riskLocked: (id) => locked.has(id),
         });
       },
-      control: async ({ task_id, action }) => {
+      control: async ({ task_id, action, conversationId }) => {
         const current = await ledgers.store.getTask(task_id);
         if (!current || current.kind !== "job_acquisition") throw new CoreError("找不到这个采集任务", "not_found");
-        const pending = Array.isArray(current.payload?.pending_source_ids)
-          ? current.payload.pending_source_ids.map(String).filter(Boolean)
-          : [];
-        const patch = action === "resume" && pending.length
-          ? {
-            payload: {
-              ...(current.payload ?? {}),
-              source_ids: pending,
-              pending_source_ids: undefined,
-            },
-          }
-          : {};
-        const task = action === "resume" ? await ledgers.resume(task_id, patch) : await ledgers.cancel(task_id);
+        if (conversationId && current.conversation_id !== conversationId) throw new CoreError("找不到这个采集任务", "not_found");
+        const task = action === "resume" ? await ledgers.resume(task_id) : await ledgers.cancel(task_id);
         if (action === "resume") void scheduler.tick({ manualTrigger: true }).catch(() => undefined);
         return { task_id: task.id, status: task.status, error: task.error };
       },
@@ -209,8 +199,10 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
         return task;
       },
       status: async (filter: { task_id?: string; conversationId?: string; limit?: number }) => {
+        const task = filter.task_id ? await ledgers.store.getTask(filter.task_id) : null;
+        const owned = task && (!filter.conversationId || task.conversation_id === filter.conversationId);
         const tasks = filter.task_id
-          ? [await ledgers.store.getTask(filter.task_id)]
+          ? [owned ? task : null]
           : filter.conversationId
             ? await ledgers.store.listTasksByConversation(filter.conversationId, filter.limit ?? 5)
             : await ledgers.store.listTasksByStatus(["queued", "running", "waiting_user_action", "completed", "failed"], filter.limit ?? 5);

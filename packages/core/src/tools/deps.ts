@@ -13,8 +13,8 @@ export interface JobAcquisitionToolDeps {
   status(input: { task_id?: string; conversationId?: string; limit?: number }): Promise<unknown>;
   /** Omit source_ids for auto routing; returns the chosen sources. */
   route?(input: { hire_type: HireCategory; include_login_sources: boolean; keywords: string[]; location: string; max_results: number }): Promise<AcquisitionSourceId[]>;
-  /** Resume/cancel a waiting acquisition task. */
-  control?(input: { task_id: string; action: "resume" | "cancel" }): Promise<unknown>;
+  /** Resume/cancel a waiting acquisition task; the conversation is checked when provided. */
+  control?(input: { task_id: string; action: "resume" | "cancel"; conversationId?: string }): Promise<unknown>;
 }
 
 /**

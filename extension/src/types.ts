@@ -7,6 +7,7 @@ import type { ListCard } from "./background/list-jobs.js";
 /** 插件设置 */
 export interface ExtensionSettings {
   serverUrl: string; // OfferU 后端地址，默认 http://127.0.0.1:8766
+  ingestToken?: string; // 本机采集 Token；写入陪伴端时必填
 }
 
 export interface SmartFillAiSettings {

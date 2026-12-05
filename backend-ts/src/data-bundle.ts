@@ -145,6 +145,8 @@ export async function exportBundle(
       throw new CoreError(cause instanceof Error ? cause.message : String(cause), "invalid");
     }
   }
+  // Login-board Chromium profiles (<data>/profiles/*) and the acquisition_source_state table are
+  // deliberately outside the bundle: they hold live cookies/WAF tokens and are re-created locally.
   const uploads = await storeFiles(deps.files, BUNDLE_PATHS.attachments);
   const attachments = Object.fromEntries(uploads.map((file) => [file.path.slice(BUNDLE_PATHS.attachments.length + 1), file.path]));
   const vault = exportVault(await vaultRecords(deps.store), { now: options.now, vaultId: options.vaultId, existing: options.existing, attachments });

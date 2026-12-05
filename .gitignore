@@ -175,3 +175,7 @@ backend-ts/coverage/
 
 # ---- Dreaming single-writer runtime lock ----
 memory/.dream-lock
+
+# ---- Midscene local runs ----
+frontend/midscene_run/
+frontend/e2e/midscene/*.png

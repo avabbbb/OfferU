@@ -165,7 +165,8 @@ describe("login-state board base", () => {
     try {
       const profile = ensureBoardProfileDir(dir, "boss");
       expect(profile).toContain("profiles");
-      expect(profileMode(profile)).toBeGreaterThan(0);
+      if (process.platform === "win32") expect(profileMode(profile)).toBeGreaterThan(0);
+      else expect(profileMode(profile)).toBe(0o700);
       expect(statSync(profile).isDirectory()).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -225,6 +225,8 @@ export interface AppDeps {
   store: CoreStore;
   /** Local pairing secret; undefined on runtimes with no pairing (stateless Worker proxy). */
   pairingToken?: () => string;
+  /** Local token that lets the browser extension write captured jobs; undefined = companion ingest is 501. */
+  ingestToken?: () => string;
   /** node = desktop companion, worker = Cloudflare Worker (stateless), browser = the in-page backend of the web build. */
   runtime: "node" | "worker" | "browser";
   storage: "sqlite" | "none" | "indexeddb";

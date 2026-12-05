@@ -40,6 +40,22 @@ describe("generic board login route", () => {
     store.close();
   });
 
+  it("rejects cross-site login POSTs but accepts the local workbench", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    const app = createApp({ store, runtime: "node", storage: "sqlite", boardLogin: async (source) => session(source) });
+    const evil = await app.request("/api/companion/board-login/boss/start", {
+      method: "POST",
+      headers: { origin: "https://evil.example" },
+    });
+    expect(evil.status).toBe(403);
+    const local = await app.request("/api/companion/board-login/boss/start", {
+      method: "POST",
+      headers: { origin: "http://127.0.0.1:7410" },
+    });
+    expect(local.status).toBe(200);
+    store.close();
+  });
+
   it("rejects unknown sources and actions", async () => {
     const store = new SqliteCoreStore(":memory:");
     const app = createApp({ store, runtime: "node", storage: "sqlite", boardLogin: async (source) => session(source) });

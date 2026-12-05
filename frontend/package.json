@@ -14,7 +14,8 @@
     "test:watch": "vitest",
     "tauri": "tauri",
     "design:audit": "node scripts/design-audit.mjs",
-    "design:audit:test": "node --test scripts/design-audit.test.mjs"
+    "design:audit:test": "node --test scripts/design-audit.test.mjs",
+    "test:midscene": "node e2e/midscene/acquisition-settings.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -43,6 +44,8 @@
     "thinking-orbs": "^0.3.2"
   },
   "devDependencies": {
+    "@midscene/web": "^1.19.0",
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/postcss": "^4.3.3",
     "@tauri-apps/cli": "^2.11.4",
     "@testing-library/dom": "^10.4.2",

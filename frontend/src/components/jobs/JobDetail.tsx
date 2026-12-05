@@ -17,6 +17,7 @@ import { Button, Pill, Select } from "@/components/ui";
 import { type Doc, type Event, JOB_STATUS, type Job, refreshAll, tool, useTool, when, write } from "@/lib/core";
 import { evaluateJobs } from "@/lib/evaluate";
 import { fileToAttachment, useExtensionMail, WEBMAIL_LABEL, WEBMAIL_OPTIONS, type ExtensionMailCapabilities, type WebmailId, getExtensionMail } from "@/lib/local/extensionMail";
+import { jobSourceLabel } from "@/lib/jobSources";
 import { isMailUnsupported, mailApi } from "@/lib/mailClient";
 import { exportResume } from "@/lib/resumeExport";
 
@@ -539,10 +540,11 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
               <ChevronDown size={13} strokeWidth={1.75} aria-hidden />
             </button>
           } />
+          {job.source && <Pill tone="gray">{jobSourceLabel(job.source)}</Pill>}
           {(job.tags ?? []).slice(0, 4).map((t) => <JobTag key={t} text={t} />)}
           {(job.also_seen_on ?? []).length > 0 && (
             <span className="jb-text" title="同一岗位也出现在这些来源">
-              也出现在岗位 {(job.also_seen_on ?? []).map((id) => `#${id}`).join("、")}
+              也出现在其他来源（记录 {(job.also_seen_on ?? []).map((id) => `#${id}`).join("、")}）
             </span>
           )}
           {job.url && (

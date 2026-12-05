@@ -176,7 +176,7 @@ export default defineConfig(({ mode }) => {
           }
         : undefined,
       watch: {
-        ignored: ["**/src-tauri/**"],
+        ignored: ["**/src-tauri/**", "**/midscene_run/**", "**/e2e/midscene/**"],
       },
       fs: {
         allow: [searchForWorkspaceRoot(process.cwd()), path.resolve(__dirname, "../packages"), path.resolve(__dirname, "../backend-ts")],
