@@ -540,6 +540,11 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
             </button>
           } />
           {(job.tags ?? []).slice(0, 4).map((t) => <JobTag key={t} text={t} />)}
+          {(job.also_seen_on ?? []).length > 0 && (
+            <span className="jb-text" title="同一岗位也出现在这些来源">
+              也出现在岗位 {(job.also_seen_on ?? []).map((id) => `#${id}`).join("、")}
+            </span>
+          )}
           {job.url && (
             <a href={job.url} target="_blank" rel="noreferrer" className="jb-text" title={job.url}><ExternalLink size={14} aria-hidden="true" />岗位原文</a>
           )}

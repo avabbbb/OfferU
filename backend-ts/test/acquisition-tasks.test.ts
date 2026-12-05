@@ -69,6 +69,15 @@ describe("waiting_user_action task state", () => {
     expect(() => assertTaskTransition("bgt_wait1", "waiting_user_action", "completed")).not.toThrow();
   });
 
+  it("refuses to resume a running task and double-claim it", async () => {
+    const store = new MemoryBackgroundTaskStore();
+    const ledger = new BackgroundTaskLedger(store, () => ctx.now);
+    const enqueued = await ledger.enqueue({ kind: "job_acquisition", title: "x", trigger: "manual", dedup_key: "resume-running" });
+    await ledger.claim(enqueued.task.id);
+    await expect(ledger.resume(enqueued.task.id)).rejects.toThrow(/不能恢复|conflict/);
+    expect((await store.getTask(enqueued.task.id))?.status).toBe("running");
+  });
+
   it("resume puts a waiting task back in the queue without approval", async () => {
     const store = new MemoryBackgroundTaskStore();
     const ledger = new BackgroundTaskLedger(store, () => ctx.now);
@@ -78,7 +87,7 @@ describe("waiting_user_action task state", () => {
       trigger: "manual",
       dedup_key: "wait-state",
       conversation_id: "conv_1",
-      payload: { source_ids: ["boss"], keywords: ["算法"] },
+      payload: { source_ids: ["shixiseng", "boss"], keywords: ["算法"] },
     });
     const claimed = await ledger.claim(enqueued.task.id);
     expect(claimed?.status).toBe("running");
@@ -101,7 +110,7 @@ describe("phase-aware notification state", () => {
       trigger: "manual",
       dedup_key: "notify-phase",
       conversation_id: "conv_1",
-      payload: { source_ids: ["boss"], keywords: ["算法"] },
+      payload: { source_ids: ["shixiseng", "boss"], keywords: ["算法"] },
     });
     await ledger.claim(enqueued.task.id);
     await ledger.transition(enqueued.task.id, "waiting_user_action", { result: { outcome_status: "waiting_user_action" } });
@@ -346,7 +355,10 @@ describe("scheduler waiting_user_action integration", () => {
         result: {
           outcome_status: "waiting_user_action",
           actions_required: [{ source: "boss", kind: "login_required", message: "请扫码登录" }],
-          source_results: [],
+          source_results: [
+            { source: "shixiseng", status: "completed" },
+            { source: "boss", status: "waiting_user_action" },
+          ],
         },
         tokens_used: 0,
         needs_user_action: true,
@@ -360,14 +372,18 @@ describe("scheduler waiting_user_action integration", () => {
       trigger: "manual",
       dedup_key: "scheduler-wait",
       conversation_id: "conv_1",
-      payload: { source_ids: ["boss"], keywords: ["算法"] },
+      payload: { source_ids: ["shixiseng", "boss"], keywords: ["算法"] },
     });
 
     const waiting = await scheduler.runTaskById(enqueued.task.id, { manualTrigger: true });
     expect(waiting.status).toBe("waiting_user_action");
     expect(waiting.result?.outcome_status).toBe("waiting_user_action");
+    expect(waiting.payload.pending_source_ids).toEqual(["boss"]);
 
-    const resumed = await scheduler.ledger.resume(enqueued.task.id);
+    const resumed = await scheduler.ledger.resume(enqueued.task.id, {
+      payload: { ...waiting.payload, source_ids: ["boss"], pending_source_ids: undefined },
+    });
     expect(resumed.status).toBe("queued");
+    expect(resumed.payload.source_ids).toEqual(["boss"]);
   });
 });

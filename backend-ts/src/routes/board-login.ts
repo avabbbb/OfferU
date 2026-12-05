@@ -1,11 +1,10 @@
-// Generic visible login window for the four login-state boards. Registered
-// only by the Node companion; the shared Worker app answers 501 because
-// AppDeps.boardLogin is absent.
+// Runtime-agnostic visible login window routes. Node injects deps.boardLogin;
+// web/Worker answer 501 honestly instead of 404.
 
 import type { Hono } from "hono";
 import { CoreError } from "@offeru/core";
 
-import type { AppEnv, BoardLoginSource, BoardLoginSession } from "../../../../app-context";
+import type { AppEnv, BoardLoginSource, BoardLoginSession } from "../app-context";
 
 const SOURCES = new Set<BoardLoginSource>(["boss", "zhilian", "job51", "liepin"]);
 const ACTIONS = ["start", "cancel", "logout"] as const;

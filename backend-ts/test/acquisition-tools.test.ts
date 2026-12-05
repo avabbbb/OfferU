@@ -106,3 +106,43 @@ describe("run_job_acquisition tool contract", () => {
     store.close();
   });
 });
+
+describe("auto routing and control tool", () => {
+  it("routes omitted source_ids and enqueues the chosen sources", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    const route = vi.fn(async () => ["beisen", "feishu"] as const);
+    const enqueue = vi.fn(async (_input: unknown) => task());
+    const deps = toolDeps({
+      store,
+      jobAcquisition: {
+        sources: () => listAcquisitionSources(),
+        enqueue,
+        route: route as never,
+        status: async () => ({}),
+      },
+    }, "agent", undefined, undefined, "conv_auto");
+    const result = await callCoreTool("run_job_acquisition", { query: "AI 产品经理", location: "上海" }, deps) as Record<string, unknown>;
+    expect(route).toHaveBeenCalledTimes(1);
+    expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({ source_ids: ["beisen", "feishu"] }));
+    expect(result.summary).toContain("北森");
+    store.close();
+  });
+
+  it("resumes and cancels through control_acquisition_task", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    const control = vi.fn(async ({ action }: { action: string }) => ({ status: action === "resume" ? "queued" : "cancelled" }));
+    const deps = toolDeps({
+      store,
+      jobAcquisition: {
+        sources: () => listAcquisitionSources(),
+        enqueue: async () => task(),
+        status: async () => ({}),
+        control: control as never,
+      },
+    }, "agent", undefined, undefined, "conv_control");
+    await expect(callCoreTool("control_acquisition_task", { task_id: "bgt_wait", action: "resume" }, deps)).resolves.toMatchObject({ status: "queued" });
+    await expect(callCoreTool("control_acquisition_task", { task_id: "bgt_wait", action: "cancel" }, deps)).resolves.toMatchObject({ status: "cancelled" });
+    expect(control).toHaveBeenCalledTimes(2);
+    store.close();
+  });
+});

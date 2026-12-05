@@ -26,7 +26,7 @@ import { CompanionAutonomyScheduler } from "./routes/companion/scheduler";
 import { ShixisengFetcher } from "./routes/companion/shixiseng";
 import { createAcquisitionRuntime, envSourceEnabled } from "./routes/companion/acquisition";
 import { resolveReasoningEngine } from "./routes/career-os";
-import { CoreError, TaskNotifier, consentStatus, defaultAutonomyPolicy, normalizeAutonomyPolicy, withHotCache, type AcquisitionInput } from "@offeru/core";
+import { CoreError, TaskNotifier, consentStatus, defaultAutonomyPolicy, isRiskLocked, normalizeAutonomyPolicy, routeAcquisitionSources, withHotCache, type AcquisitionInput } from "@offeru/core";
 import { llmFromEnv } from "./llm-env";
 import { openStore } from "./store";
 import { createMcpHttpHandler } from "./mcpHttp";
@@ -145,6 +145,38 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
     const ledgers = scheduler.ledger;
     deps.jobAcquisition = {
       sources: () => acquisition.sources(),
+      route: async (input) => {
+        const byId = new Map(acquisition.sources().map((source) => [source.id, source]));
+        const states = await acquisition.state.list();
+        const now = new Date().toISOString();
+        const locked = new Set(states.filter((state) => isRiskLocked(state, now)).map((state) => state.source));
+        const consentRecord = deps.consent ? await deps.consent.load().catch(() => null) : null;
+        return routeAcquisitionSources(input, {
+          enabled: (id) => Boolean(byId.get(id)?.enabled),
+          ready: (id) => Boolean(byId.get(id)?.ready),
+          consent: consentStatus(consentRecord).agreed === true,
+          riskLocked: (id) => locked.has(id),
+        });
+      },
+      control: async ({ task_id, action }) => {
+        const current = await ledgers.store.getTask(task_id);
+        if (!current || current.kind !== "job_acquisition") throw new CoreError("找不到这个采集任务", "not_found");
+        const pending = Array.isArray(current.payload?.pending_source_ids)
+          ? current.payload.pending_source_ids.map(String).filter(Boolean)
+          : [];
+        const patch = action === "resume" && pending.length
+          ? {
+            payload: {
+              ...(current.payload ?? {}),
+              source_ids: pending,
+              pending_source_ids: undefined,
+            },
+          }
+          : {};
+        const task = action === "resume" ? await ledgers.resume(task_id, patch) : await ledgers.cancel(task_id);
+        if (action === "resume") void scheduler.tick({ manualTrigger: true }).catch(() => undefined);
+        return { task_id: task.id, status: task.status, error: task.error };
+      },
       enqueue: async (input: AcquisitionInput & { conversationId?: string; runId?: string }) => {
         const labels = input.source_ids.map((id) => acquisition.registry.definition(id)?.label ?? id).join("、");
         const { task } = await ledgers.enqueue({

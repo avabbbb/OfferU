@@ -2070,6 +2070,20 @@ export const connectionsApi = {
     request<{ ok: boolean; connections: JobSourceConnection[] }>("/api/connections/"),
 };
 
+export type BoardLoginSource = "boss" | "zhilian" | "job51" | "liepin";
+export type BoardLoginView = { source: BoardLoginSource; logged_in: boolean | null; login_url: string; message: string };
+
+export const boardLoginApi = {
+  status: (source: BoardLoginSource) =>
+    request<BoardLoginView>(`/api/companion/board-login/${source}`),
+  start: (source: BoardLoginSource) =>
+    request<BoardLoginView>(`/api/companion/board-login/${source}/start`, { method: "POST" }),
+  cancel: (source: BoardLoginSource) =>
+    request<BoardLoginView>(`/api/companion/board-login/${source}/cancel`, { method: "POST" }),
+  logout: (source: BoardLoginSource) =>
+    request<BoardLoginView>(`/api/companion/board-login/${source}/logout`, { method: "POST" }),
+};
+
 /** Config connection probe (replaces raw fetch in settings page; carries bridgeHeaders + showcase guard). */
 export function testLlmConfig() {
   return request<{ success: boolean; provider?: string; model?: string; message?: string }>("/api/config/test-llm", {

@@ -276,9 +276,20 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
         ? outcome.result.outcome_status
         : undefined;
       if (outcome.needs_user_action || outcomeStatus === "waiting_user_action") {
+        const result = outcome.result && typeof outcome.result === "object" && !Array.isArray(outcome.result)
+          ? outcome.result as Record<string, unknown>
+          : {};
+        const sourceResults = Array.isArray(result.source_results) ? result.source_results as Array<Record<string, unknown>> : [];
+        const pendingSources = sourceResults
+          .filter((item) => item.status === "waiting_user_action")
+          .map((item) => String(item.source ?? ""))
+          .filter(Boolean);
         const waiting = await this.ledger.transition(id, "waiting_user_action", {
           result: outcome.result,
           tokens_used: outcome.tokens_used,
+          ...(pendingSources.length
+            ? { payload: { ...(prepared.payload ?? {}), pending_source_ids: pendingSources } }
+            : {}),
         });
         await this.handleWaitingUserAction(waiting);
         return waiting;

@@ -367,13 +367,16 @@ export class BackgroundTaskLedger {
     return this.transition(id, "paused");
   }
 
-  async resume(id: string): Promise<BackgroundTask> {
+  async resume(id: string, patch: Partial<BackgroundTask> = {}): Promise<BackgroundTask> {
     const current = await this.store.getTask(id);
     if (!current) throw new CoreError(`后台任务 ${id} 不存在`, "not_found");
     if (current.status === "waiting_approval" && !current.approved_at) {
       throw new CoreError("该任务等待审批，请先点击批准再恢复执行。", "conflict");
     }
-    return this.transition(id, "queued", { error: "" });
+    if (!["waiting_user_action", "paused", "failed", "waiting_approval"].includes(current.status)) {
+      throw new CoreError(`任务当前状态为 ${current.status}，不能恢复`, "conflict");
+    }
+    return this.transition(id, "queued", { error: "", ...patch });
   }
 
   async approve(id: string): Promise<BackgroundTask> {

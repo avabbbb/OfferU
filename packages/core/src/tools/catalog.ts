@@ -55,14 +55,15 @@ export const TOOL_BRIEFS: Record<string, string> = {
   share_byoa_turn: "把外部 BYOA Agent 的对话回合、工具轨迹与多模态素材同步写入 OfferU 共享对话（零表迁移，可继续人工编辑）。",
   run_canvas_batch: "纯 BYOA 一键驱动 OfferU 100 并发画布批量执行多岗评估或核查，支持自动同步摘要进对话。",
   job_acquisition_status: "只读查 14 个岗位来源是否就绪/已开启，以及当前会话/指定任务最近采集状态、分源计数与待处理动作。",
-  run_job_acquisition: "在后台采集多来源岗位（最多 14 源），立即返回 queued + task_id，不阻塞对话；登录态站未开启/未同意时挂起等待操作。",
+  run_job_acquisition: "在后台采集多来源岗位（最多 14 源；省略 source_ids 时自动选源），立即返回 queued + task_id，不阻塞对话；登录态站未开启/未同意时挂起等待操作。",
+  control_acquisition_task: "恢复或取消挂起的采集任务。",
 };
 
 /** Capability index groups, in the order the system prompt lists them. */
 export const TOOL_GROUPS: Array<{ id: string; title: string; tools: string[] }> = [
   { id: "records", title: "记录读写与 Vault 知识库", tools: ["overview", "search", "list", "get", "save", "delete", "undo", "changes", "career_vault"] },
   { id: "workflows", title: "核心求职工作流（强门控复合工具）", tools: ["discover_opportunities", "triage_jobs", "run_role_intelligence", "tailor_resume_grounded", "prepare_interview", "debrief_interview", "sync_inbox_emails"] },
-  { id: "jobs", title: "岗位", tools: ["add_job", "evaluate_jobs", "job_acquisition_status", "run_job_acquisition"] },
+  { id: "jobs", title: "岗位", tools: ["add_job", "evaluate_jobs", "job_acquisition_status", "run_job_acquisition", "control_acquisition_task"] },
   { id: "resume", title: "简历与多模态材料", tools: ["find_files", "read_file", "split_resume", "tailor_resume", "export_resume_pdf", "import_media_asset", "set_resume_media", "search_school_logos", "measure_resume_page"] },
   { id: "research", title: "联网调研", tools: ["web_search", "fetch_page"] },
   { id: "apply", title: "投递与邮件", tools: ["apply_answer", "draft_email", "mail"] },

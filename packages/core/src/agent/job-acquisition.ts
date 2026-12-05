@@ -19,6 +19,7 @@ export * from "./acquisition/types";
 export * from "./acquisition/service";
 export * from "./acquisition/state-store";
 export * from "./acquisition/resilience";
+export * from "./acquisition/router";
 export { AcquisitionSourceRegistry, acquisitionSourceIds, isAcquisitionSourceId, listAcquisitionSources, sourceDefinition, sourceLabel } from "./acquisition/registry";
 export { canonicalJobKey, isAnonymousCompany, normalizeCompanyName } from "./acquisition/normalizer";
 export { formatAcquisitionSummary, validateAcquisitionInput } from "./acquisition/validation";

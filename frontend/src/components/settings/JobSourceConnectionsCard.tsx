@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Plug, RefreshCw } from "lucide-react";
 import { Button, Pill, type Tone } from "@/components/ui";
-import { connectionsApi, type JobSourceConnection } from "@/lib/api";
+import { boardLoginApi, connectionsApi, type BoardLoginSource, type JobSourceConnection } from "@/lib/api";
 import { SettingsGroup } from "./SettingsLayout";
 
 const STATUS_LABEL: Record<JobSourceConnection["status"], string> = {
@@ -34,6 +34,8 @@ export function JobSourceConnectionsCard() {
   const [connections, setConnections] = useState<JobSourceConnection[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [opening, setOpening] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
 
   const load = async () => {
     setLoading(true);
@@ -52,6 +54,25 @@ export function JobSourceConnectionsCard() {
     void load();
   }, []);
 
+  const loginSource = (id: string): BoardLoginSource | null =>
+    id === "boss" || id === "zhilian" || id === "job51" || id === "liepin" ? id : null;
+
+  const startLogin = async (id: string) => {
+    const source = loginSource(id);
+    if (!source) return;
+    setOpening(id);
+    setError("");
+    setNotice("");
+    try {
+      const view = await boardLoginApi.start(source);
+      setNotice(view.message || "已打开登录窗口");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "打开登录窗口失败");
+    } finally {
+      setOpening(null);
+    }
+  };
+
   return (
     <SettingsGroup
       label="岗位数据来源"
@@ -63,10 +84,10 @@ export function JobSourceConnectionsCard() {
         </button>
       }
     >
+      {error && <p className="ou-settings-item ou-settings-error" role="alert">{error}</p>}
+      {notice && <p className="ou-settings-item ou-settings-status" role="status">{notice}</p>}
       {loading && connections.length === 0 ? (
         <p className="ou-settings-item ou-settings-status" role="status">正在读取数据源状态…</p>
-      ) : error ? (
-        <p className="ou-settings-item ou-settings-error" role="alert">{error}</p>
       ) : connections.length === 0 ? (
         <p className="ou-settings-item ou-settings-status">暂无已注册的数据源。</p>
       ) : (
@@ -89,7 +110,11 @@ export function JobSourceConnectionsCard() {
             </div>
             <div className="ou-settings-item-control">
               <Pill tone={STATUS_TONE[conn.status] || "gray"}>{STATUS_LABEL[conn.status] || conn.status}</Pill>
-              {!conn.connected && conn.status === "AUTH_REQUIRED" && <Button size="sm">去授权</Button>}
+              {!conn.connected && conn.status === "AUTH_REQUIRED" && loginSource(conn.source_id) && (
+                <Button size="sm" disabled={opening === conn.source_id} onClick={() => void startLogin(conn.source_id)}>
+                  {opening === conn.source_id ? "打开中…" : "去授权"}
+                </Button>
+              )}
             </div>
           </div>
         ))

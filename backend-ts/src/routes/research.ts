@@ -4,6 +4,7 @@ import { enrichChanges, isCoreError, nowIso, prepareEvaluation, runEvaluation, t
 
 import { jsonBody, type AppEnv } from "../app-context";
 import { toolDeps } from "../tools";
+import { registerBoardLogin } from "./board-login";
 import { registerBossLogin } from "./boss-login";
 import { toolRuntime } from "./tools";
 
@@ -21,6 +22,7 @@ import { toolRuntime } from "./tools";
 export function registerResearch(app: Hono<AppEnv>): void {
   // /api/applications/boss-login* (Node companion only; 501 on the Worker).
   registerBossLogin(app);
+  registerBoardLogin(app);
 
   app.post("/api/jobs/evaluate", async (c) => {
     const deps = c.get("deps");

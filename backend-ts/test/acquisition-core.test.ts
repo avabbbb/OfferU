@@ -74,8 +74,8 @@ describe("validateAcquisitionInput", () => {
     })).toThrow(/未知来源|nope/);
   });
 
-  it("rejects empty, too many, and duplicate-only-invalid source lists", () => {
-    expect(() => validateAcquisitionInput({ source_ids: [], query: "AI" })).toThrow(/source_ids/);
+  it("allows omitted source_ids for auto routing but rejects bad queries and too many sources", () => {
+    expect(validateAcquisitionInput({ query: "AI" }).source_ids).toEqual([]);
     expect(() => validateAcquisitionInput({ source_ids: ["boss"], query: "" })).toThrow(/query/);
     expect(() => validateAcquisitionInput({
       source_ids: ["shixiseng", "beisen", "feishu", "moka", "boss", "zhilian", "job51", "liepin",

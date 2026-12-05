@@ -34,6 +34,7 @@ import {
   transcribeReviewAudio,
 } from "./interview";
 import { consentAgreement, consentStatus, type ConsentRecord } from "./consent";
+import { listAcquisitionSources } from "./agent/job-acquisition";
 
 export type ApiRequest = {
   method: string;
@@ -140,6 +141,16 @@ export function listConnections(): Record<string, unknown> {
     connections: [
       source("manual", "Manual", "Jobs you add by hand / URL"),
       source("web", "Web", "Existing captured & scraped jobs"),
+      ...listAcquisitionSources().map((item) => ({
+        source_id: item.id,
+        label: item.label,
+        description: item.note,
+        experimental: item.requires_login,
+        status: item.requires_login ? "AUTH_REQUIRED" : "READY",
+        connected: !item.requires_login,
+        capabilities: ["job_discovery", "job_details"],
+        last_sync: null,
+      })),
     ],
   };
 }

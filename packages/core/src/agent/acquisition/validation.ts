@@ -23,14 +23,15 @@ export function validateAcquisitionInput(raw: unknown): AcquisitionInput {
   const input = asObject(raw);
 
   const rawSources = input.source_ids;
-  if (!Array.isArray(rawSources) || !rawSources.length) {
-    throw new CoreError("source_ids 必须是非空数组：至少选 1 个采集来源", "invalid");
+  if (rawSources !== undefined && !Array.isArray(rawSources)) {
+    throw new CoreError("source_ids 必须是数组；省略则自动选源", "invalid");
   }
-  const sourceIds = [...new Set(rawSources.map((value) => String(value).trim()).filter(Boolean))];
+  const sourceIds = Array.isArray(rawSources)
+    ? [...new Set(rawSources.map((value) => String(value).trim()).filter(Boolean))]
+    : [];
   if (sourceIds.length > MAX_SOURCES) {
     throw new CoreError(`采集来源最多 ${MAX_SOURCES} 个，当前 ${sourceIds.length} 个`, "invalid");
   }
-  if (!sourceIds.length) throw new CoreError("source_ids 必须是非空数组", "invalid");
   for (const id of sourceIds) {
     if (!isAcquisitionSourceId(id)) {
       throw new CoreError(`未知来源：${id}。可用来源：${sourceLabel("shixiseng")} 等 ${MAX_SOURCES} 个`, "invalid");

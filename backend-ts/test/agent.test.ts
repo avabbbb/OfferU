@@ -102,7 +102,7 @@ describe("POST /api/agent/runtime/runs", () => {
       "web_search", "fetch_page", "tailor_resume", "split_resume", "add_job", "evaluate_jobs", "apply_answer", "draft_email", "reconcile_memory",
       "export_data", "career_goal", "dynamic_panel", "promote_memory", "triage_jobs", "run_role_intelligence", "tailor_resume_grounded", "sync_inbox_emails",
       "discover_opportunities", "prepare_interview", "debrief_interview", "career_vault", "career_specialty", "career_schedule",
-      "import_media_asset", "set_resume_media", "search_school_logos", "measure_resume_page", "share_byoa_turn", "run_canvas_batch", "job_acquisition_status", "run_job_acquisition",
+      "import_media_asset", "set_resume_media", "search_school_logos", "measure_resume_page", "share_byoa_turn", "run_canvas_batch", "job_acquisition_status", "run_job_acquisition", "control_acquisition_task",
       "tool_manual", "skill_read", "delegate_research", "request_user_input",
     ]);
 
