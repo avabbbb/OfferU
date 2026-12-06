@@ -359,6 +359,16 @@ export interface ProactiveSnapshot {
   };
 }
 
+export interface AgentMailConfirmation {
+  doc_id: number;
+  job_id: number | null;
+  account: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  attachments: string[];
+}
+
 export interface AgentResponse {
   assistant_message: string;
   mode: string;
@@ -377,6 +387,7 @@ export interface AgentResponse {
   stage_signals?: string[];
   alerts?: GuardianAlert[];
   proactive_suggestions?: GuardianSuggestion[];
+  mail_confirmation?: AgentMailConfirmation | null;
   conversation_id?: string;
   conversation_title?: string;
 }
@@ -1248,10 +1259,27 @@ export const careerOsApi = {
       method: "POST",
     }),
   inboxFeed: () => request<InboxFeedResponse>("/api/agent/inbox/feed"),
-  syncInbox: (payload: { days?: number; limit?: number; use_model?: boolean; emails?: Array<{ id?: string; from?: string; subject: string; date?: string; text: string }> } = {}) =>
+  syncInbox: (payload: { days?: number; limit?: number; page_size?: number; max_pages?: number; backfill?: boolean; use_model?: boolean; body_policy?: "smart" | "full" | "compact"; emails?: Array<{ id?: string; from?: string; subject: string; date?: string; text: string }> } = {}) =>
     request<InboxSyncReportView>("/api/agent/inbox/sync", {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+  confirmInboxItem: (payload: {
+    email_key: string;
+    action: "attach_job" | "create_job" | "ignore";
+    job_id?: number | null;
+    company?: string | null;
+    role_title?: string | null;
+    application_cycle?: string | null;
+  }) =>
+    request<{ item: InboxAutomationItemView; change_ids: number[] }>("/api/agent/inbox/confirm", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  undoInboxItem: (emailKey: string) =>
+    request<{ item: InboxAutomationItemView; change_ids: number[] }>("/api/agent/inbox/undo", {
+      method: "POST",
+      body: JSON.stringify({ email_key: emailKey }),
     }),
   triage: (dailyFocusLimit = 1) =>
     request<DailyTriageReportView>(`/api/agent/triage?daily_focus_limit=${dailyFocusLimit}`),
@@ -1626,8 +1654,23 @@ export interface CareerScheduleView {
   updated_at: string;
 }
 
+export interface InboxEvidenceView {
+  message_id: string | null;
+  email_key: string;
+  uid: string | null;
+  subject: string;
+  from: string;
+  date: string | null;
+  date_local: string | null;
+  date_label: string | null;
+  quote: string;
+  links: Array<{ url: string; kind: "meeting" | "assessment" | "portal" | "other"; label?: string }>;
+  body_coverage: string;
+}
+
 export interface InboxAutomationItemView {
   email_id: string;
+  email_key?: string;
   subject: string;
   from: string;
   date: string | null;
@@ -1641,6 +1684,7 @@ export interface InboxAutomationItemView {
     | "offer"
     | "rejection"
     | "recruiter_followup"
+    | "interview_feedback"
     | "irrelevant";
   company: string;
   role_title: string;
@@ -1660,6 +1704,15 @@ export interface InboxAutomationItemView {
   needs_confirmation?: boolean;
   ambiguity_reason?: string | null;
   candidate_job_ids?: number[];
+  evidence?: InboxEvidenceView;
+  department?: string | null;
+  round?: string | null;
+  application_cycle?: string | null;
+  confidence?: number;
+  confirmation_kind?: string | null;
+  candidate_jobs?: Array<{ id: number; label: string; status: string; application_cycle?: string | null }>;
+  undone?: boolean;
+  ignored?: boolean;
 }
 
 export interface InboxFeedResponse {
@@ -1668,17 +1721,24 @@ export interface InboxFeedResponse {
   cursor: string | null;
   last_synced_at: string | null;
   items: InboxAutomationItemView[];
+  pending_confirmations?: InboxAutomationItemView[];
+  backfill_done?: boolean;
+  has_more?: boolean;
 }
 
 export interface InboxSyncReportView {
   synced_at: string;
   duration_ms: number;
   scanned_count: number;
+  listed_count?: number;
   job_related_count: number;
   updated_count: number;
   deduplicated_count: number;
   ambiguous_count?: number;
   new_cursor: string | null;
+  has_more?: boolean;
+  backfill_done?: boolean;
+  next_before_uid?: string | null;
   items: InboxAutomationItemView[];
   summary: string;
 }

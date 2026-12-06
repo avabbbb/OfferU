@@ -50,6 +50,7 @@ import {
   type AgentCareerPath,
   type AgentConversationSummary,
   type AgentJobCard,
+  type AgentMailConfirmation,
   type AgentResponse,
   type AgentRunRecord,
   type AgentToolCall,
@@ -72,6 +73,7 @@ import { quotePreview, splitQuote, withQuote } from "@/lib/agentQuote";
 import { branchUpto, canBranchFrom, isWelcomeMessage } from "@/lib/agentMessageBranch";
 import { isAwayFromBottom, nextStickToBottom, splitConversationTurns, turnIndexByMessage } from "@/lib/agentConversationNav";
 import { AgentSlashMenu, useAgentSlash, type SlashAction } from "./AgentSlashMenu";
+import { MailConfirm, type EmailDoc } from "@/components/mail/MailConfirm";
 import { contextUsageFromEvent, type AgentContextUsage } from "@/lib/agentContextUsage";
 import { ContextUsageRing } from "@/components/ui/agent/ContextUsageRing";
 import Link from "next/link";
@@ -290,6 +292,7 @@ function toPanelResponse(response: AgentRunResponse): AgentResponse {
     stage_signals: guardian.stage_signals,
     alerts: guardian.alerts,
     proactive_suggestions: guardian.proactive_suggestions,
+    mail_confirmation: (response.run.final_result?.mail_confirmation as AgentResponse["mail_confirmation"]) ?? null,
     conversation_id: response.conversation_id,
     conversation_title: response.conversation_title,
   };
@@ -455,6 +458,8 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
   const latestResponse = useMemo(() => {
     return [...messages].reverse().find((message) => message.response)?.response;
   }, [messages]);
+  const activeMailConfirmation = (activeRun?.final_result?.mail_confirmation as AgentMailConfirmation | undefined) ?? null;
+  const inlineMailConfirmation = messages.some((message) => Boolean(message.response?.mail_confirmation));
 
   const latestMode = latestResponse?.mode || "ready";
   const latestStage = latestResponse?.user_stage || "unknown";
@@ -1670,6 +1675,11 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
       <AgentMemoryDialog open={memoryOpen} onOpenChange={setMemoryOpen} />
       </div>
 
+      {activeMailConfirmation && !inlineMailConfirmation && !loading && (
+        <div className="px-3 pb-2" data-testid="agent-mail-confirm-persisted">
+          <AgentMailConfirm confirmation={activeMailConfirmation} />
+        </div>
+      )}
       {pendingActionCount > 0 && (
         <div className="agent-notice agent-notice-warn px-3 py-2.5">
           <p className="text-[12px] font-semibold text-[var(--foreground)]">有 {pendingActionCount} 步不可撤销的操作等你确认</p>
@@ -2055,6 +2065,7 @@ function PanelMessageBubble({
               <CareerPathList paths={response.career_paths} />
             )}
             {response.job_cards && response.job_cards.length > 0 && <JobCardList jobs={response.job_cards} />}
+            {response.mail_confirmation && <AgentMailConfirm confirmation={response.mail_confirmation} />}
             {response.next_steps && response.next_steps.length > 0 && (
               <ul className="space-y-1 pl-1 text-[length:var(--agent-fs-sm)] leading-relaxed text-[var(--foreground-soft)]">
                 {response.next_steps.map((step) => (
@@ -2188,6 +2199,29 @@ function JobCardList({ jobs }: { jobs: AgentJobCard[] }) {
           </div>
         </div>
       ))}
+    </div>
+  );
+}
+
+function AgentMailConfirm({ confirmation }: { confirmation: AgentMailConfirmation }) {
+  const { data, error, mutate } = useTool<{ record: EmailDoc }>("get", { type: "doc", id: confirmation.doc_id });
+  if (error) {
+    return (
+      <div className="agent-card px-3 py-2 text-[length:var(--agent-fs-sm)] text-[var(--foreground-soft)]" data-testid="agent-mail-confirm-error">
+        这封邮件草稿没读出来：{error instanceof Error ? error.message : "刷新后再试"}
+      </div>
+    );
+  }
+  if (!data?.record) {
+    return (
+      <div className="agent-card px-3 py-2 text-[length:var(--agent-fs-sm)] text-[var(--foreground-muted)]" data-testid="agent-mail-confirm-loading">
+        正在读取邮件草稿…
+      </div>
+    );
+  }
+  return (
+    <div className="mt-2" data-testid="agent-mail-confirm">
+      <MailConfirm doc={data.record} from={confirmation.account} compact autoScroll onSent={() => void mutate()} />
     </div>
   );
 }

@@ -1,0 +1,85 @@
+/* Mail confirmation card: used by 岗位详情 and the Agent chat. Inner card language:
+   paper-control background, soft border, no second shadow; one dark primary action. */
+.ou-mail-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ou-space-2);
+  min-width: 0;
+  padding: var(--ou-space-4);
+  border: var(--ou-border-soft);
+  border-radius: var(--ou-radius-card);
+  background: var(--ou-bg-control);
+}
+
+.ou-mail-confirm[data-compact] {
+  padding: var(--ou-space-3);
+  gap: var(--ou-space-1);
+}
+
+.ou-mail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ou-space-2);
+  font-size: var(--ou-type-sm);
+  color: var(--ou-text-secondary);
+}
+
+.ou-mail-kv {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: var(--ou-space-2) var(--ou-space-4);
+}
+
+.ou-mail-kv dt {
+  font-size: var(--ou-type-xs);
+  color: var(--ou-text-tertiary);
+}
+
+.ou-mail-kv dd {
+  margin-top: 0.125rem;
+  font-size: var(--ou-type-sm);
+  color: var(--ou-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.ou-mail-label {
+  font-size: var(--ou-type-xs);
+  color: var(--ou-text-secondary);
+}
+
+.ou-mail-confirm .ou-input {
+  width: 100%;
+}
+
+.ou-mail-confirm textarea.ou-input {
+  min-height: 4rem;
+  resize: vertical;
+  padding: var(--ou-space-2) var(--ou-space-3);
+}
+
+.ou-mail-list {
+  list-style: disc;
+  padding-left: 1.1em;
+  font-size: var(--ou-type-xs);
+  line-height: 1.5;
+  color: var(--ou-tone-orange-text);
+}
+
+.ou-mail-hint {
+  font-size: var(--ou-type-xs);
+  line-height: 1.5;
+  color: var(--ou-text-tertiary);
+}
+
+.ou-mail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--ou-space-2);
+}
+
+.ou-mail-error {
+  font-size: var(--ou-type-xs);
+  color: var(--ou-tone-red-text);
+}
