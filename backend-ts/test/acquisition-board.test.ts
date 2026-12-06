@@ -10,6 +10,7 @@ import { BossAdapter } from "../src/routes/companion/acquisition/adapters/boss";
 import { LoginStateBoardAdapter } from "../src/routes/companion/acquisition/board/login-state-adapter";
 import { ensureBoardProfileDir, profileMode } from "../src/routes/companion/acquisition/board/profile-dir";
 import { BOSS_SITE_PROFILE } from "../src/routes/companion/acquisition/board/profiles/boss";
+import { JOB51_SITE_PROFILE } from "../src/routes/companion/acquisition/board/profiles/job51";
 import { createAcquisitionRuntime } from "../src/routes/companion/acquisition";
 import type { BoardBrowserSidecar, BoardPage, BoardResponse } from "../src/routes/companion/acquisition/board/sidecar";
 import { SqliteCoreStore } from "../src/store";
@@ -144,6 +145,13 @@ describe("login-state board base", () => {
 
     expect(result.items).toHaveLength(2);
     expect(sleep).toHaveBeenCalledWith(45_000);
+  });
+
+  it("does not treat 51job's anonymous guid cookie as a login", async () => {
+    const anonymous = page({ cookies: [{ name: "guid", value: "visitor" }] });
+    const result = await new LoginStateBoardAdapter(JOB51_SITE_PROFILE, { sidecar: sidecar(anonymous), sleep: async () => undefined }).fetch(input(), ctx);
+    expect(result.status).toBe("waiting_user_action");
+    expect(actionsOf(result)[0]).toMatchObject({ source: "job51", kind: "login_required" });
   });
 
   it("wraps the sidecar as a BOSS JobSourceAdapter", async () => {

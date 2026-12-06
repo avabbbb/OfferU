@@ -46,10 +46,11 @@ export const JOB51_SITE_PROFILE: BoardSiteProfile = {
   detail_url_pattern: /51job\.com\/.*\/\d+\.html/i,
   detail_mode: "page_dom",
   login_url: "https://login.51job.com/login.php",
-  cookie_names: ["51job", "guid", "partner"],
+  // `guid`/`partner` are also set for anonymous visitors; only `51job` proves a real login.
+  cookie_names: ["51job"],
   login_check: {
-    cookie_names: ["51job", "guid", "partner"],
-    cookie_match: "any",
+    cookie_names: ["51job"],
+    cookie_match: "all",
     logged_out_url_patterns: [/login\.51job\.com/i, /login/i],
     logged_out_selectors: [".login-dialog", ".risk-modal"],
   },

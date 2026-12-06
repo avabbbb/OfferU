@@ -2,10 +2,62 @@
 // profile per source, one page per task, per-source serialization, visible
 // login window support, cookie inspection and deterministic cleanup.
 
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
 import { CoreError } from "@offeru/core";
 
 import type { BoardSourceId, BoardSiteProfile } from "./types";
-import { ensureBoardProfileDir, removeBoardProfileDir } from "./profile-dir";
+import { boardProfileDir, ensureBoardProfileDir, removeBoardProfileDir } from "./profile-dir";
+
+/** A normal installed Chrome/Edge, so login windows are not marked as automated. */
+function systemBrowserPath(): string | null {
+  const explicit = process.env.OFFERU_CHROME_BIN;
+  if (explicit && existsSync(explicit)) return explicit;
+  const candidates = process.platform === "win32"
+    ? [
+      join(process.env.PROGRAMFILES ?? "C:/Program Files", "Google/Chrome/Application/chrome.exe"),
+      join(process.env["PROGRAMFILES(X86)"] ?? "C:/Program Files (x86)", "Google/Chrome/Application/chrome.exe"),
+      join(process.env.LOCALAPPDATA ?? "", "Google/Chrome/Application/chrome.exe"),
+      join(process.env.PROGRAMFILES ?? "C:/Program Files", "Microsoft/Edge/Application/msedge.exe"),
+      join(process.env["PROGRAMFILES(X86)"] ?? "C:/Program Files (x86)", "Microsoft/Edge/Application/msedge.exe"),
+    ]
+    : process.platform === "darwin"
+      ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]
+      : ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/microsoft-edge"];
+  return candidates.find((path) => path && existsSync(path)) ?? null;
+}
+
+function cookieNamesFromProfile(dataDir: string, source: BoardSourceId): Set<string> {
+  const dir = boardProfileDir(dataDir, source);
+  const files = [join(dir, "Default", "Network", "Cookies"), join(dir, "Default", "Cookies")];
+  for (const file of files) {
+    if (!existsSync(file)) continue;
+    let tempDir: string | null = null;
+    try {
+      // Chrome may hold the live DB open; read a snapshot instead of touching the profile file.
+      tempDir = mkdtempSync(join(tmpdir(), "offeru-cookies-"));
+      const copy = join(tempDir, "Cookies");
+      copyFileSync(file, copy);
+      for (const suffix of ["-wal", "-shm"]) if (existsSync(file + suffix)) copyFileSync(file + suffix, copy + suffix);
+      const db = new DatabaseSync(copy, { readOnly: true });
+      try {
+        const rows = db.prepare("SELECT name FROM cookies").all() as Array<{ name?: unknown }>;
+        return new Set(rows.map((row) => String(row.name ?? "")).filter(Boolean));
+      } finally {
+        db.close();
+      }
+    } catch {
+      // Locked or encrypted DB; status falls back to the in-memory login context.
+    } finally {
+      if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+    }
+  }
+  return new Set();
+}
 
 export interface BoardCookie {
   name: string;
@@ -78,6 +130,7 @@ export class PlaywrightBoardDriver implements BoardDriver {
         context = await chromium.launchPersistentContext(profileDir, {
           channel,
           headless: options.headless,
+          args: ["--disable-extensions"],
           viewport: { width: 1280, height: 900 },
         });
         break;
@@ -116,12 +169,16 @@ export class BoardBrowserSidecar {
   private readonly driver: BoardDriver;
   private readonly locks = new Map<BoardSourceId, Promise<unknown>>();
   private readonly loginContexts = new Map<BoardSourceId, BoardContext>();
+  private readonly loginProcesses = new Map<BoardSourceId, ChildProcess>();
+  private readonly useSystemBrowser: boolean;
 
   constructor(
     private readonly dataDir: string,
     options: { driver?: BoardDriver } = {},
   ) {
     this.driver = options.driver ?? new PlaywrightBoardDriver();
+    // Test/fake drivers keep the Playwright login path; the real companion opens a normal Chrome.
+    this.useSystemBrowser = options.driver === undefined;
   }
 
   private runExclusive<T>(source: BoardSourceId, fn: () => Promise<T>): Promise<T> {
@@ -135,11 +192,7 @@ export class BoardBrowserSidecar {
 
   async withPage<T>(source: BoardSourceId, fn: (page: BoardPage) => Promise<T>, options: { headless?: boolean } = {}): Promise<T> {
     return this.runExclusive(source, async () => {
-      const login = this.loginContexts.get(source);
-      if (login) {
-        this.loginContexts.delete(source);
-        await login.close().catch(() => undefined);
-      }
+      await this.closeLoginWindow(source);
       const dir = ensureBoardProfileDir(this.dataDir, source);
       const context = await this.driver.openPersistent(dir, { headless: options.headless ?? false });
       try {
@@ -153,9 +206,31 @@ export class BoardBrowserSidecar {
 
   async startLogin(profile: BoardSiteProfile): Promise<BoardLoginView> {
     return this.runExclusive(profile.source_id, async () => {
-      const previous = this.loginContexts.get(profile.source_id);
-      if (previous) await previous.close().catch(() => undefined);
+      await this.closeLoginWindow(profile.source_id);
       const dir = ensureBoardProfileDir(this.dataDir, profile.source_id);
+      const system = this.useSystemBrowser ? systemBrowserPath() : null;
+      if (system) {
+        // Login is the user's own browser session: no automation flags, so BOSS/EdgeOne
+        // do not bounce the tab to about:blank or refuse their checkbox.
+        const child = spawn(system, [
+          `--user-data-dir=${dir}`,
+          "--profile-directory=Default",
+          "--no-first-run",
+          "--no-default-browser-check",
+          "--disable-extensions",
+          profile.login_url,
+        ], { stdio: "ignore" });
+        this.loginProcesses.set(profile.source_id, child);
+        child.once("exit", () => {
+          if (this.loginProcesses.get(profile.source_id) === child) this.loginProcesses.delete(profile.source_id);
+        });
+        return {
+          source: profile.source_id,
+          logged_in: null,
+          login_url: profile.login_url,
+          message: "已打开系统 Chrome 登录窗口；登录完成后关闭窗口即可",
+        };
+      }
       const context = await this.driver.openPersistent(dir, { headless: false });
       try {
         const page = await context.newPage();
@@ -171,34 +246,59 @@ export class BoardBrowserSidecar {
 
   async status(profile: BoardSiteProfile): Promise<BoardLoginView> {
     const context = this.loginContexts.get(profile.source_id);
-    if (!context) {
-      return { source: profile.source_id, logged_in: null, login_url: profile.login_url, message: "登录窗口未打开" };
+    let names = new Set<string>();
+    if (context) {
+      try {
+        names = new Set((await context.cookies()).map((cookie) => cookie.name));
+      } catch {
+        // Window was closed without our cancel; fall back to the profile on disk.
+      }
     }
-    const cookies = await context.cookies();
-    const names = new Set(cookies.map((cookie) => cookie.name));
+    if (!names.size) names = cookieNamesFromProfile(this.dataDir, profile.source_id);
     const matched = profile.login_check.cookie_match === "all"
       ? profile.login_check.cookie_names.every((name) => names.has(name))
       : profile.login_check.cookie_names.some((name) => names.has(name));
+    const open = Boolean(context) || this.loginProcesses.has(profile.source_id);
     return {
       source: profile.source_id,
       logged_in: matched,
       login_url: profile.login_url,
-      message: matched ? "已检测到登录 Cookie" : "还没有检测到登录 Cookie",
+      message: matched
+        ? "已检测到登录 Cookie"
+        : open
+          ? "登录窗口已打开；登录后关闭窗口，再刷新状态"
+          : "还没有检测到登录 Cookie",
     };
   }
 
-  async cancelLogin(source: BoardSourceId): Promise<void> {
+  private async closeLoginWindow(source: BoardSourceId): Promise<void> {
     const context = this.loginContexts.get(source);
     this.loginContexts.delete(source);
     if (context) await context.close().catch(() => undefined);
+    const child = this.loginProcesses.get(source);
+    this.loginProcesses.delete(source);
+    if (child?.pid && child.exitCode === null) {
+      try {
+        if (process.platform === "win32") execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+        else child.kill("SIGTERM");
+      } catch {
+        // Already gone.
+      }
+    }
+  }
+
+  async cancelLogin(source: BoardSourceId): Promise<void> {
+    await this.closeLoginWindow(source);
   }
 
   async logout(source: BoardSourceId): Promise<void> {
-    await this.cancelLogin(source);
+    await this.closeLoginWindow(source);
     removeBoardProfileDir(this.dataDir, source);
   }
 
   async closeAll(): Promise<void> {
-    for (const source of [...this.loginContexts.keys()]) await this.cancelLogin(source);
+    for (const source of new Set([...this.loginContexts.keys(), ...this.loginProcesses.keys()])) {
+      await this.closeLoginWindow(source);
+    }
   }
 }
