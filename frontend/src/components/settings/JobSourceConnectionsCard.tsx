@@ -92,6 +92,25 @@ export function JobSourceConnectionsCard() {
     try {
       const view = await boardLoginApi.start(source);
       setNotice(view.message || "已打开登录窗口");
+      const label = connections.find((conn) => conn.source_id === id)?.label ?? "该来源";
+      // While the normal Chrome window is open, watch the real cookies and flip the card
+      // to 已登录 without asking the user to close the window or press refresh.
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        try {
+          const status = await boardLoginApi.status(source);
+          if (status.logged_in === true) {
+            setLoginViews((prev) => ({ ...prev, [source]: status }));
+            setNotice(`${label} 已检测到登录`);
+            await boardLoginApi.cancel(source).catch(() => undefined);
+            await load();
+            return;
+          }
+        } catch {
+          // Keep waiting until the window closes or the two minutes run out.
+        }
+      }
+      setNotice(`${label} 登录窗口已打开；登录后点「刷新」`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "打开登录窗口失败");
     } finally {

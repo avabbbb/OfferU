@@ -3,7 +3,7 @@
 // login window support, cookie inspection and deterministic cleanup.
 
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -29,6 +29,46 @@ function systemBrowserPath(): string | null {
       ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]
       : ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/microsoft-edge"];
   return candidates.find((path) => path && existsSync(path)) ?? null;
+}
+
+/** Cookies from the running normal Chrome, via its one-shot CDP port. */
+async function liveCookieNames(profileDir: string): Promise<Set<string> | null> {
+  const portFile = join(profileDir, "DevToolsActivePort");
+  if (!existsSync(portFile)) return null;
+  const [port] = readFileSync(portFile, "utf8").split(/\r?\n/);
+  if (!port) return null;
+  let socket: string | undefined;
+  try {
+    const version = await fetch(`http://127.0.0.1:${port}/json/version`).then((res) => res.json()) as { webSocketDebuggerUrl?: string };
+    socket = version.webSocketDebuggerUrl;
+  } catch {
+    return null;
+  }
+  if (!socket) return null;
+  return await new Promise<Set<string> | null>((resolve) => {
+    const ws = new WebSocket(socket!);
+    const timer = setTimeout(() => {
+      try { ws.close(); } catch { /* already closed */ }
+      resolve(null);
+    }, 2_500);
+    ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: "Network.getAllCookies" }));
+    ws.onmessage = (event) => {
+      try {
+        const message = JSON.parse(String(event.data)) as { id?: number; result?: { cookies?: Array<{ name?: string }> } };
+        if (message.id !== 1) return;
+        clearTimeout(timer);
+        ws.close();
+        resolve(new Set((message.result?.cookies ?? []).map((cookie) => String(cookie.name ?? "")).filter(Boolean)));
+      } catch {
+        clearTimeout(timer);
+        resolve(null);
+      }
+    };
+    ws.onerror = () => {
+      clearTimeout(timer);
+      resolve(null);
+    };
+  });
 }
 
 function cookieNamesFromProfile(dataDir: string, source: BoardSourceId): Set<string> {
@@ -218,6 +258,7 @@ export class BoardBrowserSidecar {
           "--no-first-run",
           "--no-default-browser-check",
           "--disable-extensions",
+          "--remote-debugging-port=0",
           profile.login_url,
         ], { stdio: "ignore" });
         this.loginProcesses.set(profile.source_id, child);
@@ -254,6 +295,10 @@ export class BoardBrowserSidecar {
         // Window was closed without our cancel; fall back to the profile on disk.
       }
     }
+    if (this.loginProcesses.has(profile.source_id)) {
+      const live = await liveCookieNames(boardProfileDir(this.dataDir, profile.source_id)).catch(() => null);
+      if (live?.size) names = live;
+    }
     if (!names.size) names = cookieNamesFromProfile(this.dataDir, profile.source_id);
     const matched = profile.login_check.cookie_match === "all"
       ? profile.login_check.cookie_names.every((name) => names.has(name))
@@ -279,8 +324,13 @@ export class BoardBrowserSidecar {
     this.loginProcesses.delete(source);
     if (child?.pid && child.exitCode === null) {
       try {
-        if (process.platform === "win32") execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-        else child.kill("SIGTERM");
+        if (process.platform === "win32") {
+          execFileSync("taskkill", ["/PID", String(child.pid), "/T"], { stdio: "ignore" });
+          await new Promise((resolve) => setTimeout(resolve, 800));
+          if (child.exitCode === null) child.kill();
+        } else {
+          child.kill("SIGTERM");
+        }
       } catch {
         // Already gone.
       }
