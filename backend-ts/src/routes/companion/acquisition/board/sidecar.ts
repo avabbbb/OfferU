@@ -3,7 +3,7 @@
 // login window support, cookie inspection and deterministic cleanup.
 
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -31,21 +31,45 @@ function systemBrowserPath(): string | null {
   return candidates.find((path) => path && existsSync(path)) ?? null;
 }
 
+function savedCookiesPath(dir: string): string {
+  return join(dir, "offeru-cookies.json");
+}
+
+function readSavedCookies(dir: string): BoardCookie[] {
+  try {
+    const raw = JSON.parse(readFileSync(savedCookiesPath(dir), "utf8")) as BoardCookie[];
+    return Array.isArray(raw) ? raw.filter((cookie) => cookie?.name && typeof cookie.value === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedCookies(dir: string, cookies: BoardCookie[]): void {
+  if (!cookies.length) return;
+  try {
+    writeFileSync(savedCookiesPath(dir), JSON.stringify(cookies), { encoding: "utf8", mode: 0o600 });
+  } catch {
+    // The live window still works; persistence is best-effort.
+  }
+}
+
 /** Cookies from the running normal Chrome, via its one-shot CDP port. */
-async function liveCookieNames(profileDir: string): Promise<Set<string> | null> {
+async function liveCookies(profileDir: string): Promise<BoardCookie[] | null> {
   const portFile = join(profileDir, "DevToolsActivePort");
   if (!existsSync(portFile)) return null;
   const [port] = readFileSync(portFile, "utf8").split(/\r?\n/);
   if (!port) return null;
   let socket: string | undefined;
   try {
-    const version = await fetch(`http://127.0.0.1:${port}/json/version`).then((res) => res.json()) as { webSocketDebuggerUrl?: string };
-    socket = version.webSocketDebuggerUrl;
+    // Network.getAllCookies is a page-target method; /json/version only exposes the browser target.
+    const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then((res) => res.json()) as Array<{ type?: string; url?: string; webSocketDebuggerUrl?: string }>;
+    const page = targets.find((target) => target.type === "page" && /^https?:/i.test(target.url ?? "")) ?? targets.find((target) => target.type === "page");
+    socket = page?.webSocketDebuggerUrl;
   } catch {
     return null;
   }
   if (!socket) return null;
-  return await new Promise<Set<string> | null>((resolve) => {
+  return await new Promise<BoardCookie[] | null>((resolve) => {
     const ws = new WebSocket(socket!);
     const timer = setTimeout(() => {
       try { ws.close(); } catch { /* already closed */ }
@@ -54,11 +78,26 @@ async function liveCookieNames(profileDir: string): Promise<Set<string> | null> 
     ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: "Network.getAllCookies" }));
     ws.onmessage = (event) => {
       try {
-        const message = JSON.parse(String(event.data)) as { id?: number; result?: { cookies?: Array<{ name?: string }> } };
+        const message = JSON.parse(String(event.data)) as {
+          id?: number;
+          result?: { cookies?: Array<{ name?: string; value?: string; domain?: string; path?: string; expires?: number; httpOnly?: boolean; secure?: boolean; sameSite?: string }> };
+        };
         if (message.id !== 1) return;
         clearTimeout(timer);
         ws.close();
-        resolve(new Set((message.result?.cookies ?? []).map((cookie) => String(cookie.name ?? "")).filter(Boolean)));
+        const cookies = (message.result?.cookies ?? [])
+          .filter((cookie) => cookie.name && typeof cookie.value === "string")
+          .map((cookie): BoardCookie => ({
+            name: String(cookie.name),
+            value: String(cookie.value),
+            ...(cookie.domain ? { domain: cookie.domain } : {}),
+            ...(cookie.path ? { path: cookie.path } : {}),
+            ...(typeof cookie.expires === "number" && cookie.expires > 0 ? { expires: cookie.expires } : {}),
+            ...(cookie.httpOnly ? { httpOnly: true } : {}),
+            ...(cookie.secure ? { secure: true } : {}),
+            ...(cookie.sameSite === "Strict" || cookie.sameSite === "Lax" || cookie.sameSite === "None" ? { sameSite: cookie.sameSite } : {}),
+          }));
+        resolve(cookies.length ? cookies : null);
       } catch {
         clearTimeout(timer);
         resolve(null);
@@ -102,6 +141,12 @@ function cookieNamesFromProfile(dataDir: string, source: BoardSourceId): Set<str
 export interface BoardCookie {
   name: string;
   value: string;
+  domain?: string;
+  path?: string;
+  expires?: number;
+  httpOnly?: boolean;
+  secure?: boolean;
+  sameSite?: "Strict" | "Lax" | "None";
 }
 
 export interface BoardResponse {
@@ -123,6 +168,7 @@ export interface BoardPage {
 export interface BoardContext {
   newPage(): Promise<BoardPage>;
   cookies(): Promise<BoardCookie[]>;
+  addCookies?(cookies: BoardCookie[]): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -147,6 +193,7 @@ type PlaywrightContext = {
   pages(): PlaywrightPage[];
   newPage(): Promise<PlaywrightPage>;
   cookies(): Promise<BoardCookie[]>;
+  addCookies(cookies: BoardCookie[]): Promise<void>;
   close(): Promise<void>;
 };
 type PlaywrightChromium = {
@@ -193,6 +240,7 @@ export class PlaywrightBoardDriver implements BoardDriver {
         };
       },
       cookies: () => ctx.cookies(),
+      addCookies: (cookies) => ctx.addCookies(cookies),
       close: () => ctx.close(),
     };
   }
@@ -210,6 +258,7 @@ export class BoardBrowserSidecar {
   private readonly locks = new Map<BoardSourceId, Promise<unknown>>();
   private readonly loginContexts = new Map<BoardSourceId, BoardContext>();
   private readonly loginProcesses = new Map<BoardSourceId, ChildProcess>();
+  private readonly captureTimers = new Map<BoardSourceId, ReturnType<typeof setInterval>>();
   private readonly useSystemBrowser: boolean;
 
   constructor(
@@ -235,6 +284,8 @@ export class BoardBrowserSidecar {
       await this.closeLoginWindow(source);
       const dir = ensureBoardProfileDir(this.dataDir, source);
       const context = await this.driver.openPersistent(dir, { headless: options.headless ?? false });
+      const saved = readSavedCookies(dir);
+      if (saved.length && context.addCookies) await context.addCookies(saved).catch(() => undefined);
       try {
         const page = await context.newPage();
         return await fn(page);
@@ -262,7 +313,17 @@ export class BoardBrowserSidecar {
           profile.login_url,
         ], { stdio: "ignore" });
         this.loginProcesses.set(profile.source_id, child);
+        // 51job keeps its login in a session cookie; snapshot every few seconds so closing
+        // the window does not lose the login we just detected.
+        const timer = setInterval(() => {
+          void liveCookies(dir)
+            .then((cookies) => { if (cookies?.length) writeSavedCookies(dir, cookies); })
+            .catch(() => undefined);
+        }, 3_000);
+        this.captureTimers.set(profile.source_id, timer);
         child.once("exit", () => {
+          clearInterval(timer);
+          this.captureTimers.delete(profile.source_id);
           if (this.loginProcesses.get(profile.source_id) === child) this.loginProcesses.delete(profile.source_id);
         });
         return {
@@ -295,14 +356,19 @@ export class BoardBrowserSidecar {
         // Window was closed without our cancel; fall back to the profile on disk.
       }
     }
+    let live: BoardCookie[] | null = null;
     if (this.loginProcesses.has(profile.source_id)) {
-      const live = await liveCookieNames(boardProfileDir(this.dataDir, profile.source_id)).catch(() => null);
-      if (live?.size) names = live;
+      live = await liveCookies(boardProfileDir(this.dataDir, profile.source_id)).catch(() => null);
+      if (live?.length) names = new Set(live.map((cookie) => cookie.name));
     }
-    if (!names.size) names = cookieNamesFromProfile(this.dataDir, profile.source_id);
+    if (!names.size) {
+      const saved = readSavedCookies(boardProfileDir(this.dataDir, profile.source_id));
+      names = saved.length ? new Set(saved.map((cookie) => cookie.name)) : cookieNamesFromProfile(this.dataDir, profile.source_id);
+    }
     const matched = profile.login_check.cookie_match === "all"
       ? profile.login_check.cookie_names.every((name) => names.has(name))
       : profile.login_check.cookie_names.some((name) => names.has(name));
+    if (matched && live?.length) writeSavedCookies(boardProfileDir(this.dataDir, profile.source_id), live);
     const open = Boolean(context) || this.loginProcesses.has(profile.source_id);
     return {
       source: profile.source_id,
@@ -317,6 +383,14 @@ export class BoardBrowserSidecar {
   }
 
   private async closeLoginWindow(source: BoardSourceId): Promise<void> {
+    const dir = boardProfileDir(this.dataDir, source);
+    const live = this.loginProcesses.has(source)
+      ? await liveCookies(dir).catch(() => null)
+      : null;
+    if (live?.length) writeSavedCookies(dir, live);
+    const timer = this.captureTimers.get(source);
+    if (timer) clearInterval(timer);
+    this.captureTimers.delete(source);
     const context = this.loginContexts.get(source);
     this.loginContexts.delete(source);
     if (context) await context.close().catch(() => undefined);
