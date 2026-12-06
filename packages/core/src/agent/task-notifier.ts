@@ -39,24 +39,6 @@ const asNumber = (value: unknown): number =>
 const asStrings = (value: unknown): string[] =>
   Array.isArray(value) ? value.map((item) => String(item)).filter(Boolean) : [];
 
-/** The creating Agent run already reported this exact task with counts/status. */
-function agentAlreadyReported(messages: ConversationMessage[], task: BackgroundTask): boolean {
-  const result = asObject(task.result);
-  const batchTag = typeof result.batch_tag === "string" ? result.batch_tag : "";
-  const batchSuffix = batchTag.includes("-") ? batchTag.slice(batchTag.lastIndexOf("-") + 1) : "";
-  return messages.some((message) => {
-    if (message.role !== "assistant") return false;
-    // Our own wait/final notifications are not Agent reports; a wait message
-    // must never suppress the eventual final message.
-    if (message.background_task_id === task.id) return false;
-    if (message.notification_id?.startsWith("bg_notify:")) return false;
-    const identity = message.content.includes(task.id)
-      || Boolean(batchTag && message.content.includes(batchTag))
-      || Boolean(batchSuffix && message.content.includes(batchSuffix));
-    return identity && /抓取|入库|新增|新建|跳过|没有找到|失败/.test(message.content);
-  });
-}
-
 /** Deterministic, already-safe summary. Never includes raw JD / credentials. */
 export function formatTaskNotification(task: BackgroundTask): string {
   const result = asObject(task.result);
@@ -205,11 +187,8 @@ export class TaskNotifier {
         const entryExists = entries.some((entry) => entry.id === entryId);
         const messages = cleanConversationMessages(conversation.messages);
         const messageExists = messages.some((message) => message.notification_id === notificationId);
-        const agentReported = task.status !== "waiting_user_action" && agentAlreadyReported(messages, task);
-
         // Four-branch repair: entry-only, message-only, both, or neither.
-        // Skip entirely when the creating Agent run already reported this task.
-        if (!agentReported) {
+        {
           if (!entryExists) {
             await this.deps.runs.appendConversationEntry(conversationId, {
               id: entryId,

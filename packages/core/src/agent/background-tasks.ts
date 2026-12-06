@@ -319,7 +319,8 @@ export class BackgroundTaskLedger {
    */
   async markNotificationPending(id: string, phase?: "wait" | "final"): Promise<BackgroundTask | null> {
     const current = await this.store.getTask(id);
-    if (!current || !current.conversation_id) return null;
+    // Mail/terminal tasks and acquisition's waiting_user_action both have notifications.
+    if (!current || !current.conversation_id || !["completed", "failed", "waiting_user_action"].includes(current.status)) return null;
     const expected = taskNotificationPhase(current);
     if (!expected || (phase && phase !== expected.phase)) return current;
     if (current.notify?.idempotency_key === expected.key) {

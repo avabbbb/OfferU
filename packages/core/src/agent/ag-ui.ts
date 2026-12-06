@@ -3,7 +3,7 @@
 // and Unified Agent Infra Telemetry (KV Cache + ReCAP + GEPA + MCP + Capability Layers).
 // Pure TypeScript — zero node:*, zero DOM, zero React.
 
-import { nowIso, todayIso } from "../labels";
+import { addDays, nowIso, todayIso } from "../labels";
 import { deleteRecord, saveRecord } from "../operations";
 import type { CoreContext, CoreStore, StoredRecord } from "../types";
 import { buildReCapContextGraph, type ReCapContextGraph } from "./compaction";
@@ -450,10 +450,8 @@ export async function runInstantZeroTokenTriage(
 export const SAMPLE_PACK_TAG = "golden_3s_demo_v1";
 
 function shiftIsoDate(baseIso: string, deltaDays: number): string {
-  const m = baseIso.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  const base = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0) : new Date();
-  base.setDate(base.getDate() + deltaDays);
-  return todayIso(base);
+  // 纯日历运算，避免「进程本地中午」换算到用户时区后跨日。
+  return addDays(/^\d{4}-\d{2}-\d{2}/.test(baseIso) ? baseIso : todayIso(), deltaDays);
 }
 
 export async function isSampleWorkspaceActive(store: CoreStore): Promise<boolean> {

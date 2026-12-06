@@ -94,6 +94,21 @@ export interface FormattedToolStep {
 }
 
 /** Human-readable Chinese step title and factual result summary for live execution transparency. */
+const SITE_NAMES: Record<string, string> = {
+  "zhipin.com": "Boss 直聘", "liepin.com": "猎聘", "lagou.com": "拉勾", "51job.com": "前程无忧",
+  "linkedin.com": "LinkedIn", "nowcoder.com": "牛客", "shixiseng.com": "实习僧", "zhaopin.com": "智联招聘",
+};
+
+export function siteName(url: string): string {
+  try {
+    const host = new URL(url).hostname.replace(/^www\./, "");
+    const hit = Object.keys(SITE_NAMES).find((key) => host === key || host.endsWith("." + key));
+    return hit ? SITE_NAMES[hit] : host;
+  } catch {
+    return short(url, 24);
+  }
+}
+
 export function formatToolStep(
   toolName: string,
   args?: unknown,
@@ -158,7 +173,8 @@ export function formatToolStep(
     };
   }
   if (toolName === "fetch_page" && input.url) {
-    return { title: `${base}：${short(input.url, 32)}` };
+    // 步骤里不露 URL：只写站点名，完整地址留在 title 提示里。
+    return { title: `${base} · ${siteName(String(input.url))}` };
   }
   if (toolName === "tailor_resume") {
     const docId = payload?.doc_id ?? payload?.resume_id ?? payload?.record?.id;

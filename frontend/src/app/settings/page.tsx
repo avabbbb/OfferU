@@ -63,6 +63,7 @@ import { DemoDataDialog } from "@/components/workbench/DemoDataDialog";
 import { JobSourceConnectionsCard } from "@/components/settings/JobSourceConnectionsCard";
 import { ConnectionsOverview } from "@/components/settings/ConnectionsOverview";
 import { AgentDefaultPermissionSetting } from "@/components/settings/AgentDefaultPermissionSetting";
+import { TimezoneSetting } from "@/components/settings/TimezoneSetting";
 import { SearchSettingsCard } from "@/components/settings/SearchSettingsCard";
 import { PlatformConsentCard } from "@/components/settings/PlatformConsentCard";
 import { BossLoginCard } from "@/components/boss-login";
@@ -1395,6 +1396,7 @@ export default function SettingsPage() {
         return (
           <>
             <AgentConnectionPanel embedded />
+            {!SHOWCASE && <TimezoneSetting />}
             {!SHOWCASE && <SkillHubPanel />}
             {!SHOWCASE && <SchedulesPanel />}
           </>

@@ -1867,7 +1867,9 @@ body {
 .offeru-agent-panel .agent-welcome-note { padding: var(--ou-space-2); font-size: var(--ou-type-xs); color: var(--ou-text-tertiary); text-align: center; }
 
 /* 消息：用户是右侧白胶囊气泡；助手直接写在玻璃上 */
-.offeru-agent-panel .agent-msg-user { padding: 0.5em 0.95em; border-radius: var(--ou-radius-card) var(--ou-radius-card) var(--ou-radius-check) var(--ou-radius-card); background: var(--ou-capsule-bg); box-shadow: var(--ou-capsule-shadow); }
+/* 用户气泡：照 Tapnow——四角同半径、比底色深一档的平涂、无阴影无尾巴。
+   （旧写法右下角用了 --ou-radius-check，而它现在是 999px，右下被拉成一大段弧，加上 2px 硬投影就成了歪胶囊。） */
+.offeru-agent-panel .agent-msg-user { padding: 0.55em 0.9em; border-radius: var(--ou-radius-card); background: color-mix(in srgb, var(--ou-text-primary) 6%, transparent); box-shadow: none; }
 .offeru-agent-panel .agent-card { border-radius: var(--ou-radius-card); background: var(--ou-capsule-hover); box-shadow: var(--ou-glass-highlight); }
 .offeru-agent-panel .agent-suggestion { border-radius: var(--ou-radius-control); }
 .offeru-agent-panel .agent-suggestion:hover { background: var(--ou-capsule-bg); box-shadow: var(--ou-capsule-shadow); }
@@ -2307,26 +2309,19 @@ body {
 .rs-empty-actions { display: flex; gap: 0.75rem; margin-top: 1.5rem; }
 .rs-empty-note { margin-top: 1rem; color: var(--ou-text-tertiary); font-size: var(--ou-type-sm); }
 
-/* 奶蛙思考加载（NaiwaThinking 组件 + index.html splash 共用）。 */
-.naiwa-think { position: relative; display: inline-block; width: var(--naiwa-size, 72px); height: var(--naiwa-size, 72px); flex-shrink: 0; }
-.naiwa-think__svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.naiwa-think .nw-head { transform-box: view-box; transform-origin: 512px 900px; animation: nw-sway 3.6s ease-in-out infinite; }
-.naiwa-think .nw-pupil { fill: #1a1b1b; transform-box: fill-box; transform-origin: center; animation: nw-look 3.6s ease-in-out infinite; }
-.naiwa-think .nw-lid rect { fill: #fbd97b; }
-.naiwa-think .nw-lid line { stroke: #1a1b1b; stroke-width: 26; stroke-linecap: round; }
-.naiwa-think .nw-lid { animation: nw-lid 3.6s ease-in-out infinite; }
-.naiwa-think .nw-mouth { stroke: #1a1b1b; stroke-width: 30; stroke-linecap: round; transform-box: view-box; transform-origin: 495px 553px; animation: nw-hmm 3.6s ease-in-out infinite; }
-.naiwa-think__bubble { position: absolute; top: -12%; right: -30%; display: flex; gap: 4px; padding: 5px 7px; border-radius: 999px; background: #fff; box-shadow: 0 2px 8px rgba(17, 24, 39, 0.1); }
-.naiwa-think__bubble::after { content: ""; position: absolute; left: 2px; bottom: -6px; width: 7px; height: 7px; border-radius: 50%; background: #fff; }
-.naiwa-think__bubble i { width: 5px; height: 5px; border-radius: 50%; background: #5b3a1e; opacity: 0.25; animation: nw-dot 1.2s ease-in-out infinite; }
-.naiwa-think__bubble i:nth-child(2) { animation-delay: 0.2s; }
-.naiwa-think__bubble i:nth-child(3) { animation-delay: 0.4s; }
-@keyframes nw-sway { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
-@keyframes nw-look { 0%, 8% { transform: translate(0, 0); } 18%, 44% { transform: translate(18px, -24px); } 47% { transform: translate(18px, -24px) scaleY(0.06); } 50% { transform: translate(18px, -24px); } 56%, 76% { transform: translate(-16px, -22px); } 88%, 100% { transform: translate(0, 0); } }
-@keyframes nw-lid { 0%, 8% { transform: translateY(0); } 18% { transform: translateY(70px); } 44% { transform: translateY(70px); } 47% { transform: translateY(142px); } 50% { transform: translateY(70px); } 76% { transform: translateY(70px); } 88%, 100% { transform: translateY(0); } }
-@keyframes nw-hmm { 0%, 8% { transform: rotate(0deg); } 18%, 44% { transform: rotate(-7deg) translateX(-6px); } 56%, 76% { transform: rotate(5deg) translateX(8px); } 88%, 100% { transform: rotate(0deg); } }
-@keyframes nw-dot { 0%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
-@media (prefers-reduced-motion: reduce) { .naiwa-think .nw-head, .naiwa-think .nw-pupil, .naiwa-think .nw-lid, .naiwa-think .nw-mouth, .naiwa-think__bubble i { animation: none; } .naiwa-think__bubble i { opacity: 1; } }
+/* OfferU 笑弧标（OfferUMark 组件）：U 跟随文字色，笑弧暖金；运行中笑弧来回描一遍。 */
+.ou-mark { position: relative; display: inline-block; width: var(--ou-mark-size, 72px); height: var(--ou-mark-size, 72px); flex-shrink: 0; color: var(--ou-text-primary); }
+.ou-mark__svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.ou-mark__u { stroke: currentColor; stroke-width: 3.6; stroke-linecap: round; stroke-linejoin: round; }
+.ou-mark__smile { stroke: var(--ou-brand-smile); stroke-width: 2.8; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 0; }
+.ou-mark.is-active .ou-mark__smile { animation: ou-mark-smile 1.8s cubic-bezier(0.25, 0.1, 0.25, 1) infinite; }
+.ou-mark__bubble { position: absolute; top: -12%; right: -30%; display: flex; gap: 4px; padding: 5px 7px; border-radius: 999px; background: var(--ou-bg-floating); border: var(--ou-border-soft); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08); }
+.ou-mark__bubble i { width: 5px; height: 5px; border-radius: 50%; background: var(--ou-text-secondary); opacity: 0.25; animation: ou-mark-dot 1.2s ease-in-out infinite; }
+.ou-mark__bubble i:nth-child(2) { animation-delay: 0.2s; }
+.ou-mark__bubble i:nth-child(3) { animation-delay: 0.4s; }
+@keyframes ou-mark-smile { 0% { stroke-dashoffset: 1; opacity: 0.45; } 45%, 78% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: -1; opacity: 0.45; } }
+@keyframes ou-mark-dot { 0%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
+@media (prefers-reduced-motion: reduce) { .ou-mark.is-active .ou-mark__smile, .ou-mark__bubble i { animation: none; } .ou-mark__bubble i { opacity: 0.6; } }
 
 /* ── 岗位画廊视图（JobsGallery，参考 Inspora · Alim Joldaspayev「new portfolio」，配色走 Glass）──
  * 一排朝消失点退去的画框：舞台给透视，轨道 preserve-3d，帧的位姿由 lib/jobGallery 的 framePose 算好写进内联 transform，
@@ -2680,7 +2675,6 @@ body {
 .offeru-sidebar-agent:focus-visible { outline: none; box-shadow: var(--ou-ring-focus); }
 /* 标签放进 20px 整像素文字槽，和 18px 图标同一条中线。 */
 .offeru-nav-link > span:last-child { line-height: 1.25rem; }
-.naiwa-think.is-still .nw-head, .naiwa-think.is-still .nw-pupil, .naiwa-think.is-still .nw-lid, .naiwa-think.is-still .nw-mouth { animation: none; }
 
 /* 手机 / 平板竖屏：Agent 栏是整屏抽屉，盖在底栏之上（2026-12-04：去掉「对话」页，Agent 只在这条栏里）。 */
 @media (max-width: 47.99rem) {
@@ -2691,3 +2685,120 @@ body {
 .offeru-mobile-nav button { font-size: var(--ou-type-xs); line-height: 1rem; }
 /* 手机/触屏上输入框占满栏宽，左右拖宽手柄没有意义，悬停残留还会压在边框上 */
 @media (hover: none), (max-width: 48rem) { .offeru-agent-panel .agent-composer-grip { display: none; } }
+
+/* ── Agent 工具步骤：按 Tapnow 录屏逐像素量出来的（g136 帧：正文、步骤、气泡、占位字同为 14px，行距 27px，标题行 32px）。
+   全部一种灰（≈5:1 对比，状态不靠颜色区分）；行距 26px；图标 13px、1.5 线宽、与字同色；
+   标题行图标中心落一条极淡的竖线，子项图标距标题图标 20px、文字再右 21px；失败只写「(没成功)」。
+   唯一的颜色是正在跑那一步的小转圈（烟紫，相当于 Tapnow 的 Agent 头像）。 */
+.offeru-agent-panel .agent-steps { --step-ink: var(--ou-neutral-10); display: flex; flex-direction: column; align-items: flex-start; margin: 2px 0; }
+.offeru-agent-panel .agent-step {
+  display: inline-flex; max-width: 100%; height: 1.93em; font-size: var(--agent-fs); align-items: center; gap: 8px;
+  padding: 0; border: 0; background: none; text-align: left;
+  font-size: var(--agent-fs); line-height: 1.4; font-weight: 400; color: var(--step-ink);
+  animation: agent-step-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.offeru-agent-panel .agent-step-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.offeru-agent-panel .agent-step-icon { flex: none; }
+.offeru-agent-panel .agent-step-fold { height: 2.3em; cursor: pointer; }
+.offeru-agent-panel .agent-step-fold:hover { color: var(--ou-text-secondary); }
+.offeru-agent-panel .agent-step-fold:focus-visible { outline: 1.5px solid var(--ou-line-ink); outline-offset: 2px; border-radius: 4px; }
+.offeru-agent-panel .agent-step-chevron { flex: none; transform: rotate(-90deg); transition: transform 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94); }
+.offeru-agent-panel .agent-step-chevron[data-open] { transform: none; }
+.offeru-agent-panel .agent-step-list {
+  display: flex; flex-direction: column; margin: 0 0 2px 6px; padding: 0 0 0 13.5px;
+  border-left: 1px solid color-mix(in srgb, var(--step-ink) 18%, transparent);
+  animation: agent-step-in 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+}
+.offeru-agent-panel .agent-step-item { display: flex; flex-direction: column; align-items: flex-start; max-width: 100%; }
+.offeru-agent-panel .agent-step-reason { margin: -4px 0 4px 21px; }
+.offeru-agent-panel .agent-steps .agent-tool-errors { display: flex; flex-direction: column; margin: 0; gap: 0; }
+.offeru-agent-panel .agent-steps .agent-tool-error--plain {
+  margin: 0; padding: 0; border: 0; background: none; box-shadow: none;
+  font-size: 12px; line-height: 18px; color: var(--step-ink); opacity: 0.8;
+}
+.offeru-agent-panel .agent-steps .agent-tool-error--plain > svg { display: none; }
+.offeru-agent-panel .agent-step[data-status="running"] { color: var(--step-ink); }
+.offeru-agent-panel .agent-step[data-status="running"] .agent-step-text {
+  /* Tapnow 录屏逐帧量的：底色是步骤灰，一条约 28px 宽、更「亮」的光带从左往右扫，约 83px/s（240px 一格，2.9s 一圈）。
+     深色里「亮」= 更白；浅色里反过来 = 更深的墨色。 */
+  background: linear-gradient(90deg, var(--step-ink) 0 106px, var(--ou-text-primary) 120px, var(--step-ink) 134px 240px) 0 0 / 240px 100% repeat-x;
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+  animation: agent-step-shimmer 2.9s linear infinite;
+}
+.offeru-agent-panel .agent-step-spin {
+  flex: none; width: 13px; height: 13px; box-sizing: border-box; border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--ou-tone-purple-dot) 22%, transparent); border-top-color: var(--ou-tone-purple-dot);
+  animation: agent-step-spin 0.9s linear infinite;
+}
+@keyframes agent-step-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes agent-step-spin { to { transform: rotate(360deg); } }
+@keyframes agent-step-shimmer { from { background-position: -120px 0; } to { background-position: 120px 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .offeru-agent-panel .agent-step, .offeru-agent-panel .agent-step-list, .offeru-agent-panel .agent-step-spin,
+  .offeru-agent-panel .agent-step[data-status="running"] .agent-step-text { animation: none; }
+  .offeru-agent-panel .agent-step[data-status="running"] .agent-step-text { -webkit-text-fill-color: currentColor; background: none; }
+  .offeru-agent-panel .agent-step-chevron { transition: none; }
+}
+.offeru-agent-panel .agent-step-icon, .offeru-agent-panel .agent-step-spin { position: relative; top: -1px; }
+
+/* ── Agent 对话框其余部分，同样照 Tapnow 录屏（Tapnow2.mp4 t=135–137s，按 14px 字号换算）。
+   深色原版：底 #1c、气泡 #2d、输入框 #25 + 1px #2d 边、正文 #f2、步骤和占位字 #8d。浅色版按「比底色深一档」反过来取。 */
+.offeru-agent-panel .agent-steps { margin: 0; gap: 0; }
+.offeru-agent-panel .agent-turn-steps { margin-bottom: 0.25rem; }
+.offeru-agent-panel .agent-steps .agent-tool-errors { margin: 0; }
+/* 思考行：和工具步骤同一种行；点开露出更淡的小字，没有紫色竖条。 */
+.offeru-agent-panel .agent-thinking { margin: 0; }
+.offeru-agent-panel .agent-thinking__head { height: 1.93em; padding: 0; border-radius: 0; font-size: var(--agent-fs); color: var(--step-ink, var(--ou-neutral-10)); }
+.offeru-agent-panel .agent-thinking__head:hover { background: none; color: var(--ou-text-secondary); }
+.offeru-agent-panel .agent-thinking__head:focus-visible { box-shadow: none; outline: 1.5px solid var(--ou-line-ink); outline-offset: 2px; border-radius: 4px; }
+.offeru-agent-panel .agent-thinking__icon, .offeru-agent-panel .agent-thinking[data-state="done"] .agent-thinking__icon { color: inherit; }
+.offeru-agent-panel .agent-thinking__chevron, .offeru-agent-panel .agent-thinking__chevron[data-open] { transform: none; rotate: 0deg; transition: rotate 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94); }
+.offeru-agent-panel .agent-thinking__head[aria-expanded="true"] .agent-thinking__chevron { transform: none; rotate: 90deg; }
+.offeru-agent-panel .agent-thinking__body { max-height: 7.5em; margin: -0.2em 0 0.35em 21px; padding: 0; border: 0; font-size: calc(var(--agent-fs) * 0.857); line-height: 1.6; color: var(--ou-neutral-10); opacity: 0.85; }
+/* 用户气泡：左边让出 24px，四角 12px，比底色深一档的平涂，行距 1.5。 */
+.offeru-agent-panel [data-message-row].pl-10 { padding-left: 1.5rem; }
+.offeru-agent-panel .agent-msg-user { padding: 0.6em 0.85em; line-height: 1.5; }
+/* 正文：14px，行距 1.7。 */
+.offeru-agent-panel .agent-msg-assistant { line-height: 1.7; }
+/* 悬停才出现的复制 / 引用：浮在消息下方，不再常驻占一行高度（Tapnow 消息之间没有这条空行）。 */
+.offeru-agent-panel [data-message-row] > div { position: relative; }
+.offeru-agent-panel .agent-msg-actions { position: absolute; top: 100%; z-index: 2; margin-top: 0.125rem; }
+.offeru-agent-panel .agent-msg-actions[data-align="end"] { right: 0; }
+.offeru-agent-panel .agent-thread > .space-y-4 > * + * { margin-top: 1.25rem; }
+/* 输入框：12px 圆角、1px 淡边、不加投影，聚焦也不变黑边；左下 + 是 28px 描边方钮，右下是 30px 实心圆。 */
+.offeru-agent-panel .agent-composer { padding: 0.75rem 0.625rem 0.625rem 0.75rem; border: 1px solid color-mix(in srgb, var(--ou-text-primary) 11%, transparent); border-radius: 0.75rem; background: color-mix(in srgb, var(--ou-text-primary) 3%, var(--ou-bg-surface-solid)); box-shadow: none; }
+.offeru-agent-panel .agent-composer:focus-within { border-color: color-mix(in srgb, var(--ou-text-primary) 20%, transparent); box-shadow: none; }
+.offeru-agent-panel .agent-composer textarea::placeholder, .offeru-agent-panel .agent-placeholder { color: var(--ou-neutral-10); }
+.offeru-agent-panel .agent-composer-attach { width: 1.75rem; height: 1.75rem; margin-left: 0; border: 1px solid color-mix(in srgb, var(--ou-text-primary) 12%, transparent); border-radius: 0.5rem; background: transparent; color: var(--ou-text-secondary); }
+.offeru-agent-panel .agent-composer-attach:hover { background: color-mix(in srgb, var(--ou-text-primary) 5%, transparent); }
+.offeru-agent-panel .agent-composer-send, .offeru-agent-panel .agent-composer-send[data-working] {
+  width: 1.875rem; height: 1.875rem; padding: 0; justify-content: center; gap: 0; border: 0; border-radius: 999px; box-shadow: none;
+  background: var(--ou-text-primary); color: var(--ou-bg-surface-solid);
+}
+.offeru-agent-panel .agent-composer-send-label { display: none; }
+.offeru-agent-panel .agent-composer-send:disabled { border: 0; background: color-mix(in srgb, var(--ou-text-primary) 8%, transparent); color: var(--ou-neutral-10); }
+.offeru-agent-panel .agent-composer-send[data-working] { background: color-mix(in srgb, var(--ou-text-primary) 10%, transparent); color: var(--ou-text-primary); }
+.offeru-agent-panel .agent-composer-send[data-working]:hover { background: color-mix(in srgb, var(--ou-text-primary) 16%, transparent); }
+.offeru-agent-panel .agent-composer-stop { display: block; width: 0.75rem; height: 0.75rem; border-radius: 0.1875rem; background: currentColor; animation: agent-step-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+
+/* ── 2026-12-05 第二轮：按同一比例叠图重量（Tapnow 原帧字高 32px、行距 70px、标题到第一行 82px，
+   即行距 ≈ 2.2 倍字高）。步骤固定 14px，行距 30px，标题行 36px；图标 14px；正在跑的行用动作图标，不用转圈。 */
+.offeru-agent-panel .agent-steps { font-size: 14px; }
+.offeru-agent-panel .agent-step, .offeru-agent-panel .agent-thinking__head { height: 30px; font-size: 14px; gap: 9px; }
+.offeru-agent-panel .agent-step-fold { height: 36px; }
+.offeru-agent-panel .agent-step-list { margin: 0 0 4px 6.5px; padding-left: 14px; }
+.offeru-agent-panel .agent-step-reason { margin: -6px 0 6px 23px; }
+.offeru-agent-panel .agent-thinking__body { margin-left: 23px; }
+.offeru-agent-panel .agent-step-time { flex: none; margin-left: 2px; color: var(--step-ink); font-variant-numeric: tabular-nums; }
+.offeru-agent-panel .agent-step-spin { display: none; }
+/* 输入框：Tapnow 占位字一行 + 底栏，比原来矮一截。 */
+.offeru-agent-panel .agent-composer textarea { min-height: 2.75rem; }
+.offeru-agent-panel .agent-steps, .offeru-agent-panel .agent-step, .offeru-agent-panel .agent-thinking__head { font-size: 13.5px; }
+.offeru-agent-panel .agent-composer { border-color: color-mix(in srgb, var(--ou-text-primary) 7%, transparent); }
+.offeru-agent-panel .agent-composer-attach { border-color: color-mix(in srgb, var(--ou-text-primary) 8%, transparent); background: color-mix(in srgb, var(--ou-text-primary) 4%, transparent); }
+
+/* 右侧 Agent 栏和左侧栏同一圈墨线（2026-12-05 用户指出）：旧规则把左边框设成透明，只剩 0.5px 的 ring，
+   于是右栏上、右、下是粗墨线、左边几乎看不见，四边粗细不一。手机整屏抽屉不要边框。 */
+@media (min-width: 48rem) {
+  .context-rail.offeru-context-rail { border: var(--ou-border-ink) !important; }
+}

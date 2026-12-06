@@ -71,10 +71,25 @@ function LongText({ job, field, label, placeholder, textareaRef }: { job: Job; f
   );
 }
 
+type ApplyCheck = { kind: string; detail: string };
+type ApplyChecks = { block: ApplyCheck[]; warn: ApplyCheck[] };
+
+/** 网申回答的核对结果：档案里找不到出处的数字和拔高说法，粘贴前看得到。只提醒，不改回答。 */
+export function ApplyFlags({ checks }: { checks: ApplyChecks }) {
+  return (
+    <ul className="jb-flags" aria-label="网申回答核对">
+      <li className="jb-flags-lead">程序对着你已确认的档案和定制简历查了一遍，这几处找不到出处，粘贴前请改掉或补进档案：</li>
+      {checks.block.map((check, i) => <li key={"b" + i} data-tone="block">{check.detail}</li>)}
+      {checks.warn.map((check, i) => <li key={"w" + i} data-tone="warn">留意：{check.detail}</li>)}
+    </ul>
+  );
+}
+
 function ApplyChat({ job }: { job: Job }) {
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState("");
+  const [checks, setChecks] = useState<ApplyChecks | null>(null);
   const [err, setErr] = useState("");
   const hasJd = Boolean(job.jd?.trim());
   return (
@@ -86,10 +101,10 @@ function ApplyChat({ job }: { job: Job }) {
       <div className="jb-actions">
         <button type="button" disabled={busy || !hasJd || !question.trim()} className="jb-text"
           onClick={async () => {
-            setBusy(true); setErr("");
+            setBusy(true); setErr(""); setChecks(null);
             try {
-              const out = await write<{ answer: string }>("apply_answer", { job_id: job.id, question });
-              setAnswer(out.answer); setQuestion("");
+              const out = await write<{ answer: string; checks?: ApplyChecks }>("apply_answer", { job_id: job.id, question });
+              setAnswer(out.answer); setChecks(out.checks ?? null); setQuestion("");
             } catch (e) {
               setErr(e instanceof Error ? e.message : "没答出来，再试一次");
             } finally {
@@ -99,6 +114,7 @@ function ApplyChat({ job }: { job: Job }) {
         {err && <span role="alert" className="jb-error">{err}</span>}
       </div>
       {answer && <div className="jb-paper">{answer}</div>}
+      {answer && checks && (checks.block.length > 0 || checks.warn.length > 0) && <ApplyFlags checks={checks} />}
     </div>
   );
 }

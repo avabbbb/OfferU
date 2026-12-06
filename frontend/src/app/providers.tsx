@@ -1,4 +1,4 @@
-import { NaiwaThinking } from "@/components/brand/NaiwaThinking";
+import { OfferUMark } from "@/components/brand/OfferUMark";
 // =============================================
 // SWR + Motion Provider 包装 + 后端就绪检查
 // =============================================
@@ -129,7 +129,7 @@ export function BackendReadyGate({ children }: { children: React.ReactNode }) {
           {startupError ? (
             <span className="mt-1 h-5 w-5 shrink-0 rounded-full bg-[var(--primary-red)]" aria-hidden="true" />
           ) : (
-            <NaiwaThinking size={44} className="mt-1" />
+            <OfferUMark size={44} className="mt-1" />
           )}
           <div className="min-w-0">
             <p className="bauhaus-label text-[var(--foreground-muted)]">OfferU</p>

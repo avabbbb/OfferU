@@ -150,7 +150,7 @@ flowchart LR
 | **`packages/core`** | Pure TypeScript domain rules (zero React, DOM, or `node:*`): `ALL_TOOL_SPECS`, 0-Token triage, Cursor-style grounded resume diff, ReCAP context graph, KV prompt cache, GEPA skill distillation, AG-UI/A2UI builders, undo log, and built-in Agent loop. |
 | **`backend-ts`** | Single runtime-agnostic Hono app (`createApp`) plus adapters: runs **in-page** for `local-web`, as the **Node desktop companion** (SQLite, Playwright PDF, IMAP/SMTP drafts, Streamable HTTP `/mcp`), or as a **stateless Cloudflare Worker** (static assets + BYOK `/llm-proxy`). |
 | **`frontend`** | Vite + React + Radix Primitives UI built on semantic Notebook Companion v4 tokens (`design-tokens.css`), enforced by `npm run design:audit`. |
-| **`extension`** | WXT browser add-on for 1-click job capture and field-by-field official career-portal form preview/fill/readback/undo (never touches passwords/IDs, never auto-submits). |
+| **`extension`** | WXT browser add-on for 1-click job capture and field-by-field official career-portal form preview/fill/readback/undo (never touches passwords/IDs, never submits on its own). |
 
 For deep details, see [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md), [docs/DESIGN.md](./docs/DESIGN.md), and [AGENTS.md](./AGENTS.md) (for AI coding agents).
 

@@ -1,5 +1,6 @@
 import {
   callCoreTool,
+  syncUserTimeZoneFromStore,
   nowIso,
   todayIso,
   TOOL_NAMES,
@@ -96,5 +97,6 @@ export function toolDeps(
  */
 export async function callTool(name: string, rawArgs: unknown, runtime: ToolRuntime | CoreStore, actor = "你", signal?: AbortSignal): Promise<unknown> {
   const rt = isStore(runtime) ? { store: runtime } : runtime;
+  await syncUserTimeZoneFromStore(rt.store); // 档案时区先于 ctx.today / now 生效（CLI、MCP、HTTP、Agent 同一条路）
   return callCoreTool(name, rawArgs ?? {}, toolDeps(rt, actor, signal), rt.companion?.handlers ?? {});
 }

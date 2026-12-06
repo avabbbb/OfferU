@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inflateRawSync } from "node:zlib";
 
-import { CoreError, type ToolHandler } from "@offeru/core";
+import { CoreError, nowIso, type ToolHandler } from "@offeru/core";
 import { extractNodePdfText } from "./pdfjs";
 
 export type LocalFileText = { path: string; text: string; truncated: boolean };
@@ -232,6 +232,5 @@ export function fnmatchRegex(pattern: string): RegExp {
 
 /** datetime.fromtimestamp(t).isoformat(timespec="minutes"), local time. */
 function localMinutes(date: Date): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}T${p(date.getHours())}:${p(date.getMinutes())}`;
+  return nowIso(date).slice(0, 16);
 }

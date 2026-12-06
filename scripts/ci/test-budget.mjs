@@ -74,7 +74,29 @@ function scanArea(relRoot) {
   return stats;
 }
 
+/**
+ * Push builds check out a single commit (fetch-depth 1), so HEAD~1 does not exist and the
+ * budget used to crash instead of checking. Deepen just enough history to see the base.
+ */
+function ensureBaseAvailable(baseRef) {
+  const has = () => {
+    try {
+      execFileSync("git", ["rev-parse", "--verify", "--quiet", `${baseRef}^{commit}`], { cwd: ROOT, stdio: "ignore" });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (has()) return;
+  try {
+    execFileSync("git", ["fetch", "--no-tags", "--quiet", "--deepen=1", "origin"], { cwd: ROOT, stdio: "ignore" });
+  } catch {
+    // fall through: the diff below reports the real error
+  }
+}
+
 function diffTestBudget(baseRef, budget) {
+  ensureBaseAvailable(baseRef);
   let out = "";
   try {
     out = execFileSync("git", ["diff", "--numstat", `${baseRef}...HEAD`], {

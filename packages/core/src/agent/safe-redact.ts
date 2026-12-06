@@ -149,7 +149,6 @@ const CURLY_KEY_VALUE = /[“「『]([A-Za-z0-9_. -]{1,80})[”」』]\s*([=:：
 const URL_CREDENTIAL = /(\b[a-z][a-z0-9+.-]*:\/\/(?:[^/\s:@]*):)([^@\s/]+)(@)/gi;
 
 const hold = (index: number) => `\u0000MR${index}\u0000`;
-const HELD = /\u0000MR\d+\u0000/;
 const PHONE_VALUE_WORDS = new Set(["number", "value", "phone", "mobile", "tel", "telephone"]);
 
 function normalizeKey(key: string): string {
@@ -237,10 +236,9 @@ function holdMachineTokens(text: string): { text: string; tokens: string[] } {
 }
 
 function redactHeaders(text: string): string {
-  const replaceLine = (match: string, key: string, separator: string, value: string) => {
+  const replaceLine = (match: string, key: string, separator: string) => {
     if (!isHeaderLikeKey(key)) return match;
-    const held = value.match(/\u0000MR\d+\u0000/g) ?? [];
-    return `${key}${separator}[REDACTED]${held.length ? ` ${held.join(" ")}` : ""}`;
+    return `${key}${separator}[REDACTED]`;
   };
   let out = text.replace(DECORATED_HEADER, replaceLine);
   out = out.replace(INLINE_HEADER, replaceLine);
@@ -279,8 +277,6 @@ function replaceQuotedValue(match: string, key: string, rawValue: string): strin
     : rawValue.startsWith("'") && rawValue.endsWith("'")
       ? "'"
       : "";
-  const inner = quote ? rawValue.slice(1, -1) : rawValue;
-  if (HELD.test(inner) && inner.replace(/\u0000MR\d+\u0000/g, "").trim() === "") return match;
   return `${match.slice(0, match.length - rawValue.length)}${quote}[REDACTED]${quote}`;
 }
 
@@ -311,11 +307,6 @@ function redactInlineAssignments(text: string, depth = 0): string {
       const inner = quote ? rawValue.slice(1, -1) : rawValue;
       // Header lines are already redacted; do not turn [REDACTED] into [REDACTED]].
       if ((quote && inner === "[REDACTED]") || (!quote && (rawValue === "[REDACTED" || rawValue === "[REDACTED]"))) {
-        return match;
-      }
-      // Keep a value that is only held machine ids; otherwise redact the whole
-      // value, even if a machine id is mixed with a real secret.
-      if (HELD.test(inner) && inner.replace(/\u0000MR\d+\u0000/g, "").trim() === "") {
         return match;
       }
       if (!quote) {
@@ -362,12 +353,6 @@ export function safeRedactText(text: string): string {
   return out;
 }
 
-function isOnlyMachineToken(value: string): boolean {
-  const matches = value.match(MACHINE_TOKEN);
-  if (!matches || matches.length !== 1) return false;
-  return matches[0] === value;
-}
-
 function redactValue(value: unknown, seen: Set<object>, phoneContext = false): unknown {
   if (typeof value === "string") return safeRedactText(value);
   if (typeof value === "number") return phoneContext ? "[REDACTED_PHONE]" : value;
@@ -380,7 +365,7 @@ function redactValue(value: unknown, seen: Set<object>, phoneContext = false): u
       for (let index = 0; index < candidate.length; index += 2) {
         const name = candidate[index];
         if (SENSITIVE_HEADER.test(name.trim()) || isSensitiveKey(name)) {
-          const nextValue = isOnlyMachineToken(candidate[index + 1]) ? candidate[index + 1] : "[REDACTED]";
+          const nextValue = "[REDACTED]";
           if (nextValue !== candidate[index + 1]) {
             candidate[index + 1] = nextValue;
             pairChanged = true;
@@ -440,8 +425,8 @@ function redactValue(value: unknown, seen: Set<object>, phoneContext = false): u
       let next: unknown;
       const keyIsPhone = isPhoneKey(key);
       if (headerPair && valueKeys.has(normalizeKey(key))) {
-        next = typeof item === "string" && isOnlyMachineToken(item) ? item : "[REDACTED]";
-      } else if (isSensitiveKey(key) && !(typeof item === "string" && isOnlyMachineToken(item))) {
+        next = "[REDACTED]";
+      } else if (isSensitiveKey(key)) {
         next = "[REDACTED]";
       } else if (typeof item === "number") {
         next = keyIsPhone || (phoneContext && isPhoneValueKey(key)) ? "[REDACTED_PHONE]" : item;

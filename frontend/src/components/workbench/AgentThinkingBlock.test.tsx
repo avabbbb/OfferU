@@ -31,12 +31,12 @@ describe("AgentThinkingBlock", () => {
     expect(body()?.textContent).toBe("先看岗位");
     expect(host.querySelector('[data-testid="agent-thinking"]')?.getAttribute("data-state")).toBe("active");
     await act(async () => { vi.advanceTimersByTime(3000); });
-    expect(head().textContent).toContain("思考中 · 3 秒");
+    expect(head().textContent).toContain("思考中… · 3s");
 
     await act(async () => root.render(<AgentThinkingBlock text="先看岗位，再对简历" startedAt={10_000} endedAt={14_000} />));
     expect(head().getAttribute("aria-expanded")).toBe("false");
     expect(body()).toBeNull();
-    expect(head().textContent).toContain("已思考 4 秒");
+    expect(head().textContent).toContain("已思考 4s");
     await act(async () => head().click());
     expect(body()?.textContent).toBe("先看岗位，再对简历");
   });
@@ -52,7 +52,7 @@ describe("AgentThinkingBlock", () => {
   it("finished blocks (saved on the message) start collapsed", async () => {
     await act(async () => root.render(<AgentThinkingBlock text="想" startedAt={0} endedAt={5000} />));
     expect(head().getAttribute("aria-expanded")).toBe("false");
-    expect(head().textContent).toContain("已思考 5 秒");
+    expect(head().textContent).toContain("已思考 5s");
   });
 });
 

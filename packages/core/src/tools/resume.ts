@@ -20,7 +20,7 @@ async function baseResume(deps: ToolDeps, id: unknown, jobId: number | null): Pr
   }
   const resumes = (await deps.store.all("doc")).filter((doc) => doc.kind === "resume").sort((a, b) => b.id - a.id);
   const picked = (jobId ? resumes.find((doc) => doc.job_id === jobId) : undefined) ?? resumes.find((doc) => !doc.job_id);
-  if (!picked) throw new CoreError("还没有简历：先导入或新建一份主简历（doc kind=resume）", "not_found");
+  if (!picked) throw new CoreError(`还没有主简历：要按岗位直接从已确认档案生成简历，改用 tailor_resume_grounded(job_id${jobId ? `=${jobId}` : ""})；想保留原简历排版，先把旧简历导入成主简历（doc kind=resume）再用 tailor_resume`, "not_found");
   return picked;
 }
 

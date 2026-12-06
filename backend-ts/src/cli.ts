@@ -8,7 +8,7 @@ import { NodeAgentBoard } from "./routes/companion/agent-board";
 import { NodeSuperAgentRuntime } from "./routes/companion/super-agent";
 import { dbPath } from "./paths";
 import { startHttpServer } from "./server";
-import { AGENT_TOOL_SPECS, ALL_TOOL_SPECS, CAPABILITIES, CoreError, buildByoaContextPack, executeByoaBatch, isCoreError, nowIso, todayIso, TOOL_GROUPS, TOOL_INSTRUCTIONS, toolBrief, toolManual, withHotCache } from "@offeru/core";
+import { AGENT_TOOL_SPECS, ALL_TOOL_SPECS, CAPABILITIES, CoreError, buildByoaContextPack, executeByoaBatch, syncUserTimeZoneFromStore, isCoreError, nowIso, todayIso, TOOL_GROUPS, TOOL_INSTRUCTIONS, toolBrief, toolManual, withHotCache } from "@offeru/core";
 
 import { nodeConfigRuntime, nodeDataDeps, nodeToolRuntime } from "./node-runtime";
 import { SqliteAgentRunStore } from "./agent-store";
@@ -229,6 +229,8 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
 
   const rawStore = openStore(dbPath());
   const store = withHotCache(rawStore);
+  // 用户时区：档案 profile.timezone > OFFERU_TZ > TZ > 系统 > UTC，启动时读一次（之后的 tool 调用也会再同步）。
+  await syncUserTimeZoneFromStore(store);
   // The model the workbench saved (设置 → 模型), loaded before the first call; OFFERU_LLM_* env is the fallback.
   const config = nodeConfigRuntime();
   await config.get().catch(() => undefined);

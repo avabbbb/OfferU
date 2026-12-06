@@ -352,7 +352,7 @@ describe("AgentPanel A+ streaming input convergence", () => {
     expect(userBubbles.map((el) => el.textContent)).toEqual(["重试这一句"]);
   });
 
-  it("returns queued item to the front and pauses auto-drain when queue auto-send hits 409", async () => {
+  it("returns queued item to the front and pauses auto-drain when queue auto-drain hits 409", async () => {
     let releaseFirst!: (value: AgentRunResponse) => void;
     const startSpy = vi.spyOn(agentRuntimeApi, "start")
       .mockImplementationOnce(
@@ -481,7 +481,7 @@ describe("AgentPanel A+ streaming input convergence", () => {
     expect(notice.textContent).toContain("确认卡");
   });
 
-  it("blocks queued auto-send synchronously when Run finishes with approval.requested/requires_input even while inputRequestsPending is still in flight, then drains after approval answered", async () => {
+  it("blocks queued auto-drain synchronously when Run finishes with approval.requested/requires_input even while inputRequestsPending is still in flight, then drains after approval answered", async () => {
     let releaseFirstRun!: (value: AgentRunResponse) => void;
     let firstOnEvent: ((event: string, data: any) => void) | undefined;
 
@@ -777,7 +777,7 @@ describe("AgentPanel A+ streaming input convergence", () => {
     expect(screen.getByText("新对话已开始，直接描述你的求职任务。")).toBeTruthy();
   });
 
-  it("keeps approval card mounted and blocks queued auto-send across 4s polling while answerInputRequest is still continuing", async () => {
+  it("keeps approval card mounted and blocks queued auto-drain across 4s polling while answerInputRequest is still continuing", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       let firstOnEvent: ((event: string, data: Record<string, any>) => void) | undefined;
@@ -922,7 +922,7 @@ describe("AgentPanel A+ streaming input convergence", () => {
     }
   });
 
-  it("blocks queued auto-send while loadConversation is still awaiting runs() so pending approval on target conversation is never pre-consumed", async () => {
+  it("blocks queued auto-drain while loadConversation is still awaiting runs() so pending approval on target conversation is never pre-consumed", async () => {
     const approvalCardA = {
       request_id: "input_conv_a_1",
       run_id: "run_conv_a_wait",

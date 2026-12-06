@@ -53,22 +53,28 @@ export function hireFromUrl(url: unknown): string {
   return ["实习", "校招", "社招"].find((name) => found.has(name)) ?? "";
 }
 
-function cityTag(city: unknown): string {
-  let first = str(city).trim().split(/[、,，/／|\s]+/)[0] ?? "";
-  if (first.endsWith("市")) first = first.slice(0, -1);
-  const size = [...first].length;
-  return size >= 1 && size <= 6 ? first : "";
+/** Every city of a multi-city posting (北京、上海、深圳), at most 4; 「市」 dropped. Cold BYOA run 2026-12-05: only the first was tagged. */
+function cityTags(city: unknown): string[] {
+  const out: string[] = [];
+  for (let name of str(city).trim().split(/[、,，/／|\s]+/)) {
+    if (name.endsWith("市")) name = name.slice(0, -1);
+    const size = [...name].length;
+    if (size >= 1 && size <= 6 && !out.includes(name)) out.push(name);
+  }
+  return out.slice(0, 4);
 }
 
 /** Agent 自动标签：招聘类型、城市由代码定；方向、公司属性来自模型（推断）。最多 6 个。 */
 export function autoTags(fields: Json, url?: unknown): string[] {
   const posting = (fields.posting ?? {}) as Json;
   const hire = str(posting.hire_type) || hireFromUrl(url);
-  const out = [hire, cityTag(fields.city)].filter(Boolean);
+  const cities = cityTags(fields.city);
+  const out = [hire, ...cities].filter(Boolean);
   for (const tag of Array.isArray(fields.tags) ? fields.tags : []) {
     if (typeof tag === "string" && !out.includes(tag)) out.push(tag);
   }
-  return out.slice(0, AUTO_TAGS);
+  // 城市多时上限跟着放宽，不让方向标签被挤掉。
+  return out.slice(0, AUTO_TAGS + Math.max(0, cities.length - 1));
 }
 
 const BULLET = /^\s*(?:[-•·●]|\d{1,2}\s*[.、)）])\s*/;

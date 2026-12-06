@@ -80,15 +80,16 @@ export function createFrameBatcher<T>(onFlush: (items: T[]) => void, schedule: S
 export function thinkingLabel(startedAt: number, endedAt: number | null | undefined, now: number): string {
   const end = endedAt ?? now;
   const seconds = Math.max(0, Math.round((end - startedAt) / 1000));
-  if (endedAt == null) return seconds < 1 ? "思考中" : `思考中 · ${formatSeconds(seconds)}`;
+  // 照 Tapnow：「思考中… · 3s」「已思考 5s」，和工具步骤的「· 11s」同一种写法。
+  if (endedAt == null) return seconds < 3 ? "思考中…" : `思考中… · ${formatSeconds(seconds)}`;
   return seconds < 1 ? "已思考" : `已思考 ${formatSeconds(seconds)}`;
 }
 
 function formatSeconds(seconds: number): string {
-  if (seconds < 60) return `${seconds} 秒`;
+  if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
   const rest = seconds % 60;
-  return rest ? `${minutes} 分 ${rest} 秒` : `${minutes} 分`;
+  return rest ? `${minutes}m ${rest}s` : `${minutes}m`;
 }
 
 /**

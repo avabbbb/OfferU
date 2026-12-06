@@ -4,7 +4,7 @@
 // so paths, validation and response shapes are defined once and match Python.
 
 import { CoreError, type CoreStore } from "./types";
-import { nowIso } from "./labels";
+import { nowIso, timeZoneOffsetMinutes } from "./labels";
 import type { LlmClient } from "./llm";
 import {
   checkAudioUpload,
@@ -70,7 +70,7 @@ function consentStore(deps: ApiDeps): ConsentStore {
 
 /** Python datetime.now().astimezone().isoformat(timespec="seconds"): local time with its offset. */
 export function localIsoWithOffset(date: Date): string {
-  const offset = -date.getTimezoneOffset();
+  const offset = timeZoneOffsetMinutes(date);
   const sign = offset >= 0 ? "+" : "-";
   const abs = Math.abs(offset);
   const pad = (value: number) => String(value).padStart(2, "0");

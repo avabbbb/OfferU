@@ -74,7 +74,12 @@ export async function executeJobAcquisitionTask(
   task: BackgroundTask,
   fetcher: JobAcquisitionFetcher,
   ctx: CoreContext,
+  shouldContinue: () => Promise<boolean> = async () => true,
 ): Promise<JobAcquisitionResult> {
+  const checkActive = async () => {
+    if (!(await shouldContinue())) throw new CoreError("采集任务已暂停或取消", "conflict");
+  };
+  await checkActive();
   const payload = task.payload && typeof task.payload === "object" && !Array.isArray(task.payload) ? task.payload : {};
   const input = validateAcquisitionInput({
     source_ids: payload.source_ids ?? ["shixiseng"],
@@ -105,6 +110,7 @@ export async function executeJobAcquisitionTask(
   let created = 0;
   let skipped = 0;
   for (const item of items) {
+    await checkActive();
     const url = typeof item?.url === "string" ? item.url.trim() : "";
     if (!url) {
       skipped += 1;
@@ -114,6 +120,7 @@ export async function executeJobAcquisitionTask(
       skipped += 1;
       continue;
     }
+    await checkActive();
     const data = normalizeJob(toRaw({ ...item, url }, source), {
       fallbackLocation: input.location,
       batchTag: tag,
@@ -129,11 +136,14 @@ export async function executeJobAcquisitionTask(
     warnings.push("没有找到匹配岗位：可能是关键词/城市无结果，或平台暂时限制；可调整条件后重试。");
   }
   if (skipped > 0) warnings.push(`有 ${skipped} 条岗位已存在或被重复返回，已跳过。`);
+  const missingDetail = items.filter((item) => !item.jd?.trim()).length;
+  if (missingDetail > 0) warnings.push(`${missingDetail} 条岗位仅有搜索摘要，详情未获取。`);
+  const outcome = missingDetail > 0 ? "partial" : "completed";
 
   const sourceResult: AcquisitionSourceResult = {
     source,
     label: sourceLabel(source),
-    status: "completed",
+    status: outcome,
     total_fetched: items.length,
     created_count: created,
     updated_count: 0,
@@ -143,7 +153,7 @@ export async function executeJobAcquisitionTask(
     actions_required: [],
   };
   return {
-    outcome_status: "completed",
+    outcome_status: outcome,
     total_fetched: items.length,
     created_count: created,
     updated_count: 0,

@@ -1,16 +1,16 @@
 "use client";
 
-// Agent 在界面上的样子：仓库原有的托腮奶蛙头像 + 文字状态标签（待机 / 运行中 / 等你确认 / 完成 / 出错）。
+// Agent 在界面上的样子：OfferU 笑弧标 + 文字状态标签（待机 / 运行中 / 等你确认 / 完成 / 出错）。
 // 头像只在「运行中」动，其余四态是同一颗静态头像。状态全部来自 useAgentStatus（真实 Run / 待确认 / 本页工作）。
 import { useState, type ReactNode } from "react";
 import { PanelRight } from "lucide-react";
 
-import { NaiwaThinking } from "@/components/brand/NaiwaThinking";
+import { OfferUMark } from "@/components/brand/OfferUMark";
 import { Drawer } from "@/components/ui";
 import { useAgentStatus, type AgentState, type AgentStatus } from "@/lib/agentStatus";
 
 export function AgentHead({ state, size }: { state: AgentState; size: number }) {
-  return <NaiwaThinking size={size} active={state === "running"} bubble={size >= 48} className="ou-agent-head" />;
+  return <OfferUMark size={size} active={state === "running"} bubble={size >= 48} className="ou-agent-head" />;
 }
 
 export function AgentStateTag({ status }: { status: Pick<AgentStatus, "state" | "label"> }) {

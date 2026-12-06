@@ -7,7 +7,7 @@
 // Everything runtime-specific is injected (TailorDeps): the store, the LLM, an optional streaming draft,
 // and an optional page measurer (Playwright on the companion, an offscreen iframe in the browser).
 
-import { label, MEMORY_KIND } from "../labels";
+import { label, MEMORY_KIND, todayIso } from "../labels";
 import { streamOrChat, type LlmClient, type LlmMessage } from "../llm";
 import { postingBlock } from "../research/job-eval";
 import { saveRecordInTx } from "../operations";
@@ -396,9 +396,7 @@ async function measureBody(deps: TailorDeps, body: string, doc: Json): Promise<n
 
 function defaultContext(actor: string): CoreContext {
   const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  return { actor, now: now.toISOString(), today };
+  return { actor, now: now.toISOString(), today: todayIso(now) };
 }
 
 /**

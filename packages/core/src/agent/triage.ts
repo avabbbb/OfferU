@@ -97,7 +97,8 @@ function canonicalJobUrlKey(url: unknown): string {
       .sort(([a], [b]) => a.localeCompare(b));
     parsed.search = "";
     for (const [k, v] of kept) parsed.searchParams.append(k, v);
-    parsed.hash = "";
+    // hash 留给 jobUrlKey 判断：#/position/7783 这类 hash 路由是不同岗位，普通锚点它会丢掉（冷启动复测 2026-12-05：
+    // 米哈游 7783 / 9912 被当成 9030 的重复，降进低优先）。
     return jobUrlKey(parsed.toString()) || parsed.toString().toLowerCase().replace(/\/+$/, "");
   } catch {
     return jobUrlKey(raw);

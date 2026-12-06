@@ -83,8 +83,8 @@ export async function discoverPublicOpportunities(
       candidates: [],
       skipped_restricted_count: 0,
       skipped_duplicate_count: 0,
-      search_available: Boolean(search),
-      message: "请先在长期职业目标中设置目标方向或公开搜索词。",
+      search_available: Boolean(search?.available),
+      message: `还没有目标方向：先用 career_goal 设好目标方向，或直接传 queries（如「AI 产品经理 官网招聘」）。${search?.available ? "" : "另外本机还没配联网搜索服务（设置 → 搜索），配好前只能给出搜索词。"}`,
     };
   }
 

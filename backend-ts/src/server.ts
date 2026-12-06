@@ -26,7 +26,7 @@ import { CompanionAutonomyScheduler } from "./routes/companion/scheduler";
 import { ShixisengFetcher } from "./routes/companion/shixiseng";
 import { createAcquisitionRuntime, envSourceEnabled } from "./routes/companion/acquisition";
 import { resolveReasoningEngine } from "./routes/career-os";
-import { CoreError, TaskNotifier, consentStatus, defaultAutonomyPolicy, isRiskLocked, normalizeAutonomyPolicy, routeAcquisitionSources, withHotCache, type AcquisitionInput } from "@offeru/core";
+import { CoreError, TaskNotifier, consentStatus, defaultAutonomyPolicy, isRiskLocked, normalizeAutonomyPolicy, routeAcquisitionSources, syncUserTimeZoneFromStore, withHotCache, type AcquisitionInput } from "@offeru/core";
 import { llmFromEnv } from "./llm-env";
 import { openStore } from "./store";
 import { createMcpHttpHandler } from "./mcpHttp";
@@ -43,6 +43,8 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
   // Wrap in L1 HotCachedCoreStore BEFORE passing to sync / scheduler / PDF export / tools so
   // every subsystem shares the exact same cache & invalidation epoch (zero stale reads after sync!).
   const hotStore = withHotCache(store);
+  // Start with the profile timezone; every request/background tick re-syncs it.
+  void syncUserTimeZoneFromStore(hotStore);
   const config = nodeConfigRuntime();
   const files = "files" in overrides ? overrides.files : nodeFileStore(filesDirFor(dbPath()));
   const renderer = "renderer" in overrides ? overrides.renderer : playwrightRenderer();

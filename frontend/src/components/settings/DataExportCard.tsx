@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { FolderArchive, KeyRound } from "lucide-react";
+import { todayIso } from "@offeru/core";
 
 import { Button, Dialog, Field, Input, StatusLine, Switch, type IslandState } from "@/components/ui";
 import { dataExportApi, type DataExportSummary, type DataImportReport } from "@/lib/api";
@@ -69,7 +70,7 @@ export function DataExportCard() {
     try {
       if (LOCAL_WEB) {
         const { blob, summary } = await dataExportApi.zip(body);
-        saveBlob(blob, `OfferU-数据-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}.zip`);
+        saveBlob(blob, `OfferU-数据-${todayIso().replace(/-/g, "")}.zip`);
         setStatus({ state: "done", text: [`已下载 zip：${countText(summary.counts, summary.attachments)}`, secretsText(summary)].filter(Boolean).join("；") });
       } else {
         const result = await dataExportApi.exportToFolder({ ...body, dir: dir.trim() || undefined });

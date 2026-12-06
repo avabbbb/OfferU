@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import { ALL_TOOL_SPECS, isCoreError, nowIso, overview, todayIso, type CoreStore } from "@offeru/core";
+import { ALL_TOOL_SPECS, isCoreError, nowIso, overview, syncUserTimeZoneFromStore, todayIso, type CoreStore } from "@offeru/core";
 
 import type { SqliteCoreStore } from "./store";
 import { callTool, type ToolRuntime } from "./tools";
@@ -251,6 +251,7 @@ export function createMcpHttpHandler(storeOrRuntime: CoreStore | ToolRuntime): M
         rpcError(res, 404, -32002, `未知资源 URI: ${uri}`, id);
         return;
       }
+      await syncUserTimeZoneFromStore(runtime.store);
       const snap = await overview(runtime.store, { actor: "agent:mcp", now: nowIso(), today: todayIso() });
       rpcResult(res, id, {
         contents: [

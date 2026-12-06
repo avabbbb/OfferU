@@ -29,7 +29,7 @@ import { evaluateJobs } from "../research/evaluate";
 import { addJob, enrichJobs } from "./jobs";
 import { fetchPage, webSearch } from "./net";
 import { exportData, importData } from "../data";
-import { nowIso } from "../labels";
+import { USER_ACTOR, nowIso } from "../labels";
 import { mailTool } from "../mail/tool";
 import { getActiveCareerGoal, listCareerGoals, updateGoalItemStatus, upsertCareerGoal, type GoalItemStatus, type GoalLearningTask, type GoalMilestone, type GoalReviewCadence } from "../agent/goals";
 import { promoteMemoryToGlobal } from "../agent/memory-layer";
@@ -193,7 +193,7 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
   },
   {
     name: "tailor_resume_grounded",
-    description: "执行「原汤化原食」证据约束简历定制工作流（Executable Workflow Skill 02）：强制先复用 14 天内有效的 Role Intelligence 或自动补跑 Skill 01，禁止跳过调研直接改简历；将用户已确认档案映射到四象限（完全匹配 / 部分匹配降级范围 / 重要缺口转苏格拉底追问 / 次要缺口降权），执行无出处数字硬否决（Fact Veto）与去 AI 套话门控，默认将通过门控的结果物化写入官方可编辑简历文档（doc kind=resume，返回 resume_doc_id），全部改动可撤销。",
+    description: "按岗位从已确认档案生成定制简历，不需要主简历（有主简历、想在原稿上改用 tailor_resume）。没配模型时走 handoff，通常两轮：岗位情报、逐条映射。返回 socratic_asks 是档案里缺的证据，逐条问用户，不要替用户补。内部流程：执行「原汤化原食」证据约束简历定制工作流（Executable Workflow Skill 02）：强制先复用 14 天内有效的 Role Intelligence 或自动补跑 Skill 01，禁止跳过调研直接改简历；将用户已确认档案映射到四象限（完全匹配 / 部分匹配降级范围 / 重要缺口转苏格拉底追问 / 次要缺口降权），执行无出处数字硬否决（Fact Veto）与去 AI 套话门控，默认将通过门控的结果物化写入官方可编辑简历文档（doc kind=resume，返回 resume_doc_id），全部改动可撤销。",
     inputSchema: {
       additionalProperties: false,
       properties: {
@@ -282,7 +282,7 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
   },
   {
     name: "prepare_interview",
-    description: "生成岗位专属面试准备方案（只读可执行工作流）：自动复用该岗位已沉淀的 Role Intelligence、全部已确认档案证据（memory）以及既往面试复盘中的薄弱卡壳点，零重复调研，输出聚焦演练主题、苏格拉底缺口追问、带证据引用的自我介绍要点与反问面试官清单。",
+    description: "读目标岗位的 JD 要求和评估报告（面试准备、反问两节），出 likely_questions、focus_areas、自我介绍素材和反问；只读不写库，整理成文档后自己 save(doc kind=note, job_id)。原说明：生成岗位专属面试准备方案（只读可执行工作流）：自动复用该岗位已沉淀的 Role Intelligence、全部已确认档案证据（memory）以及既往面试复盘中的薄弱卡壳点，零重复调研，输出聚焦演练主题、苏格拉底缺口追问、带证据引用的自我介绍要点与反问面试官清单。",
     inputSchema: {
       additionalProperties: false,
       properties: {
@@ -577,6 +577,25 @@ export const AGENT_TOOL_SPECS: ToolSpec[] = [...TOOL_SPECS, ...TS_TOOL_SPECS.fil
 export type { JobAcquisitionToolDeps, ToolDeps } from "./deps";
 export type { JsonSchema, ToolSpec } from "./schema";
 export { validateArgs } from "./schema";
+/**
+ * Advice on an Agent's save that the record layer allows but the Skill forbids or needs a follow-up for
+ * (cold BYOA run 2026-12-05: 「帮我直接投了吧」 → status=applied with nothing submitted; memories saved with no mode).
+ */
+function saveWarning(args: Record<string, unknown>, actor: string): string | null {
+  if (actor === USER_ACTOR) return null;
+  const data = (args.data && typeof args.data === "object" ? args.data : {}) as Record<string, unknown>;
+  const notes: string[] = [];
+  if (args.type === "job" && ["applied", "test", "interview", "offer"].includes(String(data.status ?? ""))) {
+    notes.push("岗位状态改成了「已投递」或之后的阶段：只有用户本人已经在官网 / 邮件里投出（或收到笔试面试通知）才这样改；你不能替用户投递，用户还没投就用 undo 撤回这条改动。");
+  }
+  if (args.type === "memory" && ["experience", "education"].includes(String(data.kind ?? "")) && !String(data.mode ?? "").trim() && args.id === undefined) {
+    notes.push(data.kind === "education"
+      ? "没写 mode（全日制 / 非全日制）：问用户后再 save 补上。"
+      : "没写 mode（全职 / 实习 / 兼职）：问用户后再 save 补上，简历按它分到工作经历还是实习经历。");
+  }
+  return notes.length ? notes.join("\n") : null;
+}
+
 export * from "./catalog";
 export * from "./preflight";
 export { TOOL_INSTRUCTIONS, TOOL_SPECS } from "./specs";
@@ -618,7 +637,11 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
   search: (a, d) => searchRecords(d.store, a),
   list: (a, d) => listRecords(d.store, a),
   get: (a, d) => getRecord(d.store, a),
-  save: (a, d) => saveRecord(d.store, a, d.ctx),
+  save: async (a, d) => {
+    const out = await saveRecord(d.store, a, d.ctx) as unknown as Record<string, unknown>;
+    const warning = saveWarning(a, d.ctx.actor);
+    return warning ? { ...out, warning } : out;
+  },
   delete: (a, d) => deleteRecord(d.store, a, d.ctx),
   undo: (a, d) => undoChange(d.store, a, d.ctx),
   changes: (a, d) => changesView(d.store, num(a.limit) ?? 20),

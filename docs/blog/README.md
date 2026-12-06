@@ -4,6 +4,8 @@
 
 | 日期 | 标题 | 核心议题 |
 | --- | --- | --- |
+| 2026-12-05 | [深色模式改成 Tapnow 那种纯中性灰](./2026-12-05-dark-mode-neutral-like-tapnow.md) | 深色 Token 去蓝调，关键几档取 Tapnow 实测值 |
+| 2026-12-05 | [Agent 栏的工具步骤与对话框：照 Tapnow 录屏逐帧复刻](./2026-12-05-agent-steps-like-tapnow.md)（[交互验收页](./2026-12-05-agent-steps-like-tapnow.html)） | 步骤一种灰、运行中自动展开+流光、思考并入步骤组、失败只写「(没成功)」、用户气泡修正歪胶囊、运行中停止键；侧栏墨线与动效改动未推 |
 | 2026-12-04 | [把「对话」页收进每页右侧：Agent 侧栏、手账今天页与按墨迹对齐的输入框](./2026-12-04-agent-rail-replaces-chat-page.md)（[交互验收页](./2026-12-04-agent-rail-replaces-chat-page.html)） | 导航 6→5、每页 Agent 侧栏、删网页 100 并发画布（后端调度保留）、今天页手账式、输入框去流光并按墨迹对齐（≤1px）、加载页只留浅色；未做真实模型 E2E |
 | 2026-12-03 | [切了权限却不生效、一张卡挂住整批读：内置 Agent 权限与确认卡的一次收口](./2026-12-03-agent-permission-switch-and-fewer-confirmations.md) | 权限切换在当前 Run 即时生效、审批只挂写入不挂只读工具、只读模式保留 Skill、简历改写与投递状态前推减少重复确认、完全权限下删除仍确认、续跑沿用原 Run 的模型 / 思考强度 / 步数；未做真实模型 E2E |
 | 2026-12-02 | [给 Agent 造「双大脑 Dreaming」的工程实录：从 82% 开机 Token 削减、线上 BYOA 实战捉虫到 v4.6 暖纸克制重构](./2026-12-02-offeru-dual-brain-dreaming-and-v46-editorial-restraint.md) · [HTML 交互式验收长卷](./2026-12-02-offeru-v46-editorial-restraint-dual-brain-showcase.html) | 双大脑硬防火墙（Git 原生开发者 Dreaming Harness V1 vs 0-Token 本机求职者 Product Dreaming）、跨项目便携 `.agents/skills/dreaming/SKILL.md`、30 题 4 臂盲测（成功率 `50.0%→96.7%`、开机 Token `-82.1%`、过时误用 `83.3%→0%`、7/7 安全与 NOOP 门禁）、生产 `offeru.avabbbb.com` Web BYOA 10/10 实测捉出并修复 4 个真实长简历/域名/Diff Bug，以及 v4.6 宣传片微笑 LOGO + 2026 暖纸色卡 TAG 收敛 + Layer 0→1→2 渐进式披露 |

@@ -15,7 +15,9 @@ import {
   dayOf,
   isRecordType,
   label,
+  normalizeTimeZone,
   plain,
+  setUserTimeZone,
   stable,
 } from "./labels";
 import type {
@@ -129,7 +131,40 @@ function isIsoDateTime(value: string): boolean {
     && Number(hh) < 24 && Number(mm) < 60 && Number(ss) < 60;
 }
 
+/** 档案 timezone：IANA 名，null / 空串表示清除（回到环境变量 / 系统时区）。返回规范化后的值。 */
+export function checkProfileTimeZone(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string" && !value.trim()) return null;
+  const valid = typeof value === "string" ? normalizeTimeZone(value) : null;
+  if (!valid) {
+    throw new CoreError(
+      `profile.timezone 不是有效的时区：${JSON.stringify(value)}。要填 IANA 时区名，例如 Asia/Shanghai、Asia/Hong_Kong、America/Los_Angeles；传 null 清除`,
+    );
+  }
+  return valid;
+}
+
+/**
+ * 把档案里的 timezone 同步到当前进程的用户时区（setUserTimeZone）。每个入口启动时、以及每次请求 / 工具调用前都调一次，
+ * 所以别的进程（CLI、另一个窗口）改了档案，这边下一次调用就跟上。档案没设或读失败：清掉显式设置，回到 OFFERU_TZ → TZ → 系统。
+ */
+export async function syncUserTimeZoneFromStore(store: Pick<CoreStore, "first">): Promise<string | null> {
+  let timeZone: string | null = null;
+  try {
+    const profile = await store.first("profile");
+    timeZone = normalizeTimeZone(profile?.timezone);
+  } catch {
+    timeZone = null;
+  }
+  setUserTimeZone(timeZone);
+  return timeZone;
+}
+
 async function checkRecord(type: RecordType, data: Json, creating: boolean, store: CoreStore): Promise<void> {
+  if (type === "profile" && "timezone" in data) {
+    const timezone = checkProfileTimeZone(data.timezone);
+    data.timezone = timezone;
+  }
   if (type === "job") {
     oneOf(data.status, JOB_STATUS, "job.status");
     if (creating && !stringValue(data.company) && !stringValue(data.title)) {
@@ -516,6 +551,7 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
     op: ctx.op,
   });
   bumpStoreEpoch(store);
+  if (type === "profile" && "timezone" in data) setUserTimeZone(normalizeTimeZone(record.timezone)); // 改了立即生效
   return { record, change_id: changeId, existed, ...(openEvents ? { open_events: openEvents } : {}) };
 }
 
@@ -665,13 +701,14 @@ async function mailToday(store: CoreStore, today: string): Promise<Overview["mai
 
 export async function overview(store: CoreStore, ctx: CoreContext): Promise<Overview> {
   return epochCached(store, `overview:${ctx.today}`, async () => {
-    const [jobs, rawEvents, profile, docs, recent, mail] = await Promise.all([
+    const [jobs, rawEvents, profile, docs, recent, mail, memories] = await Promise.all([
       store.all("job"),
       store.all("event"),
       store.first("profile"),
       store.all("doc"),
       changesView(store, 5),
       mailToday(store, ctx.today),
+      store.all("memory"),
     ]);
     const jobsById = new Map(jobs.map((job) => [job.id, job]));
     const events = rawEvents
@@ -733,7 +770,11 @@ export async function overview(store: CoreStore, ctx: CoreContext): Promise<Over
         link: event.job_id ? `/jobs/${event.job_id}` : "/",
       };
     } else if (!profile?.name) {
-      nextStep = { title: "先建档案", why: "填好基本信息和经历，简历和网申都从这里取", link: "/profile" };
+      // 经历已经在档案里（导入的简历或确认过的记忆），缺的只是基本信息：别让 Agent 以为要从头建档（冷启动实测 2026-12-05）。
+      const hasExperience = memories.some((m) => m.confirmed !== false && ["experience", "project", "education"].includes(String(m.kind)));
+      nextStep = hasExperience
+        ? { title: "补上姓名和联系方式", why: "经历已经在档案里，简历抬头、网申和投递邮件还缺姓名、电话、邮箱", link: "/profile" }
+        : { title: "先建档案", why: "填好基本信息和经历，简历和网申都从这里取", link: "/profile" };
     } else if (!docs.some((doc) => doc.kind === "resume")) {
       nextStep = { title: "写一份简历", why: "从档案生成一份，再按岗位改", link: "/resume" };
     } else if (!jobs.length) {
