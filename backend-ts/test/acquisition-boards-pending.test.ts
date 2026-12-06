@@ -55,6 +55,44 @@ describe("pending login-state board profiles", () => {
     expect(ZHILIAN_SITE_PROFILE.verification_status).toBe("pending_verification");
   });
 
+  it("parses Zhilian's SSR __INITIAL_STATE__ when no list XHR fires", async () => {
+    const state = {
+      pageSize: 20,
+      positionList: [{
+        number: "Z9",
+        name: "AI 算法工程师",
+        companyName: "丁公司",
+        workCity: "上海",
+        salary60: "2-3万",
+        positionURL: "https://www.zhaopin.com/jobdetail/Z9.htm",
+        publishTime: "2026-12-01 10:00:00",
+        jobSummary: "Tencent EdgeOne CDN 相关业务",
+        cardCustomJson: JSON.stringify({ address: "上海 浦东", companyName: "丁公司" }),
+      }],
+    };
+    const html = `<html><script>window.__INITIAL_STATE__=${JSON.stringify(state)}</script></html>`;
+    const ssrPage: BoardPage = {
+      goto: async () => undefined,
+      waitForResponse: async () => await new Promise<BoardResponse>(() => undefined),
+      waitForTimeout: async () => undefined,
+      cookies: async () => [{ name: "at", value: "x" }],
+      url: () => "https://www.zhaopin.com/jobs/?jl=538&kw=AI",
+      content: async () => html,
+    };
+    const adapter = new LoginStateBoardAdapter(ZHILIAN_SITE_PROFILE, { sidecar: sidecar(ssrPage), sleep: async () => undefined });
+    const result = await adapter.fetch(input, ctx);
+    expect(result.status).toBe("completed");
+    expect(result.items[0]).toMatchObject({
+      source: "zhilian",
+      source_job_id: "Z9",
+      title: "AI 算法工程师",
+      company: "丁公司",
+      location: "上海",
+      salary: "2-3万",
+      posted_at: "2026-12-01",
+    });
+  });
+
   it("maps Liepin rows and stays pending verification", async () => {
     const body = {
       flag: 1,
@@ -125,7 +163,7 @@ describe("pending login-state board profiles", () => {
     });
     const job51Result = await job51.fetch(input, ctx);
     expect(job51Result.status).toBe("waiting_user_action");
-    expect(Array.isArray(job51Result.action_required) ? job51Result.action_required[0] : job51Result.action_required).toMatchObject({ kind: "verification_required", cooldown_minutes: 240 });
+    expect(Array.isArray(job51Result.action_required) ? job51Result.action_required[0] : job51Result.action_required).toMatchObject({ kind: "verification_required" });
   });
 
   it("does not match the Liepin cond-init request and uses zero-based pages", () => {

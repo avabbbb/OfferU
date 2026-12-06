@@ -57,17 +57,20 @@ export const BOSS_SITE_PROFILE: BoardSiteProfile = {
   login_check: {
     cookie_names: ["wt2"],
     cookie_match: "all",
-    logged_out_url_patterns: [/login/i, /verify/i],
+    // verify.html is a challenge page, not a missing login; classifyPage checks risks first.
+    logged_out_url_patterns: [/login/i],
     logged_out_selectors: [".login-dialog", ".boss-login"],
   },
   risk_codes: {
-    api_codes: ["37", "31", "9"],
+    api_codes: ["36", "37", "31", "9"],
     http_statuses: [403, 418, 429],
     url_patterns: [/security-check/i, /verify/i, /captcha/i],
-    dom_selectors: [".geetest_panel", ".verify-slider", ".boss-login"],
+    dom_selectors: [".geetest_panel", ".verify-slider"],
     detect_in_payload: (payload) => {
       const code = String(obj(payload).code ?? "");
-      return { hit: ["37", "31", "9"].includes(code), code, kind: "risk_locked" };
+      if (!["36", "37", "31", "9"].includes(code)) return { hit: false };
+      // A single code 36 is a challenge the user can solve; only hard codes write a 6h lock.
+      return { hit: true, code, kind: code === "36" ? "verification_required" : "risk_locked" };
     },
   },
   pacing: { min_delay_ms: 30_000, max_delay_ms: 60_000, serial_per_account: true, risk_cooldown_minutes: 360, calibrated: true },

@@ -28,7 +28,7 @@ import { BOSS_SITE_PROFILE } from "./board/profiles/boss";
 import { JOB51_SITE_PROFILE } from "./board/profiles/job51";
 import { LIEPIN_SITE_PROFILE } from "./board/profiles/liepin";
 import { ZHILIAN_SITE_PROFILE } from "./board/profiles/zhilian";
-import { BoardBrowserSidecar } from "./board/sidecar";
+import { BoardBrowserSidecar, PlaywrightBoardDriver } from "./board/sidecar";
 import type { BoardSiteProfile, BoardSourceId } from "./board/types";
 
 export interface AcquisitionRuntimeOptions {
@@ -68,7 +68,11 @@ export function createAcquisitionRuntime(options: AcquisitionRuntimeOptions): Ac
     registry.register(new AtsAdapter(platform, platform === "ats_workday" ? { browserPool: sharedBrowserPool() } : {}));
   }
   const dataDir = options.dataDir ?? process.env.OFFERU_DATA_DIR ?? join(process.cwd(), ".offeru");
-  const sidecar = options.boardSidecar ?? new BoardBrowserSidecar(dataDir);
+  const sidecar = options.boardSidecar ?? new BoardBrowserSidecar(dataDir, {
+    // Liepin's search XHR body is not retained by CDP's Network domain; its
+    // Playwright path is still the reliable one and did not trip a challenge.
+    driverFor: (source) => source === "liepin" ? new PlaywrightBoardDriver() : undefined,
+  });
   const profiles: Record<BoardSourceId, BoardSiteProfile> = {
     boss: BOSS_SITE_PROFILE,
     zhilian: ZHILIAN_SITE_PROFILE,

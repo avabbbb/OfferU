@@ -90,10 +90,33 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
           const classified = await this.classifyPage(page);
           return classified ?? { status: "partial", items, warnings: ["页面打开失败"], cursor: this.encodeCursor(input, pageNo) };
         }
-        const response = await responsePromise;
+        const response = this.profile.list_mode === "xhr_json"
+          ? await responsePromise
+          : await Promise.race([responsePromise, page.waitForTimeout(2_000).then(() => null)]);
         if (!response) {
           const classified = await this.classifyPage(page);
-          return classified ?? { status: "partial", items, warnings: ["没有等到列表响应，可能被验证页拦截"], cursor: this.encodeCursor(input, pageNo) };
+          if (classified) return classified;
+          if (this.profile.field_map.parse_html) {
+            const html = await page.content().catch(() => "");
+            try {
+              const parsed = this.profile.field_map.parse_html(html, { pageUrl: page.url(), keyword: input.keywords[0] ?? "" });
+              for (const item of parsed.items) {
+                const key = item.source_job_id ?? item.url;
+                if (seen.has(key) || !this.matches(item, input)) continue;
+                seen.add(key);
+                items.push(item);
+                if (items.length >= input.max_results) break;
+              }
+              hasMore = parsed.has_more && parsed.items.length > 0;
+              if (parsed.items.length > 0) {
+                if (items.length >= input.max_results || !hasMore) break;
+                continue;
+              }
+            } catch {
+              // Fall through to the partial warning below.
+            }
+          }
+          return { status: "partial", items, warnings: ["没有等到列表响应，可能被验证页拦截"], cursor: this.encodeCursor(input, pageNo) };
         }
 
         const risk = await this.risk(response, page);
@@ -108,7 +131,7 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
                 ? `${this.profile.label}登录已失效，请重新登录后再继续。`
                 : `${this.profile.label}触发了验证/风控，已停止该来源。`,
               login_url: this.profile.login_url,
-              ...(risk === "verification_required" || risk === "risk_locked"
+              ...(risk === "risk_locked"
                 ? { cooldown_minutes: this.profile.pacing.risk_cooldown_minutes }
                 : {}),
             }],
@@ -136,7 +159,7 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
       }
 
       return { status: "completed", items: items.slice(0, input.max_results), cursor: hasMore ? this.encodeCursor(input, pageNo + 1) : null };
-    });
+    }, { cookieNames: this.profile.login_check.cookie_names });
   }
 
   private async loginState(page: BoardPage): Promise<AdapterFetchResult | null> {
@@ -174,8 +197,15 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
       }
     }
     if (this.profile.risk_codes.dom_selectors.length) {
-      const html = await page.content();
-      if (this.profile.risk_codes.dom_selectors.some((selector) => this.htmlHasSelector(html, selector))) return "verification_required";
+      const html = await page.content().catch(() => "");
+      const domHit = (await Promise.all(this.profile.risk_codes.dom_selectors.map(async (selector) => {
+        try {
+          return page.hasSelector ? await page.hasSelector(selector) : this.htmlHasSelector(html, selector);
+        } catch {
+          return false;
+        }
+      }))).some(Boolean);
+      if (domHit) return "verification_required";
     }
     return null;
   }
@@ -193,6 +223,30 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
       : this.profile.login_check.cookie_names.some((name) => names.has(name));
     const url = page.url();
     const html = await page.content().catch(() => "");
+    // A verify/risk page is not a dead login: classify it first so the caller can
+    // ask the user to finish the challenge and persists the source cooldown.
+    const domHit = (await Promise.all(this.profile.risk_codes.dom_selectors.map(async (selector) => {
+      try {
+        return page.hasSelector ? await page.hasSelector(selector) : this.htmlHasSelector(html, selector);
+      } catch {
+        return false;
+      }
+    }))).some(Boolean);
+    const risky = this.profile.risk_codes.url_patterns.some((pattern) => pattern.test(url))
+      || domHit
+      || this.profile.risk_codes.text_patterns?.some((pattern) => pattern.test(html));
+    if (risky) {
+      return {
+        status: "waiting_user_action",
+        items: [],
+        action_required: [{
+          source: this.profile.source_id,
+          kind: "verification_required",
+          message: `${this.profile.label}触发了验证/风控，已停止该来源。`,
+          login_url: this.profile.login_url,
+        }],
+      };
+    }
     const loggedOut = !loggedIn
       || this.profile.login_check.logged_out_url_patterns.some((pattern) => pattern.test(url))
       || this.profile.login_check.logged_out_selectors.some((selector) => this.htmlHasSelector(html, selector));
@@ -205,21 +259,6 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
           kind: "login_required",
           message: `${this.profile.label}登录已失效，请重新登录后再继续。`,
           login_url: this.profile.login_url,
-        }],
-      };
-    }
-    const risky = this.profile.risk_codes.url_patterns.some((pattern) => pattern.test(url))
-      || this.profile.risk_codes.dom_selectors.some((selector) => this.htmlHasSelector(html, selector));
-    if (risky) {
-      return {
-        status: "waiting_user_action",
-        items: [],
-        action_required: [{
-          source: this.profile.source_id,
-          kind: "verification_required",
-          message: `${this.profile.label}触发了验证/风控，已停止该来源。`,
-          login_url: this.profile.login_url,
-          cooldown_minutes: this.profile.pacing.risk_cooldown_minutes,
         }],
       };
     }

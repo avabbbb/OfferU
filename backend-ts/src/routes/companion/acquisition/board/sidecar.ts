@@ -10,26 +10,16 @@ import { DatabaseSync } from "node:sqlite";
 
 import { CoreError } from "@offeru/core";
 
+import type { BoardContext, BoardCookie, BoardDriver, BoardPage, BoardResponse } from "./driver-types";
 import type { BoardSourceId, BoardSiteProfile } from "./types";
 import { boardProfileDir, ensureBoardProfileDir, removeBoardProfileDir } from "./profile-dir";
+export type { BoardContext, BoardCookie, BoardDriver, BoardPage, BoardResponse } from "./driver-types";
+import { systemBrowserPath } from "./system-browser";
+import { NativeCdpBoardDriver } from "./native-cdp-driver";
 
-/** A normal installed Chrome/Edge, so login windows are not marked as automated. */
-function systemBrowserPath(): string | null {
-  const explicit = process.env.OFFERU_CHROME_BIN;
-  if (explicit && existsSync(explicit)) return explicit;
-  const candidates = process.platform === "win32"
-    ? [
-      join(process.env.PROGRAMFILES ?? "C:/Program Files", "Google/Chrome/Application/chrome.exe"),
-      join(process.env["PROGRAMFILES(X86)"] ?? "C:/Program Files (x86)", "Google/Chrome/Application/chrome.exe"),
-      join(process.env.LOCALAPPDATA ?? "", "Google/Chrome/Application/chrome.exe"),
-      join(process.env.PROGRAMFILES ?? "C:/Program Files", "Microsoft/Edge/Application/msedge.exe"),
-      join(process.env["PROGRAMFILES(X86)"] ?? "C:/Program Files (x86)", "Microsoft/Edge/Application/msedge.exe"),
-    ]
-    : process.platform === "darwin"
-      ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]
-      : ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/microsoft-edge"];
-  return candidates.find((path) => path && existsSync(path)) ?? null;
-}
+// Tokens issued by the site's own JS must be refreshed by the live page, never
+// restored from an old login snapshot (BOSS __zp_stoken__, 51job WAF cookies).
+const DYNAMIC_COOKIE = /^(?:__zp_|zp_stoken|acw_tc|acw_sc__v2|ssxmod_|sensorsdata|HMACCOUNT|Hm_|sajssdk)/i;
 
 function savedCookiesPath(dir: string): string {
   return join(dir, "offeru-cookies.json");
@@ -45,9 +35,10 @@ function readSavedCookies(dir: string): BoardCookie[] {
 }
 
 function writeSavedCookies(dir: string, cookies: BoardCookie[]): void {
-  if (!cookies.length) return;
+  const persistable = cookies.filter((cookie) => !DYNAMIC_COOKIE.test(cookie.name));
+  if (!persistable.length) return;
   try {
-    writeFileSync(savedCookiesPath(dir), JSON.stringify(cookies), { encoding: "utf8", mode: 0o600 });
+    writeFileSync(savedCookiesPath(dir), JSON.stringify(persistable), { encoding: "utf8", mode: 0o600 });
   } catch {
     // The live window still works; persistence is best-effort.
   }
@@ -138,43 +129,6 @@ function cookieNamesFromProfile(dataDir: string, source: BoardSourceId): Set<str
   return new Set();
 }
 
-export interface BoardCookie {
-  name: string;
-  value: string;
-  domain?: string;
-  path?: string;
-  expires?: number;
-  httpOnly?: boolean;
-  secure?: boolean;
-  sameSite?: "Strict" | "Lax" | "None";
-}
-
-export interface BoardResponse {
-  url(): string;
-  status(): number;
-  json(): Promise<unknown>;
-  text(): Promise<string>;
-}
-
-export interface BoardPage {
-  goto(url: string, options?: { waitUntil?: "load" | "domcontentloaded" | "networkidle"; timeout?: number }): Promise<unknown>;
-  waitForResponse(predicate: (response: BoardResponse) => boolean, options?: { timeout?: number }): Promise<BoardResponse>;
-  waitForTimeout(ms: number): Promise<void>;
-  cookies(): Promise<BoardCookie[]>;
-  url(): string;
-  content(): Promise<string>;
-}
-
-export interface BoardContext {
-  newPage(): Promise<BoardPage>;
-  cookies(): Promise<BoardCookie[]>;
-  addCookies?(cookies: BoardCookie[]): Promise<void>;
-  close(): Promise<void>;
-}
-
-export interface BoardDriver {
-  openPersistent(profileDir: string, options: { headless: boolean }): Promise<BoardContext>;
-}
 
 type PlaywrightPage = {
   goto(url: string, options?: Record<string, unknown>): Promise<unknown>;
@@ -182,6 +136,7 @@ type PlaywrightPage = {
   waitForTimeout(ms: number): Promise<void>;
   url(): string;
   content(): Promise<string>;
+  locator(selector: string): { count(): Promise<number> };
 };
 type PlaywrightResponse = {
   url(): string;
@@ -237,6 +192,7 @@ export class PlaywrightBoardDriver implements BoardDriver {
           cookies: () => ctx.cookies(),
           url: () => page.url(),
           content: () => page.content(),
+          hasSelector: async (selector) => (await page.locator(selector).count()) > 0,
         };
       },
       cookies: () => ctx.cookies(),
@@ -255,6 +211,7 @@ export interface BoardLoginView {
 
 export class BoardBrowserSidecar {
   private readonly driver: BoardDriver;
+  private readonly driverFor?: (source: BoardSourceId) => BoardDriver | undefined;
   private readonly locks = new Map<BoardSourceId, Promise<unknown>>();
   private readonly loginContexts = new Map<BoardSourceId, BoardContext>();
   private readonly loginProcesses = new Map<BoardSourceId, ChildProcess>();
@@ -263,9 +220,10 @@ export class BoardBrowserSidecar {
 
   constructor(
     private readonly dataDir: string,
-    options: { driver?: BoardDriver } = {},
+    options: { driver?: BoardDriver; driverFor?: (source: BoardSourceId) => BoardDriver | undefined } = {},
   ) {
-    this.driver = options.driver ?? new PlaywrightBoardDriver();
+    this.driver = options.driver ?? new NativeCdpBoardDriver();
+    this.driverFor = options.driverFor;
     // Test/fake drivers keep the Playwright login path; the real companion opens a normal Chrome.
     this.useSystemBrowser = options.driver === undefined;
   }
@@ -279,12 +237,22 @@ export class BoardBrowserSidecar {
     });
   }
 
-  async withPage<T>(source: BoardSourceId, fn: (page: BoardPage) => Promise<T>, options: { headless?: boolean } = {}): Promise<T> {
+  async withPage<T>(
+    source: BoardSourceId,
+    fn: (page: BoardPage) => Promise<T>,
+    options: { headless?: boolean; cookieNames?: readonly string[] } = {},
+  ): Promise<T> {
     return this.runExclusive(source, async () => {
       await this.closeLoginWindow(source);
       const dir = ensureBoardProfileDir(this.dataDir, source);
-      const context = await this.driver.openPersistent(dir, { headless: options.headless ?? false });
-      const saved = readSavedCookies(dir);
+      const driver = this.driverFor?.(source) ?? this.driver;
+      const context = await driver.openPersistent(dir, { headless: options.headless ?? false });
+      const wanted = options.cookieNames ? new Set(options.cookieNames) : null;
+      const live = await context.cookies().catch(() => []);
+      const liveNames = new Set(live.map((cookie) => cookie.name));
+      const saved = readSavedCookies(dir).filter((cookie) => !DYNAMIC_COOKIE.test(cookie.name)
+        && !liveNames.has(cookie.name)
+        && (!wanted || wanted.has(cookie.name)));
       if (saved.length && context.addCookies) await context.addCookies(saved).catch(() => undefined);
       try {
         const page = await context.newPage();

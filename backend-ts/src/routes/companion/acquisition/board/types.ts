@@ -20,6 +20,7 @@ export interface BoardRiskSignalSpec {
   http_statuses: readonly number[];
   url_patterns: readonly RegExp[];
   dom_selectors: readonly string[];
+  text_patterns?: readonly RegExp[];
   detect_in_payload?: (payload: unknown) => { hit: boolean; code?: string; kind?: "verification_required" | "risk_locked" | "login_required" };
 }
 
@@ -57,6 +58,8 @@ export interface BoardSiteProfile {
   selectors: BoardSelectorsSpec;
   field_map: {
     parse_list: (raw: unknown, ctx: { pageUrl: string; keyword: string }) => { items: RawJob[]; has_more: boolean };
+    /** SSR / rendered HTML fallback for boards whose first page is not an XHR. */
+    parse_html?: (html: string, ctx: { pageUrl: string; keyword: string }) => { items: RawJob[]; has_more: boolean };
     parse_detail?: (raw: unknown, item: RawJob) => Partial<RawJob>;
   };
   verification_status: "verified" | "partial_verified" | "pending_verification";
