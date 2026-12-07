@@ -20,7 +20,11 @@ export const RUBRIC: ReadonlyArray<readonly [key: string, name: string, cap: num
 
 /** Third-party platforms behind a login: JDs from these are community signals. */
 export const PLATFORMS: Record<string, string> = {
-  boss: "BOSS 直聘", xhs: "小红书", liepin: "猎聘", maimai: "脉脉", lagou: "拉勾", nowcoder: "牛客",
+  shixiseng: "实习僧", beisen: "北森", feishu: "飞书招聘", moka: "Moka",
+  ats_greenhouse: "Greenhouse", ats_lever: "Lever", ats_ashby: "Ashby",
+  ats_workable: "Workable", ats_smartrecruiters: "SmartRecruiters", ats_workday: "Workday",
+  boss: "BOSS 直聘", zhilian: "智联招聘", job51: "前程无忧 51job", liepin: "猎聘",
+  xhs: "小红书", maimai: "脉脉", lagou: "拉勾", nowcoder: "牛客",
 };
 
 export const PROFILE_KEYS = ["school", "major", "degree", "grad_year", "city", "target", "stage", "about"] as const;

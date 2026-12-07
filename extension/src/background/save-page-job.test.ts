@@ -36,9 +36,27 @@ describe("savePageAsJob", () => {
     expect(executeScript).not.toHaveBeenCalled();
     expect(result).toEqual({ ok: true, message: "已存为岗位：测试岗位", id: 7 });
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe(SERVER + "/api/tools/save");
+    expect(url).toBe(SERVER + "/api/companion/ingest/jobs");
     expect(init.headers["x-offeru-actor"]).toBe(encodeURIComponent("插件"));
     expect(JSON.parse(init.body).type).toBe("job");
+  });
+
+  it("saves a JSON-LD deadline event through the token-protected save route", async () => {
+    const fetchMock = stubSaveResponse();
+    const dated: PageSnapshot = { ...snapshot, ldjson: [{ "@type": "JobPosting", validThrough: "2026-12-31" }] };
+    await savePageAsJob(undefined, SERVER, dated, undefined, "ingest-secret");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [url, init] = fetchMock.mock.calls[1];
+    expect(url).toBe(SERVER + "/api/tools/save");
+    expect(init.headers["x-offeru-ingest-token"]).toBe("ingest-secret");
+    expect(JSON.parse(init.body)).toMatchObject({ type: "event", data: { kind: "deadline", at: "2026-12-31", job_id: 7 } });
+  });
+
+  it("sends the ingest token when configured", async () => {
+    const fetchMock = stubSaveResponse();
+    await savePageAsJob(undefined, SERVER, snapshot, undefined, "ingest-secret");
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.headers["x-offeru-ingest-token"]).toBe("ingest-secret");
   });
 
   it("injects into the tab when no snapshot is given", async () => {

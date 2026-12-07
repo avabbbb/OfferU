@@ -39,6 +39,21 @@ import {
 
 import type { ToolRuntime } from "./tools";
 
+/** Shared, runtime-agnostic login-window contract (no companion imports). */
+export type BoardLoginSource = "boss" | "zhilian" | "job51" | "liepin";
+export type BoardLoginView = {
+  source: BoardLoginSource;
+  logged_in: boolean | null;
+  login_url: string;
+  message: string;
+};
+export type BoardLoginSession = {
+  view(): Promise<BoardLoginView>;
+  start(): Promise<BoardLoginView>;
+  cancel(): Promise<BoardLoginView>;
+  logout(): Promise<BoardLoginView>;
+};
+
 /** What the companion implements (routes/companion/agent-board.ts). */
 export interface AgentBoardService {
   list(): Promise<Record<string, unknown>>;
@@ -210,6 +225,8 @@ export interface AppDeps {
   store: CoreStore;
   /** Local pairing secret; undefined on runtimes with no pairing (stateless Worker proxy). */
   pairingToken?: () => string;
+  /** Local token that lets the browser extension write captured jobs; undefined = companion ingest is 501. */
+  ingestToken?: () => string;
   /** node = desktop companion, worker = Cloudflare Worker (stateless), browser = the in-page backend of the web build. */
   runtime: "node" | "worker" | "browser";
   storage: "sqlite" | "none" | "indexeddb";
@@ -242,6 +259,8 @@ export interface AppDeps {
   schoolLogos?: ((file: string) => Promise<Uint8Array | null>) | null;
   /** Companion only: BOSS 直聘 QR login via the boss CLI; absent = 501. */
   bossLogin?: (() => Promise<BossLoginService>) | null;
+  /** Companion only: visible login windows for boss/zhilian/job51/liepin; absent = 501. */
+  boardLogin?: ((source: BoardLoginSource) => Promise<BoardLoginSession>) | null;
   /** Agent composer uploads (companion: <data>/agent_attachments; web: the browser file store). Absent = 501. */
   attachmentFiles?: FileStore | null;
   /** PDF → text for attachments (companion: poppler pdftotext). Absent = PDF uploads answer 501. */

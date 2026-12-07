@@ -114,6 +114,7 @@ export async function savePageAsJob(
   serverUrl: string,
   snapshot?: PageSnapshot,
   webFallback?: SavePageWebFallback,
+  ingestToken?: string,
 ): Promise<SavePageResult> {
   let page: PageSnapshot | undefined = snapshot;
   if (!page) {
@@ -129,10 +130,11 @@ export async function savePageAsJob(
   const jobData = toJobData(page);
   const deadlineRaw = findPosting(page.ldjson)?.validThrough;
   const deadline = deadlineRaw ? String(deadlineRaw).slice(0, 10) : null;
-  const headers = { "content-type": "application/json", "x-offeru-actor": encodeURIComponent(ACTOR) };
+  const headers: Record<string, string> = { "content-type": "application/json", "x-offeru-actor": encodeURIComponent(ACTOR) };
+  if (ingestToken) headers["x-offeru-ingest-token"] = ingestToken;
   let resp: Response;
   try {
-    resp = await fetch(serverUrl + "/api/tools/save", {
+    resp = await fetch(serverUrl + "/api/companion/ingest/jobs", {
       method: "POST",
       headers,
       body: JSON.stringify({ type: "job", data: jobData }),

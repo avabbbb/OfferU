@@ -1,10 +1,11 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { isCoreError, syncUserTimeZoneFromStore, USER_ACTOR, withHotCache, ModelCallLimiter, limitLlm, MemoryAgentRunStore } from "@offeru/core";
 
 import { BodyTooLarge, STATUS_OF, jsonBody, type AppDeps, type AppEnv } from "./app-context";
 import { registerRoutes } from "./routes";
 import { executeCanvasBatch } from "./routes/agent-canvas";
 import { TOOL_NAMES } from "./tools";
+import { ExtensionApprovals, classifyExtensionWrite } from "./extension-gate";
 
 export { STATUS_OF, jsonBody, type AppDeps, type AppEnv };
 
@@ -13,6 +14,18 @@ const BRIDGE_ORIGIN = /^https:\/\/(?:offeru\.avabbbb\.com|offeru-showcase\.pages
 export function isBridgeOrigin(origin: string | undefined | null): boolean {
   return Boolean(origin && BRIDGE_ORIGIN.test(origin));
 }
+
+/** Constant-time comparison for local secrets (length is not secret; contents are). */
+function sameSecret(supplied: string, expected: string): boolean {
+  if (!supplied || supplied.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < supplied.length; i += 1) diff |= supplied.charCodeAt(i) ^ expected.charCodeAt(i);
+  return diff === 0;
+}
+
+/** The writes an extension's ingest token makes without asking; the rest wait for the user or are refused (extension-gate.ts). */
+export const INGEST_TOKEN_ROUTES = ["POST /api/companion/ingest/jobs", "POST /api/tools/save (new deadline event)"] as const;
+export { ingestTokenAllows, classifyExtensionWrite } from "./extension-gate";
 
 export function allowOrigin(origin: string | undefined | null): boolean {
   if (isBridgeOrigin(origin)) return true;
@@ -70,6 +83,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     deps.canvasBatch ??= (input) => executeCanvasBatch(deps, input);
   }
   limitModelCalls(deps);
+  const approvals = deps.ingestToken ? new ExtensionApprovals(deps.storage !== "none" ? deps.store : null) : null;
 
   app.use("*", async (c, next) => {
     c.set("deps", deps);
@@ -83,7 +97,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
         Object.assign(headers, {
           "Access-Control-Allow-Origin": origin!,
           "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-          "Access-Control-Allow-Headers": "Content-Type, X-OfferU-Actor, X-OfferU-Pairing, Authorization",
+          "Access-Control-Allow-Headers": "Content-Type, X-OfferU-Actor, X-OfferU-Pairing, X-OfferU-Ingest-Token, Authorization",
           "Access-Control-Max-Age": "600",
           "Access-Control-Allow-Private-Network": "true",
         });
@@ -107,6 +121,33 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   // /api/health is read-only probe; /api/ui/pair trades a one-time high-entropy code minted by `offeru start`.
   app.use("/api/*", async (c, next) => {
     const origin = c.req.header("origin");
+    const writes = c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.method !== "OPTIONS";
+    // Cross-site writes never reach any /api route (tools, login windows, task control). This is a
+    // CSRF guard, not the extension auth: extensions are allowed through only with the ingest token.
+    if (writes && origin) {
+      const extension = origin.startsWith("chrome-extension://") || origin.startsWith("moz-extension://");
+      if (extension) {
+        const supplied = c.req.header("x-offeru-ingest-token") || "";
+        if (!deps.ingestToken || !sameSecret(supplied, deps.ingestToken())) {
+          return c.json({ detail: "请求被拒绝：浏览器插件缺少有效的本机采集 Token", code: "forbidden" }, 403);
+        }
+        // Least privilege: the ingest token imports jobs (plus the deadline event the extension
+        // hangs under a job it just saved). Record writes wait for the user's yes in their own
+        // OfferU window; money, mail and wholesale overwrites are never open to an extension.
+        const raw = await c.req.text();
+        const tier = await classifyExtensionWrite(c.req.method, c.req.path, async () => JSON.parse(raw));
+        if (tier === "confirm" && approvals) {
+          const pending = await approvals.create(c.req.method, c.req.path, raw);
+          if (!pending) return c.json({ detail: "插件排队等确认的请求太多了，先去 OfferU 处理一下", code: "rate_limited" }, 429);
+          return c.json({ status: "pending_approval", approval: pending, detail: "已发到 OfferU，等你在「等你决定」里确认" }, 202);
+        }
+        if (tier !== "allow") {
+          return c.json({ detail: "请求被拒绝：这类操作（花钱、对外发送或整体覆盖数据）不对浏览器插件开放", code: "forbidden" }, 403);
+        }
+      } else if (!allowOrigin(origin)) {
+        return c.json({ detail: "请求被拒绝：写操作只能从本机 OfferU 发起", code: "forbidden" }, 403);
+      }
+    }
     if (isBridgeOrigin(origin) && c.req.path !== "/api/health" && c.req.path !== "/api/ui/pair") {
       const supplied = c.req.header("x-offeru-pairing") || "";
       if (!deps.pairingToken || !supplied || supplied !== deps.pairingToken()) {
@@ -116,6 +157,43 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     await next();
   });
 
+  // HITL for extension writes. The extension reads its request's status; only the user's own
+  // OfferU window (or a local process) decides: the token gate above refuses approve/reject from an extension.
+  // Web / Worker have no extension token, so no queue: an honest empty list and 501 for the rest.
+  if (!approvals) {
+    const none = (c: Context<AppEnv>) => c.json({ detail: "插件确认队列只在本机 OfferU 里有", code: "unsupported" }, 501);
+    app.get("/api/companion/extension-approvals", (c) => c.json({ items: [] }));
+    app.get("/api/companion/extension-approvals/:id", none);
+    app.post("/api/companion/extension-approvals/:id/approve", none);
+    app.post("/api/companion/extension-approvals/:id/reject", none);
+  } else {
+    app.get("/api/companion/extension-approvals", (c) => c.json({ items: approvals.list() }));
+    app.get("/api/companion/extension-approvals/:id", (c) => {
+      const item = approvals.get(c.req.param("id"));
+      return item ? c.json(item) : c.json({ detail: "没有这个请求，可能已过期", code: "not_found" }, 404);
+    });
+    app.post("/api/companion/extension-approvals/:id/approve", async (c) => {
+      const outcome = await approvals.approve(c.req.param("id"), async (method, path, body) => {
+        const res = await app.request(path, { method, headers: { "content-type": "application/json" }, body });
+        let parsed: unknown = null;
+        try { parsed = await res.json(); } catch { parsed = null; }
+        return { status: res.status, body: parsed };
+      });
+      if (!outcome) return c.json({ detail: "没有这个请求，可能已过期", code: "not_found" }, 404);
+      if (!outcome.ran || outcome.item.status !== "approved") return c.json({ ...outcome.item, detail: outcome.item.error ?? `这个请求已经是 ${outcome.item.status}` }, 409);
+      return c.json({ ...outcome.item, result: outcome.result });
+    });
+    app.post("/api/companion/extension-approvals/:id/reject", (c) => {
+      const item = approvals.reject(c.req.param("id"));
+      return item ? c.json(item) : c.json({ detail: "没有这个请求，可能已过期", code: "not_found" }, 404);
+    });
+  }
+
+  // Companion-only write path: web/Worker answer 501 honestly instead of 404.
+  if (!deps.ingestToken) {
+    app.post("/api/companion/ingest/jobs", (c) => c.json({ detail: "采集写入只在本机 OfferU 里可用", code: "unsupported" }, 501));
+  }
+
   app.get("/api/pairing", (c) => {
     const origin = c.req.header("origin");
     if (!deps.pairingToken || (origin && !allowOrigin(origin)) || isBridgeOrigin(origin)) {
@@ -123,6 +201,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     }
     return c.json({
       token: deps.pairingToken(),
+      ingest_token: deps.ingestToken?.(),
       backend: `http://${c.req.header("host") || "127.0.0.1:8767"}`,
     });
   });

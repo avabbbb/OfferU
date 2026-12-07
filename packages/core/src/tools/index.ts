@@ -511,7 +511,7 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
   },
   {
     name: "job_acquisition_status",
-    description: "只读查询实习僧采集来源是否就绪，以及当前会话/指定任务的最新采集状态与计数（不含原始 JD、Cookie 或 API key）。",
+    description: "只读查询 14 个岗位来源是否就绪/已开启，以及当前会话/指定任务的最新采集状态、分源计数与待用户处理动作（不含原始 JD、Cookie 或 API key）。",
     inputSchema: {
       additionalProperties: false,
       properties: {
@@ -524,17 +524,45 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
   },
   {
     name: "run_job_acquisition",
-    description: "确认后向后台队列提交一次实习僧岗位采集（v1 仅 shixiseng）；立即返回 queued + task_id，不阻塞对话，不伪造已入库结果。",
+    description: "向后台队列提交一次多来源岗位采集（最多 14 个来源）；立即返回 queued + task_id，不阻塞对话，不伪造已入库结果。登录态风控站默认关闭，未开启/未同意时挂起等待用户操作。",
     inputSchema: {
       additionalProperties: false,
       properties: {
-        source_ids: { items: { type: "string" }, minItems: 1, maxItems: 1, type: "array", description: "v1 仅允许 [\"shixiseng\"]", title: "Source Ids" },
+        source_ids: {
+          items: {
+            enum: ["shixiseng", "beisen", "feishu", "moka", "ats_greenhouse", "ats_lever", "ats_ashby", "ats_workable", "ats_smartrecruiters", "ats_workday", "boss", "zhilian", "job51", "liepin"],
+            type: "string",
+          },
+          minItems: 1,
+          maxItems: 14,
+          type: "array",
+          description: "来源 id 列表，可多选；省略则按意图自动选源。登录态站（boss/zhilian/job51/liepin）需用户已开启并同意条款",
+          title: "Source Ids",
+        },
         query: { minLength: 1, type: "string", description: "关键词；多个用逗号/顿号/分号/竖线/换行分隔，最多 5 个", title: "Query" },
         location: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "城市（可选）", title: "Location" },
-        max_results: { default: 30, maximum: 100, minimum: 1, type: "integer", description: "最多抓取 1–100 条，默认 30", title: "Max Results" },
+        max_results: { default: 30, maximum: 100, minimum: 1, type: "integer", description: "每个来源最多抓取 1–100 条，默认 30", title: "Max Results" },
+        hire_type: { enum: ["intern", "campus", "experienced", "any"], type: "string", default: "any", description: "招聘类型；默认 any", title: "Hire Type" },
+        include_login_sources: { type: "boolean", default: false, description: "是否允许自动纳入已开启且已登录的登录态来源（旧字段 include_boss 仍兼容）", title: "Include Login Sources" },
+        include_boss: { type: "boolean", default: false, description: "兼容旧调用的别名：true 等价于 include_login_sources=true", title: "Include Boss" },
       },
-      required: ["source_ids", "query"],
+      required: ["query"],
       title: "RunJobAcquisitionIn",
+      type: "object",
+    },
+    agent: true,
+  },
+  {
+    name: "control_acquisition_task",
+    description: "恢复或取消挂起的采集任务；用户说继续时用 resume。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        task_id: { minLength: 1, type: "string", description: "后台任务 id（bgt_...）", title: "Task Id" },
+        action: { enum: ["resume", "cancel"], type: "string", description: "resume 或 cancel", title: "Action" },
+      },
+      required: ["task_id", "action"],
+      title: "ControlAcquisitionTaskIn",
       type: "object",
     },
     agent: true,
@@ -733,8 +761,20 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
   },
   run_job_acquisition: async (a, d) => {
     if (!d.jobAcquisition) throw new CoreError("当前运行环境不支持后台采集；请在桌面伴侣中使用。", "unsupported");
-    const input = validateAcquisitionInput(a);
+    let input = validateAcquisitionInput(a);
     if (!d.conversationId) throw new CoreError("后台采集必须在 Agent 会话中发起。", "invalid");
+    if (!input.source_ids.length) {
+      if (!d.jobAcquisition.route) throw new CoreError("当前运行环境不支持自动选源；请显式传 source_ids。", "unsupported");
+      const routed = await d.jobAcquisition.route({
+        hire_type: input.hire_type,
+        include_login_sources: input.include_login_sources,
+        keywords: input.keywords,
+        location: input.location,
+        max_results: input.max_results,
+      });
+      if (!routed.length) throw new CoreError("没有可用的采集来源：请先在 设置 → 岗位来源 开启至少一个来源。", "not_configured");
+      input = { ...input, source_ids: routed };
+    }
     const task = await d.jobAcquisition.enqueue({
       ...input,
       conversationId: d.conversationId,
@@ -748,6 +788,13 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
       skipped_count: 0,
       summary: formatAcquisitionSummary(input),
     };
+  },
+  control_acquisition_task: async (a, d) => {
+    if (!d.jobAcquisition?.control) throw new CoreError("当前运行环境不支持采集任务控制。", "unsupported");
+    const taskId = typeof a.task_id === "string" ? a.task_id.trim() : "";
+    const action = a.action === "resume" || a.action === "cancel" ? a.action : null;
+    if (!taskId || !action) throw new CoreError("task_id 和 action（resume/cancel）必填", "invalid");
+    return d.jobAcquisition.control({ task_id: taskId, action, ...(d.conversationId ? { conversationId: d.conversationId } : {}) });
   },
   prepare_interview: (a, d) => buildInterviewPrepPlan(d.store, Number(a.job_id)),
   debrief_interview: (a, d) => debriefInterviewAndEvolve(

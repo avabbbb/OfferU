@@ -1,0 +1,33 @@
+{
+  "Code": 200,
+  "Message": "operation success",
+  "Count": 3,
+  "Data": [
+    {
+      "Id": "8df0dd95-8ec0-42c3-af59-72e51a021221",
+      "JobAdId": 190853050,
+      "JobAdName": "高级算法设计师（导航）(J11097)",
+      "CategoryId": "2",
+      "Duty": "负责融合导航的算法研究。",
+      "Require": "博士学历，导航/通信相关专业。",
+      "LocNames": ["广州"],
+      "Salary": "30-50K",
+      "PostDate": "2026-08-26T10:28:36",
+      "Degree": "博士",
+      "YearsOfWorking": "不限"
+    },
+    {
+      "Id": "8f982dea-fece-4a5e-8ad0-396835f550e5",
+      "JobAdId": 190853066,
+      "JobAdName": "算法设计师（导航）(J11082)",
+      "CategoryId": "2",
+      "Duty": "负责卫星导航算法设计。",
+      "Require": "硕士及以上学历。",
+      "LocNames": ["广州"],
+      "Salary": null,
+      "PostDate": "0001-01-01T00:00:00",
+      "Degree": "硕士",
+      "YearsOfWorking": "不限"
+    }
+  ]
+}

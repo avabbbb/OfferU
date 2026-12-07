@@ -84,15 +84,13 @@ describe("/api/consent and /api/connections", () => {
     expect((await call("DELETE", "/api/consent/platform-collect")).body.agreed).toBe(false);
   });
 
-  it("connections lists the two DB-backed sources like Python", async () => {
+  it("connections lists manual/web plus all registry sources", async () => {
     const { call } = setup();
-    expect((await call("GET", "/api/connections/")).body).toEqual({
-      ok: true,
-      connections: [
-        { source_id: "manual", label: "Manual", description: "Jobs you add by hand / URL", experimental: false, status: "READY", connected: true, capabilities: ["job_discovery", "job_details"], last_sync: null },
-        { source_id: "web", label: "Web", description: "Existing captured & scraped jobs", experimental: false, status: "READY", connected: true, capabilities: ["job_discovery", "job_details"], last_sync: null },
-      ],
-    });
+    const body = (await call("GET", "/api/connections/")).body as { connections: Array<{ source_id: string; status: string; experimental: boolean }> };
+    expect(body.connections.slice(0, 2).map((item) => item.source_id)).toEqual(["manual", "web"]);
+    expect(body.connections).toHaveLength(16);
+    expect(body.connections.find((item) => item.source_id === "beisen")).toMatchObject({ status: "READY", experimental: false });
+    expect(body.connections.find((item) => item.source_id === "boss")).toMatchObject({ status: "AUTH_REQUIRED", experimental: true });
   });
 });
 

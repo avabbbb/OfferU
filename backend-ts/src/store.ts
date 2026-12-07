@@ -42,9 +42,22 @@ CREATE TABLE IF NOT EXISTS records (
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS records_type ON records(type, updated_at);
 CREATE INDEX IF NOT EXISTS records_job ON records(job_id);
+CREATE INDEX IF NOT EXISTS records_job_canonical
+  ON records(json_extract(data, '$.canonical_key')) WHERE type='job';
+CREATE INDEX IF NOT EXISTS records_job_source
+  ON records(json_extract(data, '$.source'), json_extract(data, '$.source_job_id')) WHERE type='job';
 CREATE TABLE IF NOT EXISTS changes (
   id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, summary TEXT NOT NULL,
   type TEXT NOT NULL, record_id INTEGER NOT NULL, before TEXT, after TEXT, undone_at TEXT);
+CREATE TABLE IF NOT EXISTS acquisition_source_state (
+  source TEXT PRIMARY KEY,
+  consecutive_failures INTEGER NOT NULL DEFAULT 0,
+  risk_locked_until TEXT,
+  cursor TEXT,
+  last_error TEXT NOT NULL DEFAULT '',
+  last_attempt_at TEXT,
+  last_success_at TEXT,
+  updated_at TEXT NOT NULL);
 `;
 
 function decode(value: string | null): Json | null {

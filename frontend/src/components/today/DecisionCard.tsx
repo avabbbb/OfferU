@@ -1,13 +1,16 @@
 "use client";
 
-// 「等你决定」：只在真有待你点头的事时出现——Agent 写下但你还没确认的经历、排队等确认的操作、Run 里等你回答的问题。
+// 「等你决定」：只在真有待你点头的事时出现——Agent 写下但你还没确认的经历、排队等确认的操作、Run 里等你回答的问题、
+// 浏览器插件请求的写操作（插件自己批不了，只能你在这里点）。
 import { useState } from "react";
 import Link from "next/link";
+import useSWR from "swr";
 
 import { Button, Pill } from "@/components/ui";
 import { useAgentStatus } from "@/lib/agentStatus";
 import { openAgentRail } from "@/lib/agentCompose";
 import { MEMORY_KIND, useTool, write, type Memory } from "@/lib/core";
+import { extensionApprovalsApi, type ExtensionApproval } from "@/lib/api";
 
 export function DecisionCard() {
   const { pending, asking } = useAgentStatus();
@@ -15,7 +18,10 @@ export function DecisionCard() {
   const [busy, setBusy] = useState(false);
   const unconfirmed = (data?.items ?? []).filter((m) => m.confirmed === false);
   const memory = unconfirmed[0];
-  const total = unconfirmed.length + (pending.length ? 1 : 0) + (asking ? 1 : 0);
+  const ext = useSWR<{ items: ExtensionApproval[] }>("extension-approvals", () => extensionApprovalsApi.list(), { refreshInterval: 5000, shouldRetryOnError: false, revalidateOnFocus: true });
+  const requests = ext.error ? [] : (ext.data?.items ?? []);
+  const [extError, setExtError] = useState<string | null>(null);
+  const total = unconfirmed.length + (pending.length ? 1 : 0) + (asking ? 1 : 0) + requests.length;
   if (!total) return null;
 
   const decide = async (keep: boolean) => {
@@ -26,6 +32,20 @@ export function DecisionCard() {
       else await write("delete", { type: "memory", id: memory.id });
     } finally {
       setBusy(false);
+    }
+  };
+
+  const decideRequest = async (item: ExtensionApproval, yes: boolean) => {
+    setBusy(true);
+    setExtError(null);
+    try {
+      if (yes) await extensionApprovalsApi.approve(item.id);
+      else await extensionApprovalsApi.reject(item.id);
+    } catch (error) {
+      setExtError(error instanceof Error ? error.message : "没处理成功");
+    } finally {
+      setBusy(false);
+      void ext.mutate();
     }
   };
 
@@ -56,6 +76,18 @@ export function DecisionCard() {
             </div>
           </div>
         )}
+        {requests.map((item) => (
+          <div className="ou-decide-item" key={item.id} data-testid="extension-approval">
+            <p className="ou-decide-q"><Pill tone="yellow">浏览器插件</Pill><b>{item.action_label.replace(/^浏览器插件想要：/, "")}</b></p>
+            {item.preview_lines.slice(0, 4).map((line, i) => <p className="ou-decide-why" key={i}>{line}</p>)}
+            <p className="ou-decide-why">插件自己批不了，只有你在这里点了才会执行；改动可以在「最近改动」里撤销。5 分钟内不处理会自动作废。</p>
+            <div className="ou-decide-actions">
+              <Button variant="primary" size="sm" disabled={busy} onClick={() => void decideRequest(item, true)}>允许这一次</Button>
+              <Button variant="secondary" size="sm" disabled={busy} onClick={() => void decideRequest(item, false)}>拒绝</Button>
+            </div>
+          </div>
+        ))}
+        {extError && <p className="ou-decide-why" role="alert">{extError}</p>}
         {asking && (
           <div className="ou-decide-item">
             <p className="ou-decide-q"><b>Agent 有个问题等你回答</b></p>

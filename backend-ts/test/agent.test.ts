@@ -102,7 +102,7 @@ describe("POST /api/agent/runtime/runs", () => {
       "web_search", "fetch_page", "tailor_resume", "split_resume", "add_job", "evaluate_jobs", "apply_answer", "draft_email", "reconcile_memory",
       "export_data", "career_goal", "dynamic_panel", "promote_memory", "triage_jobs", "run_role_intelligence", "tailor_resume_grounded", "sync_inbox_emails",
       "discover_opportunities", "prepare_interview", "debrief_interview", "career_vault", "career_specialty", "career_schedule",
-      "import_media_asset", "set_resume_media", "search_school_logos", "measure_resume_page", "share_byoa_turn", "run_canvas_batch", "job_acquisition_status", "run_job_acquisition",
+      "import_media_asset", "set_resume_media", "search_school_logos", "measure_resume_page", "share_byoa_turn", "run_canvas_batch", "job_acquisition_status", "run_job_acquisition", "control_acquisition_task",
       "tool_manual", "skill_read", "delegate_research", "request_user_input",
     ]);
 
@@ -420,6 +420,6 @@ describe("runtime + browser-shaped store", () => {
     expect(events.at(-1)).toMatchObject({ type: "recovery.interrupted", payload: { resume_available: true } });
     // records/changes untouched by the new tables
     const tables = store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map((row: any) => row.name);
-    expect(tables).toEqual(["agent_conversation_entries", "agent_conversations", "agent_input_requests", "agent_run_events", "agent_runs", "agent_sessions", "changes", "records"]);
+    expect(tables).toEqual(["acquisition_source_state", "agent_conversation_entries", "agent_conversations", "agent_input_requests", "agent_run_events", "agent_runs", "agent_sessions", "changes", "records"]);
   });
 });

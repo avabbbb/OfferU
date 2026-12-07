@@ -124,6 +124,7 @@ let themeButtons = Array.from(
   document.querySelectorAll<HTMLButtonElement>("#themeSegment .segment-btn[data-theme]"),
 );
 const serverUrlInput = document.getElementById("serverUrl") as HTMLInputElement;
+const ingestTokenInput = document.getElementById("ingestToken") as HTMLInputElement;
 const saveSettingsBtn = document.getElementById("saveSettingsBtn") as HTMLButtonElement;
 const checkServerBtn = document.getElementById("checkServerBtn") as HTMLButtonElement;
 const serviceStatusDotEl = document.getElementById("serviceStatusDot") as HTMLSpanElement;
@@ -1598,19 +1599,21 @@ function saveShortcutSettings(): void {
 
 function loadSettings(): Promise<{
   serverUrl: string;
+  ingestToken: string;
   ui: PopupUiSettings;
   shortcuts: ShortcutSettings;
   desktop: DesktopOpenSettings;
 }> {
   return new Promise((resolve) => {
     chrome.storage.local.get([SETTINGS_KEY, UI_SETTINGS_KEY, SHORTCUT_SETTINGS_KEY, DESKTOP_OPEN_SETTINGS_KEY], (result) => {
-      const settings = (result[SETTINGS_KEY] || {}) as { serverUrl?: string };
+      const settings = (result[SETTINGS_KEY] || {}) as { serverUrl?: string; ingestToken?: string };
       const ui = (result[UI_SETTINGS_KEY] || {}) as Partial<PopupUiSettings>;
       const shortcuts = (result[SHORTCUT_SETTINGS_KEY] || {}) as Partial<ShortcutSettings>;
       const desktop = (result[DESKTOP_OPEN_SETTINGS_KEY] || {}) as Partial<DesktopOpenSettings>;
 
       resolve({
         serverUrl: normalizeServerUrl(settings.serverUrl || DEFAULT_SERVER_URL),
+        ingestToken: typeof settings.ingestToken === "string" ? settings.ingestToken.trim() : "",
         ui: {
           copyAndDownloadPng:
             typeof ui.copyAndDownloadPng === "boolean"
@@ -1634,7 +1637,9 @@ function saveServerSettings(): void {
   const normalized = normalizeServerUrl(serverUrlInput.value);
   serverUrlInput.value = normalized;
 
-  chrome.storage.local.set({ [SETTINGS_KEY]: { serverUrl: normalized } }, () => {
+  const ingestToken = ingestTokenInput.value.trim();
+  ingestTokenInput.value = ingestToken;
+  chrome.storage.local.set({ [SETTINGS_KEY]: { serverUrl: normalized, ingestToken } }, () => {
     showMessage("设置已保存", "success");
   });
 }
@@ -2099,6 +2104,7 @@ async function bootstrap(): Promise<void> {
 
   const loaded = await loadSettings();
   serverUrlInput.value = loaded.serverUrl;
+  ingestTokenInput.value = loaded.ingestToken;
   uiSettings = loaded.ui;
   shortcutSettings = loaded.shortcuts;
   desktopOpenSettings = loaded.desktop;

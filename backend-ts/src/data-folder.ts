@@ -1,7 +1,7 @@
 // Node side of 「导出全部数据」(docs/vault.md): the data folder on disk. What goes in it is
 // data-bundle.ts (records via @offeru/core's vault mapping, settings, attachments, sealed secrets);
 // this file only reads and writes the folder and the zip next to it.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
@@ -93,7 +93,13 @@ export async function exportDataToDir(
   }
   const { files, summary } = await exportBundle(deps, { ...options, vaultId, existing });
   for (const file of files) writeFolderFile(root, file, file.path === BUNDLE_PATHS.secrets ? 0o600 : undefined);
-  if (!summary.secrets) rmSync(join(root, ...BUNDLE_PATHS.secrets.split("/")), { force: true });
+  if (!summary.secrets) {
+    try {
+      unlinkSync(join(root, ...BUNDLE_PATHS.secrets.split("/")));
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
+    }
+  }
   const exported = new Set(files.map((file) => file.path));
   const orphans = Object.values(existing).filter((path) => !exported.has(path)).sort();
   let zip: string | null = null;

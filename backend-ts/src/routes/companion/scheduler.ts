@@ -53,6 +53,7 @@ export interface AutonomySchedulerDeps {
     result: Json;
     tokens_used: number;
     needs_approval?: boolean;
+    needs_user_action?: boolean;
     counted_run?: boolean;
   }>;
   /** Optional hook to auto-start timer on companion boot. */
@@ -276,6 +277,25 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
       const outcomeStatus = outcome.result && typeof outcome.result === "object" && !Array.isArray(outcome.result)
         ? outcome.result.outcome_status
         : undefined;
+      if (outcome.needs_user_action || outcomeStatus === "waiting_user_action") {
+        const result = outcome.result && typeof outcome.result === "object" && !Array.isArray(outcome.result)
+          ? outcome.result as Record<string, unknown>
+          : {};
+        const sourceResults = Array.isArray(result.source_results) ? result.source_results as Array<Record<string, unknown>> : [];
+        const pendingSources = sourceResults
+          .filter((item) => item.status === "waiting_user_action")
+          .map((item) => String(item.source ?? ""))
+          .filter(Boolean);
+        const waiting = await this.ledger.transition(id, "waiting_user_action", {
+          result: outcome.result,
+          tokens_used: outcome.tokens_used,
+          ...(pendingSources.length
+            ? { payload: { ...(prepared.payload ?? {}), pending_source_ids: pendingSources } }
+            : {}),
+        });
+        await this.handleWaitingUserAction(waiting);
+        return waiting;
+      }
       const failedOutcome = outcomeStatus === "failed";
       const terminal = await this.ledger.transition(id, failedOutcome ? "failed" : "completed", {
         result: outcome.result,
@@ -301,7 +321,22 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
   private async handleTerminal(task: BackgroundTask): Promise<void> {
     if (task.kind !== "job_acquisition" || !task.conversation_id) return;
     if (task.status !== "completed" && task.status !== "failed") return;
-    await this.deps.notifier?.onTaskTerminal(task);
+    try {
+      await this.deps.notifier?.onTaskTerminal(task);
+    } catch {
+      // The terminal state is already committed; reconcile retries the outbox.
+    }
+  }
+
+  private async handleWaitingUserAction(task: BackgroundTask): Promise<void> {
+    if (task.kind !== "job_acquisition" || !task.conversation_id) return;
+    if (task.status !== "waiting_user_action") return;
+    try {
+      await this.deps.notifier?.onTaskTerminal(task);
+    } catch {
+      // Notification bookkeeping must never turn a recoverable wait into a failed task.
+      // The next reconcile pass retries the pending notification.
+    }
   }
 
   private async executeTaskBody(
@@ -311,7 +346,7 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
     usage: { day: string; runs: number; tokens: number },
     ctx: { actor: string; now: string; today: string },
     manualTrigger: boolean,
-  ): Promise<{ result: Json; tokens_used: number; needs_approval?: boolean; counted_run?: boolean }> {
+  ): Promise<{ result: Json; tokens_used: number; needs_approval?: boolean; needs_user_action?: boolean; counted_run?: boolean }> {
     const { kind, payload } = task;
     if (kind === "proactive_reasoning" || kind === "daily_briefing") {
       const loop = await runProactiveReasoningLoop(this.deps.store, ctx, {

@@ -128,6 +128,10 @@
             </div>
             <input type="url" id="serverUrl" placeholder="http://127.0.0.1:8766" spellcheck="false">
             <p class="help-text">网页入口固定为 http://127.0.0.1:7410；8080 仅可能是模型服务端点，请勿在浏览器打开。</p>
+            <div class="settings-row">
+              <span class="settings-label">本机采集 Token（写入岗位时需要）</span>
+            </div>
+            <input type="password" id="ingestToken" placeholder="打开 http://127.0.0.1:8766/api/pairing 复制 ingest_token" spellcheck="false" autocomplete="off">
             <div class="inline-actions">
               <button class="mini-tag" id="saveSettingsBtn" type="button">保存</button>
               <button class="mini-tag" id="checkServerBtn" type="button">检查连接</button>

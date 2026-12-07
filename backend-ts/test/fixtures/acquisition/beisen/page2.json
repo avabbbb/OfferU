@@ -1,0 +1,17 @@
+{
+  "Code": 200,
+  "Message": "operation success",
+  "Count": 3,
+  "Data": [
+    {
+      "Id": "490d6d2e-3f38-4511-ab1f-d9f073a449c8",
+      "JobAdId": 190691284,
+      "JobAdName": "协议软件设计师(J10842)",
+      "CategoryId": "2",
+      "Duty": "负责通信协议软件全流程开发。",
+      "Require": "熟悉通信原理。",
+      "LocNames": ["广州"],
+      "PostDate": "2026-07-01T10:00:00"
+    }
+  ]
+}

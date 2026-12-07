@@ -1,6 +1,6 @@
 import type { AgentConversations } from "../agent/run-state";
 import type { BackgroundTask } from "../agent/background-tasks";
-import type { AcquisitionInput, AcquisitionSource } from "../agent/job-acquisition";
+import type { AcquisitionInput, AcquisitionSource, AcquisitionSourceId, HireCategory } from "../agent/job-acquisition";
 import type { LlmClient } from "../llm";
 import type { MailClient } from "../mail/account";
 import type { FileSource, FileStore } from "../resume/render";
@@ -11,6 +11,10 @@ export interface JobAcquisitionToolDeps {
   sources(): AcquisitionSource[];
   enqueue(input: AcquisitionInput & { conversationId?: string; runId?: string }): Promise<BackgroundTask>;
   status(input: { task_id?: string; conversationId?: string; limit?: number }): Promise<unknown>;
+  /** Omit source_ids for auto routing; returns the chosen sources. */
+  route?(input: { hire_type: HireCategory; include_login_sources: boolean; keywords: string[]; location: string; max_results: number }): Promise<AcquisitionSourceId[]>;
+  /** Resume/cancel a waiting acquisition task; the conversation is checked when provided. */
+  control?(input: { task_id: string; action: "resume" | "cancel"; conversationId?: string }): Promise<unknown>;
 }
 
 /**

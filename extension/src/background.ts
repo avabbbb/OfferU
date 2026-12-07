@@ -56,6 +56,7 @@ import {
 
 const DEFAULT_SETTINGS: ExtensionSettings = {
   serverUrl: DEFAULT_OFFERU_SERVER_URL,
+  ingestToken: "",
 };
 
 const SMART_FILL_SETTINGS_KEY = "smartFillSettingsV1";
@@ -124,6 +125,7 @@ async function getSettings(): Promise<ExtensionSettings> {
   const resolved: ExtensionSettings = {
     ...DEFAULT_SETTINGS,
     serverUrl: normalizeOfferUServerUrl(stored.serverUrl),
+    ingestToken: typeof stored.ingestToken === "string" ? stored.ingestToken.trim() : "",
   };
   settingsMemoryCache = { value: resolved, at: now };
   return resolved;
@@ -1293,7 +1295,7 @@ chrome.runtime.onMessage.addListener(
 
       case "SAVE_LIST_JOBS":
         getSettings()
-          .then((settings) => saveListJobs(settings.serverUrl, message.cards))
+          .then((settings) => saveListJobs(settings.serverUrl, message.cards, settings.ingestToken))
           .then(sendResponse, (error: unknown) => {
             sendResponse({ ok: false, message: safeExtensionError(error, "存岗位失败") });
           });
@@ -1317,7 +1319,7 @@ async function saveTabAsJob(tabId: number | undefined, page?: PageSnapshot): Pro
   const settings = await getSettings();
   return savePageAsJob(tabId, settings.serverUrl, page, {
     enqueue: (job) => enqueueWebJob(job, mailDeps),
-  });
+  }, settings.ingestToken);
 }
 
 async function saveActiveTabAsJob(): Promise<SavePageResult> {

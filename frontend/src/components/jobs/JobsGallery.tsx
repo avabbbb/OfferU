@@ -7,6 +7,7 @@ import { type CSSProperties, type KeyboardEvent, useCallback, useEffect, useMemo
 import { JobTag } from "@/components/jobs/JobPickers";
 import { Button, Pill, Popover } from "@/components/ui";
 import { type Event, JOB_STATUS, type Job, when } from "@/lib/core";
+import { jobSourceLabel } from "@/lib/jobSources";
 import {
   GALLERY_REACH, type GalleryGroupKey, clampIndex, framePose, galleryGroups, galleryJobs, galleryWheelDelta, nextDeadline, topMatch,
 } from "@/lib/jobGallery";
@@ -71,6 +72,7 @@ function Frame({ job, d, stepped, flat, deadline, top, onClick, onOpen }: {
       <div className="ou-gallery-face">
         <div className="flex flex-wrap items-center gap-1.5">
           <Pill tone={STATUS_TONE[job.status]}>{JOB_STATUS[job.status]}</Pill>
+          {job.source && <span className="ou-gallery-score" title="来源">{jobSourceLabel(job.source)}</span>}
           {job.score != null && <span className="ou-gallery-score" title="匹配评分">匹配 {job.score}</span>}
         </div>
         <h3 className="ou-gallery-company" title={company}>{company}</h3>
