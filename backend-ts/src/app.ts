@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { isCoreError, syncUserTimeZoneFromStore, USER_ACTOR, withHotCache, ModelCallLimiter, limitLlm, MemoryAgentRunStore } from "@offeru/core";
 
 import { BodyTooLarge, STATUS_OF, jsonBody, type AppDeps, type AppEnv } from "./app-context";
@@ -159,7 +159,14 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 
   // HITL for extension writes. The extension reads its request's status; only the user's own
   // OfferU window (or a local process) decides: the token gate above refuses approve/reject from an extension.
-  if (approvals) {
+  // Web / Worker have no extension token, so no queue: an honest empty list and 501 for the rest.
+  if (!approvals) {
+    const none = (c: Context<AppEnv>) => c.json({ detail: "插件确认队列只在本机 OfferU 里有", code: "unsupported" }, 501);
+    app.get("/api/companion/extension-approvals", (c) => c.json({ items: [] }));
+    app.get("/api/companion/extension-approvals/:id", none);
+    app.post("/api/companion/extension-approvals/:id/approve", none);
+    app.post("/api/companion/extension-approvals/:id/reject", none);
+  } else {
     app.get("/api/companion/extension-approvals", (c) => c.json({ items: approvals.list() }));
     app.get("/api/companion/extension-approvals/:id", (c) => {
       const item = approvals.get(c.req.param("id"));
