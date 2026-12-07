@@ -39,8 +39,8 @@ export function ViewBar({ state, jobs, search, adding, setActive, setSearch, pat
   const view = state.views[state.active];
   const n = activeCounts(view);
   const table = state.active === "table";
-  // 看板有自己的一排工具（BoardToolbar，在视图 tab 下面）；日历按周看事项；表格、甘特和画廊用这排；字段和行高只对表格有意义。
-  const listing = state.active === "table" || state.active === "gantt" || state.active === "gallery";
+  // 看板有自己的一排工具（BoardToolbar，在视图 tab 下面）；日历按周看事项；表格和甘特用这排；字段和行高只对表格有意义。
+  const listing = state.active === "table" || state.active === "gantt";
   const [searching, setSearching] = useState(false);
   const showSearch = searching || search.length > 0;
   return (

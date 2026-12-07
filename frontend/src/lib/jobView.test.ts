@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Job } from "@/lib/core";
 import {
-  type Condition, activeCounts, applyView, defaultState, defaultView, groupJobs, loadViews, PRIMARY, saveViews, sortJobs, STORAGE_KEY,
+  type Condition, activeCounts, applyView, JOBS_MODES, resolveJobsMode, defaultState, defaultView, groupJobs, loadViews, PRIMARY, saveViews, sortJobs, STORAGE_KEY,
 } from "@/lib/jobView";
 
 const job = (id: number, over: Partial<Job> = {}): Job => ({
@@ -98,6 +98,14 @@ describe("视图配置存取", () => {
     saveViews(state, store);
     expect(loadViews(store)).toEqual(state);
   });
+  it("旧版存的 gallery（画廊已下线）退回默认，配置里不再带 gallery", () => {
+    const store = memory();
+    store.setItem(STORAGE_KEY, JSON.stringify({ active: "gallery", views: { gallery: { group: ["status"] }, board: { group: ["city"] } } }));
+    const state = loadViews(store);
+    expect(state.active).toBe("table");
+    expect(Object.keys(state.views).sort()).toEqual(["board", "calendar", "gantt", "table"]);
+    expect(state.views.board.group).toEqual(["city"]);
+  });
   it("坏数据退回默认", () => {
     const store = memory();
     store.setItem(STORAGE_KEY, "{not json");
@@ -139,5 +147,23 @@ describe("tagPatch", () => {
     const j = { ...job(1), tags: ["a", "b", "c"], auto_tags: ["a", "b"], tags_muted: ["c", "z"] };
     expect(tagPatch(j, ["b", "c"])).toEqual({ tags: ["b", "c"], auto_tags: ["b"], tags_muted: ["z", "a"] });
     expect(tagPatch(j, [])).toEqual({ tags: null, auto_tags: null, tags_muted: ["c", "z", "a", "b"] });
+  });
+});
+
+describe("岗位页视图（画廊已下线）", () => {
+  it("切换器是 列表 / 表格 / 看板 / 甘特 / 日历", () => {
+    expect(JOBS_MODES.map((m) => m.label)).toEqual(["列表", "表格", "看板", "甘特", "日历"]);
+  });
+  it("旧的 gallery 偏好不论来自链接还是本机，都回到默认的列表", () => {
+    expect(resolveJobsMode(null, "gallery")).toBe("list");
+    expect(resolveJobsMode("gallery", null)).toBe("list");
+    expect(resolveJobsMode("gallery", "board")).toBe("list");
+  });
+  it("其余照旧：链接优先，其次上次的视图，不认识的值当列表", () => {
+    expect(resolveJobsMode("calendar", "board")).toBe("calendar");
+    expect(resolveJobsMode(null, "gantt")).toBe("gantt");
+    expect(resolveJobsMode("nope", "board")).toBe("board");
+    expect(resolveJobsMode(null, "nope")).toBe("list");
+    expect(resolveJobsMode(null, null)).toBe("list");
   });
 });

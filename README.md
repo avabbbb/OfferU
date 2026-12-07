@@ -89,7 +89,7 @@ Never accept blind "all-or-nothing" AI rewrites again. Inspect Peer / `+1` / `+2
     <td width="50%" valign="top"><img src="./asset/screenshots/10-instant-triage.png" alt="Instant 0-Token JD triage with outsourcing risk flag and AG-UI trace" /><br/><strong>0-Token Instant Triage &amp; Risk Shield</strong><br/><sub>Deterministic JD analysis in milliseconds: match score, official career-site detection, outsourcing/deadline alerts, and A2UI preview card.</sub></td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="./asset/screenshots/03-jobs-list.png" alt="OfferU v4.5 Jobs multi-view workspace" /><br/><strong>Durable Job Workspace &amp; Multi-View Board</strong><br/><sub>List, Table, Kanban, Gantt, Calendar, and Gallery backed by one canonical event-driven job dataset.</sub></td>
+    <td width="50%" valign="top"><img src="./asset/screenshots/03-jobs-list.png" alt="OfferU v4.5 Jobs multi-view workspace" /><br/><strong>Durable Job Workspace &amp; Multi-View Board</strong><br/><sub>List, Table, Kanban, Gantt, and Calendar backed by one canonical event-driven job dataset.</sub></td>
     <td width="50%" valign="top"><img src="./asset/screenshots/05-profile.png" alt="OfferU v4.5 Career Evidence Vault and pending memory review" /><br/><strong>Evidence-Backed Career Vault</strong><br/><sub>Confirmed facts power every resume bullet and interview answer; new AI observations require explicit 1-click confirmation first.</sub></td>
   </tr>
 </table>

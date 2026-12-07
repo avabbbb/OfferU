@@ -1,7 +1,7 @@
 import { JOB_STATUS, type Job, type JobStatus } from "@/lib/core";
 
 // 岗位多维表的视图逻辑：筛选、搜索、排序、分组，以及每个视图的配置（存本机 localStorage）。
-// 纯函数，表格 / 看板 / 甘特 / 画廊共用同一份结果。
+// 纯函数，表格 / 看板 / 甘特共用同一份结果。
 
 export type FieldKey = "company" | "title" | "status" | "city" | "hire_type" | "tags" | "score" | "applied_at" | "created_at";
 export type FieldType = "text" | "select" | "tags" | "number" | "date";
@@ -160,9 +160,28 @@ export function groupJobs(jobs: Job[], fields: FieldKey[], prefix = ""): Group[]
 
 // ---- 视图配置 ----
 
-export type ViewKind = "table" | "board" | "gantt" | "calendar" | "gallery";
-export const VIEW_KINDS: ViewKind[] = ["table", "board", "gantt", "calendar", "gallery"];
-export const VIEW_NAME: Record<ViewKind, string> = { table: "表格", board: "看板", gantt: "甘特", calendar: "日历", gallery: "画廊" };
+// 2026-12-08 去掉了「画廊」(gallery)：旧版本存下的 gallery 偏好不在 VIEW_KINDS 里，读回来时一律当无效值退回默认。
+export type ViewKind = "table" | "board" | "gantt" | "calendar";
+export const VIEW_KINDS: ViewKind[] = ["table", "board", "gantt", "calendar"];
+export const VIEW_NAME: Record<ViewKind, string> = { table: "表格", board: "看板", gantt: "甘特", calendar: "日历" };
+
+/** 岗位页顶上的视图切换：「列表」+ 多维表视图。默认是列表。 */
+export type JobsMode = "list" | ViewKind;
+export const DEFAULT_JOBS_MODE: JobsMode = "list";
+export const JOBS_MODES: Array<{ value: JobsMode; label: string }> = [{ value: "list", label: "列表" }, ...VIEW_KINDS.map((k) => ({ value: k as JobsMode, label: VIEW_NAME[k] }))];
+const isJobsMode = (x: unknown): x is JobsMode => x === "list" || VIEW_KINDS.includes(x as ViewKind);
+/** 已经下线的视图：链接或本机偏好里还写着它的，回到默认视图（而不是跳去别的视图）。 */
+const RETIRED_VIEWS = new Set(["gallery"]);
+
+/**
+ * 打开岗位页时停在哪个视图：URL 里 ?view= 指定的优先；再看上次停在哪（localStorage，导入档案时会一并写回）；
+ * 都没有或不认识就是列表。旧的 gallery（画廊已下线）不论从哪来都回到列表，不白屏。
+ */
+export function resolveJobsMode(urlView: string | null | undefined, savedMode: string | null | undefined): JobsMode {
+  if (urlView && RETIRED_VIEWS.has(urlView)) return DEFAULT_JOBS_MODE;
+  if (urlView && VIEW_KINDS.includes(urlView as ViewKind)) return urlView as ViewKind;
+  return isJobsMode(savedMode) ? savedMode : DEFAULT_JOBS_MODE;
+}
 export type RowHeight = "low" | "medium" | "high";
 export const ROW_HEIGHT: Record<RowHeight, number> = { low: 32, medium: 44, high: 64 };
 
@@ -202,7 +221,7 @@ export function defaultView(kind: ViewKind): ViewConfig {
 }
 
 export function defaultState(): ViewState {
-  return { active: "table", views: { table: defaultView("table"), board: defaultView("board"), gantt: defaultView("gantt"), calendar: defaultView("calendar"), gallery: defaultView("gallery") } };
+  return { active: "table", views: { table: defaultView("table"), board: defaultView("board"), gantt: defaultView("gantt"), calendar: defaultView("calendar") } };
 }
 
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
@@ -259,7 +278,7 @@ export function loadViews(store: Store | undefined = local()): ViewState {
   const views = isObj(raw.views) ? raw.views : {};
   return {
     active: VIEW_KINDS.includes(raw.active as ViewKind) ? (raw.active as ViewKind) : "table",
-    views: { table: sanitizeView(views.table, "table"), board: sanitizeView(views.board, "board"), gantt: sanitizeView(views.gantt, "gantt"), calendar: sanitizeView(views.calendar, "calendar"), gallery: sanitizeView(views.gallery, "gallery") },
+    views: { table: sanitizeView(views.table, "table"), board: sanitizeView(views.board, "board"), gantt: sanitizeView(views.gantt, "gantt"), calendar: sanitizeView(views.calendar, "calendar") },
   };
 }
 

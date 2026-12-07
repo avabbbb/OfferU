@@ -12,6 +12,8 @@
 
 ## 未发布（main）
 
+- 岗位页去掉「画廊」视图：切换器只剩 列表 / 表格 / 看板 / 甘特 / 日历。以前存过 gallery 的（本机 `offeru.jobs.mode.v1` / `offeru.jobs.views.v1`、导入档案带回的界面偏好、`#/jobs?view=gallery` 旧链接）打开岗位页回到默认的「列表」，不白屏（`resolveJobsMode`，有单测和页面测试）。删除 `JobsGallery.tsx`、`lib/jobGallery.ts` 及其测试和约 220 行画廊样式。
+- 修复：Agent 输入框两侧的拖宽把手不再在鼠标进入输入框时就亮起（看着像两条深色竖条压在 + 号和发送键旁），只在指到把手、键盘聚焦或拖动时出现；把手热区不再伸进输入框。
 - 岗位采集安全（PR #243 审查修复）：登录态站点的 Cookie 不再另存明文 `offeru-cookies.json`（旧文件启动即删），会话 Cookie 只按本站域名留在进程内存、退出登录即清；插件采集 Token 分三档：导入岗位和新建截止日直接放行；存档案 / 记忆 / 记录、删除、启动采集、开关登录窗口进「等你决定」由你确认（插件自己批不了，单次有效、5 分钟作废、记录被改过就拒绝）；改模型配置 / API Key、会调模型的工具、发邮件、整体导入覆盖一律 403；CDP 断连 / 关闭时所有挂起命令立即失败，单条命令 30 秒上限；采集被取消时立即关闭浏览器并释放该来源的锁；`boss` CLI 的 JS 入口在所有系统上都用 Node 启动（原测试在 Linux CI 必挂）。属性测试 + 4 处变异检查均能抓到回退。
 - CI：RustSec 审计改用 rustsec 官方预编译 `cargo-audit` 0.22.2（sha256 固定），不再在缓存被挤掉时 `cargo install` 源码编译（约 140 秒 → 约 2 秒）；Pages 部署的触发路径补上 `backend-ts/src/**`（页面在浏览器里跑后端代码，之前改后端不会重新部署）。
 - 清理：删除无人引用的 `frontend/src/components/workbench/AutonomyControlDialog.tsx`（299 行，knip 检出、全仓 grep 零引用）。

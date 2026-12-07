@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "@/styles/jobs.css";
 
 import { JobsCalendar } from "@/components/jobs/JobsCalendar";
-import { JobsGallery } from "@/components/jobs/JobsGallery";
 import { JobsGantt } from "@/components/jobs/JobsGantt";
 import { JobsTable } from "@/components/jobs/JobsTable";
 import { RecordDrawer } from "@/components/jobs/RecordDrawer";
@@ -17,7 +16,7 @@ import { type Event, type Job, refreshAll, useTool, write } from "@/lib/core";
 import { careerOsApi, type JobAcquisitionTaskView } from "@/lib/api";
 import { evaluateJobs } from "@/lib/evaluate";
 import { boardColumns, boardGroupField, groupPatch, hiddenCardFields } from "@/lib/jobBoard";
-import { VIEW_KINDS, VIEW_NAME, applyView, defaultState, defaultView, loadViews, saveViews, type ViewConfig, type ViewKind, type ViewState } from "@/lib/jobView";
+import { JOBS_MODES, type JobsMode, applyView, resolveJobsMode, defaultState, defaultView, loadViews, saveViews, type ViewConfig, type ViewKind, type ViewState } from "@/lib/jobView";
 
 // 添加岗位：贴链接或 JD 让后端抓正文、拆字段（抓不到就报错，不存空壳）；也能手动填（折叠在「手动填」里）。
 // 打开时它的「添加」是这一屏唯一的墨黑按钮，页头的按钮退成文字「收起」。
@@ -74,12 +73,12 @@ function AddJob() {
   );
 }
 
-type Mode = "list" | ViewKind;
+type Mode = JobsMode;
 const MODE_KEY = "offeru.jobs.mode.v1";
-const MODES: Array<{ value: Mode; label: string }> = [{ value: "list", label: "列表" }, ...VIEW_KINDS.map((k) => ({ value: k as Mode, label: VIEW_NAME[k] }))];
+const MODES = JOBS_MODES;
 
 // 岗位：默认是「列表」（搜索 + 阶段 chip + 排序，宽屏列表 + 详情双栏，窄屏推入详情）；
-// 表格 / 看板 / 甘特 / 日历 / 画廊是多维表视图，各自记住筛选、分组、排序、字段（存在本机浏览器），收在同一条视图分段里。
+// 表格 / 看板 / 甘特 / 日历是多维表视图，各自记住筛选、分组、排序、字段（存在本机浏览器），收在同一条视图分段里。
 export default function JobsPage() {
   const { data } = useTool<{ items: Job[] }>("list", { type: "job", limit: 500 }, 5000);
   const jobs = useMemo(() => data?.items ?? [], [data]);
@@ -124,19 +123,14 @@ export default function JobsPage() {
 
   useEffect(() => {
     const saved = loadViews();
-    // #/jobs?view=calendar（以及旧的 #/calendar）直接打开对应视图。
+    // #/jobs?view=calendar（以及旧的 #/calendar）直接打开对应视图；否则回到上次停的视图；没记过、记的是列表、
+    // 或记的是已下线的画廊（gallery），都是列表。判断在 resolveJobsMode 里（lib/jobView.ts，有单测）。
     const want = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("view");
     let savedMode: string | null = null;
     try { savedMode = localStorage.getItem(MODE_KEY); } catch { /* 忽略 */ }
-    if (VIEW_KINDS.includes(want as ViewKind)) {
-      setState({ ...saved, active: want as ViewKind });
-      setMode(want as ViewKind);
-    } else {
-      // 上次停在哪个视图就回到哪个；没记过（或记的是列表）就是列表。
-      const kind = VIEW_KINDS.includes(savedMode as ViewKind) ? (savedMode as ViewKind) : null;
-      setState(kind ? { ...saved, active: kind } : saved);
-      setMode(kind ?? "list");
-    }
+    const initial = resolveJobsMode(want, savedMode);
+    setState(initial === "list" ? saved : { ...saved, active: initial });
+    setMode(initial);
     setLoaded(true);
   }, []);
   useEffect(() => { if (loaded) saveViews(state); }, [state, loaded]);
@@ -257,7 +251,6 @@ export default function JobsPage() {
       {state.active === "board" && data && <JobBoard embedded jobs={shown} view={view} patch={patch} openId={openId} onOpen={setOpenId} events={events} />}
       {state.active === "calendar" && <JobsCalendar events={events} />}
       {state.active === "gantt" && <JobsGantt jobs={shown} events={events} view={view} openId={openId} onOpen={setOpenId} />}
-      {state.active === "gallery" && data && <JobsGallery jobs={shown} total={jobs.length} events={events} drawerOpen={openId != null} onOpen={setOpenId} />}
 
       {open && (
         <RecordDrawer job={open} index={index} total={ordered.length} tagOptions={tagOptions} hidden={drawerHidden} events={events} onClose={close}

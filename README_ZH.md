@@ -89,7 +89,7 @@
     <td width="50%" valign="top"><img src="./asset/screenshots/10-instant-triage.png" alt="0-Token 极速初筛与外包避雷提示" /><br/><strong>0-Token 极速诊断与避雷门控</strong><br/><sub>贴入 JD 毫秒级返回匹配分、官网识别、外包/截止风险警示与实时 AG-UI 执行流；模糊岗位绝不静默淘汰。</sub></td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="./asset/screenshots/03-jobs-list.png" alt="OfferU v4.5 岗位多维视图" /><br/><strong>持久化岗位工作区 &amp; 六视图联动</strong><br/><sub>列表、表格、看板、甘特、日历、画廊共用同一份底层事件流，不再手动同步多个 Excel。</sub></td>
+    <td width="50%" valign="top"><img src="./asset/screenshots/03-jobs-list.png" alt="OfferU v4.5 岗位多维视图" /><br/><strong>持久化岗位工作区 &amp; 五视图联动</strong><br/><sub>列表、表格、看板、甘特、日历共用同一份底层事件流，不再手动同步多个 Excel。</sub></td>
     <td width="50%" valign="top"><img src="./asset/screenshots/05-profile.png" alt="OfferU v4.5 职业证据档案与待确认记忆" /><br/><strong>证据驱动的个人求职档案库</strong><br/><sub>所有简历改写与面试复盘都锚定这里；AI 发现的新经历必须先进入「待确认」队列，由你点头才生效。</sub></td>
   </tr>
 </table>
