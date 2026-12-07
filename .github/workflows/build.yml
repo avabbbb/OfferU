@@ -266,16 +266,19 @@ jobs:
         with:
           toolchain: stable
 
-      - name: Cache cargo-audit binary
-        id: cargo-audit-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/bin/cargo-audit
-          key: cargo-audit-0.22.2-${{ runner.os }}
-
-      - name: Install cargo-audit
-        if: steps.cargo-audit-cache.outputs.cache-hit != 'true'
-        run: cargo install cargo-audit --locked --version 0.22.2
+      # Prebuilt, checksum-pinned release binary (~2s). `cargo install` compiled it from source (~140s)
+      # whenever the actions cache entry had been evicted, which the 10 GB repo cache does often.
+      - name: Install cargo-audit 0.22.2 (prebuilt, sha256-pinned)
+        env:
+          CARGO_AUDIT_URL: https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv0.22.2/cargo-audit-x86_64-unknown-linux-gnu-v0.22.2.tgz
+          CARGO_AUDIT_SHA256: ab28a1bdb54db4d5d8ad5981cf1f959410370b3d28250dbd35f6a44248620e39
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cargo-audit.tgz" "$CARGO_AUDIT_URL"
+          echo "$CARGO_AUDIT_SHA256  $RUNNER_TEMP/cargo-audit.tgz" | sha256sum -c -
+          mkdir -p ~/.cargo/bin
+          tar -xzf "$RUNNER_TEMP/cargo-audit.tgz" -C ~/.cargo/bin --strip-components=1 --wildcards '*/cargo-audit'
+          cargo audit --version
 
       - name: Enforce RustSec policy and scoped Linux exception
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
