@@ -34,7 +34,8 @@ export function bossCommand(): string[] | null {
 }
 
 function spawnBoss(cmd: string[], args: string[], stderr: "ignore" | "pipe"): ChildProcess {
-  if (process.platform === "win32" && /\.(?:m|c)?js$/i.test(cmd[0])) {
+  // A JS entry point runs under this Node on every OS; it need not be executable or carry a shebang.
+  if (/\.(?:m|c)?js$/i.test(cmd[0])) {
     return spawn(process.execPath, [...cmd, ...args], { stdio: ["ignore", "pipe", stderr], windowsHide: true });
   }
   return spawn(cmd[0], [...cmd.slice(1), ...args], { stdio: ["ignore", "pipe", stderr], windowsHide: true });

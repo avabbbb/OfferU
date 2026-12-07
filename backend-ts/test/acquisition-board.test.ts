@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -211,15 +211,9 @@ describe("login-state board base", () => {
   it("restores only login cookies and never the dynamic anti-bot tokens", async () => {
     const dir = mkdtempSync(join(tmpdir(), "offeru-board-cookies-"));
     try {
-      const profile = ensureBoardProfileDir(dir, "boss");
-      writeFileSync(join(profile, "offeru-cookies.json"), JSON.stringify([
-        { name: "wt2", value: "ok" },
-        { name: "__zp_stoken__", value: "stale" },
-        { name: "acw_tc", value: "stale" },
-      ]));
       const addCookies = vi.fn(async () => undefined);
       const fakePage = page({ cookies: [{ name: "wt2", value: "ok" }] });
-      let liveCookies: Array<{ name: string; value: string }> = [{ name: "wt2", value: "fresh" }];
+      let liveCookies: Array<{ name: string; value: string; domain?: string }> = [{ name: "wt2", value: "fresh", domain: ".zhipin.com" }];
       const driver: BoardDriver = {
         openPersistent: async () => ({
           newPage: async () => fakePage,
@@ -229,14 +223,21 @@ describe("login-state board base", () => {
         }),
       };
       const sidecar = new BoardBrowserSidecar(dir, { driver });
-      // A live login cookie is fresher than the snapshot; never overwrite it.
+      sidecar.rememberCookies("boss", [
+        { name: "wt2", value: "ok", domain: ".zhipin.com" },
+        { name: "__zp_stoken__", value: "stale", domain: ".zhipin.com" },
+        { name: "acw_tc", value: "stale", domain: ".zhipin.com" },
+      ]);
+      // A live login cookie is fresher than the remembered one; never overwrite it.
       await sidecar.withPage("boss", async () => undefined, { cookieNames: ["wt2", "__zp_stoken__", "acw_tc"] });
       expect(addCookies).not.toHaveBeenCalled();
 
-      // The 51job session cookie is gone after a window close; restore only that login cookie.
+      // The session cookie is gone after a window close; restore only that login cookie.
       liveCookies = [];
       await sidecar.withPage("boss", async () => undefined, { cookieNames: ["wt2", "__zp_stoken__", "acw_tc"] });
-      expect(addCookies).toHaveBeenCalledWith([{ name: "wt2", value: "ok" }]);
+      expect(addCookies).toHaveBeenCalledWith([{ name: "wt2", value: "ok", domain: ".zhipin.com" }]);
+      // Nothing about the login was written next to the profile.
+      expect(existsSync(join(ensureBoardProfileDir(dir, "boss"), "offeru-cookies.json"))).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -10,55 +10,99 @@ import { join, resolve } from "node:path";
 import { systemBrowserPath } from "./system-browser";
 import type { BoardContext, BoardCookie, BoardDriver, BoardPage, BoardResponse } from "./driver-types";
 
-type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void };
+type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> };
 
-class CdpConnection {
-  private readonly ws: WebSocket;
+/** Minimal WebSocket surface the connection needs; injectable so tests can fake a dying browser. */
+export type CdpSocket = {
+  readyState: number;
+  onopen: ((event: unknown) => void) | null;
+  onmessage: ((event: { data: unknown }) => void) | null;
+  onerror: ((event: unknown) => void) | null;
+  onclose: ((event: unknown) => void) | null;
+  send(data: string): void;
+  close(): void;
+};
+
+const SOCKET_OPEN = 1;
+/** Upper bound for any single CDP command. A wedged browser must fail a command, never hang it. */
+export const CDP_COMMAND_TIMEOUT_MS = 30_000;
+
+export class CdpConnection {
+  private readonly ws: CdpSocket;
   private nextId = 0;
+  private closedError: Error | null = null;
   private readonly pending = new Map<number, Pending>();
   private readonly listeners = new Map<string, Set<(params: Record<string, unknown>) => void>>();
+  private readonly closeListeners = new Set<(error: Error) => void>();
 
-  constructor(url: string) {
-    this.ws = new WebSocket(url);
+  constructor(url: string, options: { socket?: (url: string) => CdpSocket; commandTimeoutMs?: number } = {}) {
+    this.ws = options.socket ? options.socket(url) : (new WebSocket(url) as unknown as CdpSocket);
+    this.commandTimeoutMs = options.commandTimeoutMs ?? CDP_COMMAND_TIMEOUT_MS;
+    // Any way the socket dies settles every in-flight command, so no caller waits on a dead browser.
+    this.ws.onclose = () => this.fail(new Error("CDP connection closed"));
+  }
+
+  private readonly commandTimeoutMs: number;
+
+  get pendingCount(): number {
+    return this.pending.size;
+  }
+
+  get closed(): boolean {
+    return this.closedError !== null;
   }
 
   async ready(): Promise<void> {
     const install = () => {
+      this.ws.onerror = () => this.fail(new Error("CDP connection error"));
       this.ws.onmessage = (event) => {
-      let message: { id?: number; result?: unknown; error?: { message?: string }; method?: string; params?: Record<string, unknown> };
-      try {
-        message = JSON.parse(String(event.data)) as typeof message;
-      } catch {
-        return;
-      }
-      if (message.id && this.pending.has(message.id)) {
-        const pending = this.pending.get(message.id)!;
-        this.pending.delete(message.id);
-        if (message.error) pending.reject(new Error(message.error.message || "CDP command failed"));
-        else pending.resolve(message.result);
-        return;
-      }
-      if (message.method) {
-        for (const listener of this.listeners.get(message.method) ?? []) listener(message.params ?? {});
+        let message: { id?: number; result?: unknown; error?: { message?: string }; method?: string; params?: Record<string, unknown> };
+        try {
+          message = JSON.parse(String(event.data)) as typeof message;
+        } catch {
+          return;
+        }
+        if (message.id && this.pending.has(message.id)) {
+          const pending = this.pending.get(message.id)!;
+          this.pending.delete(message.id);
+          clearTimeout(pending.timer);
+          if (message.error) pending.reject(new Error(message.error.message || "CDP command failed"));
+          else pending.resolve(message.result);
+          return;
+        }
+        if (message.method) {
+          for (const listener of this.listeners.get(message.method) ?? []) listener(message.params ?? {});
         }
       };
     };
-    if (this.ws.readyState === WebSocket.OPEN) {
+    if (this.closedError) throw this.closedError;
+    if (this.ws.readyState === SOCKET_OPEN) {
       install();
       return;
     }
     await new Promise<void>((resolve, reject) => {
-      this.ws.onopen = () => resolve();
-      this.ws.onerror = () => reject(new Error("CDP WebSocket failed to open"));
+      const offClose = this.onClose(reject);
+      this.ws.onopen = () => { offClose(); resolve(); };
+      this.ws.onerror = () => { offClose(); reject(new Error("CDP WebSocket failed to open")); };
     });
     install();
   }
 
-  send<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+  send<T = unknown>(method: string, params: Record<string, unknown> = {}, timeoutMs = this.commandTimeoutMs): Promise<T> {
+    if (this.closedError) return Promise.reject(this.closedError);
     const id = ++this.nextId;
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: (value) => resolve(value as T), reject });
-      this.ws.send(JSON.stringify({ id, method, params }));
+      const timer = setTimeout(() => {
+        if (this.pending.delete(id)) reject(new Error(`CDP ${method} timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      this.pending.set(id, { resolve: (value) => resolve(value as T), reject, timer });
+      try {
+        this.ws.send(JSON.stringify({ id, method, params }));
+      } catch (cause) {
+        this.pending.delete(id);
+        clearTimeout(timer);
+        reject(cause instanceof Error ? cause : new Error(String(cause)));
+      }
     });
   }
 
@@ -72,8 +116,32 @@ class CdpConnection {
     return () => set!.delete(listener);
   }
 
+  /** Called once when the connection dies (or immediately if it already has). */
+  onClose(listener: (error: Error) => void): () => void {
+    if (this.closedError) {
+      listener(this.closedError);
+      return () => undefined;
+    }
+    this.closeListeners.add(listener);
+    return () => this.closeListeners.delete(listener);
+  }
+
   close(): void {
     try { this.ws.close(); } catch { /* already closed */ }
+    this.fail(new Error("CDP connection closed"));
+  }
+
+  private fail(error: Error): void {
+    if (this.closedError) return;
+    this.closedError = error;
+    for (const [id, pending] of this.pending) {
+      this.pending.delete(id);
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    for (const listener of [...this.closeListeners]) listener(error);
+    this.closeListeners.clear();
+    this.listeners.clear();
   }
 }
 
@@ -166,16 +234,23 @@ class NativeCdpPage implements BoardPage {
 
   async goto(url: string, options?: { waitUntil?: string; timeout?: number }): Promise<unknown> {
     const timeout = options?.timeout ?? 30_000;
+    let settle = () => undefined as void;
     const loaded = new Promise<void>((resolve) => {
-      const off = this.conn.on("Page.loadEventFired", () => {
-        off();
-        resolve();
-      });
-      setTimeout(() => { off(); resolve(); }, timeout);
+      const timer = setTimeout(() => settle(), timeout);
+      const off = this.conn.on("Page.loadEventFired", () => settle());
+      const offClose = this.conn.onClose(() => settle());
+      settle = () => { clearTimeout(timer); off(); offClose(); resolve(); };
     });
-    const result = await this.conn.send<{ errorText?: string; frameId?: string }>("Page.navigate", { url });
-    if (result?.errorText) throw new Error(result.errorText);
+    let result: { errorText?: string; frameId?: string };
+    try {
+      result = await this.conn.send<{ errorText?: string; frameId?: string }>("Page.navigate", { url }, timeout);
+    } catch (cause) {
+      settle();
+      throw cause;
+    }
+    if (result?.errorText) { settle(); throw new Error(result.errorText); }
     await loaded;
+    if (this.conn.closed) throw new Error("CDP connection closed");
     return result;
   }
 
@@ -184,8 +259,14 @@ class NativeCdpPage implements BoardPage {
     return await new Promise<BoardResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
         off();
+        offClose();
         reject(new Error("timed out waiting for list response"));
       }, timeout);
+      const offClose = this.conn.onClose((error) => {
+        clearTimeout(timer);
+        off();
+        reject(error);
+      });
       const off = this.conn.on("Network.responseReceived", (params) => {
         const response = (params as { response?: { url?: string; status?: number } }).response;
         const requestId = String((params as { requestId?: string }).requestId ?? "");
@@ -194,6 +275,7 @@ class NativeCdpPage implements BoardPage {
         if (!predicate(candidate)) return;
         clearTimeout(timer);
         off();
+        offClose();
         resolve(candidate);
       });
     });
@@ -205,10 +287,12 @@ class NativeCdpPage implements BoardPage {
       if (cached !== undefined) return cached;
       if (!this.finished.has(requestId)) {
         await new Promise<void>((resolve) => {
+          const timer = setTimeout(done, 10_000);
+          const offClose = this.conn.onClose(() => done());
+          function done() { clearTimeout(timer); offClose(); resolve(); }
           const list = this.waiters.get(requestId) ?? [];
-          list.push(resolve);
+          list.push(done);
           this.waiters.set(requestId, list);
-          setTimeout(resolve, 10_000);
         });
       }
       try {
@@ -287,7 +371,7 @@ class NativeCdpContext implements BoardContext {
   }
 
   async close(): Promise<void> {
-    try { await this.conn.send("Browser.close", {}); } catch { /* already closing */ }
+    try { await this.conn.send("Browser.close", {}, 5_000); } catch { /* already closing */ }
     this.conn.close();
     await sleep(300);
     if (this.child.exitCode === null) {

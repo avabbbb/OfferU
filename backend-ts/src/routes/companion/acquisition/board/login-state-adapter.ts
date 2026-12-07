@@ -159,7 +159,7 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
       }
 
       return { status: "completed", items: items.slice(0, input.max_results), cursor: hasMore ? this.encodeCursor(input, pageNo + 1) : null };
-    }, { cookieNames: this.profile.login_check.cookie_names });
+    }, { cookieNames: this.profile.login_check.cookie_names, signal: ctx.signal });
   }
 
   private async loginState(page: BoardPage): Promise<AdapterFetchResult | null> {

@@ -75,12 +75,21 @@ describe("companion job ingest token", () => {
     });
     expect(blocked.status).toBe(403);
 
-    const allowed = await app.request("/api/tools/save", {
+    // A valid token still only imports jobs: a generic save of a job is outside its scope.
+    const outOfScope = await app.request("/api/tools/save", {
       method: "POST",
       headers: { "content-type": "application/json", origin: "chrome-extension://abc", "x-offeru-ingest-token": TOKEN },
       body,
     });
-    expect(allowed.status).toBe(200);
+    expect(outOfScope.status).toBe(403);
+
+    // The one generic write the extension makes: the deadline event under a job it just saved.
+    const deadline = await app.request("/api/tools/save", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "chrome-extension://abc", "x-offeru-ingest-token": TOKEN },
+      body: JSON.stringify({ type: "event", data: { title: "截止：后端", kind: "deadline", at: "2027-01-31" } }),
+    });
+    expect(deadline.status).toBe(200);
     store.close();
   });
 

@@ -3,7 +3,7 @@
 // login window support, cookie inspection and deterministic cleanup.
 
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -21,27 +21,26 @@ import { NativeCdpBoardDriver } from "./native-cdp-driver";
 // restored from an old login snapshot (BOSS __zp_stoken__, 51job WAF cookies).
 const DYNAMIC_COOKIE = /^(?:__zp_|zp_stoken|acw_tc|acw_sc__v2|ssxmod_|sensorsdata|HMACCOUNT|Hm_|sajssdk)/i;
 
-function savedCookiesPath(dir: string): string {
-  return join(dir, "offeru-cookies.json");
+/** Login cookies only ever belong to the board's own site; anything else Chrome holds is not ours to keep. */
+export const BOARD_COOKIE_DOMAINS: Record<BoardSourceId, string> = {
+  boss: "zhipin.com",
+  zhilian: "zhaopin.com",
+  job51: "51job.com",
+  liepin: "liepin.com",
+};
+
+/** Earlier builds wrote a plaintext snapshot here; it is removed on sight and never written again. */
+export const LEGACY_COOKIE_FILE = "offeru-cookies.json";
+
+export function isPersistableBoardCookie(source: BoardSourceId, cookie: BoardCookie): boolean {
+  if (!cookie?.name || typeof cookie.value !== "string" || DYNAMIC_COOKIE.test(cookie.name)) return false;
+  const domain = (cookie.domain ?? "").replace(/^\./, "").toLowerCase();
+  const base = BOARD_COOKIE_DOMAINS[source];
+  return domain === base || domain.endsWith(`.${base}`);
 }
 
-function readSavedCookies(dir: string): BoardCookie[] {
-  try {
-    const raw = JSON.parse(readFileSync(savedCookiesPath(dir), "utf8")) as BoardCookie[];
-    return Array.isArray(raw) ? raw.filter((cookie) => cookie?.name && typeof cookie.value === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeSavedCookies(dir: string, cookies: BoardCookie[]): void {
-  const persistable = cookies.filter((cookie) => !DYNAMIC_COOKIE.test(cookie.name));
-  if (!persistable.length) return;
-  try {
-    writeFileSync(savedCookiesPath(dir), JSON.stringify(persistable), { encoding: "utf8", mode: 0o600 });
-  } catch {
-    // The live window still works; persistence is best-effort.
-  }
+function purgeLegacyCookieFile(dir: string): void {
+  try { rmSync(join(dir, LEGACY_COOKIE_FILE), { force: true }); } catch { /* best effort */ }
 }
 
 /** Cookies from the running normal Chrome, via its one-shot CDP port. */
@@ -216,6 +215,9 @@ export class BoardBrowserSidecar {
   private readonly loginContexts = new Map<BoardSourceId, BoardContext>();
   private readonly loginProcesses = new Map<BoardSourceId, ChildProcess>();
   private readonly captureTimers = new Map<BoardSourceId, ReturnType<typeof setInterval>>();
+  // Session cookies (51job keeps its login in one) that Chrome drops when the login window closes.
+  // Held in this process only: never written to disk, gone on restart or logout.
+  private readonly sessionCookies = new Map<BoardSourceId, BoardCookie[]>();
   private readonly useSystemBrowser: boolean;
 
   constructor(
@@ -226,6 +228,20 @@ export class BoardBrowserSidecar {
     this.driverFor = options.driverFor;
     // Test/fake drivers keep the Playwright login path; the real companion opens a normal Chrome.
     this.useSystemBrowser = options.driver === undefined;
+    for (const source of Object.keys(BOARD_COOKIE_DOMAINS) as BoardSourceId[]) {
+      purgeLegacyCookieFile(boardProfileDir(dataDir, source));
+    }
+  }
+
+  /** Login capture hands cookies here; only this board's own non-dynamic cookies are kept, in memory. */
+  rememberCookies(source: BoardSourceId, cookies: readonly BoardCookie[]): void {
+    const keep = cookies.filter((cookie) => isPersistableBoardCookie(source, cookie));
+    if (keep.length) this.sessionCookies.set(source, keep.map((cookie) => ({ ...cookie })));
+  }
+
+  /** Test/diagnostic view of what this process holds for a board (names only, no values). */
+  rememberedCookieNames(source: BoardSourceId): string[] {
+    return (this.sessionCookies.get(source) ?? []).map((cookie) => cookie.name);
   }
 
   private runExclusive<T>(source: BoardSourceId, fn: () => Promise<T>): Promise<T> {
@@ -240,24 +256,38 @@ export class BoardBrowserSidecar {
   async withPage<T>(
     source: BoardSourceId,
     fn: (page: BoardPage) => Promise<T>,
-    options: { headless?: boolean; cookieNames?: readonly string[] } = {},
+    options: { headless?: boolean; cookieNames?: readonly string[]; signal?: AbortSignal } = {},
   ): Promise<T> {
     return this.runExclusive(source, async () => {
+      if (options.signal?.aborted) throw new Error("采集已取消");
       await this.closeLoginWindow(source);
       const dir = ensureBoardProfileDir(this.dataDir, source);
+      purgeLegacyCookieFile(dir);
       const driver = this.driverFor?.(source) ?? this.driver;
       const context = await driver.openPersistent(dir, { headless: options.headless ?? false });
       const wanted = options.cookieNames ? new Set(options.cookieNames) : null;
       const live = await context.cookies().catch(() => []);
       const liveNames = new Set(live.map((cookie) => cookie.name));
-      const saved = readSavedCookies(dir).filter((cookie) => !DYNAMIC_COOKIE.test(cookie.name)
+      const saved = (this.sessionCookies.get(source) ?? []).filter((cookie) => isPersistableBoardCookie(source, cookie)
         && !liveNames.has(cookie.name)
         && (!wanted || wanted.has(cookie.name)));
       if (saved.length && context.addCookies) await context.addCookies(saved).catch(() => undefined);
+      // Cancellation closes the browser at once and frees this source's lock; the
+      // abandoned fn can only fail against a dead page, it can no longer hold the lock.
+      let onAbort: (() => void) | undefined;
+      const aborted = new Promise<never>((_resolve, reject) => {
+        onAbort = () => {
+          void context.close().catch(() => undefined);
+          reject(new Error("采集已取消"));
+        };
+        options.signal?.addEventListener("abort", onAbort, { once: true });
+      });
+      aborted.catch(() => undefined);
       try {
         const page = await context.newPage();
-        return await fn(page);
+        return await Promise.race([fn(page), aborted]);
       } finally {
+        if (onAbort) options.signal?.removeEventListener("abort", onAbort);
         await context.close().catch(() => undefined);
       }
     });
@@ -285,7 +315,7 @@ export class BoardBrowserSidecar {
         // the window does not lose the login we just detected.
         const timer = setInterval(() => {
           void liveCookies(dir)
-            .then((cookies) => { if (cookies?.length) writeSavedCookies(dir, cookies); })
+            .then((cookies) => { if (cookies?.length) this.rememberCookies(profile.source_id, cookies); })
             .catch(() => undefined);
         }, 3_000);
         this.captureTimers.set(profile.source_id, timer);
@@ -330,13 +360,13 @@ export class BoardBrowserSidecar {
       if (live?.length) names = new Set(live.map((cookie) => cookie.name));
     }
     if (!names.size) {
-      const saved = readSavedCookies(boardProfileDir(this.dataDir, profile.source_id));
-      names = saved.length ? new Set(saved.map((cookie) => cookie.name)) : cookieNamesFromProfile(this.dataDir, profile.source_id);
+      const remembered = this.rememberedCookieNames(profile.source_id);
+      names = remembered.length ? new Set(remembered) : cookieNamesFromProfile(this.dataDir, profile.source_id);
     }
     const matched = profile.login_check.cookie_match === "all"
       ? profile.login_check.cookie_names.every((name) => names.has(name))
       : profile.login_check.cookie_names.some((name) => names.has(name));
-    if (matched && live?.length) writeSavedCookies(boardProfileDir(this.dataDir, profile.source_id), live);
+    if (matched && live?.length) this.rememberCookies(profile.source_id, live);
     const open = Boolean(context) || this.loginProcesses.has(profile.source_id);
     return {
       source: profile.source_id,
@@ -355,7 +385,7 @@ export class BoardBrowserSidecar {
     const live = this.loginProcesses.has(source)
       ? await liveCookies(dir).catch(() => null)
       : null;
-    if (live?.length) writeSavedCookies(dir, live);
+    if (live?.length) this.rememberCookies(source, live);
     const timer = this.captureTimers.get(source);
     if (timer) clearInterval(timer);
     this.captureTimers.delete(source);
@@ -385,6 +415,7 @@ export class BoardBrowserSidecar {
 
   async logout(source: BoardSourceId): Promise<void> {
     await this.closeLoginWindow(source);
+    this.sessionCookies.delete(source);
     removeBoardProfileDir(this.dataDir, source);
   }
 

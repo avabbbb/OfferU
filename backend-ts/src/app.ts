@@ -22,6 +22,21 @@ function sameSecret(supplied: string, expected: string): boolean {
   return diff === 0;
 }
 
+/** The only writes an extension's ingest token may make. */
+export const INGEST_TOKEN_ROUTES = ["POST /api/companion/ingest/jobs", "POST /api/tools/save (new deadline event)"] as const;
+
+export async function ingestTokenAllows(method: string, path: string, body: () => Promise<unknown>): Promise<boolean> {
+  if (method !== "POST") return false;
+  if (path === "/api/companion/ingest/jobs") return true;
+  if (path !== "/api/tools/save") return false;
+  let parsed: unknown;
+  try { parsed = await body(); } catch { return false; }
+  if (!parsed || typeof parsed !== "object") return false;
+  const record = parsed as { type?: unknown; id?: unknown; data?: unknown };
+  const data = record.data && typeof record.data === "object" ? record.data as { kind?: unknown } : null;
+  return record.type === "event" && record.id === undefined && data?.kind === "deadline";
+}
+
 export function allowOrigin(origin: string | undefined | null): boolean {
   if (isBridgeOrigin(origin)) return true;
   if (!origin) return false;
@@ -124,6 +139,11 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
         const supplied = c.req.header("x-offeru-ingest-token") || "";
         if (!deps.ingestToken || !sameSecret(supplied, deps.ingestToken())) {
           return c.json({ detail: "请求被拒绝：浏览器插件缺少有效的本机采集 Token", code: "forbidden" }, 403);
+        }
+        // Least privilege: the ingest token imports jobs (plus the deadline event the extension
+        // hangs under a job it just saved). Every other write needs the user's own OfferU window.
+        if (!(await ingestTokenAllows(c.req.method, c.req.path, () => c.req.json()))) {
+          return c.json({ detail: "请求被拒绝：采集 Token 只能导入岗位", code: "forbidden" }, 403);
         }
       } else if (!allowOrigin(origin)) {
         return c.json({ detail: "请求被拒绝：写操作只能从本机 OfferU 发起", code: "forbidden" }, 403);
