@@ -20,7 +20,7 @@ const sensitivePaths = [
 ];
 
 describe("ingest token scope", () => {
-  it("only the job import and a new deadline event pass the token gate", async () => {
+  it("only the job import and a new deadline event pass the token gate without asking", async () => {
     await fc.assert(fc.asyncProperty(
       fc.constantFrom("POST", "PUT", "PATCH", "DELETE"),
       fc.oneof(fc.constantFrom(...sensitivePaths), fc.stringMatching(/^\/api\/[a-z_/]{1,30}$/)),
@@ -45,7 +45,7 @@ describe("ingest token scope", () => {
     ), { numRuns: 300 });
   });
 
-  it("refuses out-of-scope writes end to end and leaves the store unchanged", async () => {
+  it("refuses or queues out-of-scope writes end to end and leaves the store unchanged", async () => {
     const store = new SqliteCoreStore(":memory:");
     const app = createApp({
       store,
@@ -60,7 +60,9 @@ describe("ingest token scope", () => {
       for (const path of sensitivePaths) {
         for (const body of [{ type: "job", data: { title: "x", company: "y" } }, { type: "profile", data: { name: "x" } }]) {
           const res = await app.request(path, { method: "POST", headers: HEADERS, body: JSON.stringify(body) });
-          expect(res.status, path).toBe(403);
+          // Record writes queue for the user's yes (202) and change nothing yet; the rest are refused.
+          const queued = path === "/api/tools/save" || path === "/api/tools/delete";
+          expect(res.status, path).toBe(queued ? 202 : 403);
         }
       }
       expect(JSON.stringify([await store.dumpAll(), store.version()])).toBe(before);

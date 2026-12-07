@@ -75,13 +75,13 @@ describe("companion job ingest token", () => {
     });
     expect(blocked.status).toBe(403);
 
-    // A valid token still only imports jobs: a generic save of a job is outside its scope.
+    // A valid token imports jobs directly; a generic save waits for the user's yes (202) and writes nothing yet.
     const outOfScope = await app.request("/api/tools/save", {
       method: "POST",
       headers: { "content-type": "application/json", origin: "chrome-extension://abc", "x-offeru-ingest-token": TOKEN },
       body,
     });
-    expect(outOfScope.status).toBe(403);
+    expect(outOfScope.status).toBe(202);
 
     // The one generic write the extension makes: the deadline event under a job it just saved.
     const deadline = await app.request("/api/tools/save", {

@@ -5,6 +5,7 @@ import { BodyTooLarge, STATUS_OF, jsonBody, type AppDeps, type AppEnv } from "./
 import { registerRoutes } from "./routes";
 import { executeCanvasBatch } from "./routes/agent-canvas";
 import { TOOL_NAMES } from "./tools";
+import { ExtensionApprovals, classifyExtensionWrite } from "./extension-gate";
 
 export { STATUS_OF, jsonBody, type AppDeps, type AppEnv };
 
@@ -22,20 +23,9 @@ function sameSecret(supplied: string, expected: string): boolean {
   return diff === 0;
 }
 
-/** The only writes an extension's ingest token may make. */
+/** The writes an extension's ingest token makes without asking; the rest wait for the user or are refused (extension-gate.ts). */
 export const INGEST_TOKEN_ROUTES = ["POST /api/companion/ingest/jobs", "POST /api/tools/save (new deadline event)"] as const;
-
-export async function ingestTokenAllows(method: string, path: string, body: () => Promise<unknown>): Promise<boolean> {
-  if (method !== "POST") return false;
-  if (path === "/api/companion/ingest/jobs") return true;
-  if (path !== "/api/tools/save") return false;
-  let parsed: unknown;
-  try { parsed = await body(); } catch { return false; }
-  if (!parsed || typeof parsed !== "object") return false;
-  const record = parsed as { type?: unknown; id?: unknown; data?: unknown };
-  const data = record.data && typeof record.data === "object" ? record.data as { kind?: unknown } : null;
-  return record.type === "event" && record.id === undefined && data?.kind === "deadline";
-}
+export { ingestTokenAllows, classifyExtensionWrite } from "./extension-gate";
 
 export function allowOrigin(origin: string | undefined | null): boolean {
   if (isBridgeOrigin(origin)) return true;
@@ -93,6 +83,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     deps.canvasBatch ??= (input) => executeCanvasBatch(deps, input);
   }
   limitModelCalls(deps);
+  const approvals = deps.ingestToken ? new ExtensionApprovals(deps.storage !== "none" ? deps.store : null) : null;
 
   app.use("*", async (c, next) => {
     c.set("deps", deps);
@@ -141,9 +132,17 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
           return c.json({ detail: "请求被拒绝：浏览器插件缺少有效的本机采集 Token", code: "forbidden" }, 403);
         }
         // Least privilege: the ingest token imports jobs (plus the deadline event the extension
-        // hangs under a job it just saved). Every other write needs the user's own OfferU window.
-        if (!(await ingestTokenAllows(c.req.method, c.req.path, () => c.req.json()))) {
-          return c.json({ detail: "请求被拒绝：采集 Token 只能导入岗位", code: "forbidden" }, 403);
+        // hangs under a job it just saved). Record writes wait for the user's yes in their own
+        // OfferU window; money, mail and wholesale overwrites are never open to an extension.
+        const raw = await c.req.text();
+        const tier = await classifyExtensionWrite(c.req.method, c.req.path, async () => JSON.parse(raw));
+        if (tier === "confirm" && approvals) {
+          const pending = await approvals.create(c.req.method, c.req.path, raw);
+          if (!pending) return c.json({ detail: "插件排队等确认的请求太多了，先去 OfferU 处理一下", code: "rate_limited" }, 429);
+          return c.json({ status: "pending_approval", approval: pending, detail: "已发到 OfferU，等你在「等你决定」里确认" }, 202);
+        }
+        if (tier !== "allow") {
+          return c.json({ detail: "请求被拒绝：这类操作（花钱、对外发送或整体覆盖数据）不对浏览器插件开放", code: "forbidden" }, 403);
         }
       } else if (!allowOrigin(origin)) {
         return c.json({ detail: "请求被拒绝：写操作只能从本机 OfferU 发起", code: "forbidden" }, 403);
@@ -157,6 +156,31 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     }
     await next();
   });
+
+  // HITL for extension writes. The extension reads its request's status; only the user's own
+  // OfferU window (or a local process) decides: the token gate above refuses approve/reject from an extension.
+  if (approvals) {
+    app.get("/api/companion/extension-approvals", (c) => c.json({ items: approvals.list() }));
+    app.get("/api/companion/extension-approvals/:id", (c) => {
+      const item = approvals.get(c.req.param("id"));
+      return item ? c.json(item) : c.json({ detail: "没有这个请求，可能已过期", code: "not_found" }, 404);
+    });
+    app.post("/api/companion/extension-approvals/:id/approve", async (c) => {
+      const outcome = await approvals.approve(c.req.param("id"), async (method, path, body) => {
+        const res = await app.request(path, { method, headers: { "content-type": "application/json" }, body });
+        let parsed: unknown = null;
+        try { parsed = await res.json(); } catch { parsed = null; }
+        return { status: res.status, body: parsed };
+      });
+      if (!outcome) return c.json({ detail: "没有这个请求，可能已过期", code: "not_found" }, 404);
+      if (!outcome.ran || outcome.item.status !== "approved") return c.json({ ...outcome.item, detail: outcome.item.error ?? `这个请求已经是 ${outcome.item.status}` }, 409);
+      return c.json({ ...outcome.item, result: outcome.result });
+    });
+    app.post("/api/companion/extension-approvals/:id/reject", (c) => {
+      const item = approvals.reject(c.req.param("id"));
+      return item ? c.json(item) : c.json({ detail: "没有这个请求，可能已过期", code: "not_found" }, 404);
+    });
+  }
 
   // Companion-only write path: web/Worker answer 501 honestly instead of 404.
   if (!deps.ingestToken) {

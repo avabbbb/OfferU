@@ -2084,6 +2084,19 @@ export const boardLoginApi = {
     request<BoardLoginView>(`/api/companion/board-login/${source}/logout`, { method: "POST" }),
 };
 
+/** 浏览器插件发来、等你在 OfferU 里点头的写操作（本机 OfferU 才有；网页版没有这个队列）。 */
+export type ExtensionApproval = {
+  id: string; method: string; path: string; created_at: string; expires_at: string;
+  status: "pending" | "approved" | "rejected" | "expired" | "stale" | "failed";
+  action_label: string; preview_lines: string[]; error?: string;
+};
+
+export const extensionApprovalsApi = {
+  list: () => request<{ items: ExtensionApproval[] }>("/api/companion/extension-approvals"),
+  approve: (id: string) => request<ExtensionApproval>(`/api/companion/extension-approvals/${encodeURIComponent(id)}/approve`, { method: "POST" }),
+  reject: (id: string) => request<ExtensionApproval>(`/api/companion/extension-approvals/${encodeURIComponent(id)}/reject`, { method: "POST" }),
+};
+
 /** Config connection probe (replaces raw fetch in settings page; carries bridgeHeaders + showcase guard). */
 export function testLlmConfig() {
   return request<{ success: boolean; provider?: string; model?: string; message?: string }>("/api/config/test-llm", {

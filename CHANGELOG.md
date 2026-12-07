@@ -12,7 +12,7 @@
 
 ## 未发布（main）
 
-- 岗位采集安全（PR #243 审查修复）：登录态站点的 Cookie 不再另存明文 `offeru-cookies.json`（旧文件启动即删），会话 Cookie 只按本站域名留在进程内存、退出登录即清；插件采集 Token 只能 `POST /api/companion/ingest/jobs` 和新建截止日 event，其余写操作一律 403；CDP 断连 / 关闭时所有挂起命令立即失败，单条命令 30 秒上限；采集被取消时立即关闭浏览器并释放该来源的锁；`boss` CLI 的 JS 入口在所有系统上都用 Node 启动（原测试在 Linux CI 必挂）。属性测试 + 4 处变异检查均能抓到回退。
+- 岗位采集安全（PR #243 审查修复）：登录态站点的 Cookie 不再另存明文 `offeru-cookies.json`（旧文件启动即删），会话 Cookie 只按本站域名留在进程内存、退出登录即清；插件采集 Token 分三档：导入岗位和新建截止日直接放行；存档案 / 记忆 / 记录、删除、启动采集、开关登录窗口进「等你决定」由你确认（插件自己批不了，单次有效、5 分钟作废、记录被改过就拒绝）；改模型配置 / API Key、会调模型的工具、发邮件、整体导入覆盖一律 403；CDP 断连 / 关闭时所有挂起命令立即失败，单条命令 30 秒上限；采集被取消时立即关闭浏览器并释放该来源的锁；`boss` CLI 的 JS 入口在所有系统上都用 Node 启动（原测试在 Linux CI 必挂）。属性测试 + 4 处变异检查均能抓到回退。
 - CI：RustSec 审计改用 rustsec 官方预编译 `cargo-audit` 0.22.2（sha256 固定），不再在缓存被挤掉时 `cargo install` 源码编译（约 140 秒 → 约 2 秒）；Pages 部署的触发路径补上 `backend-ts/src/**`（页面在浏览器里跑后端代码，之前改后端不会重新部署）。
 - 清理：删除无人引用的 `frontend/src/components/workbench/AutonomyControlDialog.tsx`（299 行，knip 检出、全仓 grep 零引用）。
 - 修复：GitHub Pages 展示站从 11-30 起每次部署都失败（页面内跑的 backend-ts 源码引用 `fast-png`/`jpeg-js`/`@offeru/sync`，而 Pages 只装 frontend 依赖）。frontend 补上这两个图片编解码依赖，Vite `dedupe` 让它们和 `@offeru/sync` 都从 frontend 解析；在没有 `backend-ts/node_modules` 的环境里 `VITE_SHOWCASE=true npm run build` 与 `build:web` 均已通过。没改 workflow。
