@@ -1931,10 +1931,13 @@ body {
 .offeru-agent-panel .agent-composer-main { display: flex; align-items: flex-start; gap: var(--ou-space-2); min-width: 0; }
 .offeru-agent-panel .agent-composer-main > :last-child { flex: 1; min-width: 0; }
 .offeru-agent-panel .agent-composer-grip { position: absolute; top: 50%; z-index: var(--ou-layer-sticky); width: 0.375rem; height: 2.5rem; translate: 0 -50%; border-radius: var(--ou-radius-pill); background: var(--ou-line-strong); opacity: 0; cursor: ew-resize; touch-action: none; transition: opacity var(--ou-motion-base) var(--ou-ease-standard), height var(--ou-motion-base) var(--ou-ease-spring-soft); }
-.offeru-agent-panel .agent-composer-grip::before { content: ""; position: absolute; inset: -0.75rem -0.5rem; }
+/* 热区只往输入框外面扩：原来左右各扩 0.5rem，会伸进输入框 6px，盖住贴边的 + 号左缘（指过去把手冒出来、点击被抢）。 */
+.offeru-agent-panel .agent-composer-grip::before { content: ""; position: absolute; inset: -0.75rem 0; }
+.offeru-agent-panel .agent-composer-grip[data-side="left"]::before { left: -0.5rem; right: -0.125rem; }
+.offeru-agent-panel .agent-composer-grip[data-side="right"]::before { left: -0.125rem; right: -0.5rem; }
 .offeru-agent-panel .agent-composer-grip[data-side="left"] { left: calc(-1 * var(--ou-space-2)); }
 .offeru-agent-panel .agent-composer-grip[data-side="right"] { right: calc(-1 * var(--ou-space-2)); }
-.offeru-agent-panel .agent-composer:hover .agent-composer-grip { opacity: 0.55; }
+/* 2026-12-08：不再「鼠标在输入框里就亮 0.55」——打字时两侧会一直挂着两条深色竖条（像滚动条/光标），压在 + 号和发送键旁边。把手平时全透明，指到把手本身（::before 扩大了热区）、键盘聚焦或正在拖时才出现。 */
 .offeru-agent-panel .agent-composer-grip:hover, .offeru-agent-panel .agent-composer-grip:focus-visible, .offeru-agent-panel .agent-composer[data-resizing] .agent-composer-grip { opacity: 1; height: 3.5rem; outline: none; }
 /* 底栏控件：+、模型、权限同一种安静的浅底小块（同高 2rem、同圆角），发送键是唯一的实色 */
 .offeru-agent-panel .agent-composer-tool, .offeru-agent-panel .agent-composer-attach { height: 2rem; background: var(--ou-bg-control); border: 1px solid transparent; box-shadow: none; color: var(--ou-text-secondary); transition: background-color var(--ou-motion-fast) var(--ou-ease-standard), border-color var(--ou-motion-fast) var(--ou-ease-standard), padding var(--ou-motion-slow) var(--ou-ease-spring-soft); }
