@@ -8,6 +8,9 @@ on:
       - '!frontend/src-tauri/**'
       - 'packages/core/**'
       - 'packages/sync/**'
+      # The page runs backend-ts's Hono app in-browser (frontend/vite.config.ts aliases @offeru/backend).
+      - 'backend-ts/src/**'
+      - 'backend-ts/package.json'
       - '.github/workflows/deploy-pages.yml'
   workflow_dispatch:
 

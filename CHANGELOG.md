@@ -12,6 +12,7 @@
 
 ## 未发布（main）
 
+- CI：RustSec 审计改用 rustsec 官方预编译 `cargo-audit` 0.22.2（sha256 固定），不再在缓存被挤掉时 `cargo install` 源码编译（约 140 秒 → 约 2 秒）；Pages 部署的触发路径补上 `backend-ts/src/**`（页面在浏览器里跑后端代码，之前改后端不会重新部署）。
 - 清理：删除无人引用的 `frontend/src/components/workbench/AutonomyControlDialog.tsx`（299 行，knip 检出、全仓 grep 零引用）。
 - 修复：GitHub Pages 展示站从 11-30 起每次部署都失败（页面内跑的 backend-ts 源码引用 `fast-png`/`jpeg-js`/`@offeru/sync`，而 Pages 只装 frontend 依赖）。frontend 补上这两个图片编解码依赖，Vite `dedupe` 让它们和 `@offeru/sync` 都从 frontend 解析；在没有 `backend-ts/node_modules` 的环境里 `VITE_SHOWCASE=true npm run build` 与 `build:web` 均已通过。没改 workflow。
 - 测试：两类历史 bug 改成属性测试。`redaction.property.test.ts`：敏感字段里长得像机器 id 的凭据（da670fc 那类）必须被抹掉、嵌套任意深度也一样、`sk-`/`Bearer` 不出现在自由文本、脱敏幂等、真机器 id 在普通字段可读；回退 da670fc 后测试当场给出反例 `password: run_000000`。`fact-guard.property.test.ts`：同数不同单位不算出处、量词同义可互换、否定句和别的项目里的「主导」不算出处、证据越多旗子只减不增；两处变异（去掉单位、去掉否定判断）均被抓到。
