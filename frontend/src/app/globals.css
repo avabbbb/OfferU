@@ -623,6 +623,23 @@ body {
   background: transparent;
 }
 
+/* 主区滚动条平时隐藏，滚动时才显示（data-scrolling 由 WorkbenchShell 在滚动时打上）。 */
+.workbench-main::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+.workbench-main[data-scrolling]::-webkit-scrollbar-thumb {
+  background: var(--ou-scrollbar);
+  background-clip: content-box;
+}
+.workbench-main[data-scrolling]::-webkit-scrollbar-thumb:hover {
+  background: var(--ou-scrollbar-hover);
+  background-clip: content-box;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .workbench-main { scrollbar-color: transparent transparent; }
+  .workbench-main[data-scrolling] { scrollbar-color: var(--ou-scrollbar) transparent; }
+}
+
 .workbench-main h1:not(.resume-body *){
   font-family: var(--font-sans);
   font-weight: 650;

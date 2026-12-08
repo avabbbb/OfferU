@@ -6,7 +6,7 @@
 // 简历深度编辑与面试房间自动进入专注模式,只保留最小控制条。
 // =============================================
 
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type UIEvent } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
@@ -20,6 +20,15 @@ import { AgentConnectionDialog, AgentConnectionStatus } from "./AgentConnectionP
 import { DemoModeBar } from "./DemoModeBar";
 import { AgentActionsInbox } from "./AgentActionsInbox";
 import { resolveApiBase } from "@/lib/apiBase";
+
+// 主区滚动条只在滚动时出现（停下 0.9 秒后隐去）：常驻时它贴在右侧 Agent 卡片边上，离内容很远，像一条多余的竖线。
+const scrollIdle = new WeakMap<HTMLElement, number>();
+function revealScrollbar(event: UIEvent<HTMLElement>) {
+  const el = event.currentTarget;
+  el.dataset.scrolling = "";
+  window.clearTimeout(scrollIdle.get(el));
+  scrollIdle.set(el, window.setTimeout(() => { delete el.dataset.scrolling; }, 900));
+}
 
 const API_BASE = resolveApiBase();
 
@@ -166,7 +175,7 @@ function WorkbenchFrame({ children }: { children: React.ReactNode }) {
       <>
         <div className="offeru-focus-shell offeru-viewport-shell flex w-full flex-col overflow-hidden">
           <FocusTopBar rule={focusRule} agentOpen={agentOpen} />
-          <main className="workbench-main relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-4 md:px-6">
+          <main onScroll={revealScrollbar} className="workbench-main relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-4 md:px-6">
             <DemoModeBar />
             {children}
           </main>
@@ -181,7 +190,7 @@ function WorkbenchFrame({ children }: { children: React.ReactNode }) {
     <>
       <div className="offeru-workbench-shell offeru-viewport-shell relative flex w-full overflow-hidden">
         <Sidebar />
-        <main className="workbench-main relative h-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 pb-36 md:px-6 md:py-6 md:pb-8">
+        <main onScroll={revealScrollbar} className="workbench-main relative h-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 pb-36 md:px-6 md:py-6 md:pb-8">
           <div className="mx-auto max-w-[1600px]">
             <DemoModeBar />
             <SectionTabs />
