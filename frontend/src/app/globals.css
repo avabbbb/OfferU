@@ -1826,6 +1826,12 @@ body {
 .context-rail.offeru-context-rail { z-index: var(--ou-layer-drawer); }
 @media (min-width: 80rem) {
   .context-rail.offeru-context-rail { z-index: auto; }
+  /* 浮动卡片形式：卡片叠在主区右侧，主区滚动区一直到窗口右缘，滚动条落在卡片右边的屏幕边上，
+     而不是夹在内容和卡片之间的缝里。主区用右内边距给卡片让位，内容不会被盖住。 */
+  .offeru-workbench-shell > .context-rail.offeru-context-rail { position: absolute; top: 0; right: 0; }
+  .offeru-workbench-shell:has(> .offeru-context-rail) > .workbench-main {
+    padding-right: calc(var(--ou-rail-w, 0px) + var(--ou-pane-inset) + 1.5rem);
+  }
 }
 .offeru-focus-agent {
   z-index: var(--ou-layer-drawer);

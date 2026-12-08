@@ -68,6 +68,12 @@ export function ContextRail() {
   railOpenRef.current = railOpen;
   // SSR 先用默认值，挂载后再读存储，避免 hydration 不一致。
   const [railWidth, setRailWidth] = useState(RAIL_DEFAULT);
+  const railRef = useRef<HTMLElement>(null);
+  // 宽屏下卡片浮在主区之上（像 Notion 的浮动面板），主区一直延伸到窗口右缘、滚动条在屏幕边；
+  // 主区按这个宽度给内容让出右侧空间（见 globals.css .offeru-workbench-shell:has(...)）。
+  useEffect(() => {
+    railRef.current?.parentElement?.style.setProperty("--ou-rail-w", `${railWidth}px`);
+  }, [railOpen, railWidth]);
   const [resizing, setResizing] = useState(false);
 
   useEffect(() => {
@@ -182,6 +188,7 @@ export function ContextRail() {
         {railOpen && (
           <motion.aside
             key="context-rail"
+            ref={railRef}
             initial={{ width: 0, opacity: 0 }}
             animate={{ width: railWidth, opacity: 1 }}
             exit={{ width: 0, opacity: 0, pointerEvents: "none" }}
