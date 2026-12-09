@@ -73,13 +73,17 @@ bash scripts/demo/start.sh
 
 ## 5. 自动化复核
 
+在仓库根目录逐行跑（每行用子 shell，不改变当前目录；脚本一律用 `bash` / `node` 调用，不依赖文件的可执行位）：
+
 ```bash
-cd backend-ts && npm run test:demo-loop       # 23 条严格 eval（S1–S5）
-cd backend-ts && npx vitest run               # 后端全量
-cd frontend   && npx tsc --noEmit && npx vitest run --shard=1/2 && npx vitest run --shard=2/2
-cd frontend   && npm run design:audit
+(cd backend-ts && npm run test:demo-loop)     # 严格 eval（S1–S5）
+(cd backend-ts && npx vitest run)             # 后端全量
+(cd frontend && npx tsc --noEmit)
+(cd frontend && npx vitest run --shard=1/2)
+(cd frontend && npx vitest run --shard=2/2)
+(cd frontend && npm run design:audit)
 node scripts/demo/cli-trace.mjs               # CLI 整条路径 + 延迟表
-node frontend/e2e/demo-recruit-loop.mjs       # 可选：浏览器闭环实操（先 start.sh；需要 Playwright Chromium）
+node frontend/e2e/demo-recruit-loop.mjs       # 可选：浏览器闭环实操（先 bash scripts/demo/start.sh；需要 Playwright Chromium）
 ```
 
 ## 6. 已知限制

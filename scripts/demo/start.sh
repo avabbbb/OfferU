@@ -1,10 +1,10 @@
 #!/bin/bash
 # 【DEMO】一键启动招聘线索主路径演示：隔离的临时数据目录 + 合成人设「张测试」+ 演示种子 + mock 模型 + 前后端。
 #
-#   scripts/demo/start.sh            启动（已装过就直接复用，幂等；已在跑就只打印地址）
-#   scripts/demo/start.sh --reset    清空演示目录重新装种子再启动
-#   scripts/demo/start.sh stop       停掉本脚本起的前后端
-#   scripts/demo/start.sh status     看是否在跑
+#   bash scripts/demo/start.sh            启动（已装过就直接复用，幂等；已在跑就只打印地址）
+#   bash scripts/demo/start.sh --reset    清空演示目录重新装种子再启动
+#   bash scripts/demo/start.sh stop       停掉本脚本起的前后端
+#   bash scripts/demo/start.sh status     看是否在跑
 #
 # 环境变量（可选）：
 #   OFFERU_DEMO_DIR    演示目录，默认 ${TMPDIR:-/tmp}/offeru-demo；必须在临时目录下，拒绝真实数据目录
@@ -110,7 +110,7 @@ OfferU 演示已就绪（DEMO / 合成数据，模型 = mock：OFFERU_DEMO_LLM=m
   工作台：  $WEB/#/jobs
   后端 API：$API
   演示目录：$DIR（库 $DATA/offeru.db；日志 api.log / web.log）
-  停止：    scripts/demo/start.sh stop      重装：scripts/demo/start.sh --reset
+  停止：    bash scripts/demo/start.sh stop      重装：bash scripts/demo/start.sh --reset
 
 现场录入的主线索（岗位 › 添加岗位，贴下面整段，并把「演示种子」打开）：
 MSG

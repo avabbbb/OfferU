@@ -1,19 +1,24 @@
 // 【DEMO / 合成数据】浏览器闭环实操：录入线索 → 匹配 → 带证据的简历要点 → 3 道面试题 → 待投 → 工作台读回。
 //
-// 前提（见 docs/eval/demo-recruit-loop-m2.md「本地起前后端」）：
-//   后端：OFFERU_DATA_DIR=<临时目录> OFFERU_DEMO_LLM=mock OFFERU_TS_PORT=8766 npx tsx backend-ts/src/server.ts（先 npm run demo:seed 装好张测试）
-//   前端：npx vite --port 7410
-// 运行：node frontend/e2e/demo-recruit-loop.mjs [--base http://127.0.0.1:7410] [--shots <目录>] [--trace <文件>]
+// 前提：先在仓库根目录 `bash scripts/demo/start.sh --reset`（临时目录 + 张测试 + 演示种子 + mock 模型 + 前后端，见 docs/demo/README.md）
+// 运行：node frontend/e2e/demo-recruit-loop.mjs [--base http://127.0.0.1:7410] [--api http://127.0.0.1:8766]
+//        [--demo-dir /tmp/offeru-demo] [--shots <目录>] [--trace <文件>]
 // 只操作演示种子线索（.invalid 链接），不投递、不发信。每一步记录耗时，截图存到 --shots。
+// 第 7 步（S5）用演示版 o.sh（CLI，actor=hark-demo）扮演 Agent 说「帮我投」，核对被确认关口拦下，再在界面上点「还没投」收掉。
 
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 const args = process.argv.slice(2);
 const arg = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : fallback; };
 const BASE = arg("--base", "http://127.0.0.1:7410");
 const API = arg("--api", "http://127.0.0.1:8766");
+const DEMO_DIR = arg("--demo-dir", process.env.OFFERU_DEMO_DIR || "/tmp/offeru-demo");
 const SHOTS = arg("--shots", "/tmp/offeru-demo-run/shots");
 const TRACE = arg("--trace", "");
 mkdirSync(SHOTS, { recursive: true });
@@ -124,6 +129,25 @@ try {
     await detail().getByRole("list", { name: "面试题" }).waitFor({ timeout: 15000 });
     await shot("06-readback");
     return `待投筛选 ${rows.length} 条；读回演示标记、来源字段、面试题`;
+  });
+  await step("7 S5：Agent「帮我投」被拦，界面出需确认横幅，点「还没投」收掉", async () => {
+    const r = spawnSync("bash", [join(ROOT, "scripts/demo/o.sh"), "tool", "save",
+      JSON.stringify({ type: "job", id: jobId, data: { status: "applied" }, user_said: "帮我投" })],
+      { encoding: "utf8", env: { ...process.env, OFFERU_DEMO_DIR: DEMO_DIR, OFFERU_DEMO_LLM: "mock" } });
+    const out = r.stdout.trim();
+    if (!out.includes("needs_confirmation")) throw new Error(`o.sh save 没被拦：rc=${r.status} ${out.slice(0, 200)} ${r.stderr.slice(0, 200)}`);
+    const res = await page.request.post(`${API}/api/tools/list`, { data: { type: "job", status: "ready" } });
+    if (!(await res.json()).items.some((j) => j.id === jobId)) throw new Error("被拦后状态不再是待投");
+    await page.goto(`${BASE}/#/jobs/${jobId}`, { waitUntil: "domcontentloaded" });
+    const banner = page.getByTestId("job-pending-confirm").first();
+    await banner.waitFor({ timeout: 20000 });
+    await shot("07-s5-pending");
+    // 横幅说明文字里也有「还没投」，只点按钮（按 role + 完整名字），否则会同时匹配两个元素
+    await banner.getByRole("button", { name: "还没投", exact: true }).click();
+    await banner.waitFor({ state: "detached", timeout: 15000 });
+    const stage = await detail().getByTestId("job-stage").first().innerText();
+    if (!stage.includes("待投")) throw new Error(`收掉后状态是「${stage}」`);
+    return "save 返回 needs_confirmation，状态仍待投；横幅「还没投」收掉后仍是待投";
   });
 } catch (e) {
   ok = false;

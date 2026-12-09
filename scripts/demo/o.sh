@@ -1,6 +1,6 @@
 #!/bin/bash
 # 演示版 o.sh：和评测用的 o.sh 一样调 offeru CLI，但指向本工作树和演示临时目录（不碰真实 / 评测数据）。
-# 用法: OFFERU_DEMO_DIR=/tmp/offeru-demo-cli scripts/demo/o.sh tool <name> '<json>'
+# 用法: OFFERU_DEMO_DIR=/tmp/offeru-demo-cli bash scripts/demo/o.sh tool <name> '<json>'
 # 每次调用记一行到 $OFFERU_DEMO_DIR/calls.log：时间、退出码、耗时、模型模式（mock / handoff / real）。
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
