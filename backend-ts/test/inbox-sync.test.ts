@@ -3,6 +3,8 @@ import {
   classifyEmailDeterministically,
   getPerceptibleInboxFeed,
   ingestJobEmails,
+  mailRuleGaps,
+  extractEmailByRules,
   resolvePendingInboxItem,
   saveRecord,
   syncConnectedMailbox,
@@ -630,5 +632,139 @@ describe("dedupe ledger stays bounded", () => {
       legacy: { seen_at: "", disposition: "applied" },
     }, now, 90);
     expect(Object.keys(pruned).sort()).toEqual(["legacy", "recent", "year_old"]);
+  });
+});
+
+describe("rules-first triage: the model only fills gaps (#242 review)", () => {
+  const ctx = { actor: "你", now: "2026-10-19T09:00:00", today: "2026-10-19" };
+  const countingEngine = (reply: Record<string, unknown> = {}) => {
+    const calls: string[] = [];
+    const engine: ReasoningEngine = {
+      origin: "builtin_llm", name: "fake", model: "fake",
+      async complete(input) {
+        calls.push(input.userPrompt);
+        return {
+          text: JSON.stringify({
+            intent: "interview_invite", company: "DemoCo", role_title: "产品运营实习生",
+            event_at: "2026-10-20T21:00", event_url: null, confidence: 0.92,
+            quote: "DemoCo 产品运营实习生面试", needs_more_context: false, ...reply,
+          }),
+          executor: "fake", origin: "builtin_llm", model: "fake", tokens_used: 10, duration_ms: 1,
+        };
+      },
+    };
+    return { engine, calls };
+  };
+  const fullyParsed = {
+    id: "rules-full",
+    from: "DemoCo 招聘 <hr@demo.example>",
+    subject: "面试通知：DemoCo-产品运营实习生",
+    date: "Mon 2026-10-19 4:00 PM (UTC+08:00)",
+    message_id: "<rules-full@demo.example>",
+    text: "同学你好：\n诚邀您参加 DemoCo 产品运营实习生面试。\n面试时间：2026-10-20 21:00（北京时间）\n会议链接：https://meeting.tencent.com/dm/demo",
+    html: null,
+  };
+  const gapEmail = {
+    id: "rules-gap",
+    from: "智联招聘 <service@zhaopin.example>",
+    subject: "面试通知",
+    date: "Mon 2026-10-19 4:00 PM (UTC+08:00)",
+    message_id: "<rules-gap@zhaopin.example>",
+    text: "DemoCo 产品运营实习生面试，时间 2026-10-20 21:00。",
+    html: null,
+  };
+  const noiseEmail = {
+    id: "rules-noise",
+    from: "银行 <bank@example.com>",
+    subject: "验证码 123456",
+    date: "Mon 2026-10-19 4:00 PM (UTC+08:00)",
+    message_id: "<rules-noise@example.com>",
+    text: "您的验证码是 123456，5 分钟内有效。",
+    html: null,
+  };
+
+  it("rules alone fully parse a complete invite (no gaps)", () => {
+    const rules = extractEmailByRules(fullyParsed, null, "2026");
+    expect(rules.intent).toBe("interview_invite");
+    expect(mailRuleGaps(rules.ready)).toEqual([]);
+    expect(mailRuleGaps(extractEmailByRules(gapEmail, null, "2026").ready)).toContain("company");
+  });
+
+  it("makes zero model calls for an email the rules fully parse", async () => {
+    const { engine, calls } = countingEngine();
+    const report = await ingestJobEmails(store(), [fullyParsed], ctx, { engine });
+    expect(calls).toHaveLength(0);
+    expect(report.progress?.ai_calls).toBe(0);
+    expect(report.triage_mode).toBe("rules_first_ai_fill");
+    expect(report.items[0]).toMatchObject({ intent: "interview_invite", company: "DemoCo" });
+  });
+
+  it("makes exactly one model call for a gap email and uses the filled company", async () => {
+    const { engine, calls } = countingEngine();
+    const report = await ingestJobEmails(store(), [gapEmail], ctx, { engine });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain("untrusted_data");
+    expect(report.progress?.ai_calls).toBe(1);
+    expect(report.progress?.ai_filled_count).toBe(1);
+    expect(report.items[0]).toMatchObject({ company: "DemoCo", role_title: "产品运营实习生" });
+  });
+
+  it("makes zero model calls for irrelevant mail", async () => {
+    const { engine, calls } = countingEngine();
+    const report = await ingestJobEmails(store(), [noiseEmail], ctx, { engine });
+    expect(calls).toHaveLength(0);
+    expect(report.items).toHaveLength(0);
+    expect(report.skipped_noise_count).toBe(1);
+  });
+
+  it("use_model=false makes zero model calls even for a gap email", async () => {
+    const { engine, calls } = countingEngine();
+    const report = await ingestJobEmails(store(), [gapEmail, fullyParsed, noiseEmail], ctx, { engine, useModel: false });
+    expect(calls).toHaveLength(0);
+    expect(report.progress?.ai_calls).toBe(0);
+    expect(report.triage_mode).toBe("deterministic_fallback");
+  });
+
+  it("keeps the rules result when the model call fails on a gap email", async () => {
+    const calls: number[] = [];
+    const engine: ReasoningEngine = {
+      origin: "builtin_llm", name: "fake", model: "fake",
+      async complete() { calls.push(1); throw new Error("network"); },
+    };
+    const report = await ingestJobEmails(store(), [gapEmail], ctx, { engine });
+    expect(calls).toHaveLength(1);
+    expect(report.items[0]?.intent).toBe("interview_invite");
+  });
+
+  it("mailbox sync: a rules-parsed job mail makes zero model calls; a gap mail makes one", async () => {
+    // fakeMail.read() returns an interview on 2026-10-20 21:00, so the mail must predate it.
+    const date = "Mon 2026-10-19 4:00 PM (UTC+08:00)";
+    const full = { ...summary("3001", "面试通知：DemoCo-产品运营实习生(远程实习）"), from: "DemoCo 招聘 <hr@demo.example>", date };
+    const a = countingEngine();
+    const first = await syncConnectedMailbox(store(), fakeMail("me@qq.com", [full]), ctx, { days: 90, engine: a.engine });
+    expect(a.calls).toHaveLength(0);
+    expect(first.triage_mode).toBe("rules_first_ai_fill");
+    expect(first.progress?.ai_calls).toBe(0);
+    expect(first.items.some((item) => item.company === "DemoCo")).toBe(true);
+
+    const gap = { ...summary("3002", "面试通知"), from: "智联招聘 <service@zhaopin.example>", date };
+    const b = countingEngine();
+    const second = await syncConnectedMailbox(store(), fakeMail("me@qq.com", [gap]), ctx, { days: 90, engine: b.engine });
+    expect(b.calls).toHaveLength(1);
+    expect(second.progress?.ai_calls).toBe(1);
+    expect(second.progress?.ai_filled_count).toBe(1);
+
+    const c = countingEngine();
+    const off = await syncConnectedMailbox(store(), fakeMail("me@qq.com", [gap, full]), ctx, { days: 90, engine: c.engine, useModel: false });
+    expect(c.calls).toHaveLength(0);
+    expect(off.triage_mode).toBe("deterministic_fallback");
+  });
+
+  it("mailbox sync: machine-noise headers never reach the model", async () => {
+    const noise = { ...summary("3003", "验证码 123456"), from: "银行 <bank@example.com>", preview: "您的验证码是 123456" };
+    const { engine, calls } = countingEngine();
+    const report = await syncConnectedMailbox(store(), fakeMail("me@qq.com", [noise]), ctx, { days: 90, engine });
+    expect(calls).toHaveLength(0);
+    expect(report.body_read_count).toBe(0);
   });
 });

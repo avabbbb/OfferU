@@ -6,7 +6,7 @@ import useSWR, { mutate as globalMutate } from "swr";
 import { ArrowRight, Calendar, ExternalLink, Inbox, Mail, RefreshCw, RotateCcw } from "lucide-react";
 
 import { Button, Dialog, Field, Input, Pill } from "@/components/ui";
-import { careerOsApi, type InboxAutomationItemView, type InboxFeedResponse } from "@/lib/api";
+import { careerOsApi, inboxTriageNote, type InboxAutomationItemView, type InboxFeedResponse } from "@/lib/api";
 import { JOB_STATUS, refreshAll, write, type JobStatus } from "@/lib/core";
 import { getExtensionMail, stableEmailFingerprint, useExtensionMail, type ReminderStatus } from "@/lib/local/extensionMail";
 
@@ -116,7 +116,7 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
         })),
       });
       const deepNote = scan.stage2_fetched ? `（深度提取 ${scan.stage2_fetched} 封正文）` : "";
-      setStatusMsg(`插件扫描 ${scan.scanned_tabs} 个邮箱页（${scan.messages.length} 封邮件${deepNote}）→ ${res.summary}`);
+      setStatusMsg(`插件扫描 ${scan.scanned_tabs} 个邮箱页（${scan.messages.length} 封邮件${deepNote}）→ ${res.summary}${inboxTriageNote(res)}`);
       await mutate();
       await globalMutate("agent-proactive");
       void refreshAll();
@@ -134,7 +134,7 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
     setStatusMsg("正在增量扫描求职邮件…");
     try {
       const res = await careerOsApi.syncInbox({});
-      setStatusMsg(`${res.summary}（耗时 ${(res.duration_ms / 1000).toFixed(1)}s）`);
+      setStatusMsg(`${res.summary}${inboxTriageNote(res)}（耗时 ${(res.duration_ms / 1000).toFixed(1)}s）`);
       await mutate();
       await globalMutate("agent-proactive");
     } catch (cause) {

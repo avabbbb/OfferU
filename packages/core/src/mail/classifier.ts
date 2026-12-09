@@ -2,6 +2,9 @@
 // decides relevance in batches. Stage 2 reads the body (smart/full/compact, quotes
 // split, .ics attached) only for relevant or uncertain mail. Every model response is
 // untrusted: validator.ts enforces the enum/envelope/date/link boundaries.
+// Inbox sync (agent/inbox-sync.ts) is RULES-FIRST: it runs deterministicTriage and
+// classifyEmailDeterministically on every email and only hands the model the headers
+// the rules cannot place and the bodies whose rules result has gaps (mailRuleGaps).
 
 import { wrapUntrustedExternalContent, extractJsonPayload, type ReasoningEngine } from "../agent/autonomy";
 import { PiiSessionVault } from "../desensitize";

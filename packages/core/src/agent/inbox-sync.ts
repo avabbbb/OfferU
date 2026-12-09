@@ -15,6 +15,7 @@ import { extractMailBody, type MailBodyExtraction, type MailBodyPolicy } from ".
 import {
   extractEmailWithAI,
   newMailAiUsage,
+  deterministicTriage,
   triageEmails,
   type EmailEvidence,
   type EmailExtractionAIOutput,
@@ -136,7 +137,8 @@ export interface InboxSyncReport {
   backfill_done?: boolean;
   next_before_uid?: string | null;
   account?: string | null;
-  triage_mode?: "ai_two_stage" | "deterministic_fallback";
+  /** rules_first_ai_fill: rules parse every email, the model only fills gaps; deterministic_fallback: no model at all. */
+  triage_mode?: "rules_first_ai_fill" | "deterministic_fallback";
   needs_confirmation?: InboxAutomationItem[];
   progress?: {
     window_days: number;
@@ -144,6 +146,8 @@ export interface InboxSyncReport {
     backfill_before_uid: number | null;
     ai_calls: number;
     tokens_used: number;
+    /** Emails the model was actually asked to fill (rules left a gap). */
+    ai_filled_count?: number;
   };
   items: InboxAutomationItem[];
   summary: string;
@@ -974,6 +978,157 @@ function mailThreadsOf(job: StoredRecord | null, email: RawInboxEmail): string[]
  * Ingest a batch of raw job emails (from connected IMAP MailClient OR pasted by user)
  * with per-account state, Message-ID ledger, D1/D2 ownership and undoable feed.
  */
+type PreparedMail = { output: EmailExtractionAIOutput; evidence: EmailEvidence; extraction: MailBodyExtraction };
+
+/** Why a rules-parsed email still needs the model. Empty = rules fully parsed it. */
+export type MailRuleGap = "company" | "role_title" | "event_at" | "low_confidence" | "unvalidated";
+
+// Intents whose value to the user is a concrete time; a missing event_at is a gap.
+const TIME_BEARING_INTENTS = new Set<string>(["interview_invite", "test_invite", "reschedule", "deadline"]);
+// Rules output starts at 0.85; validateExtraction caps it at 0.65 when it had to
+// clean/drop a field (company, role, time, link, intent guard).
+const RULES_MIN_CONFIDENCE = 0.8;
+
+/**
+ * Rules-first gap test (#242 review). The model is only worth a call when the
+ * deterministic result is missing something the user needs:
+ *   - company is null (no employer found, or a placeholder/platform like 未知公司 / 牛客 that the validator cleans out)
+ *   - role_title is null (招聘岗位 / 岗位 / 职位 placeholders are cleaned to null)
+ *   - event_at is null for a time-bearing intent (interview_invite / test_invite / reschedule / deadline)
+ *   - confidence < 0.8, i.e. the validator had to clean a field or flip the intent
+ *   - the rules result failed validation entirely
+ * Irrelevant mail never has gaps: it is dropped without a model call.
+ */
+export function mailRuleGaps(ready: PreparedMail | null): MailRuleGap[] {
+  if (!ready) return ["unvalidated"];
+  const output = ready.output;
+  if (output.intent === "irrelevant") return [];
+  const gaps: MailRuleGap[] = [];
+  if (!output.company) gaps.push("company");
+  if (!output.role_title) gaps.push("role_title");
+  if (TIME_BEARING_INTENTS.has(output.intent) && !output.event_at) gaps.push("event_at");
+  if (output.confidence < RULES_MIN_CONFIDENCE) gaps.push("low_confidence");
+  return gaps;
+}
+
+/** Deterministic extraction only: body-extractor + classifyEmailDeterministically + validator. */
+export function extractEmailByRules(
+  email: RawInboxEmail,
+  account: string | null,
+  todayYear: string,
+  bodyPolicy?: MailBodyPolicy,
+): { intent: JobEmailIntent; ready: PreparedMail | null } {
+  const extraction = extractMailBody({
+    text: email.text,
+    html: email.html ?? null,
+    policy: bodyPolicy ?? "smart",
+    include_quoted: false,
+    attachments: email.attachments ?? [],
+    calendar_ics: email.calendar_ics ?? null,
+  });
+  const parsed = classifyEmailDeterministically(email, todayYear);
+  const raw: EmailExtractionAIOutput = {
+    intent: parsed.intent as EmailExtractionAIOutput["intent"],
+    company: parsed.company || null,
+    role_title: parsed.role_title === "招聘岗位" ? null : parsed.role_title || null,
+    department: null,
+    event_at: parsed.event_at,
+    event_timezone: parsed.event_timezone,
+    event_url: parsed.event_url,
+    round: null,
+    application_cycle: null,
+    confidence: 0.85,
+    rationale: "确定性规则",
+    quote: parsed.quote,
+    needs_more_context: false,
+  };
+  const validated = validateExtraction(raw, {
+    id: email.id, from: email.from, subject: email.subject, date: email.date,
+    text: email.text, html: email.html ?? null, message_id: email.message_id ?? null,
+    uid: email.uid ?? null, uid_validity: email.uid_validity ?? null, account,
+    attachments: email.attachments ?? [],
+  }, extraction);
+  return { intent: parsed.intent, ready: validated ? { output: validated.output, evidence: validated.evidence, extraction } : null };
+}
+
+/**
+ * Rules-first, model-fills-gaps extraction for one email.
+ *  1. deterministic extraction for every email;
+ *  2. irrelevant -> return immediately, zero model calls;
+ *  3. no gaps, no engine, or useModel=false -> rules result, zero model calls;
+ *  4. otherwise exactly one extractEmailWithAI (which may itself escalate once on a
+ *     sectioned long body); its validated output wins, and fields it left null are
+ *     filled back from the rules result when both agree on the intent. A model
+ *     "irrelevant" never drops mail the rules recognised as recruiting.
+ * budgetBlocked=true means the email needed the model but the budget was already spent
+ * (no call was made), so a mailbox sync can stop and retry it later instead of filing it half-parsed.
+ */
+export async function prepareEmailRulesFirst(
+  email: RawInboxEmail,
+  options: {
+    account: string | null;
+    todayYear: string;
+    engine?: ReasoningEngine | null;
+    useModel?: boolean;
+    usage: MailAiUsage;
+    budget?: Partial<MailAiBudget> | null;
+    bodyPolicy?: MailBodyPolicy;
+  },
+): Promise<{ ready: PreparedMail | null; irrelevant: boolean; gaps: MailRuleGap[]; aiUsed: boolean; budgetBlocked: boolean }> {
+  const rules = extractEmailByRules(email, options.account, options.todayYear, options.bodyPolicy);
+  if (rules.intent === "irrelevant" || rules.ready?.output.intent === "irrelevant") {
+    return { ready: rules.ready, irrelevant: true, gaps: [], aiUsed: false, budgetBlocked: false };
+  }
+  const gaps = mailRuleGaps(rules.ready);
+  if (!gaps.length || !options.engine || options.useModel === false) {
+    return { ready: rules.ready, irrelevant: false, gaps, aiUsed: false, budgetBlocked: false };
+  }
+  const callsBefore = options.usage.calls;
+  const ai = await extractEmailWithAI({
+    id: email.id,
+    from: email.from,
+    subject: email.subject,
+    date: email.date,
+    text: email.text,
+    html: email.html ?? null,
+    message_id: email.message_id ?? null,
+    uid: email.uid ?? null,
+    uid_validity: email.uid_validity ?? null,
+    attachments: email.attachments ?? [],
+    calendar_ics: email.calendar_ics ?? null,
+    account: options.account,
+  }, {
+    engine: options.engine,
+    usage: options.usage,
+    budget: options.budget,
+    bodyPolicy: options.bodyPolicy,
+  });
+  const aiUsed = options.usage.calls > callsBefore;
+  const budgetBlocked = !aiUsed && options.usage.budget_exhausted;
+  const filled = ai.validated?.output;
+  if (!filled || filled.intent === "irrelevant") {
+    return { ready: rules.ready, irrelevant: false, gaps, aiUsed, budgetBlocked };
+  }
+  const base = rules.ready?.output;
+  const output: EmailExtractionAIOutput = base && base.intent === filled.intent
+    ? {
+      ...filled,
+      company: filled.company ?? base.company,
+      role_title: filled.role_title ?? base.role_title,
+      event_at: filled.event_at ?? base.event_at,
+      event_timezone: filled.event_at ? filled.event_timezone : base.event_timezone,
+      event_url: filled.event_url ?? base.event_url,
+    }
+    : filled;
+  return {
+    ready: { output, evidence: ai.validated!.evidence, extraction: ai.extraction },
+    irrelevant: false,
+    gaps,
+    aiUsed,
+    budgetBlocked: false,
+  };
+}
+
 export async function ingestJobEmails(
   store: CoreStore,
   emails: readonly RawInboxEmail[],
@@ -1031,60 +1186,24 @@ export async function ingestJobEmails(
     return null;
   };
 
+  let aiFilledInIngest = 0;
+  // Rules first for every email; the model only fills gaps (see mailRuleGaps).
+  // With a prefetched map (syncConnectedMailbox), the prefetch already made any model
+  // call, so a miss here is rules-only: never a second call for the same email.
   const preparedEmail = async (email: RawInboxEmail, key: string) => {
     const ready = options.prepared?.get(email.id) ?? options.prepared?.get(key);
     if (ready) return ready;
-    const extraction = extractMailBody({
-      text: email.text,
-      html: email.html ?? null,
-      policy: options.bodyPolicy ?? "smart",
-      include_quoted: false,
-      attachments: email.attachments ?? [],
-      calendar_ics: email.calendar_ics ?? null,
+    const result = await prepareEmailRulesFirst(email, {
+      account,
+      todayYear,
+      engine: options.prepared ? null : options.engine,
+      useModel: options.useModel,
+      usage,
+      budget: options.budget,
+      bodyPolicy: options.bodyPolicy,
     });
-    if (!options.prepared && options.engine && options.useModel !== false) {
-      const ai = await extractEmailWithAI({
-        id: email.id,
-        from: email.from,
-        subject: email.subject,
-        date: email.date,
-        text: email.text,
-        html: email.html ?? null,
-        message_id: email.message_id ?? null,
-        attachments: email.attachments ?? [],
-        calendar_ics: email.calendar_ics ?? null,
-        account,
-      }, {
-        engine: options.engine,
-        usage,
-        budget: options.budget,
-        bodyPolicy: options.bodyPolicy,
-      });
-      if (ai.validated) return { output: ai.validated.output, evidence: ai.validated.evidence, extraction: ai.extraction };
-    }
-    const parsed = classifyEmailDeterministically(email, todayYear);
-    const raw: EmailExtractionAIOutput = {
-      intent: parsed.intent as EmailExtractionAIOutput["intent"],
-      company: parsed.company || null,
-      role_title: parsed.role_title === "招聘岗位" ? null : parsed.role_title || null,
-      department: null,
-      event_at: parsed.event_at,
-      event_timezone: parsed.event_timezone,
-      event_url: parsed.event_url,
-      round: null,
-      application_cycle: null,
-      confidence: 0.85,
-      rationale: "确定性规则",
-      quote: parsed.quote,
-      needs_more_context: false,
-    };
-    const validated = validateExtraction(raw, {
-      id: email.id, from: email.from, subject: email.subject, date: email.date,
-      text: email.text, html: email.html ?? null, message_id: email.message_id ?? null,
-      uid: email.uid ?? null, uid_validity: email.uid_validity ?? null, account,
-      attachments: email.attachments ?? [],
-    }, extraction);
-    return validated ? { output: validated.output, evidence: validated.evidence, extraction } : null;
+    if (result.aiUsed) aiFilledInIngest += 1;
+    return result.ready;
   };
 
   for (const email of emails) {
@@ -1364,7 +1483,9 @@ export async function ingestJobEmails(
       backfill_before_uid: state.backfill_before_uid,
       ai_calls: usage.calls,
       tokens_used: usage.tokens,
+      ai_filled_count: aiFilledInIngest,
     },
+    triage_mode: options.engine && options.useModel !== false ? "rules_first_ai_fill" : "deterministic_fallback",
     items: newItems,
     summary,
   };
@@ -1396,7 +1517,9 @@ export async function syncConnectedMailbox(
   const pageSize = Math.max(10, Math.min(100, Math.trunc(Number(options.pageSize ?? options.limit) || 50)));
   const maxPages = Math.max(1, Math.min(6, Math.trunc(Number(options.maxPages) || 4)));
   const usage = newMailAiUsage();
-  const prepared = new Map<string, { output: EmailExtractionAIOutput; evidence: EmailEvidence; extraction: MailBodyExtraction }>();
+  const prepared = new Map<string, PreparedMail>();
+  const todayYear = ctx.today.slice(0, 4);
+  let aiFilledCount = 0;
   const rawEmails: RawInboxEmail[] = [];
   let listedCount = 0;
   let bodyReadCount = 0;
@@ -1414,7 +1537,10 @@ export async function syncConnectedMailbox(
   const consume = async (messages: MailSummary[]) => {
     listedCount += messages.length;
     if (!messages.length) return true;
-    const triage = await triageEmails(messages.map((message) => ({
+    // Stage 1, rules first: header/preview rules decide relevance. Only headers the
+    // rules cannot place ("uncertain": no job clue at all) go to the model in a batch;
+    // without a model they are read and left to the body rules.
+    const inputs = messages.map((message) => ({
       id: message.id,
       from: message.from,
       subject: message.subject,
@@ -1423,11 +1549,23 @@ export async function syncConnectedMailbox(
       has_attachments: message.has_attachments,
       attachment_names: message.attachment_names,
       message_id: message.message_id,
-    })), { engine: options.engine, useModel: options.useModel, usage, budget: options.budget });
-    skippedNoise += triage.skipped_noise;
-    if (triage.usage.budget_exhausted) return false;
+    }));
+    const verdicts = new Map<string, Stage1Verdict>();
+    const uncertain: typeof inputs = [];
+    for (const input of inputs) {
+      const verdict = deterministicTriage(input);
+      if (verdict.relevance === "irrelevant") skippedNoise += 1;
+      if (verdict.relevance === "uncertain") uncertain.push(input);
+      else verdicts.set(input.id, verdict);
+    }
+    if (uncertain.length) {
+      const triage = await triageEmails(uncertain, { engine: options.engine, useModel: options.useModel, usage, budget: options.budget });
+      skippedNoise += triage.skipped_noise;
+      for (const [id, verdict] of triage.verdicts) verdicts.set(id, verdict);
+      if (triage.usage.budget_exhausted) return false;
+    }
     for (const message of messages) {
-      const verdict = triage.verdicts.get(message.id);
+      const verdict = verdicts.get(message.id);
       if (!verdict || verdict.relevance === "irrelevant" || verdict.coarse_category === "job_digest_noise") continue;
       const key = mailEmailKey({
         id: message.id, from: message.from, subject: message.subject, date: message.date,
@@ -1436,6 +1574,7 @@ export async function syncConnectedMailbox(
       }, mail.address);
       if (state.processed_keys[key]) continue;
       bodyReadCount += 1;
+      let pushed = false;
       try {
         const full = await mail!.read(message.id);
         const email: RawInboxEmail = {
@@ -1455,20 +1594,30 @@ export async function syncConnectedMailbox(
           account: mail!.address,
         };
         rawEmails.push(email);
-        if (options.engine && options.useModel !== false) {
-          const ai = await extractEmailWithAI({
-            ...email,
-            text: full.text,
-            html: full.html,
-          }, { engine: options.engine, usage, budget: options.budget, bodyPolicy: options.bodyPolicy });
-          if (ai.usage.budget_exhausted) {
-            rawEmails.pop();
-            return false;
-          }
-          if (ai.validated) prepared.set(email.id, { output: ai.validated.output, evidence: ai.validated.evidence, extraction: ai.extraction });
+        pushed = true;
+        // Stage 2, rules first: the model is only called for emails whose rules
+        // result has gaps; irrelevant or fully-parsed mail makes zero calls.
+        const result = await prepareEmailRulesFirst(email, {
+          account: mail!.address,
+          todayYear,
+          engine: options.engine,
+          useModel: options.useModel,
+          usage,
+          budget: options.budget,
+          bodyPolicy: options.bodyPolicy,
+        });
+        if (result.budgetBlocked) {
+          // Needed the model but the budget is spent: leave it for the next sync.
+          rawEmails.pop();
+          return false;
         }
+        if (result.ready) prepared.set(email.id, result.ready);
+        if (result.aiUsed) aiFilledCount += 1;
+        if (usage.budget_exhausted) return false;
       } catch {
-        // Keep the summary as a deterministic fallback candidate.
+        // Keep the summary as a deterministic fallback candidate (unless the full
+        // body is already queued and only the fill step failed).
+        if (pushed) continue;
         rawEmails.push({
           id: message.id, from: message.from, subject: message.subject, date: message.date,
           text: message.preview, html: null, message_id: message.message_id,
@@ -1544,13 +1693,14 @@ export async function syncConnectedMailbox(
   });
   return {
     ...report,
-    triage_mode: options.engine && options.useModel !== false ? "ai_two_stage" : "deterministic_fallback",
+    triage_mode: options.engine && options.useModel !== false ? "rules_first_ai_fill" : "deterministic_fallback",
     progress: {
       window_days: report.progress?.window_days ?? days,
       head_uid: report.progress?.head_uid ?? headUid,
       backfill_before_uid: report.progress?.backfill_before_uid ?? before,
       ai_calls: usage.calls,
       tokens_used: usage.tokens,
+      ai_filled_count: aiFilledCount + (report.progress?.ai_filled_count ?? 0),
     },
   };
 }

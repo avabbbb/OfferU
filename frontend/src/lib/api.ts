@@ -1739,8 +1739,19 @@ export interface InboxSyncReportView {
   has_more?: boolean;
   backfill_done?: boolean;
   next_before_uid?: string | null;
+  /** rules_first_ai_fill：规则先解析每封邮件，模型只补规则缺的公司/岗位/时间；deterministic_fallback：全程不调模型。 */
+  triage_mode?: "rules_first_ai_fill" | "deterministic_fallback";
+  progress?: { window_days: number; ai_calls: number; tokens_used: number; ai_filled_count?: number };
   items: InboxAutomationItemView[];
   summary: string;
+}
+
+/** 同步结果后缀：说明这次有几封邮件交给了模型补全，其余都只走本地规则。 */
+export function inboxTriageNote(report: Pick<InboxSyncReportView, "triage_mode" | "progress">): string {
+  if (report.triage_mode === "deterministic_fallback") return "（仅本地规则识别，未调用模型）";
+  if (report.triage_mode !== "rules_first_ai_fill") return "";
+  const filled = report.progress?.ai_filled_count ?? 0;
+  return filled > 0 ? `（规则优先，${filled} 封缺信息的邮件交给模型补全）` : "（规则已全部识别，未调用模型）";
 }
 
 export interface TriagedJobItemView {

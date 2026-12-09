@@ -222,7 +222,7 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
   },
   {
     name: "sync_inbox_emails",
-    description: "两阶段同步求职邮箱：支持直接解析传入的粘贴邮件（emails，网页版与桌面版通用）或增量扫描已连接的本机邮箱（不传 emails 时，仅桌面伴侣）。Stage 1 先按主题/发件人/时间/摘要筛相关性，Stage 2 只对相关或不确定邮件按需读正文（智能分段、分离引用链与 .ics，不硬截正文）。默认回溯 90 天、每页 50 封、单次最多 4 页。硬规则：1) 返回 has_more=true 继续调用直到 backfill_done=true；2) 按 Message-ID/UID 自动去重，绝不重复建岗；3) 汇报每条进展必须展示原邮件主题、发件人、date_label 与原文引用，绝不编造未写明的公司/岗位/时间；4) needs_confirmation 非空时集中列出候选岗位由用户确认，绝不私自覆盖；5) 只读邮箱，绝不回复、删信、标已读或发信。",
+    description: "两阶段同步求职邮箱：支持直接解析传入的粘贴邮件（emails，网页版与桌面版通用）或增量扫描已连接的本机邮箱（不传 emails 时，仅桌面伴侣）。规则优先：Stage 1 先用本地规则按主题/发件人/摘要筛相关性（只有规则判不了的摘要才批量问模型），Stage 2 对相关邮件读正文（智能分段、分离引用链与 .ics，不硬截正文）并先用规则提取；只有规则缺公司 / 岗位 / 面试笔试时间或置信度不足的邮件才调用模型补全，无关邮件不调模型。返回 triage_mode=rules_first_ai_fill（规则优先、模型补缺）或 deterministic_fallback（全程不调模型）。默认回溯 90 天、每页 50 封、单次最多 4 页。硬规则：1) 返回 has_more=true 继续调用直到 backfill_done=true；2) 按 Message-ID/UID 自动去重，绝不重复建岗；3) 汇报每条进展必须展示原邮件主题、发件人、date_label 与原文引用，绝不编造未写明的公司/岗位/时间；4) needs_confirmation 非空时集中列出候选岗位由用户确认，绝不私自覆盖；5) 只读邮箱，绝不回复、删信、标已读或发信。",
     inputSchema: {
       additionalProperties: false,
       properties: {
@@ -256,7 +256,7 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
         limit: { default: 50, description: "page_size 的旧别名（1–100）", maximum: 100, minimum: 1, title: "Limit", type: "integer" },
         max_pages: { default: 4, description: "单次同步最多翻几页（1–6，默认 4）", maximum: 6, minimum: 1, title: "Max Pages", type: "integer" },
         backfill: { default: true, description: "是否继续向更老邮件回填；false 只追新信", title: "Backfill", type: "boolean" },
-        use_model: { default: true, description: "是否用模型做两阶段识别；false 强制确定性降级", title: "Use Model", type: "boolean" },
+        use_model: { default: true, description: "是否允许模型补全规则缺的字段（规则始终先跑）；false 全程只用本地规则、不调模型", title: "Use Model", type: "boolean" },
         body_policy: { default: "smart", description: "正文预算：smart / full / compact", enum: ["smart", "full", "compact"], title: "Body Policy", type: "string" },
       },
       title: "SyncInboxEmailsIn",
