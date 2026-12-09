@@ -87,9 +87,11 @@ function fakeBox(message: Partial<MailMessage> = {}): Box {
 
 let store: SqliteCoreStore;
 let tmp: string;
-beforeEach(() => {
-  setUserTimeZone("Asia/Shanghai");
+beforeEach(async () => {
   store = new SqliteCoreStore(":memory:");
+  // main 的用户时区来自档案 profile.timezone（callTool 每次调用前都会从档案同步），
+  // 所以在档案里设，而不是只 setUserTimeZone（会被下一次 callTool 的同步清掉）。
+  await callTool("save", { type: "profile", data: { timezone: "Asia/Shanghai" } }, store);
   tmp = mkdtempSync(join(tmpdir(), "offeru-mail-"));
 });
 afterEach(() => {

@@ -618,3 +618,17 @@ describe("v2 confirmed attach override", () => {
     expect((await s.all("job")).find((entry) => entry.id === job.record.id)?.status).toBe("offer");
   });
 });
+
+describe("dedupe ledger stays bounded", () => {
+  it("drops keys seen more than max(window, 365)+7 days ago and keeps recent / unparsable ones", async () => {
+    const { pruneProcessedKeys } = await import("@offeru/core");
+    const now = "2026-12-09T12:00:00.000Z";
+    const pruned = pruneProcessedKeys({
+      recent: { seen_at: "2026-12-01T00:00:00.000Z", disposition: "applied" },
+      year_old: { seen_at: "2025-12-20T00:00:00.000Z", disposition: "skipped" },
+      ancient: { seen_at: "2025-10-01T00:00:00.000Z", disposition: "skipped" },
+      legacy: { seen_at: "", disposition: "applied" },
+    }, now, 90);
+    expect(Object.keys(pruned).sort()).toEqual(["legacy", "recent", "year_old"]);
+  });
+});

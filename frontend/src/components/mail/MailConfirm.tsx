@@ -60,7 +60,7 @@ export function MailConfirm({
     setSent(Boolean(doc.sent_at));
   }, [doc.id, doc.updated_at, doc.sent_at]);
   useEffect(() => {
-    if (autoScroll && !sent) cardRef.current?.scrollIntoView({ block: "nearest" });
+    if (autoScroll && !sent) cardRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [autoScroll, sent]);
   const keep = (field: "subject" | "body", value: string) => {
     if (value !== (doc[field] ?? "")) void write("save", { type: "doc", id: doc.id, data: { [field]: value } });
@@ -93,7 +93,7 @@ export function MailConfirm({
           <Pill tone="green">已发送</Pill>
           <span>发给 {to || "收件人"}</span>
         </div>
-        <p className="text-[var(--ou-type-sm)] text-[var(--ou-text-secondary)]">
+        <p className="ou-mail-summary">
           {subject || "（无标题）"}
           {attachments.length ? ` · 附件 ${attachments.map(fileName).join("，")}` : ""}
         </p>
@@ -119,7 +119,7 @@ export function MailConfirm({
       {missing.length > 0 && <ul className="ou-mail-list">{missing.map((item) => <li key={item}>{item}</li>)}</ul>}
       <p className="ou-mail-hint">{compact ? (hasDraft ? "发送后草稿会删除，岗位改为「已投递」。" : "发送后如果挂了岗位，会改成「已投递」。") : "这里改的标题和正文会照这里发出；发出后草稿箱里那份会删掉，岗位改成「已投递」。"}</p>
       <div className="ou-mail-actions">
-        {onRewrite && <button type="button" className="ou-button ou-button-ghost ou-button-sm" disabled={busy || sending} onClick={onRewrite}>重写草稿</button>}
+        {onRewrite && <Button variant="ghost" size="sm" disabled={busy || sending} onClick={onRewrite}>重写草稿</Button>}
         <Button variant="primary" disabled={sending || busy || !subject.trim()} onClick={() => void send()} data-testid="mail-send">
           <Send size={14} aria-hidden="true" />{sending ? "正在发送…" : "确认发送"}
         </Button>

@@ -218,11 +218,37 @@ function zoneOffsetMinutes(date: Date, timeZone: string): number | null {
   return Math.round((asUtc - date.getTime()) / 60_000);
 }
 
-function numericOffset(timezone: string): number | null {
-  const match = /^(?:UTC|GMT)?([+-])(\d{1,2})(?::?(\d{2}))?$/i.exec(timezone.trim());
-  if (!match) return null;
-  const sign = match[1] === "-" ? -1 : 1;
-  return sign * (Number(match[2]) * 60 + Number(match[3] ?? 0));
+/** Zone abbreviations recruiting mail actually writes. CST is read as China Standard Time (UTC+8). */
+const ZONE_ABBREVIATIONS: Record<string, number> = {
+  UTC: 0, GMT: 0, Z: 0,
+  CST: 480, "北京时间": 480, "东八区": 480, SGT: 480, HKT: 480,
+  JST: 540, KST: 540,
+  PST: -480, PDT: -420, MST: -420, MDT: -360, EST: -300, EDT: -240,
+  CET: 60, CEST: 120, BST: 60,
+};
+
+/** "UTC+8" / "GMT-05:30" / "+0800" / a known abbreviation → minutes east of UTC; anything else (IANA names) → null. */
+export function mailZoneOffsetMinutes(timezone: string): number | null {
+  const raw = timezone.trim();
+  const compact = raw.toUpperCase().replace(/\s+/g, "");
+  const match = /^(?:UTC|GMT)?([+-])(\d{1,2})(?::?(\d{2}))?$/.exec(compact);
+  if (match) {
+    const sign = match[1] === "-" ? -1 : 1;
+    const hours = Number(match[2]);
+    const minutes = Number(match[3] ?? 0);
+    if (hours > 14 || minutes > 59) return null;
+    return sign * (hours * 60 + minutes);
+  }
+  if (compact in ZONE_ABBREVIATIONS) return ZONE_ABBREVIATIONS[compact];
+  if (raw in ZONE_ABBREVIATIONS) return ZONE_ABBREVIATIONS[raw];
+  return null;
+}
+
+/** 480 → "UTC+08:00"; -330 → "UTC-05:30". */
+export function formatUtcOffset(minutes: number): string {
+  const sign = minutes < 0 ? "-" : "+";
+  const abs = Math.abs(minutes);
+  return `UTC${sign}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
 }
 
 function wallToUserLocal(wall: string, timezone: string | null): string {
@@ -234,7 +260,7 @@ function wallToUserLocal(wall: string, timezone: string | null): string {
   const userZone = userTimeZone();
   if (!zone || zone === userZone) return `${year}-${month}-${day}T${hour}:${minute}`;
   const wallUtc = Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute));
-  const fixed = numericOffset(zone);
+  const fixed = mailZoneOffsetMinutes(zone);
   let offset = fixed;
   if (offset === null) {
     const first = zoneOffsetMinutes(new Date(wallUtc), zone);

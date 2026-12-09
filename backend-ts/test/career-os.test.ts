@@ -489,6 +489,8 @@ describe("Hark+ Career OS core & HTTP routes", () => {
     const dupJob = await saveRecord(store, { type: "job", data: { company: "字节跳动", title: "AI Agent 产品实习生转发", status: "saved", url: "https://jobs.bytedance.com/p/101?ref=share" } }, ctx);
     const uncertainJob = await saveRecord(store, { type: "job", data: { company: "Notion", title: "Product Intern", status: "saved", jd: "" } }, ctx);
     const candMem = await saveRecord(store, { type: "memory", data: { kind: "project", title: "待确认复盘事实", body: "压测 10 轮冷启动 P50 11ms", confirmed: false } }, { ...ctx, actor: "助手" });
+    // 邮件里写明的外国时区换算到用户时区：用户时区来自档案 profile.timezone（main 的约定）。
+    await saveRecord(store, { type: "profile", data: { timezone: "Asia/Shanghai" } }, ctx);
 
     const app = createApp({ store, runtime: "node", storage: "sqlite" });
 
