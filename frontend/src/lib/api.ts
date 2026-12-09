@@ -359,6 +359,14 @@ export interface ProactiveSnapshot {
   };
 }
 
+/** All send confirmations a run carries: mail_confirmations when present, else the single legacy field. */
+export function mailConfirmationsOf(result: { mail_confirmation?: unknown; mail_confirmations?: unknown } | null | undefined): AgentMailConfirmation[] {
+  if (!result) return [];
+  const list = Array.isArray(result.mail_confirmations) ? result.mail_confirmations : result.mail_confirmation ? [result.mail_confirmation] : [];
+  const seen = new Set<number>();
+  return (list as AgentMailConfirmation[]).filter((item) => item && typeof item.doc_id === "number" && !seen.has(item.doc_id) && Boolean(seen.add(item.doc_id)));
+}
+
 export interface AgentMailConfirmation {
   doc_id: number;
   job_id: number | null;
@@ -388,6 +396,8 @@ export interface AgentResponse {
   alerts?: GuardianAlert[];
   proactive_suggestions?: GuardianSuggestion[];
   mail_confirmation?: AgentMailConfirmation | null;
+  /** One card per draft when the run asked to send several; mail_confirmation is the first. */
+  mail_confirmations?: AgentMailConfirmation[];
   conversation_id?: string;
   conversation_title?: string;
 }

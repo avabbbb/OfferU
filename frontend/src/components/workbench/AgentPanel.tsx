@@ -52,6 +52,7 @@ import {
   type AgentConversationSummary,
   type AgentJobCard,
   type AgentMailConfirmation,
+  mailConfirmationsOf,
   type AgentResponse,
   type AgentRunRecord,
   type AgentToolCall,
@@ -293,7 +294,8 @@ function toPanelResponse(response: AgentRunResponse): AgentResponse {
     stage_signals: guardian.stage_signals,
     alerts: guardian.alerts,
     proactive_suggestions: guardian.proactive_suggestions,
-    mail_confirmation: (response.run.final_result?.mail_confirmation as AgentResponse["mail_confirmation"]) ?? null,
+    mail_confirmation: mailConfirmationsOf(response.run.final_result)[0] ?? null,
+    mail_confirmations: mailConfirmationsOf(response.run.final_result),
     conversation_id: response.conversation_id,
     conversation_title: response.conversation_title,
   };
@@ -466,8 +468,8 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
   const latestResponse = useMemo(() => {
     return [...messages].reverse().find((message) => message.response)?.response;
   }, [messages]);
-  const activeMailConfirmation = (activeRun?.final_result?.mail_confirmation as AgentMailConfirmation | undefined) ?? null;
-  const inlineMailConfirmation = messages.some((message) => Boolean(message.response?.mail_confirmation));
+  const activeMailConfirmations = mailConfirmationsOf(activeRun?.final_result);
+  const inlineMailConfirmation = messages.some((message) => mailConfirmationsOf(message.response).length > 0);
 
   const latestMode = latestResponse?.mode || "ready";
   const latestStage = latestResponse?.user_stage || "unknown";
@@ -1684,9 +1686,9 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       <AgentMemoryDialog open={memoryOpen} onOpenChange={setMemoryOpen} />
       </div>
 
-      {activeMailConfirmation && !inlineMailConfirmation && !loading && (
-        <div className="px-3 pb-2" data-testid="agent-mail-confirm-persisted">
-          <AgentMailConfirm confirmation={activeMailConfirmation} />
+      {activeMailConfirmations.length > 0 && !inlineMailConfirmation && !loading && (
+        <div className="flex flex-col gap-2 px-3 pb-2" data-testid="agent-mail-confirm-persisted">
+          {activeMailConfirmations.map((confirmation) => <AgentMailConfirm key={confirmation.doc_id} confirmation={confirmation} />)}
         </div>
       )}
       {pendingActionCount > 0 && (
@@ -2074,7 +2076,7 @@ function PanelMessageBubble({
               <CareerPathList paths={response.career_paths} />
             )}
             {response.job_cards && response.job_cards.length > 0 && <JobCardList jobs={response.job_cards} />}
-            {response.mail_confirmation && <AgentMailConfirm confirmation={response.mail_confirmation} />}
+            {mailConfirmationsOf(response).map((confirmation) => <AgentMailConfirm key={confirmation.doc_id} confirmation={confirmation} />)}
             {response.next_steps && response.next_steps.length > 0 && (
               <ul className="space-y-1 pl-1 text-[length:var(--agent-fs-sm)] leading-relaxed text-[var(--foreground-soft)]">
                 {response.next_steps.map((step) => (
