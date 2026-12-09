@@ -807,6 +807,9 @@ export async function overview(store: CoreStore, ctx: CoreContext): Promise<Over
       nextStep = { title: "写一份简历", why: "从档案生成一份，再按岗位改", link: "/resume" };
     } else if (!jobs.length) {
       nextStep = { title: "存几个想投的岗位", why: "还没有岗位，OfferU 没法帮你安排", link: "/jobs" };
+    } else if (statuses.ready.length) {
+      const job = statuses.ready[statuses.ready.length - 1];
+      nextStep = { title: `投递「${label(job)}」`, why: `有 ${statuses.ready.length} 个岗位材料已备齐、待投（要你本人去投）`, link: `/jobs/${job.id}` };
     } else if (statuses.saved.length) {
       const job = statuses.saved[statuses.saved.length - 1];
       nextStep = { title: `投递「${label(job)}」`, why: `还有 ${statuses.saved.length} 个岗位没投`, link: `/jobs/${job.id}` };

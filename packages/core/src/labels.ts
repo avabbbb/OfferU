@@ -8,6 +8,8 @@ export const USER_ACTOR = "你";
 
 export const JOB_STATUS: Record<JobStatus, string> = {
   saved: "想投",
+  // 待投（演示闭环 M2，2026-12-09）：材料齐了、等用户自己去投。saved 保留原义「想投」，不迁移、不改名。
+  ready: "待投",
   applied: "已投递",
   test: "笔试 / 测评",
   interview: "面试中",
@@ -55,7 +57,7 @@ export const TYPE_LABEL: Record<RecordType, string> = {
   doc: "文档",
 };
 
-export const JOB_ORDER: JobStatus[] = ["saved", "applied", "test", "interview", "offer"];
+export const JOB_ORDER: JobStatus[] = ["saved", "ready", "applied", "test", "interview", "offer"];
 export const JOB_FROZEN: JobStatus[] = ["offer", "rejected", "closed"];
 
 export function isRecordType(value: unknown): value is RecordType {

@@ -60,7 +60,7 @@ export const LEAD_STALE_PATTERNS: RegExp[] = [
 export const AGENT_CONFIRM_STATUSES: JobStatus[] = ["applied"];
 
 /** stale 线索不能被 Agent 推进到这些状态（返回 conflict）。 */
-export const AGENT_STALE_BLOCKED: JobStatus[] = ["applied"];
+export const AGENT_STALE_BLOCKED: JobStatus[] = ["ready", "applied"];
 
 export function isLeadVerification(value: unknown): value is LeadVerification {
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(LEAD_VERIFICATION, value);

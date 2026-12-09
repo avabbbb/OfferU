@@ -24,11 +24,12 @@ describe("分组依据", () => {
     expect(boardGroupField({ group: ["tags"] })).toBe("status");
   });
 
-  it("按状态：七列都在（空列也在），列内保持传入顺序，颜色和表格一致", () => {
+  it("按状态：八列都在（含「待投」，空列也在），列内保持传入顺序，颜色和表格一致", () => {
     const cols = boardColumns(JOBS, "status");
-    expect(cols.map((c) => c.value)).toEqual(["saved", "applied", "test", "interview", "offer", "rejected", "closed"]);
-    expect(cols[1].jobs.map((j) => j.id)).toEqual([1, 3]);
-    expect(cols[1]).toMatchObject({ key: "status=applied", label: "已投递", tone: "brown" });
+    expect(cols.map((c) => c.value)).toEqual(["saved", "ready", "applied", "test", "interview", "offer", "rejected", "closed"]);
+    expect(cols[1]).toMatchObject({ key: "status=ready", label: "待投" });
+    expect(cols[2].jobs.map((j) => j.id)).toEqual([1, 3]);
+    expect(cols[2]).toMatchObject({ key: "status=applied", label: "已投递", tone: "brown" });
     expect(cols.some((c) => c.value === null)).toBe(false);
   });
 

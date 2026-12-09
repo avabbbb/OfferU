@@ -2,7 +2,7 @@
 // No DOM, React, localforage, or fetch here: this is the portable layer.
 
 export type RecordType = "profile" | "memory" | "job" | "event" | "doc";
-export type JobStatus = "saved" | "applied" | "test" | "interview" | "offer" | "rejected" | "closed";
+export type JobStatus = "saved" | "ready" | "applied" | "test" | "interview" | "offer" | "rejected" | "closed";
 export type EventKind = "todo" | "deadline" | "test" | "interview";
 export type MemoryKind = "experience" | "project" | "education" | "skill" | "award" | "preference" | "note";
 export type DocKind =

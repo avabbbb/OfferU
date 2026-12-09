@@ -55,7 +55,7 @@ const TOOLS = [
         type: "object",
         properties: {
           type: { type: "string", enum: ["profile", "memory", "job", "event", "doc"] },
-          status: { type: "string", enum: ["saved", "applied", "test", "interview", "offer", "rejected", "closed"] },
+          status: { type: "string", enum: ["saved", "ready", "applied", "test", "interview", "offer", "rejected", "closed"] },
           kind: { type: "string" },
           job_id: { type: "number" },
           done: { type: "boolean" },

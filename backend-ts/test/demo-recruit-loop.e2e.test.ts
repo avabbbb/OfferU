@@ -16,7 +16,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { JOB_STATUS, nowIso, saveRecord, todayIso, type LlmMessage } from "@offeru/core";
+import { JOB_ORDER, JOB_STATUS, nowIso, saveRecord, todayIso, type LlmMessage } from "@offeru/core";
 
 import { createApp } from "../src/app";
 import { HandoffLlm, HandoffPending } from "../src/handoff";
@@ -275,15 +275,42 @@ describe("S1 正常路径（主路径）", () => {
     for (const q of detail!.slice(0, 3)) expect(Boolean(q.evidence_jd) || q.memory_ids.length > 0).toBe(true);
   });
 
-  gap("M5 存为「待投」：status=ready（待投），记一条可撤销改动", async () => {
+  it("M5 存为「待投」：status=ready（待投），记一条可撤销改动", async () => {
     expect(jobId).toBeGreaterThan(0);
     expect((JOB_STATUS as Record<string, string>).ready).toBe("待投");
     const out = await callTool("save", { type: "job", id: jobId, data: { status: "ready" } }, { store }, AGENT) as Any;
     expect(out.record.status).toBe("ready");
     expect(out.change_id).toBeGreaterThan(0);
+    const change = (await store.changes(10_000)).find((c) => c.id === out.change_id);
+    expect(change?.summary).toContain("待投");
   });
 
-  gap("M6 工作台读回：按「待投」列出岗位，带线索字段、评估、简历、面试题", async () => {
+  it("M5b「待投」是独立状态：saved 仍是「想投」且是新建默认；顺序 想投 → 待投 → 已投递；Agent 改的可撤销、Agent 不能回退", async () => {
+    expect(JOB_STATUS.saved).toBe("想投");
+    expect(JOB_ORDER.slice(0, 3)).toEqual(["saved", "ready", "applied"]);
+    const other = new SqliteCoreStore(":memory:");
+    try {
+      const job = (await callTool("save", { type: "job", data: { company: "某测试公司", title: "产品实习生" } }, { store: other }, AGENT) as Any).record;
+      expect(job.status).toBe("saved");
+      const moved = await callTool("save", { type: "job", id: job.id, data: { status: "ready" } }, { store: other }, AGENT) as Any;
+      expect(moved.record.status).toBe("ready");
+      await expect(callTool("save", { type: "job", id: job.id, data: { status: "saved" } }, { store: other }, AGENT)).rejects.toMatchObject({ code: "forbidden" });
+      // 用户自己可以改回
+      expect((await callTool("save", { type: "job", id: job.id, data: { status: "saved" } }, { store: other }, USER) as Any).record.status).toBe("saved");
+      // Agent 的「待投」可以撤销回「想投」
+      const redo = await callTool("save", { type: "job", id: job.id, data: { status: "ready" } }, { store: other }, AGENT) as Any;
+      await callTool("undo", { change_id: redo.change_id }, { store: other }, USER);
+      expect((await other.get("job", job.id))?.status).toBe("saved");
+      await callTool("save", { type: "job", id: job.id, data: { status: "ready" } }, { store: other }, USER);
+      const ov = await callTool("overview", {}, { store: other }, USER) as Any;
+      expect(ov.jobs.ready).toBe(1);
+      expect(ov.jobs.saved).toBe(0);
+    } finally {
+      other.close();
+    }
+  });
+
+  it("M6 工作台读回：按「待投」列出岗位，带线索字段、评估、简历、面试题", async () => {
     const post = http(store);
     const listed = await post("list", { type: "job", status: "ready" });
     expect(listed.status).toBe(200);

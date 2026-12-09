@@ -230,7 +230,7 @@ function ExtensionCompose({ job, doc, caps, onChoose, missing, onRewrite, mailto
         <p className="jb-mail-sent" role="status">
           <Pill tone="blue">已打开</Pill>
           草稿在{label}的新标签页里。检查收件人和附件后，在{label}里点发送。
-          {job.status === "saved" && !marked && <button type="button" className="jb-text" onClick={() => void markApplied()}>已发出？标为已投递</button>}
+          {(job.status === "saved" || job.status === "ready") && !marked && <button type="button" className="jb-text" onClick={() => void markApplied()}>已发出？标为已投递</button>}
           {marked && <span>已标为已投递</span>}
         </p>
       ) : (
@@ -458,10 +458,10 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
       ? { key: "evaluate", label: evaluate.label || "评估这个岗位", hint: "看匹配度、风险和要补的证据", run: () => void evaluate.run(), disabled: evaluate.busy }
       : !resumes.length
         ? { key: "tailor", label: tailor.state || "按 JD 定制简历", hint: "复制主简历，按这份 JD 改写", run: () => void tailor.run(), disabled: tailor.busy }
-        : job.status === "saved" && mailPending
+        : (job.status === "saved" || job.status === "ready") && mailPending
           // 确认卡里的「确认发送」是这一屏唯一的墨黑按钮，这里只带路。
           ? { key: "mail-send", label: "核对投递邮件", hint: "草稿在邮箱草稿箱里，你点「确认发送」才会发出", run: () => reveal("assist"), quiet: true }
-          : job.status === "saved"
+          : job.status === "saved" || job.status === "ready"
           ? job.url
             ? { key: "apply", label: "去官网投递", hint: "投完把阶段改成「已投递」", href: job.url }
             : { key: "mail", label: "写投递邮件", hint: "发送前会先给你看草稿", run: () => reveal("assist", () => setMailKick((n) => n + 1)) }
