@@ -152,7 +152,7 @@ export function AgentMemoryDialog({
       title="Agent 长期记忆"
       description="查看 Agent 当前记住了什么、确认待生效经历、添加偏好规则，或随时让它忘记某条内容（所有改动可撤销）。"
     >
-      <div className="max-h-[65vh] space-y-5 overflow-y-auto pr-1" data-testid="agent-memory-dialog">
+      <div className="max-h-[65dvh] space-y-5 overflow-y-auto pr-1" data-testid="agent-memory-dialog">
         {feedback && <p role="status" className="text-xs text-[var(--ou-tone-green-text)]">{feedback}</p>}
         {error && <p role="alert" className="text-xs text-[var(--ou-tone-red-text)]">{error}</p>}
 

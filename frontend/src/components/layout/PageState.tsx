@@ -33,7 +33,7 @@ export function PageLoading({ label = "正在翻开这一页…", rows = 3 }: { 
 /** Data failed to load: say so on a warm hand-drawn sheet, keep the user's place, offer a retry. */
 export function PageError({ title, error, onRetry }: { title: string; error: unknown; onRetry?: () => void }) {
   return (
-    <div className="grid min-h-[50vh] place-items-center px-4 py-10">
+    <div className="grid min-h-[50dvh] place-items-center px-4 py-10">
       <section className="ou-sheet relative w-full max-w-md p-6" role="alert" data-testid="page-error">
         <OfferULogo compact className="mb-3" />
         <h1 className="text-[length:var(--ou-type-section)] font-semibold text-[var(--ou-text-primary)]">{title}</h1>

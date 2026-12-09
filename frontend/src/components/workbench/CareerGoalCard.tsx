@@ -310,7 +310,7 @@ export function CareerGoalCard() {
         title="公开渠道岗位机会发现"
         description="基于你的长期职业目标搜索公开官网招聘信息，自动跳过风控平台与已收藏岗位；入库和投递完全由你确认。"
       >
-        <div className="max-h-[60vh] space-y-3 overflow-y-auto pr-1">
+        <div className="max-h-[60dvh] space-y-3 overflow-y-auto pr-1">
           {busy && <p className="text-xs text-[var(--ou-text-secondary)]">正在检索公开招聘渠道并比对目标匹配度…</p>}
           {discoverError && <p role="alert" className="text-xs text-[var(--ou-tone-red-text)]">{discoverError}</p>}
           {discovery && (

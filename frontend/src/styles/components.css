@@ -97,7 +97,7 @@
 .ou-menu .ou-menu-subtrigger[data-state="open"] { background: var(--ou-capsule-bg); box-shadow: var(--ou-capsule-shadow); }
 .ou-menu .ou-menu-subtrigger[data-state="open"] .ou-menu-text { opacity: 1; }
 /* 候选列表（ListboxPopover）：同一块玻璃，限高滚动；宽度跟输入框走但不超过一屏。 */
-.ou-listbox { width: min(24rem, calc(100vw - 2 * var(--ou-space-4))); max-height: min(22rem, 60vh); overflow-y: auto; }
+.ou-listbox { width: min(24rem, calc(100vw - 2 * var(--ou-space-4))); max-height: min(22rem, 60vh); max-height: min(22rem, 60dvh); overflow-y: auto; }
 .ou-listbox-list { outline: none; }
 .ou-listbox-empty { padding: var(--ou-space-2) var(--ou-space-3); font-size: var(--ou-type-sm); color: var(--ou-text-tertiary); }
 .ou-menu-heading { padding: var(--ou-space-2) var(--ou-space-3) var(--ou-space-1); font-size: var(--ou-type-xs); color: var(--ou-text-primary); opacity: var(--ou-alpha-faint); }
