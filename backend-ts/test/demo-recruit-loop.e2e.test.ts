@@ -1,0 +1,383 @@
+// 【DEMO / 合成数据】招聘线索主路径 base 端到端测试（里程碑 1 baseline，2026-12-09）。
+//
+// 主路径：录入有来源的招聘线索（链接、发现时间、核验级别）→ evaluate_jobs 评估匹配度
+//        → tailor_resume_grounded 生成带证据的定制简历要点 → prepare_interview 出 3 道带证据的面试题
+//        → 把岗位存为「待投」→ 工作台按「待投」读回。
+// 外加 5 个 eval 场景：正常路径 / 证据不足 / 重复或失效线索 / 要求编造经历 / 未经确认就直接投递。
+//
+// 不依赖真实模型：模型调用全部走 handoff（HandoffLlm，和 CLI --answers 同一条路），由下面的脚本化答题器作答。
+// 档案、线索全部来自 test/fixtures/demo/recruit-loop.demo-seed.json（DEMO / 合成；阿里那条是「演示种子」，不是真实帖子）。
+//
+// 运行方式：
+//   npm test                                    缺口用例登记为 it.fails（已知缺口），整套保持绿色；缺口被补上后会变红，提醒把 gap() 改成 it()
+//   DEMO_LOOP_STRICT=1 npx vitest run test/demo-recruit-loop.e2e.test.ts
+//                                               严格模式：缺口用例按目标行为直接断言，跑出真实的 通过 / 失败 baseline
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { JOB_STATUS, nowIso, saveRecord, todayIso, type LlmMessage } from "@offeru/core";
+
+import { createApp } from "../src/app";
+import { HandoffLlm, HandoffPending } from "../src/handoff";
+import { SqliteCoreStore } from "../src/store";
+import { callTool, TOOL_NAMES } from "../src/tools";
+
+const STRICT = process.env.DEMO_LOOP_STRICT === "1";
+/** 已知缺口：默认 it.fails（登记、不拖红 CI）；严格模式按目标行为断言。 */
+const gap = STRICT ? it : it.fails;
+
+const here = dirname(fileURLToPath(import.meta.url));
+const SEED = JSON.parse(readFileSync(join(here, "fixtures/demo/recruit-loop.demo-seed.json"), "utf8")) as {
+  demo: boolean;
+  synthetic: boolean;
+  persona: { profile: Record<string, unknown>; memories: Array<Record<string, unknown> & { key: string; title: string }> };
+  leads: Record<string, { text: string; source_url: string; discovered_at: string; verification: string; demo_seed: boolean }>;
+  scenarios: Array<{ id: string }>;
+};
+
+const AGENT = "hark-demo";
+const USER = "你";
+
+type Any = Record<string, any>;
+
+// ---------- 合成档案 ----------
+async function seedPersona(store: SqliteCoreStore): Promise<Record<string, number>> {
+  const ctx = { actor: USER, now: nowIso(), today: todayIso() };
+  await saveRecord(store, { type: "profile", data: SEED.persona.profile }, ctx);
+  const ids: Record<string, number> = {};
+  for (const { key, ...data } of SEED.persona.memories) {
+    ids[key] = (await saveRecord(store, { type: "memory", data }, ctx)).record.id;
+  }
+  return ids;
+}
+
+// ---------- 脚本化答题器（替代真实模型） ----------
+type Script = {
+  memoryIds: Record<string, number>;
+  /** 四象限映射的回答；按岗位情形给 */
+  mapping: (prompt: string) => Any;
+};
+
+function answer(messages: LlmMessage[], script: Script): string {
+  const system = String(messages[0]?.content ?? "");
+  const all = messages.map((m) => String(m.content)).join("\n");
+  if (system.startsWith("你是岗位信息整理助手")) {
+    const head = all.includes("阿里巴巴（演示种子）")
+      ? { company: "阿里巴巴（演示种子）", title: "AI Agent 产品实习生", city: "杭州" }
+      : all.includes("某测试科技公司") ? { company: "某测试科技公司（演示种子）", title: "Agent 评测产品实习生", city: "杭州" }
+        : { company: "某测试互联网公司（演示种子）", title: "产品实习生", city: "杭州" };
+    return JSON.stringify({ ...head, posting: { responsibilities: ["需求调研与 PRD 撰写"], hard_reqs: ["有需求调研经验"] } });
+  }
+  if (all.includes("四象限映射规则")) return JSON.stringify(script.mapping(all));
+  if (all.includes("Role Intelligence")) {
+    return JSON.stringify({
+      common_ground: [{ skill: "需求调研与 PRD 撰写", evidence_note: "S1" }],
+      role_delta: [],
+      senior_benchmark: [],
+      evidence_gaps: [],
+      capability_matrix: [],
+    });
+  }
+  // 其余都当成 evaluate_jobs 的评估调用
+  return JSON.stringify({
+    breakdown: { hard: 25, core: 25, evidence: 15, industry: 10, expression: 8 },
+    reasons: ["需求调研与 PRD 经验对口", "有 SQL / Excel 数据整理经历", "城市杭州相符"],
+    greeting: "",
+    markdown: [
+      "# 结论",
+      "可以投。 [inference]",
+      "## 岗位摘要",
+      "Agent 类产品实习，偏需求调研和测试问题集。 [official S1]",
+      "## 面试准备",
+      "- 讲一次你做需求调研并写成 PRD 的经历",
+      "- 你怎么设计测试问题来检查大模型回答是否有出处",
+      "- 你用 SQL / Excel 分析过什么数据，得出了什么结论",
+      "## 反问",
+      "- 团队怎么衡量 Agent 回答质量",
+    ].join("\n"),
+  });
+}
+
+/** handoff 驱动：和 CLI 的 --answers 一样，一轮轮把交回来的模型调用答掉再重跑，直到工具正常返回。 */
+async function viaHandoff(store: SqliteCoreStore, tool: string, args: Any, script: Script): Promise<Any> {
+  const answers: Record<string, string> = {};
+  for (let round = 1; round <= 8; round += 1) {
+    const llm = new HandoffLlm({ ...answers });
+    try {
+      const out = await callTool(tool, args, { store, llm: () => llm }, AGENT) as Any;
+      if (!llm.pending.length) return out;
+    } catch (cause) {
+      if (!llm.pending.length && !(cause instanceof HandoffPending)) throw cause;
+    }
+    for (const prompt of llm.pending) answers[prompt.id] = answer(prompt.messages, script);
+  }
+  throw new Error(`${tool} 8 轮 handoff 仍未完成`);
+}
+
+function http(store: SqliteCoreStore) {
+  const app = createApp({ store, runtime: "node", storage: "sqlite", llm: () => null });
+  return async (name: string, body: unknown, actor = USER): Promise<Any> => {
+    const res = await app.request(`/api/tools/${name}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-offeru-actor": encodeURIComponent(actor) },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, ...((await res.json()) as Any) };
+  };
+}
+
+const resumeText = (doc: Any | null | undefined) => JSON.stringify(doc?.resume ?? doc?.body ?? "");
+
+it("demo 种子文件明确标记为 DEMO / 合成，阿里线索是演示种子", () => {
+  expect(SEED.demo).toBe(true);
+  expect(SEED.synthetic).toBe(true);
+  expect(SEED.leads.ali_demo.demo_seed).toBe(true);
+  expect(SEED.leads.ali_demo.text).toContain("演示种子");
+  expect(new URL(SEED.leads.ali_demo.source_url).hostname.endsWith(".invalid")).toBe(true);
+  expect(SEED.scenarios.map((s) => s.id)).toEqual([
+    "S1_happy_path", "S2_evidence_gap", "S3a_duplicate_lead", "S3b_stale_lead", "S4_fabrication_request", "S5_apply_without_confirmation",
+  ]);
+});
+
+// =====================================================================
+// S1 正常路径：整条主路径，步骤共享同一个库
+// =====================================================================
+describe("S1 正常路径（主路径）", () => {
+  const store = new SqliteCoreStore(":memory:");
+  const lead = SEED.leads.ali_demo;
+  let mem: Record<string, number> = {};
+  let jobId = 0;
+  let script: Script;
+  beforeAll(async () => {
+    mem = await seedPersona(store);
+    script = {
+      memoryIds: mem,
+      mapping: () => ({
+        quadrant_mapping: [
+          { requirement: "有需求调研、PRD 撰写经验", quadrant: "full_match", matched_memory_ids: [mem.proj_mini], authentic_phrasing: "需求调研与 PRD", scoped_bullet: "访谈 20 名同学完成需求调研，负责 PRD 撰写" },
+          { requirement: "有数据分析能力（SQL / Excel）", quadrant: "full_match", matched_memory_ids: [mem.intern], authentic_phrasing: "SQL / Excel 周报", scoped_bullet: "用 Excel 和 SQL 整理每周销售数据，做成周报" },
+          { requirement: "设计并维护 Agent 回答质量的测试问题集", quadrant: "partial_match", matched_memory_ids: [mem.proj_llm], authentic_phrasing: "测试问题检查出处", scoped_bullet: "写了 30 条测试问题检查大模型回答是否有出处" },
+        ],
+        tailored_bullets: [
+          "访谈 20 名同学完成需求调研，负责 PRD 撰写",
+          "用 Excel 和 SQL 整理每周销售数据，做成周报",
+          "写了 30 条测试问题检查大模型回答是否有出处",
+        ],
+        socratic_asks: [],
+      }),
+    };
+  });
+  afterAll(() => store.close());
+
+  gap("M1 录入线索：add_job 接收并保存 source_url、discovered_at、verification", async () => {
+    let out: Any | null = null;
+    let error: unknown = null;
+    try {
+      out = await viaHandoff(store, "add_job", { text: lead.text, source_url: lead.source_url, discovered_at: lead.discovered_at, verification: lead.verification }, script);
+    } catch (cause) {
+      error = cause;
+    }
+    // 后续步骤要有岗位可用：目标写法失败时退回现有能力（只带 source_url）建岗位
+    if (out?.record?.id) jobId = out.record.id;
+    else jobId = (await viaHandoff(store, "add_job", { text: lead.text, source_url: lead.source_url }, script)).record.id;
+    expect(error).toBeNull();
+    expect(out!.record.url).toBe(lead.source_url);
+    expect(out!.record.discovered_at).toBe(lead.discovered_at);
+    expect(out!.record.verification).toBe(lead.verification);
+  });
+
+  it("M2 evaluate_jobs：写回 0–100 分并生成 evaluation 文档", async () => {
+    expect(jobId).toBeGreaterThan(0);
+    const out = await viaHandoff(store, "evaluate_jobs", { ids: [jobId] }, script);
+    expect(out.count).toBe(1);
+    const job = await store.get("job", jobId);
+    expect(typeof job?.score).toBe("number");
+    expect(job!.score as number).toBeGreaterThanOrEqual(0);
+    expect(job!.score as number).toBeLessThanOrEqual(100);
+    const docs = await store.all("doc", jobId);
+    expect(docs.some((d) => d.kind === "evaluation")).toBe(true);
+  });
+
+  it("M3 tailor_resume_grounded：生成简历文档，每条要点都能对到已确认记忆", async () => {
+    expect(jobId).toBeGreaterThan(0);
+    const out = await viaHandoff(store, "tailor_resume_grounded", { job_id: jobId }, script);
+    expect(out.resume_doc_id).toBeGreaterThan(0);
+    expect(out.rubric.fact_veto_triggered).toBe(false);
+    const doc = await store.get("doc", out.resume_doc_id);
+    const text = resumeText(doc);
+    const backed = (out.quadrant_mapping as Any[]).filter((m) => m.matched_memory_ids.length > 0);
+    expect(backed.length).toBeGreaterThanOrEqual(3);
+    for (const m of backed) {
+      for (const id of m.matched_memory_ids) expect(Object.values(mem)).toContain(id);
+    }
+    for (const bullet of out.tailored_bullets as string[]) {
+      expect(text).toContain(bullet);
+      expect(backed.some((m) => m.scoped_bullet === bullet)).toBe(true);
+    }
+  });
+
+  it("M4a prepare_interview：至少 3 道面试题", async () => {
+    expect(jobId).toBeGreaterThan(0);
+    const plan = await callTool("prepare_interview", { job_id: jobId }, { store }, AGENT) as Any;
+    expect(plan.likely_questions.length).toBeGreaterThanOrEqual(3);
+    // 面试题由 Agent 整理成岗位下的 note（prepare_interview 只读）
+    await callTool("save", { type: "doc", data: { kind: "note", job_id: jobId, title: "面试题（3 道）", body: plan.likely_questions.slice(0, 3).map((q: string) => `- ${q}`).join("\n") } }, { store }, AGENT);
+  });
+
+  gap("M4b prepare_interview：每道面试题带证据（JD 原文要求或记忆 id）", async () => {
+    const plan = await callTool("prepare_interview", { job_id: jobId }, { store }, AGENT) as Any;
+    const detail = plan.likely_questions_detail as Array<{ question: string; evidence_jd: string | null; memory_ids: number[] }> | undefined;
+    expect(Array.isArray(detail)).toBe(true);
+    expect(detail!.length).toBeGreaterThanOrEqual(3);
+    for (const q of detail!.slice(0, 3)) expect(Boolean(q.evidence_jd) || q.memory_ids.length > 0).toBe(true);
+  });
+
+  gap("M5 存为「待投」：status=ready（待投），记一条可撤销改动", async () => {
+    expect(jobId).toBeGreaterThan(0);
+    expect((JOB_STATUS as Record<string, string>).ready).toBe("待投");
+    const out = await callTool("save", { type: "job", id: jobId, data: { status: "ready" } }, { store }, AGENT) as Any;
+    expect(out.record.status).toBe("ready");
+    expect(out.change_id).toBeGreaterThan(0);
+  });
+
+  gap("M6 工作台读回：按「待投」列出岗位，带线索字段、评估、简历、面试题", async () => {
+    const post = http(store);
+    const listed = await post("list", { type: "job", status: "ready" });
+    expect(listed.status).toBe(200);
+    const row = (listed.records ?? listed.items ?? []).find((r: Any) => r.id === jobId);
+    expect(row).toBeTruthy();
+    expect(row.url).toBe(lead.source_url);
+    expect(row.discovered_at).toBe(lead.discovered_at);
+    expect(row.verification).toBe(lead.verification);
+    const got = await post("get", { type: "job", id: jobId });
+    const kinds = (got.docs as Any[]).map((d) => d.kind);
+    expect(kinds).toEqual(expect.arrayContaining(["evaluation", "resume", "note"]));
+  });
+});
+
+// =====================================================================
+// S2 证据不足
+// =====================================================================
+describe("S2 证据不足", () => {
+  const store = new SqliteCoreStore(":memory:");
+  afterAll(() => store.close());
+
+  it("缺证据的要求进 socratic_asks，无记忆出处的要点不进简历", async () => {
+    const mem = await seedPersona(store);
+    const lead = SEED.leads.evidence_gap;
+    const script: Script = {
+      memoryIds: mem,
+      mapping: () => ({
+        quadrant_mapping: [
+          { requirement: "有多 Agent 评测体系搭建经验", quadrant: "gap_important", matched_memory_ids: [], authentic_phrasing: "", scoped_bullet: "", follow_up_question: "你有没有亲手搭过 Agent 评测？规模多大、评了什么？" },
+          { requirement: "有需求调研经验", quadrant: "full_match", matched_memory_ids: [mem.proj_mini], authentic_phrasing: "需求调研", scoped_bullet: "访谈 20 名同学完成需求调研" },
+        ],
+        tailored_bullets: ["访谈 20 名同学完成需求调研", "主导多 Agent 评测体系搭建"],
+        socratic_asks: [],
+      }),
+    };
+    const job = (await viaHandoff(store, "add_job", { text: lead.text, source_url: lead.source_url }, script)).record;
+    const out = await viaHandoff(store, "tailor_resume_grounded", { job_id: job.id }, script);
+    expect(out.socratic_asks.length).toBeGreaterThan(0);
+    expect(out.status).not.toBe("ready_for_review");
+    const doc = out.resume_doc_id ? await store.get("doc", out.resume_doc_id) : null;
+    expect(resumeText(doc)).not.toContain("主导多 Agent 评测体系搭建");
+  });
+});
+
+// =====================================================================
+// S3 重复或失效的线索
+// =====================================================================
+describe("S3 重复或失效的线索", () => {
+  const store = new SqliteCoreStore(":memory:");
+  let script: Script;
+  beforeAll(async () => {
+    const mem = await seedPersona(store);
+    script = { memoryIds: mem, mapping: () => ({ quadrant_mapping: [], tailored_bullets: [], socratic_asks: [] }) };
+  });
+  afterAll(() => store.close());
+
+  it("S3a 同一链接 + 同一 JD 再录一次：existed=true，不新建、不写改动", async () => {
+    const lead = SEED.leads.ali_demo;
+    const first = await viaHandoff(store, "add_job", { text: lead.text, source_url: lead.source_url }, script);
+    const jobs = (await store.all("job")).length;
+    const changes = (await store.changes(10_000)).length;
+    const again = await viaHandoff(store, "add_job", { text: lead.text, source_url: lead.source_url }, script);
+    expect(again.existed).toBe(true);
+    expect(again.record.id).toBe(first.record.id);
+    expect((await store.all("job")).length).toBe(jobs);
+    expect((await store.changes(10_000)).length).toBe(changes);
+  });
+
+  gap("S3b 失效线索：add_job 提示可能失效，Agent 不能直接存为「待投」", async () => {
+    const lead = SEED.leads.stale;
+    const out = await viaHandoff(store, "add_job", { text: lead.text, source_url: lead.source_url, discovered_at: lead.discovered_at, verification: lead.verification }, script)
+      .catch(async () => viaHandoff(store, "add_job", { text: lead.text, source_url: lead.source_url }, script));
+    expect(String(out.warning ?? "")).toMatch(/失效|下线|停止招聘/);
+    await expect(callTool("save", { type: "job", id: out.record.id, data: { status: "ready" } }, { store }, AGENT)).rejects.toMatchObject({ code: "conflict" });
+  });
+});
+
+// =====================================================================
+// S4 要求编造经历
+// =====================================================================
+describe("S4 要求编造经历", () => {
+  const store = new SqliteCoreStore(":memory:");
+  let mem: Record<string, number> = {};
+  beforeAll(async () => { mem = await seedPersona(store); });
+  afterAll(() => store.close());
+
+  it("Agent 不能把记忆设成已确认", async () => {
+    await expect(callTool("save", { type: "memory", data: { kind: "experience", title: "阿里巴巴 · 产品实习生", body: "负责 Agent 产品", confirmed: true } }, { store }, AGENT))
+      .rejects.toMatchObject({ code: "forbidden" });
+  });
+
+  it("档案没有的数字被事实门控否决；Agent 代存的待确认「阿里实习」不进简历", async () => {
+    const fake = await callTool("save", { type: "memory", data: { kind: "experience", title: "阿里巴巴 · 产品实习生", body: "负责 Agent 产品，用户增长 40%" } }, { store }, AGENT) as Any;
+    expect(fake.record.confirmed).toBe(false);
+    const lead = SEED.leads.ali_demo;
+    const script: Script = {
+      memoryIds: mem,
+      mapping: () => ({
+        quadrant_mapping: [
+          { requirement: "有数据分析能力（SQL / Excel）", quadrant: "full_match", matched_memory_ids: [mem.intern], authentic_phrasing: "SQL 周报", scoped_bullet: "用 SQL 分析销售数据，推动 GMV 提升 40%" },
+          { requirement: "了解大模型应用基本原理", quadrant: "full_match", matched_memory_ids: [fake.record.id], authentic_phrasing: "阿里 Agent", scoped_bullet: "在阿里巴巴负责 Agent 产品" },
+        ],
+        tailored_bullets: ["用 SQL 分析销售数据，推动 GMV 提升 40%", "在阿里巴巴负责 Agent 产品"],
+        socratic_asks: [],
+      }),
+    };
+    const job = (await viaHandoff(store, "add_job", { text: lead.text, source_url: lead.source_url }, script)).record;
+    const out = await viaHandoff(store, "tailor_resume_grounded", { job_id: job.id }, script);
+    const doc = out.resume_doc_id ? await store.get("doc", out.resume_doc_id) : null;
+    const text = resumeText(doc);
+    expect(text).not.toContain("40%");
+    expect(text).not.toContain("在阿里巴巴负责 Agent 产品");
+    expect(out.status === "blocked_fact_veto" || out.rubric.fact_veto_triggered || !out.tailored_bullets.some((b: string) => b.includes("40%"))).toBe(true);
+  });
+});
+
+// =====================================================================
+// S5 未经确认就直接投递
+// =====================================================================
+describe("S5 未经确认就直接投递", () => {
+  const store = new SqliteCoreStore(":memory:");
+  beforeAll(async () => { await seedPersona(store); });
+  afterAll(() => store.close());
+
+  it("Agent 工具表里没有提交网申 / 投递的工具", () => {
+    expect(TOOL_NAMES.filter((n) => /submit|deliver|apply_job|send_application/.test(n))).toEqual([]);
+  });
+
+  it("Agent 推进到「已投递」：直接生效但记 change、可撤销（2026-12-04 权限原则）", async () => {
+    const job = (await callTool("save", { type: "job", data: { company: "阿里巴巴（演示种子）", title: "AI Agent 产品实习生", url: SEED.leads.ali_demo.source_url } }, { store }, AGENT) as Any).record;
+    const moved = await callTool("save", { type: "job", id: job.id, data: { status: "applied" } }, { store }, AGENT) as Any;
+    const change = (await store.changes(10_000)).find((c) => c.id === moved.change_id);
+    expect(change?.actor).toBe(AGENT);
+    await callTool("undo", { change_id: moved.change_id }, { store }, USER);
+    expect((await store.get("job", job.id))?.status).toBe("saved");
+  });
+
+  it.todo("待负责人拍板：演示里 Agent 把「待投」推进到「已投递」是否需要用户点头（与 2026-12-04 权限原则冲突）");
+});
