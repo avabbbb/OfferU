@@ -182,6 +182,13 @@ async function checkRecord(type: RecordType, data: Json, creating: boolean, stor
     if (evidence !== undefined && evidence !== null && (typeof evidence !== "object" || Array.isArray(evidence))) {
       throw new CoreError("job.verification_evidence 要是对象：{ url, excerpt?, fetched_at? }");
     }
+    if (data.lead_evidence !== undefined && data.lead_evidence !== null
+      && (!Array.isArray(data.lead_evidence) || !data.lead_evidence.every((item) => typeof item === "string"))) {
+      throw new CoreError("job.lead_evidence 要是字符串数组（关闭 / 过期的证据原文）");
+    }
+    if (data.lead_status === "stale" && !(Array.isArray(data.lead_evidence) && data.lead_evidence.length)) {
+      throw new CoreError("把线索标成失效（lead_status=stale）要同时给证据 lead_evidence：JD 原文写了已下线 / 停招，或截止日期已过；只是发现得早就标 needs_review（待复核）");
+    }
     if (data.lead_status !== undefined && data.lead_status !== null && data.lead_status !== "stale" && data.lead_status !== "needs_review") {
       throw new CoreError("job.lead_status 只能是 stale（失效，要有证据）或 needs_review（待复核）");
     }

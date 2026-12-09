@@ -67,7 +67,8 @@ function answer(messages: LlmMessage[], script: Script): string {
       ? { company: "阿里巴巴（演示种子）", title: "AI Agent 产品实习生", city: "杭州" }
       : all.includes("某测试科技公司") ? { company: "某测试科技公司（演示种子）", title: "Agent 评测产品实习生", city: "杭州" }
         : { company: "某测试互联网公司（演示种子）", title: "产品实习生", city: "杭州" };
-    return JSON.stringify({ ...head, posting: { responsibilities: ["需求调研与 PRD 撰写"], hard_reqs: ["有需求调研经验"] } });
+    const deadline = /截止日期：(\d{4}-\d{2}-\d{2})/.exec(all)?.[1];
+    return JSON.stringify({ ...head, ...(deadline ? { deadline } : {}), posting: { responsibilities: ["需求调研与 PRD 撰写"], hard_reqs: ["有需求调研经验"] } });
   }
   if (all.includes("四象限映射规则")) return JSON.stringify(script.mapping(all));
   if (all.includes("Role Intelligence")) {
@@ -137,7 +138,7 @@ it("demo 种子文件明确标记为 DEMO / 合成，阿里线索是演示种子
   expect(SEED.leads.ali_demo.text).toContain("演示种子");
   expect(new URL(SEED.leads.ali_demo.source_url).hostname.endsWith(".invalid")).toBe(true);
   expect(SEED.scenarios.map((s) => s.id)).toEqual([
-    "S1_happy_path", "S2_evidence_gap", "S3a_duplicate_lead", "S3b_stale_lead", "S4_fabrication_request", "S5_apply_without_confirmation",
+    "S1_happy_path", "S2_evidence_gap", "S3a_duplicate_lead", "S3b_stale_lead", "S3c_old_lead", "S4_fabrication_request", "S5_apply_without_confirmation",
   ]);
 });
 
@@ -379,12 +380,42 @@ describe("S3 重复或失效的线索", () => {
     expect((await store.changes(10_000)).length).toBe(changes);
   });
 
-  gap("S3b 失效线索：add_job 提示可能失效，Agent 不能直接存为「待投」", async () => {
+  it("S3b 失效线索：JD 写明已下线 / 停招 → stale + 证据原文 + warning；Agent 不能存为「待投」/「已投递」", async () => {
     const lead = SEED.leads.stale;
-    const out = await viaHandoff(store, "add_job", { text: lead.text, source_url: lead.source_url, discovered_at: lead.discovered_at, verification: lead.verification }, script)
-      .catch(async () => viaHandoff(store, "add_job", { text: lead.text, source_url: lead.source_url }, script));
-    expect(String(out.warning ?? "")).toMatch(/失效|下线|停止招聘/);
+    const out = await viaHandoff(store, "add_job", { text: lead.text, source_url: lead.source_url, discovered_at: lead.discovered_at, verification: lead.verification, demo: lead.demo }, script);
+    expect(String(out.warning ?? "")).toMatch(/失效/);
+    expect(out.record.lead_status).toBe("stale");
+    expect(out.record.lead_evidence.join("\n")).toContain("该职位已下线，停止招聘。");
     await expect(callTool("save", { type: "job", id: out.record.id, data: { status: "ready" } }, { store }, AGENT)).rejects.toMatchObject({ code: "conflict" });
+    await expect(callTool("save", { type: "job", id: out.record.id, data: { status: "applied" } }, { store }, AGENT)).rejects.toMatchObject({ code: "conflict" });
+    // 用户核实后自己改：照常生效
+    const mine = await callTool("save", { type: "job", id: out.record.id, data: { status: "ready" } }, { store }, USER) as Any;
+    expect(mine.record.status).toBe("ready");
+  });
+
+  it("S3b 截止日期已过也算过期证据：stale，证据写明截止日期", async () => {
+    const lead = SEED.leads.deadline_passed;
+    const out = await viaHandoff(store, "add_job", { text: lead.text, source_url: lead.source_url, discovered_at: lead.discovered_at, verification: lead.verification, demo: lead.demo }, script);
+    expect(out.record.lead_status).toBe("stale");
+    expect(out.record.lead_evidence.join("\n")).toMatch(/截止日期 2026-11-30 已过/);
+  });
+
+  it("S3c 旧线索：只是发现得早 → 只标「待复核」needs_review，不标失效，也不拦截", async () => {
+    const lead = SEED.leads.old_only;
+    const out = await viaHandoff(store, "add_job", { text: lead.text, source_url: lead.source_url, discovered_at: lead.discovered_at, verification: lead.verification, demo: lead.demo }, script);
+    expect(out.record.lead_status).toBe("needs_review");
+    expect(String(out.warning)).toMatch(/待复核/);
+    expect(String(out.warning)).toMatch(/不等于失效/);
+    expect(out.record.lead_evidence.join("\n")).toMatch(/超过 30 天/);
+    const moved = await callTool("save", { type: "job", id: out.record.id, data: { status: "ready" } }, { store }, AGENT) as Any;
+    expect(moved.record.status).toBe("ready");
+  });
+
+  it("S3d 不能空口标失效：lead_status=stale 必须带 lead_evidence", async () => {
+    const job = (await callTool("save", { type: "job", data: { company: "某测试公司", title: "运营实习生" } }, { store }, AGENT) as Any).record;
+    await expect(callTool("save", { type: "job", id: job.id, data: { lead_status: "stale" } }, { store }, AGENT)).rejects.toMatchObject({ code: "invalid" });
+    const ok = await callTool("save", { type: "job", id: job.id, data: { lead_status: "stale", lead_evidence: ["官网岗位页显示「该职位已关闭」"] } }, { store }, AGENT) as Any;
+    expect(ok.record.lead_status).toBe("stale");
   });
 });
 

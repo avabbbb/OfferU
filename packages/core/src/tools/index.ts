@@ -13,7 +13,8 @@ import {
   searchRecords,
   undoChange,
 } from "../operations";
-import { CoreError } from "../types";
+import { CoreError, type JobStatus } from "../types";
+import { agentStatusGate } from "../lead-policy";
 import { applyAnswer, draftEmail, reconcileMemory, splitResume } from "./apply";
 import {
   importMediaAsset,
@@ -641,6 +642,20 @@ export async function enrichChanges(deps: ToolDeps, jobIds: number[]): Promise<n
   return (result.change_ids as number[]).filter(Boolean);
 }
 
+/**
+ * Agent 改岗位状态的关口（lead-policy agentStatusGate）：失效线索不能被推进（conflict）。
+ * 用户本人（USER_ACTOR）在界面上改状态不经过这里。
+ */
+async function agentJobStatusGate(a: Args, d: ToolDeps): Promise<void> {
+  if (d.ctx.actor === USER_ACTOR || a.type !== "job" || typeof a.id !== "number") return;
+  const data = (a.data ?? {}) as Args;
+  if (typeof data.status !== "string") return;
+  const job = await d.store.get("job", a.id);
+  if (!job) return;
+  const gate = agentStatusGate(job, data.status as JobStatus);
+  if (gate?.gate === "conflict") throw new CoreError(gate.message, "conflict");
+}
+
 /** Tools whose whole implementation is runtime-agnostic and lives in core. */
 export const CORE_HANDLERS: Record<string, ToolHandler> = {
   overview: (_, d) => overview(d.store, d.ctx),
@@ -648,6 +663,7 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
   list: (a, d) => listRecords(d.store, a),
   get: (a, d) => getRecord(d.store, a),
   save: async (a, d) => {
+    await agentJobStatusGate(a, d);
     const out = await saveRecord(d.store, a, d.ctx) as unknown as Record<string, unknown>;
     const notes = Array.isArray(out.notes) ? out.notes as string[] : [];
     delete out.notes;

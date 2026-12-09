@@ -13,7 +13,7 @@
 //         证据记在 job.lead_evidence。Agent 不能把 stale 线索推进到 AGENT_STALE_BLOCKED 里的状态（conflict）。
 // 纯函数、无 node:* / DOM，浏览器与 Node 同用。
 
-import type { JobStatus, StoredRecord } from "./types";
+import type { JobStatus } from "./types";
 
 export type LeadVerification = "official" | "poster_original" | "unverified";
 
@@ -164,10 +164,11 @@ export type PendingConfirmation = {
  * Agent 改岗位状态前的关口（决策 1 + 失效线索）。
  * 返回 "conflict"（不允许，抛错）/ "confirm"（挂待确认项，不改状态）/ null（照常写）。
  */
-export function agentStatusGate(job: Pick<StoredRecord, "status"> & Record<string, unknown>, next: JobStatus): { gate: "conflict" | "confirm"; message: string } | null {
+export function agentStatusGate(job: Record<string, unknown>, next: JobStatus): { gate: "conflict" | "confirm"; message: string } | null {
   if (job.status === next) return null;
   if (job.lead_status === "stale" && AGENT_STALE_BLOCKED.includes(next)) {
-    const why = typeof job.lead_stale_reason === "string" && job.lead_stale_reason ? `（${job.lead_stale_reason}）` : "";
+    const evidence = Array.isArray(job.lead_evidence) ? job.lead_evidence.map(String).filter(Boolean) : [];
+    const why = evidence.length ? `（${evidence.join("；")}）` : "";
     return { gate: "conflict", message: `这条线索可能已失效${why}，Agent 不能直接推进；请用户先核实岗位还在招，再在岗位页手动改状态。` };
   }
   if (AGENT_CONFIRM_STATUSES.includes(next)) {

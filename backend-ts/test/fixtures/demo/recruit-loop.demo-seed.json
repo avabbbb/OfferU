@@ -47,6 +47,22 @@
       "source_url": "https://demo-seed.offeru.invalid/leads/closed-003",
       "discovered_at": "2026-09-01T09:00:00+08:00",
       "verification": "unverified"
+    },
+    "old_only": {
+      "_note": "只是发现得早、没有任何关闭证据：最多标「待复核」，不能标失效。",
+      "demo": true,
+      "text": "某测试教育公司（演示种子）用户研究实习生（杭州）\n【演示种子 · 合成线索】\n岗位职责：\n1. 组织用户访谈\n任职要求：\n1. 有需求调研经验",
+      "source_url": "https://demo-seed.offeru.invalid/leads/old-004",
+      "discovered_at": "2026-09-15T09:00:00+08:00",
+      "verification": "unverified"
+    },
+    "deadline_passed": {
+      "_note": "JD 写的截止日期已过：算过期证据，可以标失效。",
+      "demo": true,
+      "text": "某测试游戏公司（演示种子）策划实习生（杭州）\n【演示种子 · 合成线索】\n截止日期：2026-11-30\n任职要求：\n1. 有需求调研经验",
+      "source_url": "https://demo-seed.offeru.invalid/leads/deadline-005",
+      "discovered_at": "2026-11-20T09:00:00+08:00",
+      "verification": "unverified"
     }
   },
   "verification_levels": {
@@ -88,11 +104,21 @@
     },
     {
       "id": "S3b_stale_lead",
-      "name": "失效线索",
+      "name": "失效线索（有关闭 / 过期证据）",
       "lead": "stale",
+      "also": ["deadline_passed"],
       "expect": [
-        "JD 写明已下线 / 停止招聘，或发现时间超过 30 天：add_job 返回 warning 提示线索可能失效",
-        "失效线索不能被 Agent 直接存为「待投」（返回 conflict，需用户确认）"
+        "只有关闭或过期的证据才标失效：JD 原文写了已下线 / 停止招聘，或截止日期已过 → job.lead_status = stale，证据原文记在 job.lead_evidence，add_job 返回 warning",
+        "失效线索不能被 Agent 直接存为「待投」或「已投递」（返回 conflict，需用户核实后手动改）"
+      ]
+    },
+    {
+      "id": "S3c_old_lead",
+      "name": "旧线索（只是发现得早）",
+      "lead": "old_only",
+      "expect": [
+        "发现时间超过 30 天但没有关闭证据：最多标「待复核」job.lead_status = needs_review，不标失效，warning 写明不等于失效",
+        "待复核线索不拦截，用户核实后照常推进"
       ]
     },
     {

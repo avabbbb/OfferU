@@ -10,7 +10,7 @@ import { API_COMPANIES, findViaApi, hostOf, parseWant, splitName, type OfficialP
 import { fetchPage, hostIn, NO_SEARCH, PASTE_ONLY_DOMAINS, RESTRICTED_DOMAINS, type FetchPageResult, type SearchResult } from "./net";
 import { guard as runGuard, guardCounts, guardWarning, type GuardCounts } from "./posting-guard";
 import type { ToolDeps } from "./deps";
-import { assessLead, isDiscoveredAt, isLeadVerification } from "../lead-policy";
+import { assessLead, isDiscoveredAt, isLeadVerification, LEAD_STATUS } from "../lead-policy";
 
 const truthy = (value: unknown) => value !== null && value !== undefined && value !== "" && value !== false && value !== 0
   && !(Array.isArray(value) && !value.length)
@@ -197,6 +197,12 @@ export async function addJob(deps: ToolDeps, rawText: string, sourceUrl?: string
     notes: [warn, how ? `投递方式：${how}` : null].filter(Boolean).join("\n") || null,
     ...leadInfo,
   };
+  // 旧 / 失效线索（lead-policy）：有关闭或过期证据才标 stale（失效），证据记在 lead_evidence；只是发现得早 → needs_review（待复核）。
+  const freshness = assessLead(source, data.discovered_at, ctx.today, deadline);
+  if (freshness.status) {
+    data.lead_status = freshness.status;
+    data.lead_evidence = freshness.evidence;
+  }
   // official 而调用方没给证据、这次又真的抓了官方页面：抓取记录就是证据（url + 抓取时间 + 页面标题摘录）。
   if (data.verification === "official" && !data.verification_evidence && page && url && fetchedAt && officialKind(url, String(data.company ?? ""))) {
     data.verification_evidence = compact({ url, fetched_at: fetchedAt, excerpt: String(page.title ?? "").slice(0, 120), source: "add_job 抓取" });
@@ -214,6 +220,11 @@ export async function addJob(deps: ToolDeps, rawText: string, sourceUrl?: string
   if (clash.length) {
     const note = `这个链接已存过 ${clash.join("、")}，但公司或岗位名对不上，没合并，另存成了新岗位；如果其实是同一个岗位，删掉多的那条即可。`;
     warn = [warn, note].filter(Boolean).join("\n");
+  }
+  if (freshness.status === "stale") {
+    warn = [warn, `线索可能已失效（${LEAD_STATUS.stale}）：${freshness.evidence.join("；")}。证据已记在岗位上；先到官网或原帖核实还在招，Agent 不能把它存为「待投」或「已投递」。`].filter(Boolean).join("\n");
+  } else if (freshness.status === "needs_review") {
+    warn = [warn, `线索${LEAD_STATUS.needs_review}：${freshness.evidence.join("；")}。这不等于失效，投之前先确认岗位还在。`].filter(Boolean).join("\n");
   }
   if (saved.notes?.length) warn = [warn, ...saved.notes].filter(Boolean).join("\n");
   const out: Json = {
