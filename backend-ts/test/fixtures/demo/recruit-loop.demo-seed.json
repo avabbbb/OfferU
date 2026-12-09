@@ -15,7 +15,8 @@
       "email": "zhangtest@example.com",
       "city": "杭州",
       "target": "AI 产品实习",
-      "about": "【DEMO 合成档案】非真实求职者"
+      "about": "【DEMO 合成档案】非真实求职者",
+      "timezone": "Asia/Shanghai"
     },
     "memories": [
       { "key": "edu", "kind": "education", "title": "北京测试大学 · 信息管理与信息系统 · 本科", "body": "GPA 3.6/4.0", "start": "2023-09", "end": "2027-06", "mode": "全日制", "tags": ["DEMO"] },
