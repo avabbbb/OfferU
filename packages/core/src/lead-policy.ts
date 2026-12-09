@@ -59,6 +59,18 @@ export const LEAD_STALE_PATTERNS: RegExp[] = [
 /** Agent 想改成这些状态时不直接生效，挂待确认项等用户点头（决策 1）。 */
 export const AGENT_CONFIRM_STATUSES: JobStatus[] = ["applied"];
 
+/** 用户原话表明自己已经投了（Agent 据此可以直接记已投递）。 */
+export const USER_SAID_APPLIED = /(我)?(已经|已|刚刚?|刚才|昨天|今天|上午|下午|晚上)?\s*(投了|投过了|投完了|投递了|投出去了|提交了|网申交了|网申提交了)|已投递/;
+/** 用户只是让 Agent 去投（不是自己投了）：不能据此记已投递。 */
+export const USER_ASKED_TO_APPLY = /(帮|替|给)我(去)?(投|投递|提交|申请|网申)|你(去|来)?(投|投递|提交)|帮忙投/;
+
+/** 用户这句话是不是在说「我自己已经投了」。 */
+export function userSaysApplied(said: unknown): boolean {
+  if (typeof said !== "string" || !said.trim()) return false;
+  if (USER_ASKED_TO_APPLY.test(said)) return false;
+  return USER_SAID_APPLIED.test(said);
+}
+
 /** stale 线索不能被 Agent 推进到这些状态（返回 conflict）。 */
 export const AGENT_STALE_BLOCKED: JobStatus[] = ["ready", "applied"];
 
@@ -164,15 +176,15 @@ export type PendingConfirmation = {
  * Agent 改岗位状态前的关口（决策 1 + 失效线索）。
  * 返回 "conflict"（不允许，抛错）/ "confirm"（挂待确认项，不改状态）/ null（照常写）。
  */
-export function agentStatusGate(job: Record<string, unknown>, next: JobStatus): { gate: "conflict" | "confirm"; message: string } | null {
+export function agentStatusGate(job: Record<string, unknown>, next: JobStatus, userSaid?: unknown): { gate: "conflict" | "confirm"; message: string } | null {
   if (job.status === next) return null;
   if (job.lead_status === "stale" && AGENT_STALE_BLOCKED.includes(next)) {
     const evidence = Array.isArray(job.lead_evidence) ? job.lead_evidence.map(String).filter(Boolean) : [];
     const why = evidence.length ? `（${evidence.join("；")}）` : "";
     return { gate: "conflict", message: `这条线索可能已失效${why}，Agent 不能直接推进；请用户先核实岗位还在招，再在岗位页手动改状态。` };
   }
-  if (AGENT_CONFIRM_STATUSES.includes(next)) {
-    return { gate: "confirm", message: "改成「已投递」需要用户确认：已在岗位上记了一条待确认项，用户在岗位详情点「确认已投递」后才生效。没有提交任何网申。" };
+  if (AGENT_CONFIRM_STATUSES.includes(next) && !userSaysApplied(userSaid)) {
+    return { gate: "confirm", message: "需用户确认：Agent 不能替用户投递，也不能只凭「帮我投」把岗位记成已投递。已在岗位上挂了一条待确认项；请用户本人去官网 / 邮箱完成投递，投完在岗位详情点「我已投递」（或在对话里说「我已经投了」）。没有提交任何网申、没有发出任何邮件。" };
   }
   return null;
 }

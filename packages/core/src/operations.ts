@@ -555,6 +555,11 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
     if (error) throw new CoreError(error, "forbidden");
   }
   if (type === "job" && id === undefined) data = { status: "saved", ...data };
+  // 待确认项（lead-policy 决策 1）：用户本人改了状态（确认已投递或改成别的），或 Agent 按用户原话「我已经投了」记了已投递，待确认项就收掉。
+  if (type === "job" && existing?.pending_confirmation && typeof data.status === "string" && data.status !== existing.status
+    && (ctx.actor === USER_ACTOR || data.status === "applied")) {
+    data.pending_confirmation = null;
+  }
 
   const preview = {
     ...(existing ?? {}),

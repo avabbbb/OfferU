@@ -643,17 +643,46 @@ export async function enrichChanges(deps: ToolDeps, jobIds: number[]): Promise<n
 }
 
 /**
- * Agent 改岗位状态的关口（lead-policy agentStatusGate）：失效线索不能被推进（conflict）。
- * 用户本人（USER_ACTOR）在界面上改状态不经过这里。
+ * Agent 改岗位状态的关口（lead-policy agentStatusGate）：
+ * - 失效线索不能被推进（conflict）；
+ * - 改成「已投递」不直接生效：状态不动，岗位上挂 pending_confirmation，返回 needs_confirmation，投递交还给用户。
+ *   用户原话（user_said）明确说自己已经投了才照常写。
+ * 用户本人（USER_ACTOR）在界面上改状态不经过这里。返回非 null 就是 save 的结果，不再往下写。
  */
-async function agentJobStatusGate(a: Args, d: ToolDeps): Promise<void> {
-  if (d.ctx.actor === USER_ACTOR || a.type !== "job" || typeof a.id !== "number") return;
+async function agentJobStatusGate(a: Args, d: ToolDeps): Promise<Record<string, unknown> | null> {
+  if (d.ctx.actor === USER_ACTOR || a.type !== "job" || typeof a.id !== "number") return null;
   const data = (a.data ?? {}) as Args;
-  if (typeof data.status !== "string") return;
+  if (typeof data.status !== "string") return null;
   const job = await d.store.get("job", a.id);
-  if (!job) return;
-  const gate = agentStatusGate(job, data.status as JobStatus);
-  if (gate?.gate === "conflict") throw new CoreError(gate.message, "conflict");
+  if (!job) return null;
+  const gate = agentStatusGate(job, data.status as JobStatus, a.user_said);
+  if (!gate) {
+    // 用户原话说自己投了：照常记已投递，并把原话记在岗位上（谁说的、怎么说的可追溯）。
+    if (data.status === "applied" && job.status !== "applied" && typeof a.user_said === "string") {
+      a.data = { ...data, applied_reported: a.user_said.trim() };
+    }
+    return null;
+  }
+  if (gate.gate === "conflict") throw new CoreError(gate.message, "conflict");
+  const { status: wanted, applied_at: _appliedAt, ...rest } = data;
+  const pending = {
+    kind: "job_status",
+    to: wanted,
+    from: typeof job.status === "string" ? job.status : null,
+    requested_by: d.ctx.actor,
+    requested_at: d.ctx.now,
+    ...(typeof a.reason === "string" && a.reason.trim() ? { reason: a.reason.trim() } : {}),
+    ...(typeof a.user_said === "string" && a.user_said.trim() ? { user_said: a.user_said.trim() } : {}),
+  };
+  const saved = await saveRecord(d.store, { type: "job", id: a.id, data: { ...rest, pending_confirmation: pending } }, d.ctx);
+  return {
+    status: "needs_confirmation",
+    applied: false,
+    record: saved.record,
+    change_id: saved.change_id,
+    pending_confirmation: pending,
+    message: gate.message,
+  };
 }
 
 /** Tools whose whole implementation is runtime-agnostic and lives in core. */
@@ -663,7 +692,8 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
   list: (a, d) => listRecords(d.store, a),
   get: (a, d) => getRecord(d.store, a),
   save: async (a, d) => {
-    await agentJobStatusGate(a, d);
+    const gated = await agentJobStatusGate(a, d);
+    if (gated) return gated;
     const out = await saveRecord(d.store, a, d.ctx) as unknown as Record<string, unknown>;
     const notes = Array.isArray(out.notes) ? out.notes as string[] : [];
     delete out.notes;

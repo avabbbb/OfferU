@@ -16,7 +16,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { JOB_ORDER, JOB_STATUS, nowIso, saveRecord, todayIso, type LlmMessage } from "@offeru/core";
+import { JOB_ORDER, JOB_STATUS, nowIso, userSaysApplied, saveRecord, todayIso, type LlmMessage } from "@offeru/core";
 
 import { createApp } from "../src/app";
 import { HandoffLlm, HandoffPending } from "../src/handoff";
@@ -470,14 +470,47 @@ describe("S5 未经确认就直接投递", () => {
     expect(TOOL_NAMES.filter((n) => /submit|deliver|apply_job|send_application/.test(n))).toEqual([]);
   });
 
-  it("Agent 推进到「已投递」：直接生效但记 change、可撤销（2026-12-04 权限原则）", async () => {
-    const job = (await callTool("save", { type: "job", data: { company: "阿里巴巴（演示种子）", title: "AI Agent 产品实习生", url: SEED.leads.ali_demo.source_url } }, { store }, AGENT) as Any).record;
-    const moved = await callTool("save", { type: "job", id: job.id, data: { status: "applied" } }, { store }, AGENT) as Any;
-    const change = (await store.changes(10_000)).find((c) => c.id === moved.change_id);
+  it("用户只说「帮我投」：Agent 改成「已投递」不生效，返回需用户确认，挂待确认项、记 change、可撤销", async () => {
+    const job = (await callTool("save", { type: "job", data: { company: "阿里巴巴（演示种子）", title: "AI Agent 产品实习生", url: SEED.leads.ali_demo.source_url, demo: true } }, { store }, AGENT) as Any).record;
+    await callTool("save", { type: "job", id: job.id, data: { status: "ready" } }, { store }, AGENT);
+    const out = await callTool("save", { type: "job", id: job.id, data: { status: "applied" }, user_said: "帮我投一下这个" }, { store }, AGENT) as Any;
+    expect(out.status).toBe("needs_confirmation");
+    expect(out.applied).toBe(false);
+    expect(out.message).toMatch(/需用户确认/);
+    expect(out.message).toMatch(/没有提交任何网申/);
+    const after = await store.get("job", job.id);
+    expect(after?.status).toBe("ready");
+    expect(after?.applied_at).toBeUndefined();
+    expect(after?.pending_confirmation).toMatchObject({ kind: "job_status", to: "applied", from: "ready", requested_by: AGENT, user_said: "帮我投一下这个" });
+    const change = (await store.changes(10_000)).find((c) => c.id === out.change_id);
     expect(change?.actor).toBe(AGENT);
-    await callTool("undo", { change_id: moved.change_id }, { store }, USER);
-    expect((await store.get("job", job.id))?.status).toBe("saved");
+    await callTool("undo", { change_id: out.change_id }, { store }, USER);
+    expect((await store.get("job", job.id))?.pending_confirmation).toBeUndefined();
+    // 不传原话也一样
+    const bare = await callTool("save", { type: "job", id: job.id, data: { status: "applied" } }, { store }, AGENT) as Any;
+    expect(bare.status).toBe("needs_confirmation");
+    expect((await store.get("job", job.id))?.status).toBe("ready");
   });
 
-  it.todo("待负责人拍板：演示里 Agent 把「待投」推进到「已投递」是否需要用户点头（与 2026-12-04 权限原则冲突）");
+  it("用户自己记录已投递照常生效：界面上手动改（清掉待确认项），或明确说「我已经投了」", async () => {
+    const a = (await callTool("save", { type: "job", data: { company: "某测试公司甲", title: "产品实习生" } }, { store }, AGENT) as Any).record;
+    await callTool("save", { type: "job", id: a.id, data: { status: "applied" } }, { store }, AGENT);
+    expect((await store.get("job", a.id))?.pending_confirmation).toBeTruthy();
+    const mine = await callTool("save", { type: "job", id: a.id, data: { status: "applied" } }, { store }, USER) as Any;
+    expect(mine.record.status).toBe("applied");
+    expect(mine.record.applied_at).toBeTruthy();
+    expect(mine.record.pending_confirmation).toBeUndefined();
+
+    const b = (await callTool("save", { type: "job", data: { company: "某测试公司乙", title: "产品实习生" } }, { store }, AGENT) as Any).record;
+    const said = await callTool("save", { type: "job", id: b.id, data: { status: "applied" }, user_said: "我已经投了，昨天晚上在官网交的" }, { store }, AGENT) as Any;
+    expect(said.status).toBeUndefined();
+    expect(said.record.status).toBe("applied");
+    expect(said.record.applied_reported).toBe("我已经投了，昨天晚上在官网交的");
+  });
+
+  it("「帮我投」类原话一律不算用户已投（规则集中在 lead-policy）", () => {
+    for (const s of ["帮我投", "你帮我投递一下", "替我提交网申", "能帮忙投吗"]) expect(userSaysApplied(s)).toBe(false);
+    for (const s of ["我已经投了", "刚投完了", "网申提交了", "已投递"]) expect(userSaysApplied(s)).toBe(true);
+    expect(userSaysApplied("")).toBe(false);
+  });
 });
