@@ -13,6 +13,7 @@ import {
   mailHtmlText,
   mailPreview,
   type MailAccount,
+  type MailAttachmentMeta,
   type MailClient,
   type MailDraftRef,
   type MailMessage,
@@ -34,6 +35,7 @@ import { APP_VERSION } from "../../runtime-identity";
 const TIMEOUTS = { connectionTimeout: 15_000, greetingTimeout: 10_000, socketTimeout: 60_000 };
 const PREVIEW_BYTES = 4096;
 const READ_BYTES = 10 * 1024 * 1024;
+const CALENDAR_BYTES = 128 * 1024;
 
 export function nodeMailAccountFile(path: string) {
   return {
@@ -127,8 +129,55 @@ function textPart(node: MessageStructureObject | undefined): { part: string; htm
   return parts.find((item) => !item.html) ?? parts[0] ?? null;
 }
 
+function attachmentName(node: MessageStructureObject): string | null {
+  const name = node.dispositionParameters?.filename || node.parameters?.name;
+  return name || null;
+}
+
+/** Attachment / calendar parts of the current message (metadata only, no body download). */
+function attachmentParts(node: MessageStructureObject | undefined): MessageStructureObject[] {
+  const parts: MessageStructureObject[] = [];
+  const walk = (item: MessageStructureObject) => {
+    if (item.childNodes?.length) return item.childNodes.forEach(walk);
+    if (item.disposition === "attachment" || item.type === "text/calendar" || attachmentName(item)) parts.push(item);
+  };
+  if (node) walk(node);
+  return parts;
+}
+
 const person = (item: { name?: string; address?: string } | undefined) => (item ? (item.name ? `${item.name} <${item.address ?? ""}>` : item.address ?? "") : "");
 const people = (value: AddressObject | AddressObject[] | undefined) => (Array.isArray(value) ? value : value ? [value] : []).flatMap((group) => group.value.map(person));
+
+/**
+ * One UID page: `afterUid` walks forward (ascending) and `beforeUid` walks backward
+ * (descending). Pure so the paging contract is testable without an IMAP server.
+ */
+export function pageUids(
+  all: number[],
+  options: { afterUid?: number | null; beforeUid?: number | null; max: number },
+): { page: number[]; next_before_uid: number | null; next_after_uid: number | null; has_more: boolean } {
+  const max = Math.max(1, Math.trunc(options.max));
+  if (options.afterUid != null) {
+    const sorted = all.filter((uid) => uid > options.afterUid!).sort((a, b) => a - b);
+    const page = sorted.slice(0, max);
+    return {
+      page,
+      next_before_uid: page.length ? page[0] : null,
+      next_after_uid: page.length ? page[page.length - 1] : null,
+      has_more: sorted.length > page.length,
+    };
+  }
+  const sorted = all
+    .filter((uid) => options.beforeUid == null || uid < options.beforeUid)
+    .sort((a, b) => b - a);
+  const page = sorted.slice(0, max);
+  return {
+    page,
+    next_before_uid: page.length ? page[page.length - 1] : null,
+    next_after_uid: null,
+    has_more: sorted.length > page.length,
+  };
+}
 
 function parseCursor(cursor: string | null): { validity: string; uid: number } | null {
   const match = /^(\d+):(\d+)$/.exec(cursor ?? "");
@@ -159,28 +208,80 @@ async function compose(account: MailAccount, mail: OutgoingMail): Promise<{ raw:
   return { raw: await node.build(), messageId };
 }
 
+/**
+ * MIME source → MailMessage. `skipHtmlToText` keeps an HTML-only body as HTML so
+ * the pure-TS extractor (table rows, hidden previews) handles it instead of
+ * mailparser's lossy plain-text rendering.
+ */
+export async function parseMailSource(id: string, source: Buffer | Readable): Promise<MailMessage> {
+  const parsed = await simpleParser(source, { keepCidLinks: true, skipHtmlToText: true });
+  const attachmentMeta: MailAttachmentMeta[] = parsed.attachments.map((item) => ({
+    filename: (item.filename ?? item.contentType) || "attachment",
+    content_type: item.contentType || "application/octet-stream",
+    size_bytes: item.size ?? item.content?.length ?? 0,
+  }));
+  const calendarPart = parsed.attachments.find((item) =>
+    item.contentType?.toLowerCase().startsWith("text/calendar") || /\.ics$/i.test(item.filename ?? ""));
+  const calendarBytes = calendarPart?.content;
+  const calendarText = calendarBytes && calendarBytes.length <= CALENDAR_BYTES
+    ? calendarBytes.toString("utf8")
+    : (!calendarPart && parsed.text && /BEGIN:VCALENDAR/i.test(parsed.text) ? parsed.text.slice(0, CALENDAR_BYTES) : null);
+  const references = Array.isArray(parsed.references)
+    ? parsed.references
+    : parsed.references ? [parsed.references] : [];
+  return {
+    id,
+    from: parsed.from ? people(parsed.from).join(", ") : "",
+    to: people(parsed.to),
+    cc: people(parsed.cc),
+    subject: parsed.subject ?? "",
+    date: parsed.date ? parsed.date.toISOString() : null,
+    text: parsed.text ?? "",
+    html: typeof parsed.html === "string" ? parsed.html : null,
+    attachments: parsed.attachments.map((item) => item.filename ?? item.contentType),
+    message_id: parsed.messageId ?? null,
+    in_reply_to: parsed.inReplyTo ?? null,
+    references,
+    attachment_meta: attachmentMeta,
+    calendar_ics: calendarText,
+  };
+}
+
 /** The MailClient the mail tool gets for one saved account. */
 export function imapSmtpMail(account: MailAccount): MailClient {
   return {
     address: account.address,
 
-    list: ({ sinceDays, cursor, max }) => withImap(account, async (client) => {
+    list: ({ sinceDays, cursor, beforeUid, afterUid, max }) => withImap(account, async (client) => {
       const lock = await client.getMailboxLock("INBOX", { readOnly: true });
       try {
         const box = client.mailbox;
         const validity = box ? String(box.uidValidity) : "";
         const after = parseCursor(cursor);
-        const found = after && after.validity === validity
-          ? await client.search({ uid: `${after.uid + 1}:*` }, { uid: true })
-          : await client.search({ since: new Date(Date.now() - sinceDays * 86_400_000) }, { uid: true });
-        const uids = (found || []).filter((uid) => !after || after.validity !== validity || uid > after.uid).sort((a, b) => b - a).slice(0, max);
-        const rows = uids.length ? await client.fetchAll(uids, { uid: true, envelope: true, flags: true, bodyStructure: true, internalDate: true }, { uid: true }) : [];
+        const before = typeof beforeUid === "string" && /^\d+$/.test(beforeUid) ? Number(beforeUid) : null;
+        const afterNumber = typeof afterUid === "string" && /^\d+$/.test(afterUid) ? Number(afterUid) : null;
+        if (before !== null && afterNumber !== null) throw new CoreError("beforeUid 和 afterUid 不能同时使用");
+        const incremental = afterNumber === null && before === null && after && after.validity === validity;
+        const found = afterNumber !== null
+          ? await client.search({ uid: `${afterNumber + 1}:*` }, { uid: true })
+          : incremental
+            ? await client.search({ uid: `${after.uid + 1}:*` }, { uid: true })
+            : await client.search({ since: new Date(Date.now() - sinceDays * 86_400_000) }, { uid: true });
+        const all = found || [];
+        const page = pageUids(all, { afterUid: afterNumber, beforeUid: before, max });
+        const rows = page.page.length
+          ? await client.fetchAll(page.page, { uid: true, envelope: true, flags: true, bodyStructure: true, internalDate: true }, { uid: true })
+          : [];
+        const byUid = new Map(rows.map((row) => [Number(row.uid), row]));
         const messages: MailSummary[] = [];
-        for (const row of rows.sort((a, b) => b.uid - a.uid)) {
+        for (const uid of page.page) {
+          const row = byUid.get(uid);
+          if (!row) continue;
           const part = textPart(row.bodyStructure);
           const download = part ? await client.download(String(row.uid), part.part, { uid: true, maxBytes: PREVIEW_BYTES }) : null;
           const body = download?.content ? await text(download.content) : "";
           const date = row.envelope?.date ?? row.internalDate;
+          const attachments = attachmentParts(row.bodyStructure);
           messages.push({
             id: String(row.uid),
             from: person(row.envelope?.from?.[0]),
@@ -188,10 +289,21 @@ export function imapSmtpMail(account: MailAccount): MailClient {
             date: date ? new Date(date).toISOString() : null,
             preview: mailPreview(part?.html ? mailHtmlText(body) : body),
             seen: Boolean(row.flags?.has("\\Seen")),
+            message_id: row.envelope?.messageId ?? null,
+            has_attachments: attachments.length > 0,
+            attachment_names: [...new Set(attachments.map((item) => attachmentName(item) ?? item.type))],
           });
         }
-        const newest = uids[0] ?? after?.uid ?? (box ? Number(box.uidNext) - 1 : 0);
-        return { messages, cursor: validity ? `${validity}:${newest}` : null };
+        const newestUid = afterNumber !== null
+          ? page.next_after_uid ?? afterNumber
+          : all.length ? Math.max(...all) : after?.uid ?? (box ? Number(box.uidNext) - 1 : 0);
+        return {
+          messages,
+          cursor: validity ? `${validity}:${newestUid}` : null,
+          next_before_uid: page.next_before_uid === null ? null : String(page.next_before_uid),
+          next_after_uid: page.next_after_uid === null ? null : String(page.next_after_uid),
+          has_more: page.has_more,
+        };
       } finally {
         lock.release();
       }
@@ -203,19 +315,7 @@ export function imapSmtpMail(account: MailAccount): MailClient {
       try {
         const download = await client.download(id, undefined, { uid: true, maxBytes: READ_BYTES });
         if (!download?.content) throw new CoreError(`收件箱里没有邮件 ${id}`, "not_found");
-        const parsed = await simpleParser(download.content, { keepCidLinks: true });
-        const message: MailMessage = {
-          id,
-          from: parsed.from ? people(parsed.from).join(", ") : "",
-          to: people(parsed.to),
-          cc: people(parsed.cc),
-          subject: parsed.subject ?? "",
-          date: parsed.date ? parsed.date.toISOString() : null,
-          text: parsed.text ?? "",
-          html: typeof parsed.html === "string" ? parsed.html : null,
-          attachments: parsed.attachments.map((item) => item.filename ?? item.contentType),
-        };
-        return message;
+        return parseMailSource(id, download.content);
       } finally {
         lock.release();
       }

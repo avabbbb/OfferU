@@ -20,6 +20,7 @@ const INTENT_META: Record<InboxAutomationItemView["intent"], { label: string; to
   application_receipt: { label: "投递回执", tone: "blue" },
   rejection: { label: "流程结束", tone: "red" },
   recruiter_followup: { label: "HR 跟进", tone: "blue" },
+  interview_feedback: { label: "面试反馈", tone: "gray" },
   irrelevant: { label: "其他", tone: "gray" },
 };
 
@@ -76,6 +77,8 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
   };
 
   const items = data?.items ?? [];
+  const pendingItems = (data?.pending_confirmations ?? items.filter((item) => item.needs_confirmation)).slice(0, 20);
+  const trackedItems = items.filter((item) => !item.needs_confirmation && !item.ignored);
 
   const scanOpenWebmail = async () => {
     const ext = getExtensionMail();
@@ -130,7 +133,7 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
     setError("");
     setStatusMsg("正在增量扫描求职邮件…");
     try {
-      const res = await careerOsApi.syncInbox({ days: 14 });
+      const res = await careerOsApi.syncInbox({});
       setStatusMsg(`${res.summary}（耗时 ${(res.duration_ms / 1000).toFixed(1)}s）`);
       await mutate();
       await globalMutate("agent-proactive");
@@ -174,19 +177,48 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
   };
 
   const undoItem = async (item: InboxAutomationItemView) => {
-    if (!item.change_ids.length) return;
+    if (!item.change_ids.length && !item.email_key) return;
     setBusy(true);
     setError("");
     try {
-      // Undo in reverse order (event first, then job status/create)
-      for (const chgId of [...item.change_ids].reverse()) {
-        await write("undo", { change_id: chgId });
+      if (item.email_key) {
+        await careerOsApi.undoInboxItem(item.email_key);
+      } else {
+        for (const chgId of [...item.change_ids].reverse()) {
+          await write("undo", { change_id: chgId });
+        }
       }
       setUndoneIds((prev) => ({ ...prev, [item.email_id]: true }));
       setStatusMsg(`已撤销对「${item.job_label}」的自动更新。`);
       await mutate();
+      await globalMutate("agent-proactive");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "撤销失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resolveItem = async (item: InboxAutomationItemView, action: "attach_job" | "create_job" | "ignore", jobId?: number) => {
+    if (!item.email_key) return;
+    setBusy(true);
+    setError("");
+    try {
+      await careerOsApi.confirmInboxItem({
+        email_key: item.email_key,
+        action,
+        ...(jobId ? { job_id: jobId } : {}),
+        ...(action === "create_job" ? {
+          company: item.company || undefined,
+          role_title: item.role_title || undefined,
+          application_cycle: item.application_cycle ?? undefined,
+        } : {}),
+      });
+      setStatusMsg(action === "ignore" ? "已忽略这封待确认邮件。" : "已按你的选择归档，可随时撤销。");
+      await mutate();
+      await globalMutate("agent-proactive");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "确认失败");
     } finally {
       setBusy(false);
     }
@@ -222,7 +254,7 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
           {data?.connected ? (
             <Button variant="secondary" size="sm" disabled={busy} onClick={() => void syncMailbox()}>
               <RefreshCw size={13} aria-hidden />
-              {busy ? "同步中…" : "立即同步"}
+              {busy ? "同步中…" : data?.has_more ? "继续回填更早邮件" : "立即同步"}
             </Button>
           ) : extReady ? (
             <>
@@ -246,8 +278,50 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
 
       {statusMsg && <p role="status" className="text-xs text-[var(--ou-tone-green-text)]">{statusMsg}</p>}
       {error && <p role="alert" className="text-xs text-[var(--ou-tone-red-text)]">{error}</p>}
+      {data?.has_more && !busy && (
+        <p className="text-xs leading-relaxed text-[var(--ou-text-secondary)]">
+          已回填最近一批邮件；更早的邀约还没检查完，点「继续回填更早邮件」接着筛。
+        </p>
+      )}
 
-      {items.length === 0 ? (
+      {pendingItems.length > 0 && (
+        <div className="space-y-2" data-testid="inbox-pending">
+          <div className="flex items-center gap-2">
+            <Pill tone="orange">待你确认 · {pendingItems.length}</Pill>
+            <span className="text-xs text-[var(--ou-text-secondary)]">这些邮件没有唯一归属，先确认再进看板。</span>
+          </div>
+          <ul className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
+            {pendingItems.map((item) => (
+              <li key={item.email_key ?? item.email_id} className="space-y-2 rounded-[var(--ou-radius-card)] bg-[var(--ou-bg-field)] p-3" data-testid={`inbox-pending-${item.email_id}`}>
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <Pill tone="orange">{item.confirmation_kind === "multi_job_ambiguous" ? "多岗歧义" : item.confirmation_kind === "terminal_recent" ? "疑似新周期" : "待确认"}</Pill>
+                  <span className="text-xs text-[var(--ou-text-secondary)]">{item.evidence?.date_label ?? item.date?.slice(0, 16).replace("T", " ")}</span>
+                </div>
+                <p className="truncate text-xs font-semibold text-[var(--ou-text-primary)]">{item.subject}</p>
+                <p className="truncate text-xs text-[var(--ou-text-secondary)]">{item.from}</p>
+                <p className="line-clamp-2 text-xs text-[var(--ou-text-secondary)]">依据：{item.evidence?.quote || item.source_quote || item.ambiguity_reason}</p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(item.candidate_jobs ?? []).slice(0, 2).map((candidate) => (
+                    <Button key={candidate.id} variant="secondary" size="sm" disabled={busy} onClick={() => void resolveItem(item, "attach_job", candidate.id)}>
+                      归属 {candidate.label}
+                    </Button>
+                  ))}
+                  {item.company && item.role_title ? (
+                    <Button variant="secondary" size="sm" disabled={busy} onClick={() => void resolveItem(item, "create_job")}>
+                      新建岗位
+                    </Button>
+                  ) : null}
+                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => void resolveItem(item, "ignore")}>
+                    忽略
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {trackedItems.length === 0 && pendingItems.length === 0 ? (
         <p className="text-xs leading-relaxed text-[var(--ou-text-secondary)]">
           连上常用邮箱或直接贴入一封邀约邮件，OfferU 会自动匹配岗位、推进进度并提取时间与会议链接，每笔改动都可一键撤销。
         </p>
@@ -261,12 +335,12 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
                 : "grid grid-cols-1 gap-2.5 xl:grid-cols-3"
           }
         >
-          {items.slice(0, 3).map((item) => {
+          {trackedItems.slice(0, 6).map((item) => {
             const meta = INTENT_META[item.intent] ?? { label: "进度更新", tone: "blue" as const };
             const beforeLabel = item.before_status ? (JOB_STATUS[item.before_status as JobStatus] ?? item.before_status) : "新建";
             const afterLabel = item.after_status ? (JOB_STATUS[item.after_status as JobStatus] ?? item.after_status) : "待确认";
-            const undone = Boolean(undoneIds[item.email_id]);
-            const cleanQuote = (item.source_quote || "").replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
+            const undone = Boolean(item.undone || undoneIds[item.email_id]);
+            const cleanQuote = (item.evidence?.quote || item.source_quote || "").replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
             const cleanTime = item.event_at ? item.event_at.replace("T", " ").slice(0, 16) : "";
             return (
               <li
@@ -295,8 +369,11 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
                     <p className="truncate text-xs font-semibold text-[var(--ou-text-primary)]">{item.job_label}</p>
                   )}
                   <p className="line-clamp-2 text-xs text-[var(--ou-text-secondary)]">
-                    {item.needs_confirmation && item.ambiguity_reason ? item.ambiguity_reason : `依据：${cleanQuote || item.subject}`}
+                    {`依据：${cleanQuote || item.subject}`}
                   </p>
+                  {item.evidence?.date_label && (
+                    <p className="text-xs text-[var(--ou-text-secondary)]">{item.evidence.date_label}</p>
+                  )}
                   {cleanTime && (
                     <p className="inline-flex items-center gap-1 text-xs text-[var(--ou-text-secondary)]">
                       <Calendar size={12} aria-hidden />
