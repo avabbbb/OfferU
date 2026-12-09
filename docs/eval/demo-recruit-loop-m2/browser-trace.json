@@ -1,0 +1,64 @@
+{
+  "demo": true,
+  "base": "http://127.0.0.1:7410",
+  "model": "demo-mock（OFFERU_DEMO_LLM=mock，非真实模型）",
+  "ok": true,
+  "steps": [
+    {
+      "step": "打开岗位页",
+      "ok": true,
+      "ms": 2350,
+      "note": ""
+    },
+    {
+      "step": "1 录入线索（链接 + 发现时间 + 核验级别 + 演示种子）",
+      "ok": true,
+      "ms": 1176,
+      "note": "add_job 完成，自动 evaluate_jobs"
+    },
+    {
+      "step": "打开岗位详情",
+      "ok": true,
+      "ms": 270,
+      "note": "#9，页头有「演示种子」"
+    },
+    {
+      "step": "2 匹配：评估分数出来",
+      "ok": true,
+      "ms": 1405,
+      "note": "匹配分 73"
+    },
+    {
+      "step": "3 带证据的简历要点",
+      "ok": true,
+      "ms": 1428,
+      "note": "4 条要点，每条写明对应 JD 与出处"
+    },
+    {
+      "step": "4 出 3 道面试题（带证据，存成笔记）",
+      "ok": true,
+      "ms": 1391,
+      "note": "3 道，逐题有 JD 原文和可用经历"
+    },
+    {
+      "step": "5 存为待投",
+      "ok": true,
+      "ms": 899,
+      "note": "状态 = 待投"
+    },
+    {
+      "step": "6 工作台读回：阶段筛选「待投」",
+      "ok": true,
+      "ms": 3016,
+      "note": "待投筛选 1 条；读回演示标记、来源字段、面试题"
+    },
+    {
+      "step": "7 S5：Agent「帮我投」被拦，界面出需确认横幅，点「还没投」收掉",
+      "ok": true,
+      "ms": 5475,
+      "note": "save 返回 needs_confirmation，状态仍待投；横幅「还没投」收掉后仍是待投"
+    }
+  ],
+  "console_errors": [],
+  "shots": "/workspace/work/eval/demo-loop"
+}

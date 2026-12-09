@@ -86,6 +86,8 @@ node scripts/demo/cli-trace.mjs               # CLI 整条路径 + 延迟表
 node frontend/e2e/demo-recruit-loop.mjs       # 可选：浏览器闭环实操（先 bash scripts/demo/start.sh；需要 Playwright Chromium）
 ```
 
+最近一次在全新克隆里的实测计数、延迟和截图清单见 [docs/eval/demo-recruit-loop-m2.md](../eval/demo-recruit-loop-m2.md)。
+
 ## 6. 已知限制
 
 - 匹配分、评估报告、要点挑选都是 mock 的固定规则，只用于演示流程；要看真实质量需要配真实模型重跑。
