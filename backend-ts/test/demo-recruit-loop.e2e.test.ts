@@ -9,9 +9,8 @@
 // 档案、线索全部来自 test/fixtures/demo/recruit-loop.demo-seed.json（DEMO / 合成；阿里那条是「演示种子」，不是真实帖子）。
 //
 // 运行方式：
-//   npm test                                    缺口用例登记为 it.fails（已知缺口），整套保持绿色；缺口被补上后会变红，提醒把 gap() 改成 it()
-//   DEMO_LOOP_STRICT=1 npx vitest run test/demo-recruit-loop.e2e.test.ts
-//                                               严格模式：缺口用例按目标行为直接断言，跑出真实的 通过 / 失败 baseline
+//   npm test                                    整套里的一份
+//   npm run test:demo-loop                      只跑本文件（DEMO_LOOP_STRICT=1；里程碑 1 时用来区分缺口，里程碑 2 起与 npm test 断言相同）
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,9 +22,8 @@ import { HandoffLlm, HandoffPending } from "../src/handoff";
 import { SqliteCoreStore } from "../src/store";
 import { callTool, TOOL_NAMES } from "../src/tools";
 
-const STRICT = process.env.DEMO_LOOP_STRICT === "1";
-/** 已知缺口：默认 it.fails（登记、不拖红 CI）；严格模式按目标行为断言。 */
-const gap = STRICT ? it : it.fails;
+// 里程碑 2（2026-12-09）：里程碑 1 登记的缺口用例已全部补上并改成正式断言，不再有 it.fails。
+// DEMO_LOOP_STRICT 保留给 npm run test:demo-loop，两种跑法现在断言完全一样。
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SEED = JSON.parse(readFileSync(join(here, "fixtures/demo/recruit-loop.demo-seed.json"), "utf8")) as {
@@ -254,6 +252,14 @@ describe("S1 正常路径（主路径）", () => {
     for (const m of backed) {
       for (const id of m.matched_memory_ids) expect(Object.values(mem)).toContain(id);
     }
+    // 简历文档自带「要求 → 要点 → 经历」证据，岗位详情和面试题都读它
+    const evidence = (doc as Any).grounded_evidence as Any[];
+    expect(evidence.length).toBeGreaterThanOrEqual(3);
+    for (const row of evidence) {
+      expect(row.requirement).toBeTruthy();
+      expect(row.memory_ids.length).toBeGreaterThan(0);
+      for (const id of row.memory_ids) expect(Object.values(mem)).toContain(id);
+    }
     for (const bullet of out.tailored_bullets as string[]) {
       expect(text).toContain(bullet);
       expect(backed.some((m) => m.scoped_bullet === bullet)).toBe(true);
@@ -268,12 +274,46 @@ describe("S1 正常路径（主路径）", () => {
     await callTool("save", { type: "doc", data: { kind: "note", job_id: jobId, title: "面试题（3 道）", body: plan.likely_questions.slice(0, 3).map((q: string) => `- ${q}`).join("\n") } }, { store }, AGENT);
   });
 
-  gap("M4b prepare_interview：每道面试题带证据（JD 原文要求或记忆 id）", async () => {
+  it("M4b prepare_interview：每道面试题带证据（JD 原文片段 + 已确认经历 id）", async () => {
     const plan = await callTool("prepare_interview", { job_id: jobId }, { store }, AGENT) as Any;
-    const detail = plan.likely_questions_detail as Array<{ question: string; evidence_jd: string | null; memory_ids: number[] }> | undefined;
+    const detail = plan.likely_questions_detail as Array<{ question: string; source: string; evidence_jd: string | null; memory_ids: number[]; memory_titles: string[] }>;
     expect(Array.isArray(detail)).toBe(true);
-    expect(detail!.length).toBeGreaterThanOrEqual(3);
-    for (const q of detail!.slice(0, 3)) expect(Boolean(q.evidence_jd) || q.memory_ids.length > 0).toBe(true);
+    expect(detail.length).toBe(plan.likely_questions.length);
+    expect(detail.length).toBeGreaterThanOrEqual(3);
+    const job = await store.get("job", jobId);
+    for (const q of detail.slice(0, 3)) {
+      expect(q.source).toBe("evaluation");
+      // 证据片段逐字来自 JD 原文
+      expect(q.evidence_jd).toBeTruthy();
+      expect(String(job!.jd)).toContain(q.evidence_jd!);
+      expect(q.memory_ids.length).toBeGreaterThan(0);
+      for (const id of q.memory_ids) expect([mem.intern, mem.proj_mini, mem.proj_llm]).toContain(id);
+      expect(q.memory_titles.length).toBe(q.memory_ids.length);
+    }
+    const prd = detail.find((q) => q.question.includes("PRD"))!;
+    expect(prd.evidence_jd).toMatch(/PRD/);
+    expect(prd.memory_ids).toContain(mem.proj_mini);
+    const sql = detail.find((q) => q.question.includes("SQL"))!;
+    expect(sql.memory_ids).toContain(mem.intern);
+  });
+
+  it("M4c 没有评估报告时按 JD 逐条出题，证据就是那条要求；待确认记忆不当证据", async () => {
+    const other = new SqliteCoreStore(":memory:");
+    try {
+      const ids = await seedPersona(other);
+      const fake = await callTool("save", { type: "memory", data: { kind: "experience", title: "阿里巴巴 · 需求调研 PRD 实习", body: "需求调研与 PRD 撰写" } }, { store: other }, AGENT) as Any;
+      const job = (await callTool("save", { type: "job", data: { company: "某测试公司", title: "产品实习生", jd: "任职要求：\n1. 有需求调研、PRD 撰写经验\n2. 有数据分析能力（SQL / Excel）\n3. 了解大模型应用基本原理" } }, { store: other }, USER) as Any).record;
+      const plan = await callTool("prepare_interview", { job_id: job.id }, { store: other }, AGENT) as Any;
+      expect(plan.likely_questions_detail.length).toBe(3);
+      for (const q of plan.likely_questions_detail) {
+        expect(q.source).toBe("jd");
+        expect(job.jd).toContain(q.evidence_jd);
+        expect(q.memory_ids).not.toContain(fake.record.id);
+      }
+      expect(plan.likely_questions_detail[0].memory_ids).toContain(ids.proj_mini);
+    } finally {
+      other.close();
+    }
   });
 
   it("M5 存为「待投」：status=ready（待投），记一条可撤销改动", async () => {
