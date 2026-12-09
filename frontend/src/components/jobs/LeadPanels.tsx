@@ -116,12 +116,29 @@ export function groundedResumeOf(docs: Doc[]): ResumeDoc | undefined {
   return [...docs].filter((d) => d.kind === "resume" && Array.isArray((d as ResumeDoc).grounded_evidence)).sort((a, b) => b.id - a.id)[0] as ResumeDoc | undefined;
 }
 
+/** 同一条要点可能同时对上几条 JD 要求：合成一行，要求和出处都列全。 */
+export function mergeGroundedRows(rows: GroundedRow[]): Array<{ bullet: string; requirements: string[]; sources: string[] }> {
+  const out: Array<{ bullet: string; requirements: string[]; sources: string[] }> = [];
+  for (const row of rows) {
+    if (!row.bullet) continue;
+    const sources = row.memory_titles?.length ? row.memory_titles : row.memory_ids.map((id) => `记忆 #${id}`);
+    const hit = out.find((item) => item.bullet === row.bullet);
+    if (hit) {
+      if (!hit.requirements.includes(row.requirement)) hit.requirements.push(row.requirement);
+      for (const s of sources) if (!hit.sources.includes(s)) hit.sources.push(s);
+    } else {
+      out.push({ bullet: row.bullet, requirements: [row.requirement], sources: [...sources] });
+    }
+  }
+  return out;
+}
+
 export function GroundedResume({ job, docs }: { job: Job; docs: Doc[] }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [asks, setAsks] = useState<string[]>([]);
   const doc = groundedResumeOf(docs);
-  const rows = (doc?.grounded_evidence ?? []).filter((row) => row.bullet);
+  const rows = mergeGroundedRows(doc?.grounded_evidence ?? []);
   const run = async () => {
     setBusy(true); setErr("");
     try {
@@ -141,8 +158,8 @@ export function GroundedResume({ job, docs }: { job: Job; docs: Doc[] }) {
           {rows.map((row, index) => (
             <li key={index}>
               {row.bullet}
-              <span className="jb-list-note">对应 JD：{row.requirement}</span>
-              <span className="jb-list-note">出处：{(row.memory_titles?.length ? row.memory_titles : row.memory_ids.map((id) => `记忆 #${id}`)).join("、")}</span>
+              <span className="jb-list-note">对应 JD：{row.requirements.join("；")}</span>
+              <span className="jb-list-note">出处：{row.sources.join("、")}</span>
             </li>
           ))}
         </ol>

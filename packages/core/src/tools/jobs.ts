@@ -222,7 +222,7 @@ export async function addJob(deps: ToolDeps, rawText: string, sourceUrl?: string
     warn = [warn, note].filter(Boolean).join("\n");
   }
   if (freshness.status === "stale") {
-    warn = [warn, `线索可能已失效（${LEAD_STATUS.stale}）：${freshness.evidence.join("；")}。证据已记在岗位上；先到官网或原帖核实还在招，Agent 不能把它存为「待投」或「已投递」。`].filter(Boolean).join("\n");
+    warn = [warn, `线索可能已失效：${freshness.evidence.join("；")}。证据已记在岗位上；先到官网或原帖核实还在招，Agent 不能把它存为「待投」或「已投递」。`].filter(Boolean).join("\n");
   } else if (freshness.status === "needs_review") {
     warn = [warn, `线索${LEAD_STATUS.needs_review}：${freshness.evidence.join("；")}。这不等于失效，投之前先确认岗位还在。`].filter(Boolean).join("\n");
   }

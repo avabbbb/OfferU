@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:demo-loop": "DEMO_LOOP_STRICT=1 vitest run test/demo-recruit-loop.e2e.test.ts",
+    "demo:seed": "tsx scripts/demo-seed.ts",
     "test:fast": "node ../scripts/ci/fast-ci.mjs --tasks backend-tests",
     "test:changed": "node ../scripts/ci/fast-ci.mjs --affected --tasks backend-tests",
     "build:web": "npm --prefix ../frontend run build:web",

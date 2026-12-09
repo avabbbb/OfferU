@@ -84,12 +84,13 @@ describe("带证据定制简历", () => {
   it("直达按钮调 tailor-grounded；逐条显示 要点 ← JD 要求 ← 经历", async () => {
     const docs = [{ ...base, type: "doc", id: 9, job_id: 7, kind: "resume", title: "简历", grounded_evidence: [
       { requirement: "有需求调研、PRD 撰写经验", bullet: "访谈 20 名同学，输出需求文档和原型", memory_ids: [3], memory_titles: ["校园二手交易小程序"] },
+      { requirement: "参与需求调研与 PRD 撰写", bullet: "访谈 20 名同学，输出需求文档和原型", memory_ids: [3], memory_titles: ["校园二手交易小程序"] },
       { requirement: "了解大模型", bullet: "", memory_ids: [4] },
     ] }] as unknown as Doc[];
     render(<GroundedResume job={demoJob} docs={docs} />);
     const list = screen.getByRole("list", { name: "带证据的简历要点" });
     expect(list.textContent).toContain("访谈 20 名同学");
-    expect(list.textContent).toContain("对应 JD：有需求调研、PRD 撰写经验");
+    expect(list.textContent).toContain("对应 JD：有需求调研、PRD 撰写经验；参与需求调研与 PRD 撰写");
     expect(list.textContent).toContain("出处：校园二手交易小程序");
     expect(list.querySelectorAll("li").length).toBe(1);
     fireEvent.click(screen.getByTestId("job-tailor-grounded"));

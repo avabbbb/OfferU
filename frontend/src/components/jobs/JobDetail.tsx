@@ -23,7 +23,7 @@ import { isMailUnsupported, mailApi } from "@/lib/mailClient";
 import { exportResume } from "@/lib/resumeExport";
 
 import { JobTag, StatusPicker } from "./JobPickers";
-import { GroundedResume, InterviewPrep, LeadBadges, LeadSource, PendingConfirm, discoveredLabel, groundedResumeOf, interviewNoteOf } from "./LeadPanels";
+import { GroundedResume, InterviewPrep, LeadBadges, LeadSource, PendingConfirm, discoveredLabel, groundedResumeOf, interviewNoteOf, mergeGroundedRows } from "./LeadPanels";
 import { STAGE_TONE } from "./stage";
 import "@/styles/jobs.css";
 
@@ -625,7 +625,7 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
         <div className="jb-card">
           <div ref={sectionRef("grounded")}>
             <Section id="grounded" icon={<ShieldCheck size={16} />} title="带证据定制简历"
-              summary={grounded ? `${(grounded as { grounded_evidence?: unknown[] }).grounded_evidence?.length ?? 0} 条有出处` : "还没生成"}
+              summary={grounded ? `${mergeGroundedRows((grounded as { grounded_evidence?: Parameters<typeof mergeGroundedRows>[0] }).grounded_evidence ?? []).length} 条有出处` : "还没生成"}
               open={open.includes("grounded")} onToggle={toggle} testId="job-section-grounded">
               <GroundedResume job={job} docs={data.docs} />
             </Section>
