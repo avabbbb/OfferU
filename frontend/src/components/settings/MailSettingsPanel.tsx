@@ -21,13 +21,30 @@ import { DisclosurePanel, SettingsGroup } from "./SettingsLayout";
 
 const EMPTY_SERVER: MailServer = { host: "", port: 993, secure: true };
 
+const EMPTY_SMTP: MailServer = { host: "", port: 465, secure: true };
+
+/**
+ * Switch the form to another provider. A preset brings its own servers; moving from a preset to
+ * 「其他邮箱」 clears them, so a custom-domain password is never tested against the old preset's host
+ * (accept run 2026-12-09: QQ → 其他邮箱 kept imap.qq.com / smtp.qq.com).
+ */
+export function switchMailProvider(current: MailForm, next: MailProvider | undefined): MailForm {
+  const stayCustom = !next?.imap && current.provider === "custom";
+  return {
+    ...current,
+    provider: next?.id ?? "custom",
+    imap: next?.imap ?? (stayCustom ? current.imap : EMPTY_SERVER),
+    smtp: next?.smtp ?? (stayCustom ? current.smtp : EMPTY_SMTP),
+  };
+}
+
 function blankForm(provider: MailProvider | undefined): MailForm {
   return {
     provider: provider?.id ?? "qq",
     address: "",
     password: "",
     imap: provider?.imap ?? EMPTY_SERVER,
-    smtp: provider?.smtp ?? { host: "", port: 465, secure: true },
+    smtp: provider?.smtp ?? EMPTY_SMTP,
   };
 }
 
@@ -176,7 +193,7 @@ export function MailSettingsPanel() {
 
   const pickProvider = (id: string) => {
     const next = providers.find((item) => item.id === id);
-    setForm((current) => ({ ...current, provider: next?.id ?? "custom", imap: next?.imap ?? current.imap, smtp: next?.smtp ?? current.smtp }));
+    setForm((current) => switchMailProvider(current, next));
     setChecks(null);
   };
   const setAddress = (address: string) => {
