@@ -190,14 +190,14 @@ function WorkbenchFrame({ children }: { children: React.ReactNode }) {
     <>
       <div className="offeru-workbench-shell offeru-viewport-shell relative flex w-full overflow-hidden">
         <Sidebar />
-        <main onScroll={revealScrollbar} className="workbench-main relative h-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 pb-36 md:px-6 md:py-6 md:pb-8">
+        <main onScroll={revealScrollbar} className="workbench-main relative h-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 pb-[calc(9rem+env(safe-area-inset-bottom,0px))] md:px-6 md:py-6 md:pb-8">
           <div className="mx-auto max-w-[1600px]">
             <DemoModeBar />
             <SectionTabs />
             <div key={pathname} className="ou-page-enter">{children}</div>
           </div>
         </main>
-        {pathname !== "/settings" && pathname !== "/" && <div className="fixed bottom-[72px] left-4 z-[var(--ou-layer-sticky)] max-w-[calc(100vw-2rem)] md:hidden">
+        {pathname !== "/settings" && pathname !== "/" && <div className="fixed bottom-[calc(72px+env(safe-area-inset-bottom,0px))] left-4 z-[var(--ou-layer-sticky)] max-w-[calc(100vw-2rem)] md:hidden">
           <AgentConnectionStatus compact />
         </div>}
         <Suspense fallback={null}>

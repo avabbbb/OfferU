@@ -338,7 +338,7 @@ export function JobsTable({ jobs, view, patch, openId, onOpen }: {
 
   return (
     <div className="ou-jobs-sheet relative">
-      <div className="overflow-auto" style={{ maxHeight: "calc(100vh - 220px)" }}>
+      <div className="overflow-auto" style={{ maxHeight: "calc(100dvh - 220px)" }}>
         <div style={{ width: total }} className="pb-3">
           <div className="sticky top-0 z-20 bg-[var(--surface-opaque)]">
             <table className={tableCls} style={tableStyle}>

@@ -38,7 +38,7 @@ export class AppErrorBoundary extends Component<Props, State> {
     if (!error) return this.props.children;
     const card = <RecoveryCard error={error} />;
     if (this.props.scope === "route") {
-      return <div className="grid min-h-[60vh] place-items-center px-4 py-10">{card}</div>;
+      return <div className="grid min-h-[60dvh] place-items-center px-4 py-10">{card}</div>;
     }
     return <div className="ou-wash offeru-viewport-min-height grid w-full place-items-center px-4 py-10">{card}</div>;
   }
