@@ -45,7 +45,12 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 const consoleErrors = [];
 page.on("pageerror", (e) => consoleErrors.push(String(e)));
 // 截图前等展开动画停下（DisclosurePanel 是弹簧动画）。
-const shot = async (name) => { await page.waitForTimeout(700); await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true }); };
+// focus：截图前把这块滚进视口（主栏是内部滚动容器，fullPage 截不到容器外的内容）。
+const shot = async (name, focus, block = "start") => {
+  await page.waitForTimeout(700);
+  if (focus) { await focus.evaluate((el, b) => el.scrollIntoView({ block: b }), block); await page.waitForTimeout(300); }
+  await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true });
+};
 const detail = () => page.getByTestId("job-detail").first();
 let ok = true;
 try {
@@ -79,7 +84,7 @@ try {
     await detail().locator(".jb-hero-num:not([data-empty])").waitFor({ timeout: 60000 });
     const score = await detail().locator(".jb-hero-num").innerText();
     await detail().getByTestId("job-section-lead").getByRole("button").first().click();
-    await shot("02-lead-source-match");
+    await shot("02-lead-source-match", detail());
     return `匹配分 ${score}`;
   });
   await step("3 带证据的简历要点", async () => {
@@ -87,7 +92,7 @@ try {
     await detail().getByTestId("job-tailor-grounded").click();
     await detail().getByRole("list", { name: "带证据的简历要点" }).waitFor({ timeout: 60000 });
     const n = await detail().getByRole("list", { name: "带证据的简历要点" }).locator("li").count();
-    await shot("03-grounded-bullets");
+    await shot("03-grounded-bullets", detail().getByRole("list", { name: "带证据的简历要点" }), "center");
     if (n < 3) throw new Error(`只有 ${n} 条要点`);
     const text = await detail().getByRole("list", { name: "带证据的简历要点" }).innerText();
     if ((text.match(/出处：/g) ?? []).length !== n) throw new Error("有要点没写出处");
@@ -98,7 +103,7 @@ try {
     await detail().getByTestId("job-interview-generate").click();
     await detail().getByRole("list", { name: "面试题" }).waitFor({ timeout: 30000 });
     const n = await detail().getByRole("list", { name: "面试题" }).locator("li").count();
-    await shot("04-interview-3q");
+    await shot("04-interview-3q", detail().getByRole("list", { name: "面试题" }), "center");
     if (n !== 3) throw new Error(`面试题 ${n} 道`);
     return "3 道，逐题有 JD 原文和可用经历";
   });
@@ -127,7 +132,7 @@ try {
     await detail().getByTestId("job-demo-badge").waitFor({ timeout: 15000 });
     await detail().getByTestId("job-section-interview").getByRole("button").first().click();
     await detail().getByRole("list", { name: "面试题" }).waitFor({ timeout: 15000 });
-    await shot("07-readback-detail");
+    await shot("07-readback-detail", detail());
     return `待投筛选 ${rows.length} 条；读回演示标记、来源字段、面试题`;
   });
   await step("7 S5：Agent「帮我投」被拦，界面出需确认横幅，点「还没投」收掉", async () => {
