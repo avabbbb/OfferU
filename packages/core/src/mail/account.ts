@@ -5,7 +5,51 @@
 
 import { CoreError } from "../types";
 
-export type MailSummary = { id: string; from: string; subject: string; date: string | null; preview: string; seen: boolean };
+export type MailAttachmentMeta = {
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+};
+
+export type MailSummary = {
+  id: string;
+  from: string;
+  subject: string;
+  date: string | null;
+  preview: string;
+  seen: boolean;
+  /** RFC 5322 Message-ID, the stable identity across UIDVALIDITY rebuilds. */
+  message_id: string | null;
+  has_attachments: boolean;
+  attachment_names: string[];
+  date_local?: string;
+  date_label?: string;
+};
+
+/**
+ * IMAP dates are ISO instants (UTC). The Agent should never have to convert them
+ * itself: give it a stable UTC+8 wall clock and a human label with the weekday.
+ */
+export function mailLocalDate(iso: string | null, timeZone = "Asia/Shanghai"): { iso: string; label: string; timezone: string } | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("zh-CN", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    weekday: "short",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value ?? "";
+  const day = `${part("year")}-${part("month")}-${part("day")}`;
+  const time = `${part("hour")}:${part("minute")}`;
+  return { iso: `${day}T${time}`, label: `${day} ${time} ${part("weekday")}`.trim(), timezone: timeZone };
+}
+
 
 export type MailMessage = {
   id: string;
@@ -17,6 +61,14 @@ export type MailMessage = {
   text: string;
   html: string | null;
   attachments: string[];
+  /** RFC 5322 Message-ID / In-Reply-To / References (normalized by the companion, never by the model). */
+  message_id: string | null;
+  in_reply_to: string | null;
+  references: string[];
+  /** Metadata only: attachment bodies are never read or sent to the model. */
+  attachment_meta: MailAttachmentMeta[];
+  /** Raw text/calendar part (<= 128 KB); parsed by the pure-TS ICS parser. */
+  calendar_ics: string | null;
 };
 
 export type OutgoingMail = {
@@ -36,7 +88,25 @@ export type MailDraftRef = { folder: string; message_id: string };
  */
 export interface MailClient {
   address: string;
-  list(query: { sinceDays: number; cursor: string | null; max: number }): Promise<{ messages: MailSummary[]; cursor: string | null }>;
+  /**
+   * `beforeUid` pages toward older mail (descending); `afterUid` pages toward newer mail
+   * (ascending UID catch-up) and is mutually exclusive with `beforeUid`.
+   */
+  list(query: {
+    sinceDays: number;
+    cursor: string | null;
+    beforeUid?: string | null;
+    afterUid?: string | null;
+    max: number;
+  }): Promise<{
+    messages: MailSummary[];
+    cursor: string | null;
+    /** The next older page boundary (smallest UID in this page) and whether older mail remains. */
+    next_before_uid?: string | null;
+    /** Ascending catch-up boundary (largest UID in this page) and whether newer mail remains. */
+    next_after_uid?: string | null;
+    has_more?: boolean;
+  }>;
   read(id: string): Promise<MailMessage>;
   /** IMAP APPEND to the \Drafts folder with \Draft; `replace` is the previous draft of the same doc, removed after. */
   saveDraft(mail: OutgoingMail, replace: MailDraftRef | null): Promise<MailDraftRef>;
@@ -147,8 +217,13 @@ export function providerForAddress(address: string): MailProviderId {
 function server(raw: unknown, preset: MailServer | null, what: string): MailServer {
   const value = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
   const host = typeof value.host === "string" && value.host.trim() ? value.host.trim() : preset?.host ?? "";
-  const port = typeof value.port === "number" ? value.port : preset?.port;
-  const secure = typeof value.secure === "boolean" ? value.secure : preset?.secure ?? port !== 587;
+  // Form fields arrive as strings ("993"); an explicit port without `secure` is
+  // implicit-TLS only on 993 / 465 (143 / 587 / 25 are plain or STARTTLS).
+  const typedPort = typeof value.port === "string" && value.port.trim() ? Number(value.port.trim()) : value.port;
+  const port = typeof typedPort === "number" ? typedPort : preset?.port;
+  const secure = typeof value.secure === "boolean" ? value.secure
+    : typeof typedPort !== "number" && preset ? preset.secure
+    : port === 993 || port === 465;
   if (!host || !HOST.test(host)) throw new CoreError(`${what} 服务器地址不对`);
   if (!port || !Number.isInteger(port) || port < 1 || port > 65535) throw new CoreError(`${what} 端口要是 1–65535 的整数`);
   return { host, port, secure };

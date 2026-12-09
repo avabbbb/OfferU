@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   AGENT_ACTOR,
   applySandbox,
-  MAIL_READ_LIMIT,
+  setUserTimeZone,
   type AgentTool,
   type MailAccount,
   type MailClient,
@@ -33,9 +33,9 @@ type Box = MailClient & {
 };
 
 const INBOX: MailSummary[] = [
-  { id: "12", from: "字节跳动招聘 <hr@bytedance.com>", subject: "【字节跳动】笔试邀请", date: "2026-11-25T02:00:00.000Z", preview: "请于 11 月 28 日前完成在线笔试", seen: false },
-  { id: "11", from: "Moka <noreply@mokahr.com>", subject: "投递成功", date: "2026-11-24T02:00:00.000Z", preview: "你已成功投递 产品经理实习生", seen: true },
-  { id: "10", from: "newsletter@example.com", subject: "Weekly", date: "2026-11-23T02:00:00.000Z", preview: "news", seen: true },
+  { id: "12", from: "DemoCo招聘 <hr@democo.com>", subject: "【DemoCo】笔试邀请", date: "2026-11-25T02:00:00.000Z", preview: "请于 11 月 28 日前完成在线笔试", seen: false, message_id: "<invite-12@democo.com>", has_attachments: false, attachment_names: [] },
+  { id: "11", from: "Moka <noreply@mokahr.com>", subject: "投递成功", date: "2026-11-24T02:00:00.000Z", preview: "你已成功投递 产品经理实习生", seen: true, message_id: "<receipt-11@mokahr.com>", has_attachments: false, attachment_names: [] },
+  { id: "10", from: "newsletter@example.com", subject: "Weekly", date: "2026-11-23T02:00:00.000Z", preview: "news", seen: true, message_id: null, has_attachments: false, attachment_names: [] },
 ];
 
 function fakeBox(message: Partial<MailMessage> = {}): Box {
@@ -46,10 +46,32 @@ function fakeBox(message: Partial<MailMessage> = {}): Box {
     lists: [],
     async list(query) {
       box.lists.push(query);
-      return { messages: INBOX.slice(0, query.max), cursor: "7:12" };
+      const page = INBOX.slice(0, query.max);
+      return {
+        messages: page,
+        cursor: "7:12",
+        next_before_uid: page.length ? page[page.length - 1].id : null,
+        has_more: INBOX.length > page.length,
+      };
     },
     async read(id) {
-      return { id, from: "hr@bytedance.com", to: ["me@qq.com"], cc: [], subject: "【字节跳动】笔试邀请", date: "2026-11-25T02:00:00.000Z", text: "", html: null, attachments: [], ...message };
+      return {
+        id,
+        from: "hr@democo.com",
+        to: ["me@qq.com"],
+        cc: [],
+        subject: "【DemoCo】笔试邀请",
+        date: "2026-11-25T02:00:00.000Z",
+        text: "",
+        html: null,
+        attachments: [],
+        message_id: `<mail-${id}@democo.com>`,
+        in_reply_to: null,
+        references: [],
+        attachment_meta: [],
+        calendar_ics: null,
+        ...message,
+      };
     },
     async saveDraft(mail, replace) {
       box.drafts.push({ mail, replace });
@@ -65,11 +87,16 @@ function fakeBox(message: Partial<MailMessage> = {}): Box {
 
 let store: SqliteCoreStore;
 let tmp: string;
-beforeEach(() => {
+beforeEach(async () => {
   store = new SqliteCoreStore(":memory:");
+  // callTool re-reads the user's time zone from profile.timezone on every call, so pin it in the
+  // store (not just setUserTimeZone) — otherwise CI (TZ=UTC) labels the 10:00 +08 mails as 02:00.
+  await callTool("save", { type: "profile", data: { timezone: "Asia/Shanghai" } }, store);
+  setUserTimeZone("Asia/Shanghai");
   tmp = mkdtempSync(join(tmpdir(), "offeru-mail-"));
 });
 afterEach(() => {
+  setUserTimeZone(null);
   store.close();
   rmSync(tmp, { recursive: true, force: true });
 });
@@ -78,34 +105,84 @@ const runtime = (mail: ToolRuntime["mail"], extra: Partial<ToolRuntime> = {}): T
 const mailCall = (rt: ToolRuntime, args: Record<string, unknown>, actor = "你") => callTool("mail", args, rt, actor) as Promise<Record<string, any>>;
 
 async function job(data: Record<string, unknown> = {}) {
-  return (await callTool("save", { type: "job", data: { company: "字节跳动", title: "产品经理实习生", jd: "简历投递至 hr@bytedance.com", ...data } }, store)) as { record: { id: number } };
+  return (await callTool("save", { type: "job", data: { company: "DemoCo", title: "产品经理实习生", jd: "简历投递至 hr@democo.com", ...data } }, store)) as { record: { id: number } };
 }
 
 describe("mail tool (fake mailbox)", () => {
   it("list passes days / cursor, filters by query and returns the next cursor", async () => {
     const box = fakeBox();
     const all = await mailCall(runtime(() => box), { action: "list", days: 3, limit: 2 });
-    expect(all).toMatchObject({ account: "me@qq.com", count: 2, cursor: "7:12" });
+    expect(all).toMatchObject({ account: "me@qq.com", count: 2, cursor: "7:12", next_before_uid: "11", has_more: true });
     expect(all.messages.map((m: MailSummary) => m.id)).toEqual(["12", "11"]);
-    expect(box.lists[0]).toEqual({ sinceDays: 3, cursor: null, max: 2 });
+    expect(all.messages[0]).toMatchObject({ message_id: "<invite-12@democo.com>", has_attachments: false, attachment_names: [] });
+    expect(all.messages[0].date_local).toBe("2026-11-25T10:00");
+    expect(all.messages[0].date_label).toContain("10:00");
+    expect(box.lists[0]).toEqual({ sinceDays: 3, cursor: null, beforeUid: null, max: 2 });
 
-    const invites = await mailCall(runtime(() => box), { action: "list", query: "字节 笔试", cursor: "7:9" });
+    const invites = await mailCall(runtime(() => box), { action: "list", query: "DemoCo 笔试", cursor: "7:9" });
     expect(invites.messages.map((m: MailSummary) => m.id)).toEqual(["12"]);
     // a query searches a wider window than limit, then cuts to limit
-    expect(box.lists[1]).toEqual({ sinceDays: 7, cursor: "7:9", max: 200 });
+    expect(box.lists[1]).toEqual({ sinceDays: 7, cursor: "7:9", beforeUid: null, max: 200 });
+
+    await mailCall(runtime(() => box), { action: "list", days: 90, before_uid: "10" });
+    // the tool forwards the older-page boundary and accepts the 90-day window
+    expect(box.lists[2]).toEqual({ sinceDays: 90, cursor: null, beforeUid: "10", max: 20 });
   });
 
-  it("read truncates the body to 6000 chars and extracts links from html and text", async () => {
-    const long = "笔试链接：https://exam.bytedance.com/t/abc123 。" + "说明".repeat(4000);
-    const box = fakeBox({ text: long, html: '<a href="https://exam.bytedance.com/t/abc123">进入</a><a href="https://jobs.bytedance.com/faq?a=1&amp;b=2">FAQ</a>' });
+  it("pages query matches by the last returned match instead of the unfiltered page boundary", async () => {
+    const rows: MailSummary[] = Array.from({ length: 30 }, (_, index) => ({
+      ...INBOX[0],
+      id: String(500 - index),
+      subject: "match",
+      message_id: `<match-${500 - index}@test>`,
+    }));
+    const box = fakeBox();
+    box.list = async (query) => {
+      box.lists.push(query);
+      const filtered = rows
+        .filter((row) => !query.beforeUid || Number(row.id) < Number(query.beforeUid))
+        .sort((a, b) => Number(b.id) - Number(a.id));
+      const page = filtered.slice(0, query.max);
+      return {
+        messages: page,
+        cursor: "7:500",
+        next_before_uid: page.length ? page[page.length - 1].id : null,
+        has_more: filtered.length > page.length,
+      };
+    };
+
+    const first = await mailCall(runtime(() => box), { action: "list", query: "match", limit: 20 });
+    expect(first.messages.map((message: MailSummary) => message.id)).toEqual(Array.from({ length: 20 }, (_, index) => String(500 - index)));
+    expect(first.next_before_uid).toBe("481");
+    expect(first.has_more).toBe(true);
+
+    const second = await mailCall(runtime(() => box), { action: "list", query: "match", limit: 20, before_uid: first.next_before_uid });
+    expect(second.messages.map((message: MailSummary) => message.id)).toEqual(Array.from({ length: 10 }, (_, index) => String(480 - index)));
+    expect(second.has_more).toBe(false);
+  });
+
+  it("read keeps the full latest message, sections only past 6000 chars and returns structured links", async () => {
+    const long = "笔试链接：https://exam.democo.com/t/abc123 。" + "说明".repeat(4000);
+    const box = fakeBox({ text: long, html: '<a href="https://exam.democo.com/t/abc123">进入</a><a href="https://jobs.democo.com/faq?a=1&amp;b=2">FAQ</a>' });
     const out = await mailCall(runtime(() => box), { action: "read", id: "12" });
-    expect(out.text).toHaveLength(MAIL_READ_LIMIT);
+    expect(out.latest_message).toHaveLength(long.length);
+    expect(out.body_coverage).toBe("sectioned");
     expect(out.truncated).toBe(true);
-    expect(out.links).toEqual(["https://exam.bytedance.com/t/abc123", "https://jobs.bytedance.com/faq?a=1&b=2"]);
+    expect(out.can_escalate).toBe(true);
+    expect(out.text.length).toBeLessThanOrEqual(8_000);
+    expect(out.text).toContain("https://exam.democo.com/t/abc123");
+    expect(out.date_local).toBe("2026-11-25T10:00");
+    expect(out.date_label).toContain("10:00");
+    expect(out.message_id).toBe("<mail-12@democo.com>");
+    expect(out.links).toEqual([
+      { url: "https://exam.democo.com/t/abc123", kind: "assessment", label: "进入" },
+      { url: "https://jobs.democo.com/faq?a=1&b=2", kind: "portal", label: "FAQ" },
+    ]);
 
     const htmlOnly = await mailCall(runtime(() => fakeBox({ html: "<style>p{}</style><p>面试时间：11 月 30 日 14:00</p><p>腾讯会议 https://meeting.tencent.com/dm/xyz</p>" })), { action: "read", id: "12" });
     expect(htmlOnly.text).toBe("面试时间：11 月 30 日 14:00\n腾讯会议 https://meeting.tencent.com/dm/xyz");
-    expect(htmlOnly.links).toEqual(["https://meeting.tencent.com/dm/xyz"]);
+    expect(htmlOnly.body_coverage).toBe("full");
+    expect(htmlOnly.links).toEqual([{ url: "https://meeting.tencent.com/dm/xyz", kind: "meeting" }]);
   });
 
   it("draft appends to Drafts and saves an email doc; drafting it again replaces the old draft", async () => {
@@ -114,10 +191,10 @@ describe("mail tool (fake mailbox)", () => {
     const exported: number[] = [];
     const rt = runtime(() => box, { exportResumePdf: async (id) => { exported.push(id); return { path: `/tmp/exports/简历-${id}.pdf` }; } });
     const resume = (await callTool("save", { type: "doc", data: { kind: "resume", title: "主简历", body: "# 王小明" } }, store)) as { record: { id: number } };
-    const first = await mailCall(rt, { action: "draft", job_id: record.id, to: "hr@bytedance.com", subject: "王小明-产品经理实习生", body: "您好", resume_id: resume.record.id }, AGENT_ACTOR);
-    expect(first).toMatchObject({ job_id: record.id, draft: { folder: "Drafts", message_id: "<draft-1@offeru>" }, to: ["hr@bytedance.com"], attachments: [`简历-${resume.record.id}.pdf`] });
+    const first = await mailCall(rt, { action: "draft", job_id: record.id, to: "hr@democo.com", subject: "王小明-产品经理实习生", body: "您好", resume_id: resume.record.id }, AGENT_ACTOR);
+    expect(first).toMatchObject({ job_id: record.id, draft: { folder: "Drafts", message_id: "<draft-1@offeru>" }, to: ["hr@democo.com"], attachments: [`简历-${resume.record.id}.pdf`] });
     expect(box.drafts[0]).toEqual({
-      mail: { to: ["hr@bytedance.com"], cc: [], subject: "王小明-产品经理实习生", text: "您好", attachments: [{ path: `/tmp/exports/简历-${resume.record.id}.pdf` }] },
+      mail: { to: ["hr@democo.com"], cc: [], subject: "王小明-产品经理实习生", text: "您好", attachments: [{ path: `/tmp/exports/简历-${resume.record.id}.pdf` }] },
       replace: null,
     });
     expect(exported).toEqual([resume.record.id]);
@@ -133,7 +210,7 @@ describe("mail tool (fake mailbox)", () => {
   it("draft refuses a message the server would reject", async () => {
     const rt = runtime(() => fakeBox());
     await expect(mailCall(rt, { action: "draft", to: "not-an-address", subject: "x", body: "" })).rejects.toThrow("收件人地址不对");
-    await expect(mailCall(rt, { action: "draft", to: "hr@bytedance.com", subject: " ", body: "" })).rejects.toThrow("没有标题");
+    await expect(mailCall(rt, { action: "draft", to: "hr@democo.com", subject: " ", body: "" })).rejects.toThrow("没有标题");
   });
 
   it("without a mailbox: unsupported on the web runtime, not_configured on desktop before connecting", async () => {
@@ -145,7 +222,7 @@ describe("mail tool (fake mailbox)", () => {
 describe("send gate", () => {
   async function drafted(box: Box) {
     const { record } = await job();
-    const out = await mailCall(runtime(() => box), { action: "draft", job_id: record.id, to: "hr@bytedance.com", subject: "王小明-产品经理实习生", body: "您好" }, AGENT_ACTOR);
+    const out = await mailCall(runtime(() => box), { action: "draft", job_id: record.id, to: "hr@democo.com", subject: "王小明-产品经理实习生", body: "您好" }, AGENT_ACTOR);
     return { jobId: record.id, docId: out.doc_id as number };
   }
 
@@ -155,7 +232,7 @@ describe("send gate", () => {
     const before = await store.changes(100);
     for (const actor of [AGENT_ACTOR, "agent", "Claude Code"]) {
       const out = await mailCall(runtime(() => box), { action: "send", doc_id: docId }, actor);
-      expect(out).toMatchObject({ status: "needs_confirmation", sent: false, doc_id: docId, to: ["hr@bytedance.com"] });
+      expect(out).toMatchObject({ status: "needs_confirmation", sent: false, doc_id: docId, to: ["hr@democo.com"] });
     }
     expect(box.sent).toEqual([]);
     expect(await store.changes(100)).toHaveLength(before.length);
@@ -166,7 +243,7 @@ describe("send gate", () => {
     const { jobId, docId } = await drafted(box);
     const out = await mailCall(runtime(() => box), { action: "send", doc_id: docId });
     expect(out).toMatchObject({ status: "sent", sent: true, message_id: "<sent-1@qq.com>", draft_removed: true, job_status: "applied" });
-    expect(box.sent).toEqual([{ mail: expect.objectContaining({ to: ["hr@bytedance.com"], subject: "王小明-产品经理实习生" }), draft: { folder: "Drafts", message_id: "<draft-1@offeru>" } }]);
+    expect(box.sent).toEqual([{ mail: expect.objectContaining({ to: ["hr@democo.com"], subject: "王小明-产品经理实习生" }), draft: { folder: "Drafts", message_id: "<draft-1@offeru>" } }]);
     const doc = (await callTool("get", { type: "doc", id: docId }, store)) as { record: Record<string, unknown> };
     expect(doc.record).toMatchObject({ message_id: "<sent-1@qq.com>" });
     expect(doc.record.draft).toBeUndefined();
@@ -211,6 +288,19 @@ describe("设置 › 邮箱 over HTTP", () => {
     return { status: response.status, body: await response.json() as Record<string, any> };
   }
 
+  it("uses the core 90-day / 50-page defaults when the route does not pass limit", async () => {
+    const box = fakeBox();
+    const { app } = desktop(box);
+    await call(app, "POST", "/api/mail/configure", ACCOUNT_FORM);
+    const first = await call(app, "POST", "/api/agent/inbox/sync", {});
+    expect(first.status).toBe(200);
+    expect(box.lists[0]).toMatchObject({ sinceDays: 90, cursor: null, max: 50 });
+    const second = await call(app, "POST", "/api/agent/inbox/sync", {});
+    expect(second.status).toBe(200);
+    // v2 uses the ascending afterUid catch-up cursor instead of the old desc cursor.
+    expect(box.lists[1]).toMatchObject({ cursor: null, afterUid: "12", max: 50 });
+  });
+
   it("connect → read invites → draft → Agent send waits → user confirms → disconnect", async () => {
     const box = fakeBox();
     const { app, connected } = desktop(box);
@@ -230,7 +320,7 @@ describe("设置 › 邮箱 over HTTP", () => {
     expect(connected[0]).toMatchObject({ address: "me@163.com", password: "ABCDEFGHIJKLMNOP" });
 
     const { record } = await job();
-    const draft = await call(app, "POST", "/api/tools/mail", { action: "draft", job_id: record.id, to: "hr@bytedance.com", subject: "王小明-产品经理实习生", body: "您好" }, AGENT_ACTOR);
+    const draft = await call(app, "POST", "/api/tools/mail", { action: "draft", job_id: record.id, to: "hr@democo.com", subject: "王小明-产品经理实习生", body: "您好" }, AGENT_ACTOR);
     expect(draft.status).toBe(200);
     const pending = await call(app, "POST", "/api/tools/mail", { action: "send", doc_id: draft.body.doc_id }, AGENT_ACTOR);
     expect(pending.body.status).toBe("needs_confirmation");

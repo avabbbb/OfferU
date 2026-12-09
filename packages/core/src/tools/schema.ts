@@ -32,6 +32,50 @@ function fail(path: string, message: string): never {
   throw new CoreError(`参数 ${path || "(根)"} ${message}`);
 }
 
+const NUMERIC = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
+
+/**
+ * Models sometimes serialize JSON numbers as strings ("23"). Coerce only where the
+ * schema itself declares integer / number (or a nullable numeric union), so a real
+ * string field never changes type just because its value looks numeric.
+ */
+function prepare(value: unknown, schema: JsonSchema, root: JsonSchema): unknown {
+  if (schema.$ref) {
+    const name = schema.$ref.replace(/^#\/\$defs\//, "");
+    const target = root.$defs?.[name];
+    return target ? prepare(value, target, root) : value;
+  }
+  if (schema.anyOf) {
+    const nonNull = schema.anyOf.filter((option) => option.type !== "null");
+    const numeric = nonNull.filter((option) => option.type === "integer" || option.type === "number");
+    if (numeric.length && numeric.length === nonNull.length) {
+      for (const option of numeric) {
+        const coerced = prepare(value, option, root);
+        if (coerced !== value) return coerced;
+      }
+    }
+    return value;
+  }
+  if ((schema.type === "integer" || schema.type === "number") && typeof value === "string" && NUMERIC.test(value.trim())) {
+    const number = Number(value.trim());
+    if (Number.isFinite(number) && (schema.type !== "integer" || Number.isInteger(number))) return number;
+  }
+  if (schema.type === "array" && Array.isArray(value) && schema.items) {
+    return value.map((item) => prepare(item, schema.items!, root));
+  }
+  if (schema.type === "object" && typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const object = value as Record<string, unknown>;
+    const properties = schema.properties ?? {};
+    const out: Record<string, unknown> = { ...object };
+    for (const [key, item] of Object.entries(object)) {
+      const sub = properties[key] ?? (typeof schema.additionalProperties === "object" ? schema.additionalProperties : undefined);
+      if (sub) out[key] = prepare(item, sub, root);
+    }
+    return out;
+  }
+  return value;
+}
+
 function check(value: unknown, schema: JsonSchema, path: string, root: JsonSchema): void {
   if (schema.$ref) {
     const name = schema.$ref.replace(/^#\/\$defs\//, "");
@@ -69,7 +113,7 @@ function check(value: unknown, schema: JsonSchema, path: string, root: JsonSchem
     case "integer":
     case "number":
       if (typeof value !== "number" || !Number.isFinite(value) || (schema.type === "integer" && !Number.isInteger(value))) {
-        fail(path, schema.type === "integer" ? "要是整数" : "要是数字");
+        fail(path, schema.type === "integer" ? "要是整数（JSON number，不要加引号）" : "要是数字（JSON number，不要加引号）");
       }
       if (schema.minimum !== undefined && value < schema.minimum) fail(path, `不能小于 ${schema.minimum}`);
       if (schema.maximum !== undefined && value > schema.maximum) fail(path, `不能大于 ${schema.maximum}`);
@@ -104,6 +148,7 @@ function check(value: unknown, schema: JsonSchema, path: string, root: JsonSchem
 
 /** Throws CoreError("invalid") when args do not match the tool's input schema. */
 export function validateArgs(schema: JsonSchema, args: unknown): Record<string, unknown> {
-  check(args ?? {}, schema, "", schema);
-  return { ...(args as Record<string, unknown> ?? {}) };
+  const normalized = prepare(args ?? {}, schema, schema);
+  check(normalized, schema, "", schema);
+  return { ...(normalized as Record<string, unknown> ?? {}) };
 }

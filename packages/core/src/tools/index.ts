@@ -75,16 +75,19 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
   },
   {
     name: "mail",
-    description: "用户自己的邮箱（只在桌面版，设置 › 邮箱 用授权码连上 QQ / 163 / Gmail 等）。action=list：收件箱最近 days 天（或上次返回的 cursor 之后）的邮件，返回 id、发件人、主题、时间、摘要，query 按发件人 / 主题 / 摘要筛；action=read：读一封（id），正文截到 6000 字，附带正文里的链接（笔试、面试链接）；action=draft：把邮件存进邮箱的草稿箱（不发送），doc_id 是 draft_email 写好的 email 文档，或者直接给 to / subject / body（可挂 job_id），resume_id 附简历 PDF，files 附本机文件；action=send：发出一份 email 文档（doc_id）——只有用户本人在界面上点「确认发送」才真的发，Agent 调用只会返回 status=needs_confirmation，什么都不发。list / read 只读。",
+    description: "用户自己的邮箱（只在桌面版，设置 › 邮箱 用授权码连上 QQ / 163 / Gmail 等）。action=list：收件箱最近 days 天（最多 90；或上次返回的 cursor 之后 / before_uid 之前）的邮件，返回 id、Message-ID、发件人、主题、时间、摘要、附件名，query 按发件人 / 主题 / 摘要筛；时间同时给 date（ISO UTC）和 date_local / date_label（已按用户时区换算，带星期）。action=read：读一封（id），按 body_policy（smart / full / compact）返回正文、最新正文、引用预览、结构化链接、日历邀请和附件元信息；不再硬截 6000 字。时间一律用 date_local / date_label，不要自己换算时区或推断星期。action=draft：把邮件存进邮箱的草稿箱（不发送），doc_id 是 draft_email 写好的 email 文档，或者直接给 to / subject / body（可挂 job_id），resume_id 附简历 PDF，files 附本机文件；action=send：发出一份 email 文档（doc_id）——只有用户本人在界面上点「确认发送」才真的发，Agent 调用只会返回 status=needs_confirmation，什么都不发。list / read 只读。",
     inputSchema: {
       additionalProperties: false,
       properties: {
         action: { description: "list / read / draft / send", enum: ["list", "read", "draft", "send"], title: "Action", type: "string" },
-        days: { default: 7, description: "list：看最近几天", maximum: 60, minimum: 1, title: "Days", type: "integer" },
+        days: { default: 7, description: "list：看最近几天（最多 90）", maximum: 90, minimum: 1, title: "Days", type: "integer" },
         cursor: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "list：上次返回的 cursor，只看之后的新邮件", title: "Cursor" },
+        before_uid: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "list：向更老翻页的边界 UID（上次返回的 next_before_uid）", title: "Before Uid" },
         query: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "list：关键词（发件人 / 主题 / 摘要），空格分开都要命中", title: "Query" },
         limit: { default: 20, description: "list：最多返回几封", maximum: 50, minimum: 1, title: "Limit", type: "integer" },
         id: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "read：list 返回的邮件 id", title: "Id" },
+        body_policy: { default: "smart", description: "read：正文预算 smart（默认，长文分段）/ full（最多 24000 字）/ compact（3500 字）", enum: ["smart", "full", "compact"], title: "Body Policy", type: "string" },
+        include_quoted: { default: false, description: "read：是否附带最近 1 封历史引用", title: "Include Quoted", type: "boolean" },
         doc_id: { anyOf: [{ type: "integer" }, { type: "null" }], default: null, description: "draft / send：email 文档 id", title: "Doc Id" },
         to: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "draft：收件人，多个用逗号分开", title: "To" },
         cc: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "draft：抄送，多个用逗号分开", title: "Cc" },
@@ -219,7 +222,7 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
   },
   {
     name: "sync_inbox_emails",
-    description: "执行可感知求职邮箱归档工作流（Executable Workflow）：支持直接解析传入的一批粘贴邮件（emails，网页版与桌面版通用）或增量扫描已连接的本机邮箱（不传 emails 时，仅桌面伴侣）。自动识别回执、笔试、面试、改期、取消、拒绝、Offer 与截止提醒，统一换算时区、按稳定指纹去重、在同公司多岗位歧义时停下来标 needs_confirmation（0 静默错配），仅向前推进岗位状态并创建/更新日程，返回每笔改动的 change_ids 支持一键撤销；绝不自动回复或发信。",
+    description: "两阶段同步求职邮箱：支持直接解析传入的粘贴邮件（emails，网页版与桌面版通用）或增量扫描已连接的本机邮箱（不传 emails 时，仅桌面伴侣）。Stage 1 先按主题/发件人/时间/摘要筛相关性，Stage 2 只对相关或不确定邮件按需读正文（智能分段、分离引用链与 .ics，不硬截正文）。默认回溯 90 天、每页 50 封、单次最多 4 页。硬规则：1) 返回 has_more=true 继续调用直到 backfill_done=true；2) 按 Message-ID/UID 自动去重，绝不重复建岗；3) 汇报每条进展必须展示原邮件主题、发件人、date_label 与原文引用，绝不编造未写明的公司/岗位/时间；4) needs_confirmation 非空时集中列出候选岗位由用户确认，绝不私自覆盖；5) 只读邮箱，绝不回复、删信、标已读或发信。",
     inputSchema: {
       additionalProperties: false,
       properties: {
@@ -234,6 +237,8 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
                   subject: { description: "邮件主题", title: "Subject", type: "string" },
                   date: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "邮件发送时间 ISO 字符串", title: "Date" },
                   text: { description: "邮件正文纯文本（可附会议或测评链接）", title: "Text", type: "string" },
+                  message_id: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "RFC 5322 Message-ID（可选，用于和 IMAP 同封去重）", title: "Message Id", type: "string" },
+                  account: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "邮箱账号（可选，用于稳定去重键）", title: "Account", type: "string" },
                 },
                 required: ["subject", "text"],
                 type: "object",
@@ -246,8 +251,13 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
           description: "要解析归档的粘贴邮件列表；不传则尝试增量扫描已连接的桌面邮箱",
           title: "Emails",
         },
-        days: { default: 14, description: "扫描已连接邮箱时的回溯天数（1–60，默认 14）", maximum: 60, minimum: 1, title: "Days", type: "integer" },
-        limit: { default: 30, description: "扫描已连接邮箱时的最大拉取封数（1–50，默认 30）", maximum: 50, minimum: 1, title: "Limit", type: "integer" },
+        days: { default: 90, description: "扫描已连接邮箱时的回溯天数（1–365，默认 90）", maximum: 365, minimum: 1, title: "Days", type: "integer" },
+        page_size: { default: 50, description: "每页最多拉取封数（10–100，默认 50）", maximum: 100, minimum: 10, title: "Page Size", type: "integer" },
+        limit: { default: 50, description: "page_size 的旧别名（1–100）", maximum: 100, minimum: 1, title: "Limit", type: "integer" },
+        max_pages: { default: 4, description: "单次同步最多翻几页（1–6，默认 4）", maximum: 6, minimum: 1, title: "Max Pages", type: "integer" },
+        backfill: { default: true, description: "是否继续向更老邮件回填；false 只追新信", title: "Backfill", type: "boolean" },
+        use_model: { default: true, description: "是否用模型做两阶段识别；false 强制确定性降级", title: "Use Model", type: "boolean" },
+        body_policy: { default: "smart", description: "正文预算：smart / full / compact", enum: ["smart", "full", "compact"], title: "Body Policy", type: "string" },
       },
       title: "SyncInboxEmailsIn",
       type: "object",
@@ -729,6 +739,7 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
   },
   sync_inbox_emails: async (a, d) => {
     if (Array.isArray(a.emails) && a.emails.length > 0) {
+      const connectedAccount = d.mail?.address ?? null;
       const emails: RawInboxEmail[] = a.emails.map((item, idx) => {
         const obj = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
         return {
@@ -738,14 +749,25 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
           date: typeof obj.date === "string" ? obj.date : d.ctx.now,
           text: String(obj.text ?? ""),
           html: null,
+          message_id: typeof obj.message_id === "string" ? obj.message_id : null,
+          account: typeof obj.account === "string" ? obj.account : connectedAccount,
         };
       });
-      return ingestJobEmails(d.store, emails, d.ctx, { engine: null });
+      return ingestJobEmails(d.store, emails, d.ctx, {
+        engine: a.use_model === false ? null : d.llm ? llmClientToReasoningEngine(d.llm) : null,
+        useModel: a.use_model !== false,
+        bodyPolicy: a.body_policy === "full" || a.body_policy === "compact" ? a.body_policy : "smart",
+        account: connectedAccount,
+      });
     }
     return syncConnectedMailbox(d.store, d.mail ?? null, d.ctx, {
-      days: typeof a.days === "number" ? a.days : 14,
-      limit: typeof a.limit === "number" ? a.limit : 30,
-      engine: null,
+      days: typeof a.days === "number" ? a.days : 90,
+      pageSize: typeof a.page_size === "number" ? a.page_size : typeof a.limit === "number" ? a.limit : 50,
+      maxPages: typeof a.max_pages === "number" ? a.max_pages : 4,
+      backfill: a.backfill !== false,
+      useModel: a.use_model !== false,
+      bodyPolicy: a.body_policy === "full" || a.body_policy === "compact" ? a.body_policy : "smart",
+      engine: a.use_model === false ? null : d.llm ? llmClientToReasoningEngine(d.llm) : null,
     });
   },
   discover_opportunities: (a, d) => discoverPublicOpportunities(d.store, d.search ?? null, {

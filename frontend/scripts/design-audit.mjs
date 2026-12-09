@@ -41,15 +41,25 @@ for (const path of findFiles(src)) {
 const chosen = args.indexOf("--base");
 let base = chosen !== -1 ? args[chosen + 1] : process.env.DESIGN_AUDIT_BASE;
 if (!base) {
-  base = gitSafe("rev-parse", "--verify", "refs/remotes/origin/main")
+  // Local default: the main line this branch will merge into. A tracked feature branch's @{u} is
+  // its own pushed copy, which would only check unpushed commits, so @{u} counts only when it is
+  // a */main. `origin` in this repo can be a stale fork, so upstream/main comes before origin/main.
+  const tracked = gitSafe("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}");
+  base = (tracked && tracked.endsWith("/main") ? tracked : null)
+    ?? (gitSafe("rev-parse", "--verify", "refs/remotes/upstream/main") ? "upstream/main" : null)
+    ?? (gitSafe("rev-parse", "--verify", "refs/remotes/origin/main") ? "origin/main" : null)
     ?? gitSafe("rev-parse", "--verify", "HEAD^");
 }
 if (!base || !gitSafe("rev-parse", "--verify", base + "^{commit}")) {
   console.error("[design:audit] Cannot resolve baseline; pass --base <git SHA/ref> or DESIGN_AUDIT_BASE.");
   process.exit(2);
 }
+// Diff from the fork point so commits that landed on main after branching are not read as this
+// branch's changes. An explicit base that is already an ancestor (CI) is its own merge-base; a
+// shallow clone without one falls back to the base itself.
+const diffBase = gitSafe("merge-base", base, "HEAD") ?? base;
 
-const committed = gitSafe("diff", "--no-ext-diff", "--unified=0", "--diff-filter=ACMR", base, "HEAD", "--", "frontend/src");
+const committed = gitSafe("diff", "--no-ext-diff", "--unified=0", "--diff-filter=ACMR", diffBase, "HEAD", "--", "frontend/src");
 const workspace = gitSafe("diff", "--no-ext-diff", "--unified=0", "--diff-filter=ACMR", "HEAD", "--", "frontend/src");
 if (committed === null || workspace === null) {
   console.error("[design:audit] Git diff failed; do not silently bypass the policy.");
@@ -73,13 +83,13 @@ for (const entry of added) {
     }
   }
 }
-const result = { baseline: base, scanned, existingMatchingLinesByRule: summary, addedMatchingViolations: failures.length, failures };
+const result = { baseline: base, mergeBase: diffBase, scanned, existingMatchingLinesByRule: summary, addedMatchingViolations: failures.length, failures };
 if (json) {
   console.log(JSON.stringify(result, null, 2));
 } else {
   console.log("[design:audit] " + scanned + " files scanned; existing debt (matching lines, historical/non-blocking):");
   for (const rule of RULES) console.log("  " + rule.id.padEnd(20) + " " + String(summary[rule.id]).padStart(5));
-  console.log("[design:audit] Diff against " + base + ": " + failures.length + " new violation(s)");
+  console.log("[design:audit] Diff against " + base + (diffBase === gitSafe("rev-parse", base + "^{commit}") ? "" : " (merge-base " + diffBase.slice(0, 12) + ")") + ": " + failures.length + " new violation(s)");
   for (const issue of failures) {
     console.error("  " + issue.file + ":" + issue.line + " [" + issue.rule + "] " + issue.excerpt);
   }

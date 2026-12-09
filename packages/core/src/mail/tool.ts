@@ -4,34 +4,27 @@
 // and the send gate — only the user (actor「你」, the workbench's 确认发送) sends;
 // any other caller gets needs_confirmation and nothing leaves the machine.
 
-import { USER_ACTOR, label } from "../labels";
+import { USER_ACTOR, label, userTimeZone } from "../labels";
 import { saveRecord } from "../operations";
 import { CoreError, type Json, type StoredRecord } from "../types";
-import { unescapeHtml } from "../tools/posting-guard";
 import type { ToolDeps } from "../tools/deps";
+import type { MailBodyPolicy } from "./body-extractor";
+import { extractMailBody, extractMailLinks, htmlToText } from "./body-extractor";
 import type { MailClient, MailDraftRef, MailMessage, MailSummary, OutgoingMail } from "./account";
+import { mailLocalDate } from "./account";
 
-export const MAIL_READ_LIMIT = 6000;
 const PREVIEW_LIMIT = 140;
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/;
+const EMAIL = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 export const MAIL_UNSUPPORTED = "邮箱只在 OfferU 桌面版可用：网页版不能连 IMAP / SMTP。在桌面版 设置 › 邮箱 连上后再用";
 export const MAIL_NOT_CONNECTED = "还没连邮箱：到 设置 › 邮箱 选服务商、填邮箱地址和授权码，连上后再用";
-export const MAIL_CONFIRM = "没有发出：发信要用户本人确认。告诉用户去岗位详情「投递邮件」卡片上核对后点「确认发送」";
+export const MAIL_CONFIRM = "没有发出：发信要用户本人确认。在对话里的确认卡或岗位详情「投递邮件」卡片上核对后点「确认发送」";
 
 /** Read-only actions (sandbox read_only lets these through). */
 export const MAIL_READ_ACTIONS: ReadonlySet<string> = new Set(["list", "read"]);
 
 /** HTML mail body → plain text (previews and html-only mails). */
 export function mailHtmlText(html: string): string {
-  return unescapeHtml(html
-    .replace(/<(script|style|head)\b[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d)>/gi, "\n")
-    .replace(/<[^>]+>/g, " "))
-    .split("\n")
-    .map((line) => line.replace(/[ \t\u00a0]+/g, " ").trim())
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  return htmlToText(html);
 }
 
 /** First ~140 chars of a body, whitespace collapsed. */
@@ -40,13 +33,9 @@ export function mailPreview(text: string): string {
   return flat.length > PREVIEW_LIMIT ? `${flat.slice(0, PREVIEW_LIMIT - 1)}…` : flat;
 }
 
-/** http(s) links from the html hrefs and the text, in order, deduplicated, max 30. */
+/** http(s) links from the html hrefs and the text, in order, deduplicated, max 20. */
 export function mailLinks(text: string, html: string | null): string[] {
-  const found: string[] = [];
-  for (const match of (html ?? "").matchAll(/href\s*=\s*["']([^"']+)["']/gi)) found.push(unescapeHtml(match[1]));
-  for (const match of text.matchAll(/https?:\/\/[^\s<>"'（）「」，。]+/gi)) found.push(match[0]);
-  const links = found.map((url) => url.trim().replace(/[),.;:!?]+$/, "")).filter((url) => /^https?:\/\/\S+$/i.test(url));
-  return [...new Set(links)].slice(0, 30);
+  return extractMailLinks(text, html).map((item) => item.url);
 }
 
 function client(deps: ToolDeps): MailClient {
@@ -56,8 +45,15 @@ function client(deps: ToolDeps): MailClient {
 }
 
 const str = (value: unknown) => (typeof value === "string" ? value.trim() : "");
-const addresses = (value: unknown): string[] => (Array.isArray(value) ? value : String(value ?? "").split(/[,，;；\s]+/))
-  .map((item) => String(item).trim()).filter(Boolean);
+// "张三 <zs@x.com>" stays one recipient (its address is what gets checked);
+// otherwise whitespace separates addresses, so "xx yy a@b.com" is three entries.
+const addresses = (value: unknown): string[] => (Array.isArray(value) ? value : String(value ?? "").split(/[,，;；\n]+/))
+  .flatMap((item) => {
+    const entry = String(item).trim();
+    return /^[^<>]*<[^<>\s]+>$/.test(entry) ? [entry] : entry.split(/\s+/);
+  })
+  .filter(Boolean);
+const bareAddress = (entry: string) => /<([^<>\s]+)>$/.exec(entry)?.[1] ?? entry;
 
 async function emailDoc(deps: ToolDeps, id: unknown): Promise<StoredRecord> {
   const doc = typeof id === "number" ? await deps.store.get("doc", id) : null;
@@ -69,7 +65,7 @@ async function emailDoc(deps: ToolDeps, id: unknown): Promise<StoredRecord> {
 export function outgoingOf(doc: Json): OutgoingMail {
   const to = addresses(doc.to);
   const cc = addresses(doc.cc);
-  const bad = [...to, ...cc].filter((item) => !EMAIL.test(item));
+  const bad = [...to, ...cc].filter((item) => !EMAIL.test(bareAddress(item)));
   if (!to.length) throw new CoreError("草稿没有收件人：先补上 to");
   if (bad.length) throw new CoreError(`收件人地址不对：${bad.join("、")}`);
   const subject = str(doc.subject);
@@ -87,30 +83,62 @@ const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 
 async function list(deps: ToolDeps, args: Record<string, unknown>): Promise<Json> {
   const mail = client(deps);
-  const limit = typeof args.limit === "number" ? args.limit : 20;
+  const limit = Math.max(1, Math.min(100, Math.trunc(typeof args.limit === "number" ? args.limit : 20)));
+  const days = Math.max(1, Math.min(90, Math.trunc(typeof args.days === "number" ? args.days : 7)));
   const words = str(args.query).toLowerCase().split(/\s+/).filter(Boolean);
-  const out = await mail.list({ sinceDays: typeof args.days === "number" ? args.days : 7, cursor: str(args.cursor) || null, max: words.length ? 200 : limit });
+  const out = await mail.list({
+    sinceDays: days,
+    cursor: str(args.cursor) || null,
+    beforeUid: str(args.before_uid) || null,
+    max: words.length ? 200 : limit,
+  });
   const hit = (item: MailSummary) => {
     const hay = `${item.from}\n${item.subject}\n${item.preview}`.toLowerCase();
     return words.every((word) => hay.includes(word));
   };
-  const messages = out.messages.filter(hit).slice(0, limit);
+  const hits = out.messages.filter(hit);
+  const messages = hits.slice(0, limit);
+  // With a query, the backend page boundary can sit below matches that were filtered
+  // out of this slice. Continue from the last returned match instead so nothing is skipped.
+  const moreMatches = hits.length > messages.length;
+  const lastReturned = messages[messages.length - 1];
+  const nextBefore = moreMatches && lastReturned
+    ? lastReturned.id
+    : out.has_more === true ? out.next_before_uid ?? null : null;
   return {
     account: mail.address,
     count: messages.length,
-    messages,
+    messages: messages.map((message) => {
+      const local = mailLocalDate(message.date, userTimeZone());
+      return local ? { ...message, date_local: local.iso, date_label: local.label } : message;
+    }),
     cursor: out.cursor,
+    next_before_uid: nextBefore,
+    has_more: moreMatches || out.has_more === true,
     next: messages.length
-      ? "要看正文和链接就 mail(action=read, id)；邀约邮件按公司 search 岗位，save 推进 status 并存 event（带 url）"
+      ? "要看正文和链接就 mail(action=read, id)；邀约邮件按公司 search 岗位，save 推进 status 并存 event（带 url）。时间用 date_local / date_label，不要自己换算时区或推断星期"
       : "这段时间没有符合条件的邮件",
   };
+}
+
+function bodyPolicy(value: unknown): MailBodyPolicy {
+  return value === "full" || value === "compact" ? value : "smart";
 }
 
 async function read(deps: ToolDeps, args: Record<string, unknown>): Promise<Json> {
   const id = str(args.id);
   if (!id) throw new CoreError("read 要给邮件 id（list 返回的 id）");
   const message = await client(deps).read(id);
-  const body = message.text.trim() || (message.html ? mailHtmlText(message.html) : "");
+  const policy = bodyPolicy(args.body_policy);
+  const extraction = extractMailBody({
+    text: message.text,
+    html: message.html,
+    policy,
+    include_quoted: args.include_quoted === true,
+    attachments: message.attachment_meta,
+    calendar_ics: message.calendar_ics,
+  });
+  const local = mailLocalDate(message.date, userTimeZone());
   return {
     id: message.id,
     from: message.from,
@@ -118,10 +146,21 @@ async function read(deps: ToolDeps, args: Record<string, unknown>): Promise<Json
     cc: message.cc,
     subject: message.subject,
     date: message.date,
-    text: body.slice(0, MAIL_READ_LIMIT),
-    truncated: body.length > MAIL_READ_LIMIT,
-    links: mailLinks(body, message.html),
+    message_id: message.message_id,
+    in_reply_to: message.in_reply_to,
+    references: message.references,
+    ...(local ? { date_local: local.iso, date_label: local.label } : {}),
+    text: extraction.payload,
+    latest_message: extraction.latest_message,
+    quoted_preview: extraction.quoted_preview,
+    body_policy: policy,
+    body_coverage: extraction.body_coverage,
+    truncated: extraction.body_coverage === "sectioned",
+    can_escalate: extraction.can_escalate,
+    links: extraction.links,
+    calendar_invite: extraction.calendar_invite,
     attachments: message.attachments,
+    attachment_meta: message.attachment_meta,
   };
 }
 
@@ -177,7 +216,7 @@ async function send(deps: ToolDeps, args: Record<string, unknown>): Promise<Json
   const mail = client(deps);
   const doc = await emailDoc(deps, args.doc_id);
   const message = outgoingOf(doc);
-  const summary = { doc_id: doc.id, job_id: doc.job_id ?? null, to: message.to, cc: message.cc, subject: message.subject, attachments: message.attachments.map((item) => fileName(item.path)) };
+  const summary = { doc_id: doc.id, job_id: doc.job_id ?? null, account: mail.address, to: message.to, cc: message.cc, subject: message.subject, attachments: message.attachments.map((item) => fileName(item.path)) };
   if (deps.ctx.actor !== USER_ACTOR) return { status: "needs_confirmation", sent: false, ...summary, message: MAIL_CONFIRM };
   if (doc.sent_at) throw new CoreError(`这封邮件 ${String(doc.sent_at).slice(0, 16).replace("T", " ")} 已经发过了；要再发先重写草稿`, "conflict");
   const result = await mail.send(message, draftRef(doc));
