@@ -32,7 +32,7 @@ const SEED = JSON.parse(readFileSync(join(here, "fixtures/demo/recruit-loop.demo
   demo: boolean;
   synthetic: boolean;
   persona: { profile: Record<string, unknown>; memories: Array<Record<string, unknown> & { key: string; title: string }> };
-  leads: Record<string, { text: string; source_url: string; discovered_at: string; verification: string; demo_seed: boolean }>;
+  leads: Record<string, { text: string; source_url: string; discovered_at: string; verification: string; demo: boolean }>;
   scenarios: Array<{ id: string }>;
 };
 
@@ -132,7 +132,8 @@ const resumeText = (doc: Any | null | undefined) => JSON.stringify(doc?.resume ?
 it("demo 种子文件明确标记为 DEMO / 合成，阿里线索是演示种子", () => {
   expect(SEED.demo).toBe(true);
   expect(SEED.synthetic).toBe(true);
-  expect(SEED.leads.ali_demo.demo_seed).toBe(true);
+  expect(SEED.leads.ali_demo.demo).toBe(true);
+  expect(SEED.leads.ali_demo.verification).toBe("unverified");
   expect(SEED.leads.ali_demo.text).toContain("演示种子");
   expect(new URL(SEED.leads.ali_demo.source_url).hostname.endsWith(".invalid")).toBe(true);
   expect(SEED.scenarios.map((s) => s.id)).toEqual([
@@ -170,21 +171,62 @@ describe("S1 正常路径（主路径）", () => {
   });
   afterAll(() => store.close());
 
-  gap("M1 录入线索：add_job 接收并保存 source_url、discovered_at、verification", async () => {
-    let out: Any | null = null;
-    let error: unknown = null;
+  it("M1 录入线索：add_job 接收并保存 source_url、discovered_at、verification、demo，list 摘要也带上", async () => {
+    const out = await viaHandoff(store, "add_job", { text: lead.text, source_url: lead.source_url, discovered_at: lead.discovered_at, verification: lead.verification, demo: lead.demo }, script);
+    jobId = out.record.id;
+    expect(out.record.url).toBe(lead.source_url);
+    expect(out.record.discovered_at).toBe(lead.discovered_at);
+    expect(out.record.verification).toBe("unverified");
+    expect(out.record.demo).toBe(true);
+    const listed = await callTool("list", { type: "job" }, { store }, AGENT) as Any;
+    const row = listed.items.find((r: Any) => r.id === jobId);
+    expect(row).toMatchObject({ url: lead.source_url, discovered_at: lead.discovered_at, verification: "unverified", demo: true });
+    // 演示标记在摘要、详情、改动记录里都不省略
+    expect(row.label.startsWith("【演示】")).toBe(true);
+    const got = await callTool("get", { type: "job", id: jobId }, { store }, AGENT) as Any;
+    expect(got.record.demo).toBe(true);
+    const change = (await store.changes(10_000)).find((c) => c.id === out.change_ids[0]);
+    expect(change?.summary).toContain("【演示】");
+  });
+
+  it("M1b 线索字段校验：三档核验；official 要官方页面证据，否则降为 unverified；演示种子一律 unverified", async () => {
+    const other = new SqliteCoreStore(":memory:");
+    const jd = (n: number) => `某测试公司 产品实习生 ${n}\n岗位职责：写 PRD`;
     try {
-      out = await viaHandoff(store, "add_job", { text: lead.text, source_url: lead.source_url, discovered_at: lead.discovered_at, verification: lead.verification }, script);
-    } catch (cause) {
-      error = cause;
+      await expect(callTool("add_job", { text: jd(1), source_url: "https://x.invalid/1", verification: "poster" }, { store: other }, AGENT))
+        .rejects.toMatchObject({ code: "invalid" });
+      await expect(callTool("add_job", { text: jd(2), source_url: "https://x.invalid/2", discovered_at: "上周三" }, { store: other }, AGENT))
+        .rejects.toMatchObject({ code: "invalid" });
+      // 演示种子：传 official 也记 unverified
+      const forced = await callTool("add_job", { text: jd(3), source_url: "https://x.invalid/3", verification: "official", demo: true }, { store: other }, AGENT) as Any;
+      expect(forced.record).toMatchObject({ verification: "unverified", demo: true });
+      expect(String(forced.warning)).toContain("演示种子");
+      // official 没证据：降为 unverified 并提示
+      const bare = await callTool("add_job", { text: jd(4), source_url: "https://x.invalid/4", verification: "official" }, { store: other }, AGENT) as Any;
+      expect(bare.record.verification).toBe("unverified");
+      expect(String(bare.warning)).toMatch(/official.*证据.*降为 unverified/);
+      // 只有 url 没摘录也没抓取记录：仍然不够
+      const urlOnly = await callTool("add_job", { text: jd(5), source_url: "https://x.invalid/5", verification: "official", verification_evidence: { url: "https://careers.example.invalid/5" } }, { store: other }, AGENT) as Any;
+      expect(urlOnly.record.verification).toBe("unverified");
+      // official + 官方链接 + 摘录：保留
+      const ok = await callTool("add_job", { text: jd(6), source_url: "https://x.invalid/6", verification: "official", verification_evidence: { url: "https://careers.example.invalid/6", excerpt: "产品实习生 · 杭州 · 招聘中" } }, { store: other }, AGENT) as Any;
+      expect(ok.record.verification).toBe("official");
+      expect(ok.record.verification_evidence).toMatchObject({ url: "https://careers.example.invalid/6", excerpt: "产品实习生 · 杭州 · 招聘中" });
+      expect(ok.warning ?? "").not.toMatch(/降为/);
+      // 之后用 save 改成 official 也走同一条规则
+      const poster = await callTool("add_job", { text: jd(7), source_url: "https://x.invalid/7", verification: "poster_original", discovered_at: "2026-12-08" }, { store: other }, AGENT) as Any;
+      expect(poster.record).toMatchObject({ verification: "poster_original", discovered_at: "2026-12-08" });
+      expect(poster.record.demo).toBeUndefined();
+      expect(poster.record.label ?? "").not.toContain("【演示】");
+      const up = await callTool("save", { type: "job", id: poster.record.id, data: { verification: "official" } }, { store: other }, USER) as Any;
+      expect(up.record.verification).toBe("unverified");
+      expect(String(up.warning)).toContain("降为 unverified");
+      const up2 = await callTool("save", { type: "job", id: poster.record.id, data: { verification: "official", verification_evidence: { url: "https://careers.example.invalid/7", fetched_at: "2026-12-09T12:00:00+08:00" } } }, { store: other }, USER) as Any;
+      expect(up2.record.verification).toBe("official");
+      await expect(callTool("save", { type: "job", id: poster.record.id, data: { verification: "maybe" } }, { store: other }, USER)).rejects.toMatchObject({ code: "invalid" });
+    } finally {
+      other.close();
     }
-    // 后续步骤要有岗位可用：目标写法失败时退回现有能力（只带 source_url）建岗位
-    if (out?.record?.id) jobId = out.record.id;
-    else jobId = (await viaHandoff(store, "add_job", { text: lead.text, source_url: lead.source_url }, script)).record.id;
-    expect(error).toBeNull();
-    expect(out!.record.url).toBe(lead.source_url);
-    expect(out!.record.discovered_at).toBe(lead.discovered_at);
-    expect(out!.record.verification).toBe(lead.verification);
   });
 
   it("M2 evaluate_jobs：写回 0–100 分并生成 evaluation 文档", async () => {

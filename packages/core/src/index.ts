@@ -6,6 +6,7 @@ export * from "./concurrency";
 export * from "./hot-store";
 export * from "./byoa";
 export * from "./labels";
+export * from "./lead-policy";
 export * from "./operations";
 export * from "./llm";
 export * from "./llm-limit";

@@ -583,6 +583,70 @@ export const TOOL_SPECS: ToolSpec[] = [
           "default": null,
           "description": "贴 JD 文字时，这段文字原本所在的页面链接（如小红书笔记、BOSS 岗位页）：只记成岗位的 url，不抓取、不联网找；text 本身是链接时不用传",
           "title": "Source Url"
+        },
+        "discovered_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "什么时候发现这条线索：YYYY-MM-DD 或 ISO 时间（可带时区，如 2026-12-09T10:00:00+08:00），原样存成 job.discovered_at；超过 30 天会提示线索可能失效",
+          "title": "Discovered At"
+        },
+        "verification": {
+          "anyOf": [
+            {
+              "enum": [
+                "official",
+                "poster_original",
+                "unverified"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "线索核验级别，存成 job.verification：official＝在官网或官方招聘系统查到（必须同时给 verification_evidence，否则降为 unverified）；poster_original＝招聘方本人发的原帖；unverified＝只有转述或演示种子。不确定就传 unverified，不要往高了填",
+          "title": "Verification"
+        },
+        "verification_evidence": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "url": { "description": "官方岗位页链接", "type": "string" },
+                "excerpt": { "description": "官方页面上与这个岗位对应的原文摘录", "type": "string" },
+                "fetched_at": { "description": "抓取 / 查看官方页面的时间（ISO）", "type": "string" }
+              },
+              "required": ["url"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "verification=official 时必须给：官方页面 url，加 excerpt（摘录）或 fetched_at（抓取记录）其中之一；没有就降为 unverified。text 本身是官方岗位链接、被抓取到时自动记抓取记录",
+          "title": "Verification Evidence"
+        },
+        "demo": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "演示种子 / 合成线索传 true：存成 job.demo=true，核验级别一律记 unverified",
+          "title": "Demo"
         }
       },
       "required": [

@@ -10,6 +10,7 @@ import { API_COMPANIES, findViaApi, hostOf, parseWant, splitName, type OfficialP
 import { fetchPage, hostIn, NO_SEARCH, PASTE_ONLY_DOMAINS, RESTRICTED_DOMAINS, type FetchPageResult, type SearchResult } from "./net";
 import { guard as runGuard, guardCounts, guardWarning, type GuardCounts } from "./posting-guard";
 import type { ToolDeps } from "./deps";
+import { assessLead, isDiscoveredAt, isLeadVerification } from "../lead-policy";
 
 const truthy = (value: unknown) => value !== null && value !== undefined && value !== "" && value !== false && value !== 0
   && !(Array.isArray(value) && !value.length)
@@ -23,6 +24,27 @@ function isJobName(text: string): boolean {
 }
 
 type Page = (FetchPageResult | OfficialPosting) & { guard?: GuardCounts | null; warning?: string | null };
+
+/** 线索来源字段（演示闭环 M2）：发现时间、核验级别及其证据、演示标记。都是可选的，不给就不写。 */
+export type LeadInput = { discovered_at?: string | null; verification?: string | null; verification_evidence?: Json | null; demo?: boolean | null };
+
+/** 校验线索字段。演示种子 / official 证据的规范化在 saveRecord 里统一做（lead-policy normalizeVerification）。 */
+function leadFields(lead: LeadInput | undefined): Json {
+  const data: Json = {};
+  if (!lead) return data;
+  const at = typeof lead.discovered_at === "string" ? lead.discovered_at.trim() : "";
+  if (at) {
+    if (!isDiscoveredAt(at)) throw new CoreError("discovered_at 要是 YYYY-MM-DD 或 ISO 时间（如 2026-12-09T10:00:00+08:00）");
+    data.discovered_at = at;
+  }
+  if (lead.verification !== undefined && lead.verification !== null && lead.verification !== "") {
+    if (!isLeadVerification(lead.verification)) throw new CoreError("verification 只能是 official / poster_original / unverified");
+    data.verification = lead.verification;
+  }
+  if (lead.verification_evidence && typeof lead.verification_evidence === "object") data.verification_evidence = compact(lead.verification_evidence);
+  if (lead.demo === true) data.demo = true;
+  return data;
+}
 
 /** 只有「公司 岗位」时拿官方 JD：腾讯、百度、字节先查官网接口；其余联网搜，只认官方招聘域名和托管招聘系统。 */
 async function findOfficialPosting(deps: ToolDeps, name: string): Promise<[string, Page]> {
@@ -110,11 +132,13 @@ const squashJd = (value: unknown): string => String(value ?? "").replace(/[\s\p{
  * 贴链接、JD 或只写「公司 岗位」建岗位。sourceUrl 是贴来的 JD 文字原本所在的页面：
  * 只记成 job.url（来源和按链接去重都靠它），不抓取、不联网找。
  */
-export async function addJob(deps: ToolDeps, rawText: string, sourceUrl?: string | null): Promise<Json> {
+export async function addJob(deps: ToolDeps, rawText: string, sourceUrl?: string | null, lead?: LeadInput): Promise<Json> {
   const { store, ctx } = deps;
   const text = rawText.trim();
   if (!text) throw new CoreError("要给岗位链接或 JD 文本");
   if (sourceUrl && !/^https?:\/\/\S+$/.test(sourceUrl)) throw new CoreError("source_url 只支持 http/https 链接");
+  const leadInfo = leadFields(lead);
+  let fetchedAt: string | null = null;
   let url: string | null = /^https?:\/\/\S+$/.test(text) ? text : null;
   let page: Page | null = null;
   if (!url && !sourceUrl && isJobName(text)) [url, page] = await findOfficialPosting(deps, text);
@@ -123,6 +147,7 @@ export async function addJob(deps: ToolDeps, rawText: string, sourceUrl?: string
   let warn: string | null;
   if (url) {
     page = page ?? await fetchPage(deps.fetch, url);
+    fetchedAt = ctx.now;
     if (page.text.length < 200) throw new CoreError("这个页面要登录或靠 JS 渲染，抓不到正文，没存。用插件「存为岗位」，或者把 JD 文字贴进来");
     source = `${page.title}\n${page.text}`;
     guardInfo = page.guard ?? null;
@@ -170,7 +195,12 @@ export async function addJob(deps: ToolDeps, rawText: string, sourceUrl?: string
     url,
     source: url ? hostOf(url) || null : null,
     notes: [warn, how ? `投递方式：${how}` : null].filter(Boolean).join("\n") || null,
+    ...leadInfo,
   };
+  // official 而调用方没给证据、这次又真的抓了官方页面：抓取记录就是证据（url + 抓取时间 + 页面标题摘录）。
+  if (data.verification === "official" && !data.verification_evidence && page && url && fetchedAt && officialKind(url, String(data.company ?? ""))) {
+    data.verification_evidence = compact({ url, fetched_at: fetchedAt, excerpt: String(page.title ?? "").slice(0, 120), source: "add_job 抓取" });
+  }
   if (!data.company && !data.title) data.title = guessIntake(source).title;
   Object.assign(data, mergeAutoTags(url ? await findJobByUrl(store, url, data) : null, auto));
   const saved = await saveRecord(store, { type: "job", data: compact(data) }, ctx);
@@ -185,6 +215,7 @@ export async function addJob(deps: ToolDeps, rawText: string, sourceUrl?: string
     const note = `这个链接已存过 ${clash.join("、")}，但公司或岗位名对不上，没合并，另存成了新岗位；如果其实是同一个岗位，删掉多的那条即可。`;
     warn = [warn, note].filter(Boolean).join("\n");
   }
+  if (saved.notes?.length) warn = [warn, ...saved.notes].filter(Boolean).join("\n");
   const out: Json = {
     record: saved.record,
     change_ids: saved.change_id ? [saved.change_id] : [],

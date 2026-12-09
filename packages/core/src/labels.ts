@@ -1,3 +1,4 @@
+import { demoPrefix } from "./lead-policy";
 import type { DocKind, EventKind, JobStatus, MemoryKind, PlainRecord, RecordType, StoredRecord } from "./types";
 
 /** Canonical 5-type order (matches Python store.TYPES). */
@@ -65,7 +66,7 @@ export function label(record: Pick<StoredRecord, "id" | "type"> & Record<string,
   const kind = record.type;
   if (kind === "job") {
     const name = [record.company, record.title].filter((value) => typeof value === "string" && value.trim()).join(" · ");
-    return name || `岗位 #${record.id}`;
+    return demoPrefix(record) + (name || `岗位 #${record.id}`);
   }
   if (kind === "profile") return typeof record.name === "string" && record.name ? record.name : "我的档案";
   if (kind === "doc") {

@@ -649,7 +649,9 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
   get: (a, d) => getRecord(d.store, a),
   save: async (a, d) => {
     const out = await saveRecord(d.store, a, d.ctx) as unknown as Record<string, unknown>;
-    const warning = saveWarning(a, d.ctx.actor);
+    const notes = Array.isArray(out.notes) ? out.notes as string[] : [];
+    delete out.notes;
+    const warning = [saveWarning(a, d.ctx.actor), ...notes].filter(Boolean).join("\n") || null;
     return warning ? { ...out, warning } : out;
   },
   delete: (a, d) => deleteRecord(d.store, a, d.ctx),
@@ -658,7 +660,12 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
   web_search: (a, d) => webSearch(d.search, String(a.query), num(a.limit) ?? 8),
   fetch_page: (a, d) => fetchPage(d.fetch, String(a.url)),
   split_resume: (a, d) => splitResume(d, a.text as string | null | undefined, a.path as string | null | undefined),
-  add_job: (a, d) => addJob(d, String(a.text), a.source_url as string | null | undefined),
+  add_job: (a, d) => addJob(d, String(a.text), a.source_url as string | null | undefined, {
+    discovered_at: a.discovered_at as string | null | undefined,
+    verification: a.verification as string | null | undefined,
+    verification_evidence: a.verification_evidence as Record<string, unknown> | null | undefined,
+    demo: a.demo as boolean | null | undefined,
+  }),
   evaluate_jobs: (a, d) => evaluateJobs(d.store, d.llm, a, {
     signal: d.signal,
     enrich: (bare) => enrichChanges(d, bare),

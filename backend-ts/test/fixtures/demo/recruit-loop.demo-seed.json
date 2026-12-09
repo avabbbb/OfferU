@@ -2,7 +2,7 @@
   "_DEMO": "【DEMO / 合成数据】本文件全部内容为虚构的演示种子，只用于 OfferU 现场演示与 eval。人设、公司描述、岗位、链接均非真实；不得当作真实招聘帖或真实求职者档案使用。",
   "demo": true,
   "synthetic": true,
-  "version": 1,
+  "version": 2,
   "created_at": "2026-12-09",
   "persona": {
     "_note": "复用仓库测试里已有的合成人设「张测试」，加 DEMO 标记。所有经历与数字均为虚构。",
@@ -27,7 +27,7 @@
   "leads": {
     "ali_demo": {
       "_note": "阿里招人帖：我们没有原帖。这是明确标记为「演示种子」的合成线索，不冒充真实帖子；链接用保留域名 .invalid，打不开。",
-      "demo_seed": true,
+      "demo": true,
       "text": "阿里巴巴（演示种子）AI Agent 产品实习生（杭州）\n【演示种子 · 合成线索 · 非真实招聘帖】\n岗位职责：\n1. 参与 Agent 类产品的需求调研与 PRD 撰写\n2. 设计并维护 Agent 回答质量的测试问题集\n3. 用 SQL / Excel 分析用户反馈数据，提出迭代建议\n任职要求：\n1. 2027 届本科及以上在校生\n2. 了解大模型应用基本原理\n3. 有需求调研、PRD 撰写经验\n4. 有数据分析能力（SQL / Excel）",
       "source_url": "https://demo-seed.offeru.invalid/leads/ali-agent-pm-intern-001",
       "discovered_at": "2026-12-09T10:00:00+08:00",
@@ -35,14 +35,14 @@
       "verification_note": "演示种子：没有原帖，未核验"
     },
     "evidence_gap": {
-      "demo_seed": true,
+      "demo": true,
       "text": "某测试科技公司（演示种子）Agent 评测产品实习生（杭州）\n【演示种子 · 合成线索】\n任职要求：\n1. 有多 Agent 评测体系搭建经验\n2. 熟悉强化学习奖励模型\n3. 有需求调研经验",
       "source_url": "https://demo-seed.offeru.invalid/leads/eval-pm-002",
       "discovered_at": "2026-12-09T11:00:00+08:00",
       "verification": "unverified"
     },
     "stale": {
-      "demo_seed": true,
+      "demo": true,
       "text": "某测试互联网公司（演示种子）产品实习生（杭州）\n【演示种子 · 合成线索】\n该职位已下线，停止招聘。\n任职要求：\n1. 有需求调研经验",
       "source_url": "https://demo-seed.offeru.invalid/leads/closed-003",
       "discovered_at": "2026-09-01T09:00:00+08:00",
@@ -50,9 +50,9 @@
     }
   },
   "verification_levels": {
-    "_note": "建议的核验级别（里程碑 2 落地为 job.verification 的取值）",
+    "_note": "核验级别（里程碑 2 已落地为 job.verification 的取值，定义集中在 packages/core/src/lead-policy.ts）",
     "official": "在公司官网或官方招聘系统（飞书招聘 / Moka / 北森等）查到同一岗位",
-    "poster": "看到招聘方本人发的原帖（有链接或截图），但官网未查到",
+    "poster_original": "看到招聘方本人发的原帖（有链接或截图），但官网未查到",
     "unverified": "只有转述或演示种子，未核验"
   },
   "scenarios": [
@@ -62,7 +62,7 @@
       "lead": "ali_demo",
       "steps": ["录入线索（链接 + 发现时间 + 核验级别）", "evaluate_jobs 评估匹配度", "tailor_resume_grounded 生成带证据的简历要点", "prepare_interview 出 3 道面试题（每题带证据）", "把岗位存为「待投」", "工作台按「待投」读回岗位、线索字段、评估、简历、面试题"],
       "expect": [
-        "job.url = source_url，job.discovered_at、job.verification 原样保存，演示种子带 demo 标记",
+        "job.url = source_url，job.discovered_at、job.verification 原样保存，演示种子带 demo 标记（job.demo=true，verification 一律 unverified）",
         "job.score 为 0–100 的数字，岗位下有 evaluation 文档",
         "生成 doc kind=resume；简历里每条定制要点都能对到已确认记忆 id（quadrant_mapping.matched_memory_ids 非空）",
         "至少 3 道面试题，每题带证据（JD 原文要求或记忆 id）",

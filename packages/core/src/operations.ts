@@ -1,3 +1,4 @@
+import { isDiscoveredAt, isLeadVerification, normalizeVerification } from "./lead-policy";
 import { bumpStoreEpoch, epochCached } from "./concurrency";
 import { fastSearchRecords } from "./hot-store";
 import {
@@ -171,6 +172,22 @@ async function checkRecord(type: RecordType, data: Json, creating: boolean, stor
       throw new CoreError("岗位至少要有 company 或 title");
     }
     if (data.tags !== undefined && data.tags !== null) checkTags(data.tags);
+    if (data.verification !== undefined && data.verification !== null && !isLeadVerification(data.verification)) {
+      throw new CoreError("job.verification 只能是 official / poster_original / unverified");
+    }
+    if (data.discovered_at !== undefined && data.discovered_at !== null && data.discovered_at !== "" && !isDiscoveredAt(data.discovered_at)) {
+      throw new CoreError("job.discovered_at 要是 YYYY-MM-DD 或 ISO 时间（如 2026-12-09T10:00:00+08:00）");
+    }
+    const evidence = data.verification_evidence;
+    if (evidence !== undefined && evidence !== null && (typeof evidence !== "object" || Array.isArray(evidence))) {
+      throw new CoreError("job.verification_evidence 要是对象：{ url, excerpt?, fetched_at? }");
+    }
+    if (data.lead_status !== undefined && data.lead_status !== null && data.lead_status !== "stale" && data.lead_status !== "needs_review") {
+      throw new CoreError("job.lead_status 只能是 stale（失效，要有证据）或 needs_review（待复核）");
+    }
+    if (data.demo !== undefined && data.demo !== null && typeof data.demo !== "boolean") {
+      throw new CoreError("job.demo 只能是 true 或 false");
+    }
     if (data.auto_tags !== undefined && data.auto_tags !== null) checkTags(data.auto_tags, "job.auto_tags");
     const muted = data.tags_muted;
     if (muted !== undefined && muted !== null
@@ -433,6 +450,8 @@ export type SaveResult = {
   change_id: number | null;
   existed: boolean;
   open_events?: number;
+  /** 写入时被规范化的提示（如 official 没证据降为 unverified、演示种子一律 unverified）。 */
+  notes?: string[];
 };
 
 export type SaveOptions = {
@@ -493,6 +512,15 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
   }
 
   const existing = id !== undefined ? (await store.get(type, id)) : null;
+  // 线索核验（lead-policy）：演示种子一律 unverified；official 没有官方页面证据就降为 unverified。
+  let notes: string[] = [];
+  if (type === "job" && ("verification" in data || "verification_evidence" in data || "demo" in data)) {
+    const merged = { ...(existing ?? {}), ...data };
+    for (const [key, value] of Object.entries(data)) if (value === null) delete merged[key];
+    const normalized = normalizeVerification(merged);
+    data = { ...data, ...normalized.patch };
+    notes = normalized.notes;
+  }
   // Security gate (C2): Only USER_ACTOR may mark a doc(kind="skill") as active!
   if (type === "doc" && ctx.actor !== USER_ACTOR) {
     const nextKind = typeof data.kind === "string" ? data.kind : typeof existing?.kind === "string" ? existing.kind : "";
@@ -552,7 +580,7 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
   });
   bumpStoreEpoch(store);
   if (type === "profile" && "timezone" in data) setUserTimeZone(normalizeTimeZone(record.timezone)); // 改了立即生效
-  return { record, change_id: changeId, existed, ...(openEvents ? { open_events: openEvents } : {}) };
+  return { record, change_id: changeId, existed, ...(openEvents ? { open_events: openEvents } : {}), ...(notes.length ? { notes } : {}) };
 }
 
 export async function getRecord(store: CoreStore, args: Args): Promise<{ record: StoredRecord | null; events?: StoredRecord[]; docs?: StoredRecord[] }> {
