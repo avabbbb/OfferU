@@ -11,6 +11,7 @@ import { mailLocalDate } from "./account";
 import { extractMailBody, type MailBodyExtraction, type MailBodyPolicy } from "./body-extractor";
 import {
   JOB_EMAIL_INTENTS,
+  mailLinkRefs,
   normalizeIntent,
   redactMailSensitive,
   validateExtraction,
@@ -224,14 +225,14 @@ export async function triageEmails(
 }
 
 const STAGE2_SYSTEM = `你是求职邮件结构化提取器。只输出一个合法 JSON 对象，不要 Markdown。
-字段：{"intent":"${JOB_EMAIL_INTENTS.join("|")}","company":"真实雇主或null","role_title":"短岗位名或null","department":"部门或null","event_at":"YYYY-MM-DD或YYYY-MM-DDTHH:MM或null","event_timezone":"时区或null","event_url":"http(s)链接或null","round":"一面/二面/终面/HR面/笔试或null","application_cycle":"如2026秋招/2027春招/2026暑期实习或null","confidence":0到1,"rationale":"不超过60字中文依据","quote":"最关键的一句原文，不超过180字","needs_more_context":false,"missing_fields":[]}。
+字段：{"intent":"${JOB_EMAIL_INTENTS.join("|")}","company":"真实雇主或null","role_title":"短岗位名或null","department":"部门或null","event_at":"YYYY-MM-DD或YYYY-MM-DDTHH:MM或null","event_timezone":"时区或null","event_url":"链接编号如L1或null","round":"一面/二面/终面/HR面/笔试或null","application_cycle":"如2026秋招/2027春招/2026暑期实习或null","confidence":0到1,"rationale":"不超过60字中文依据","quote":"最关键的一句原文，不超过180字","needs_more_context":false,"missing_fields":[]}。
 硬规则：
 1. company 必须是真实雇主，不能写招聘平台、岗位名、城市；去掉尾部标点。
 2. role_title 只写短岗位名，不能写句子、英文正文、日期时间。
 3. 只有明确邀请填写/提交面试评价、反馈或问卷时才判 interview_feedback；邀约里仅提到“面试反馈/面试体验/反馈将告知”不算，仍按面试邀约。
 4. 明确否定发放 Offer 的句子 → rejection 或 recruiter_followup，绝不是 offer；但“如未通过背调将不予录用 / 逾期 offer 失效 / 无法提供离职证明将不予录用”属于条件或未来后果，不是现时拒信，仍按 offer 并保留截止时间。
 5. event_at 用邮件里的当地墙钟时间，不要自己换算时区或推断星期；没有明确时间就 null。
-6. event_url 只能从 <extracted_links> 或 <calendar_invite> 里选，不能编造。
+6. 链接在邮件里显示为 [L1]、[L2]… 编号；event_url 只能填 <extracted_links> 或 <calendar_invite> 里出现的编号（如 "L1"），不能编造。
 7. quote 必须来自邮件原文/主题；rationale 只写判断依据。
 8. needs_more_context=true 只在中段被省略且缺少公司/岗位/时间时使用。
 9. <quoted_context_reference_only> 只是历史引用：不得把里面的旧时间、旧链接、旧拒信、旧评价当作本次事件；当前事实只取 <latest_message>、<extracted_links>、<calendar_invite>。
@@ -242,21 +243,33 @@ function escapePromptTags(text: string): string {
   return text.replace(/<\/(?:headers|latest_message|quoted_context_reference_only|extracted_links|calendar_invite|attachments)>/gi, "[tag]");
 }
 
-function stage2Payload(extraction: MailBodyExtraction, email: ClassifiableEmail): string {
-  const links = extraction.links.map((item) => `- [${item.kind}]${item.label ? ` ${item.label}` : ""} ${item.url}`).join("\n") || "(none)";
-  const calendar = extraction.calendar_invite ? JSON.stringify(extraction.calendar_invite) : "(none)";
+// URLs reach the model as [L1], [L2]… (mailLinkRefs order): token / long-id links
+// would otherwise be mangled by PII redaction, and the model can only cite a known link.
+function withLinkRefs(text: string, refs: readonly string[]): string {
+  let out = text;
+  [...refs.keys()]
+    .sort((a, b) => refs[b].length - refs[a].length)
+    .forEach((index) => { out = out.split(refs[index]).join(`[L${index + 1}]`); });
+  return out;
+}
+
+function stage2Payload(extraction: MailBodyExtraction, email: ClassifiableEmail): { text: string; refs: string[] } {
+  const refs = mailLinkRefs(extraction.links, extraction.calendar_invite);
+  const links = withLinkRefs(extraction.links.map((item, index) => `- [L${index + 1}] [${item.kind}]${item.label ? ` ${item.label}` : ""}`).join("\n"), refs) || "(none)";
+  const calendar = extraction.calendar_invite ? withLinkRefs(JSON.stringify(extraction.calendar_invite), refs) : "(none)";
   const attachments = extraction.attachments.length
     ? JSON.stringify(extraction.attachments.slice(0, 20).map((item) => ({ filename: item.filename, content_type: item.content_type, size_bytes: item.size_bytes })))
     : "(none)";
   const date = mailLocalDate(email.date, userTimeZone())?.label ?? email.date ?? "(unknown)";
-  return [
+  const text = [
     `<headers>\nFrom: ${escapePromptTags(email.from)}\nSubject: ${escapePromptTags(email.subject)}\nDate: ${date}\n</headers>`,
-    `<latest_message>\n${escapePromptTags(extraction.payload)}\n</latest_message>`,
+    `<latest_message>\n${escapePromptTags(withLinkRefs(extraction.payload, refs))}\n</latest_message>`,
     `<quoted_context_reference_only>\n${escapePromptTags(extraction.quoted_preview ?? "(none)")}\n</quoted_context_reference_only>`,
     `<extracted_links>\n${escapePromptTags(links)}\n</extracted_links>`,
     `<calendar_invite>\n${escapePromptTags(calendar)}\n</calendar_invite>`,
     `<attachments>\n${escapePromptTags(attachments)}\n</attachments>`,
   ].join("\n\n");
+  return { text, refs };
 }
 
 function parseOutput(raw: unknown): EmailExtractionAIOutput | null {
@@ -315,7 +328,7 @@ export async function extractEmailWithAI(
   }
   const vault = new PiiSessionVault();
   const call = async (body: MailBodyExtraction): Promise<EmailExtractionAIOutput | null> => {
-    const payload = stage2Payload(body, email);
+    const payload = stage2Payload(body, email).text;
     const userPrompt = redactMailSensitive(vault.maskText(wrapUntrustedExternalContent(`mail:${email.id}`, payload, Math.max(4_000, payload.length + 500))));
     usage.calls += 1;
     const response = await engine.complete({ systemPrompt: STAGE2_SYSTEM, userPrompt, expectJson: true, maxTokens: 900, timeoutMs: 30_000 });

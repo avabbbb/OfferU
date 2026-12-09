@@ -631,7 +631,8 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
       items: state.recent_feed,
       pending_confirmations: state.pending_confirmations,
       backfill_done: state.backfill_done,
-      has_more: Boolean(mailStatus?.connected) && !state.backfill_done,
+      // Before the first sync there is nothing to "continue": only offer backfill once a head exists.
+      has_more: Boolean(mailStatus?.connected) && state.head_uid !== null && !state.backfill_done,
     });
   });
 

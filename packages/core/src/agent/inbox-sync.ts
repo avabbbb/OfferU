@@ -7,7 +7,7 @@
 // and returns a human-visible Perceptible Automation Feed with original email evidence quotes
 // & 1-click Undo change IDs.
 
-import { JOB_ORDER, JOB_STATUS, label } from "../labels";
+import { JOB_ORDER, JOB_STATUS, label, plain, stable } from "../labels";
 import { MAIL_ACTOR, saveRecord, undoChange } from "../operations";
 import type { MailAttachmentMeta, MailClient, MailSummary } from "../mail/account";
 import { mailHtmlText, mailLinks } from "../mail/tool";
@@ -804,18 +804,28 @@ export async function saveMailboxState(store: CoreStore, docId: number | undefin
   }, { ...ctx, actor: MAIL_ACTOR });
 }
 
+// Legal / generic suffixes dropped before comparing names. English ones need a
+// separator so "DemoCo" keeps its "co".
+const COMPANY_SUFFIX_RE = /(?:股份有限公司|有限责任公司|有限公司|公司|集团|控股|科技|网络|信息技术|技术|[\s,.]+(?:inc|ltd|limited|llc|corp|corporation|co|group|holdings|technologies|technology|tech))[\s,.]*$/;
+
 function normalizeCompany(value: string): string {
-  return String(value || "").toLowerCase()
-    .replace(/[（(][^）)]{0,12}[）)]/g, "")
-    .replace(/(?:有限责任公司|股份有限公司|有限公司|科技有限公司|公司)$/g, "")
-    .replace(/[\s\-_/·・.,，。()（）【】[\]]+/g, "");
+  let name = String(value || "").toLowerCase().replace(/[（(][^）)]{0,12}[）)]/g, "").trim();
+  for (let next = name.replace(COMPANY_SUFFIX_RE, ""); next && next !== name; next = name.replace(COMPANY_SUFFIX_RE, "")) name = next;
+  return name.replace(/[\s\-_/·・.,，。()（）【】[\]]+/g, "");
 }
 
+/** Same company only after suffix normalization; 腾讯 ≠ 腾讯音乐. */
 function sameCompanyName(a: string, b: string): boolean {
   const left = normalizeCompany(a);
   const right = normalizeCompany(b);
-  if (!left || !right) return false;
-  return left === right || left.includes(right) || right.includes(left);
+  return Boolean(left && right && left === right);
+}
+
+/** One name contains the other but they are not equal: a sibling brand or a parent group, ask the user. */
+function relatedCompanyName(a: string, b: string): boolean {
+  const left = normalizeCompany(a);
+  const right = normalizeCompany(b);
+  return Boolean(left && right && left !== right && (left.includes(right) || right.includes(left)));
 }
 
 function roleCore(value: string): string {
@@ -849,8 +859,10 @@ function directionConflict(a: string, b: string): boolean {
 
 function cycleOf(output: EmailExtractionAIOutput, emailDate: string | null): string {
   if (output.application_cycle) return output.application_cycle;
-  const year = (emailDate || "").slice(0, 4) || String(new Date().getFullYear());
-  const month = Number((emailDate || "").slice(5, 7)) || 1;
+  // "Sat 2026-12-05 …" / RFC 2822 / ISO: read the instant, not the first 4 characters.
+  const at = new Date(mailMs(emailDate) ?? Date.now());
+  const year = String(at.getFullYear());
+  const month = at.getMonth() + 1;
   return `${year}-H${month <= 6 ? 1 : 2}`;
 }
 
@@ -892,6 +904,12 @@ function resolveOwnership(jobs: readonly StoredRecord[], output: EmailExtraction
     return { ...none, needsConfirmation: true, confirmationKind: "missing_company", reason: "邮件未明确公司，需确认归属。" };
   }
   const role = output.role_title ?? "";
+  if (!jobs.some((job) => sameCompanyName(String(job.company ?? ""), output.company ?? ""))) {
+    const related = active.filter((job) => relatedCompanyName(String(job.company ?? ""), output.company ?? ""));
+    if (related.length) {
+      return { ...none, needsConfirmation: true, confirmationKind: "company_ambiguous", reason: "公司名只部分相同（可能是同集团的不同公司），需确认归属。", candidates: related };
+    }
+  }
   const activeSameCompany = active.filter((job) => sameCompanyName(String(job.company ?? ""), output.company ?? ""));
   const sameCompany = activeSameCompany.filter((job) => !(output.application_cycle
     && typeof job.application_cycle === "string"
@@ -966,6 +984,46 @@ function resolveOwnership(jobs: readonly StoredRecord[], output: EmailExtraction
   return { ...none, needsConfirmation: true, confirmationKind: "no_match", reason: "没有匹配到已有岗位；这类邮件不自动新建岗位，请先确认归属。" };
 }
 
+/** Mail dates come in many shapes ("Sat 2026-12-05 9:15 AM (UTC+08:00)", RFC 2822, ISO): compare instants, never strings. */
+function mailMs(date: unknown): number | null {
+  const ms = typeof date === "string" && date ? Date.parse(date) : Number.NaN;
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function byMailDateAsc(a: { date?: string | null }, b: { date?: string | null }): number {
+  return (mailMs(a.date) ?? 0) - (mailMs(b.date) ?? 0);
+}
+
+function normalizedMessageId(id: unknown): string {
+  return String(id ?? "").replace(/[<>]/g, "").trim().toLowerCase();
+}
+
+const PROCESSED_KEYS_MAX = 2000;
+const PROCESSED_KEYS_WINDOW_DAYS = 180;
+
+/** Keep the ledger bounded; applied mail stays deduplicated by job.mail_threads (Message-ID). */
+function pruneProcessedKeys(ledger: MailboxSyncAccountState["processed_keys"], pending: readonly InboxAutomationItem[], now: string): MailboxSyncAccountState["processed_keys"] {
+  const keep = new Set(pending.map((item) => item.email_key).filter(Boolean));
+  const nowMs = mailMs(now) ?? Date.now();
+  const cutoff = nowMs - PROCESSED_KEYS_WINDOW_DAYS * 86_400_000;
+  const entries = Object.entries(ledger)
+    .filter(([key, entry]) => keep.has(key) || (mailMs(entry.seen_at) ?? nowMs) >= cutoff)
+    .sort(([ka, a], [kb, b]) => Number(keep.has(kb)) - Number(keep.has(ka)) || (mailMs(b.seen_at) ?? nowMs) - (mailMs(a.seen_at) ?? nowMs));
+  return Object.fromEntries(entries.slice(0, Math.max(PROCESSED_KEYS_MAX, keep.size)));
+}
+
+/**
+ * One in-process queue per store for everything that reads-modifies-writes the
+ * inbox state doc (ingest, confirm, undo): two syncs racing would otherwise both
+ * miss the ledger and create the same job twice.
+ */
+const inboxLocks = new WeakMap<object, Promise<unknown>>();
+function withInboxLock<T>(store: CoreStore, fn: () => Promise<T>): Promise<T> {
+  const run = (inboxLocks.get(store) ?? Promise.resolve()).then(fn);
+  inboxLocks.set(store, run.catch(() => undefined));
+  return run;
+}
+
 function jobLastActivity(job: StoredRecord): string | null {
   return (typeof job.latest_mail_at === "string" ? job.latest_mail_at : null)
     || (typeof job.updated_at === "string" ? job.updated_at : null);
@@ -983,11 +1041,7 @@ function mailThreadsOf(job: StoredRecord | null, email: RawInboxEmail): string[]
  * Ingest a batch of raw job emails (from connected IMAP MailClient OR pasted by user)
  * with per-account state, Message-ID ledger, D1/D2 ownership and undoable feed.
  */
-export async function ingestJobEmails(
-  store: CoreStore,
-  emails: readonly RawInboxEmail[],
-  ctx: CoreContext,
-  options: {
+type IngestOptions = {
     engine?: ReasoningEngine | null;
     account?: string | null;
     reset?: boolean;
@@ -1006,8 +1060,13 @@ export async function ingestJobEmails(
     budget?: Partial<MailAiBudget> | null;
     usage?: MailAiUsage;
     prepared?: Map<string, { output: EmailExtractionAIOutput; evidence: EmailEvidence; extraction: MailBodyExtraction }>;
-  } = {},
-): Promise<InboxSyncReport> {
+};
+
+export function ingestJobEmails(store: CoreStore, emails: readonly RawInboxEmail[], ctx: CoreContext, options: IngestOptions = {}): Promise<InboxSyncReport> {
+  return withInboxLock(store, () => ingestJobEmailsLocked(store, emails, ctx, options));
+}
+
+async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInboxEmail[], ctx: CoreContext, options: IngestOptions): Promise<InboxSyncReport> {
   const t0 = Date.now();
   const todayYear = ctx.today.slice(0, 4);
   const account = options.account ?? emails[0]?.account ?? null;
@@ -1103,6 +1162,13 @@ export async function ingestJobEmails(
       uid_validity: email.uid_validity ?? null, account,
     }, account);
     if (ledger[key]) {
+      deduplicatedCount += 1;
+      continue;
+    }
+    const messageId = normalizedMessageId(email.message_id);
+    const owner = messageId ? jobs.find((job) => Array.isArray(job.mail_threads) && job.mail_threads.some((id: unknown) => normalizedMessageId(id) === messageId)) : null;
+    if (owner) {
+      ledger[key] = { seen_at: ctx.now, disposition: "applied", job_id: owner.id };
       deduplicatedCount += 1;
       continue;
     }
@@ -1203,7 +1269,9 @@ export async function ingestJobEmails(
       if (created.change_id) changeIds.push(created.change_id);
     }
 
-    const historical = Boolean(email.date && typeof job.latest_mail_at === "string" && email.date < job.latest_mail_at);
+    const emailMs = mailMs(email.date);
+    const latestMs = mailMs(job.latest_mail_at);
+    const historical = emailMs !== null && latestMs !== null && emailMs < latestMs;
     const nextStatus = targetStatus(output.intent);
     let afterStatus = job.status as JobStatus;
     if (!historical && shouldAdvanceStatus(beforeStatus ?? undefined, nextStatus)) {
@@ -1214,7 +1282,7 @@ export async function ingestJobEmails(
       afterStatus = nextStatus!;
       if (updated.change_id) changeIds.push(updated.change_id);
     }
-    const latestMailAt = email.date && (!job.latest_mail_at || email.date > String(job.latest_mail_at)) ? email.date : job.latest_mail_at ?? email.date;
+    const latestMailAt = emailMs !== null && (latestMs === null || emailMs > latestMs) ? email.date : job.latest_mail_at ?? email.date;
     const metadata = await saveRecord(store, {
       type: "job",
       id: job.id,
@@ -1247,8 +1315,8 @@ export async function ingestJobEmails(
           eventTitle = `${String(cancelled.record.title ?? "日程")}（已取消）`;
           if (cancelled.change_id) changeIds.push(cancelled.change_id);
         }
-      } else if (output.intent === "reschedule") {
-        const target = open.filter((event) => event.kind === "interview" || event.kind === "test").at(-1);
+      } else if (output.intent === "reschedule" && (open.length || !output.event_at)) {
+        const target = open.at(-1);
         if (target) {
           const updated = await saveRecord(store, { type: "event", id: target.id, data: {
             ...(output.event_at ? { at: output.event_at } : {}),
@@ -1329,10 +1397,10 @@ export async function ingestJobEmails(
     ledger[key] = { seen_at: ctx.now, disposition: "applied", job_id: job.id };
   }
 
-  state.processed_keys = ledger;
-  const newestFirst = [...newItems].sort((a, b) => String(b.date ?? "").localeCompare(String(a.date ?? "")));
-  state.recent_feed = [...newestFirst, ...baseFeed].slice(0, 100);
   state.pending_confirmations = pending.slice(-500);
+  state.processed_keys = pruneProcessedKeys(ledger, state.pending_confirmations, ctx.now);
+  const newestFirst = [...newItems].sort((a, b) => byMailDateAsc(b, a));
+  state.recent_feed = [...newestFirst, ...baseFeed].slice(0, 100);
   state.last_synced_at = ctx.now;
   state.uid_validity = options.uidValidity ?? state.uid_validity;
   state.head_uid = options.headUid !== undefined ? options.headUid : state.head_uid;
@@ -1513,7 +1581,10 @@ export async function syncConnectedMailbox(
     headUid = null;
   }
 
-  if (options.backfill !== false && !done && pages < maxPages) {
+  // No head yet (fresh account, or UIDVALIDITY reset): always read the newest
+  // page once to set the head, even when the caller asked for no backfill.
+  const backfill = options.backfill !== false || headUid === null;
+  if (backfill && !done && pages < maxPages) {
     while (pages < maxPages) {
       const page = await mail.list({ sinceDays: days, cursor: null, beforeUid: before === null ? null : String(before), max: pageSize });
       validity = page.cursor?.split(":")[0] ?? validity;
@@ -1527,11 +1598,11 @@ export async function syncConnectedMailbox(
       before = page.next_before_uid ? Number(page.next_before_uid) : before;
       done = !(page.has_more === true);
       hasMore = !done;
-      if (done) break;
+      if (done || options.backfill === false) break;
     }
   }
 
-  rawEmails.sort((a, b) => String(a.date ?? "").localeCompare(String(b.date ?? "")) || (Number(a.uid ?? 0) - Number(b.uid ?? 0)));
+  rawEmails.sort((a, b) => byMailDateAsc(a, b) || (Number(a.uid ?? 0) - Number(b.uid ?? 0)));
   const report = await ingestJobEmails(store, rawEmails, ctx, {
     engine: options.engine,
     account: mail.address,
@@ -1590,9 +1661,10 @@ async function applyConfirmedItem(store: CoreStore, item: InboxAutomationItem, j
   const changeIds: number[] = [];
   const nextStatus = targetStatusForIntent(item.intent);
   let current = job;
-  // A user-confirmed attach is an explicit override, including terminal jobs
-  // (e.g. an Offer after a rejection). Do not apply the automatic terminal guard.
-  if (nextStatus && nextStatus !== current.status) {
+  // Forward-only like the automatic path; the one explicit override is the user
+  // confirming an Offer for a job that was rejected.
+  const offerAfterRejection = item.confirmation_kind === "offer_after_rejection" && nextStatus === "offer";
+  if (shouldAdvanceStatus(current.status as JobStatus, nextStatus) || (offerAfterRejection && current.status !== "offer")) {
     const updated = await saveRecord(store, { type: "job", id: current.id, data: { status: nextStatus } }, ctx);
     current = updated.record;
     if (updated.change_id) changeIds.push(updated.change_id);
@@ -1636,17 +1708,28 @@ async function applyConfirmedItem(store: CoreStore, item: InboxAutomationItem, j
   return { job: current, change_ids: changeIds };
 }
 
-export async function resolvePendingInboxItem(
-  store: CoreStore,
-  emailKey: string,
-  input: { action: "attach_job" | "create_job" | "ignore"; job_id?: number | null; company?: string | null; role_title?: string | null; application_cycle?: string | null },
-  ctx: CoreContext,
-): Promise<{ item: InboxAutomationItem; change_ids: number[] }> {
+type ResolveInput = { action: "attach_job" | "create_job" | "ignore"; job_id?: number | null; company?: string | null; role_title?: string | null; application_cycle?: string | null };
+
+export function resolvePendingInboxItem(store: CoreStore, emailKey: string, input: ResolveInput, ctx: CoreContext): Promise<{ item: InboxAutomationItem; change_ids: number[] }> {
+  return withInboxLock(store, () => resolvePendingInboxItemLocked(store, emailKey, input, ctx));
+}
+
+async function resolvePendingInboxItemLocked(store: CoreStore, emailKey: string, input: ResolveInput, ctx: CoreContext): Promise<{ item: InboxAutomationItem; change_ids: number[] }> {
   const found = await findStateByEmailKey(store, emailKey);
   if (!found) throw new CoreError(`待确认邮件不存在：${emailKey}`, "not_found");
   const { doc, state, index } = found;
-  const item = index >= 0 ? state.pending_confirmations[index] : state.recent_feed.find((entry) => entry.email_key === emailKey);
-  if (!item) throw new CoreError(`待确认邮件不存在：${emailKey}`, "not_found");
+  if (index < 0) {
+    // Already resolved: a repeat of the same answer (double click, retry) returns
+    // the earlier result; a different answer must not apply on top of it.
+    const done = state.recent_feed.find((entry) => entry.email_key === emailKey);
+    if (!done) throw new CoreError(`待确认邮件不存在：${emailKey}`, "not_found");
+    const same = !done.undone && (input.action === "ignore"
+      ? done.ignored === true
+      : !done.ignored && done.job_id !== null && (input.action === "create_job" || done.job_id === input.job_id));
+    if (same) return { item: done, change_ids: done.change_ids };
+    throw new CoreError("这封邮件已经处理过了；如需改归属，请先撤销上一次处理", "conflict");
+  }
+  const item = state.pending_confirmations[index];
   if (input.action === "ignore") {
     item.ignored = true;
     item.needs_confirmation = false;
@@ -1685,20 +1768,44 @@ export async function resolvePendingInboxItem(
   const feed = state.recent_feed.find((entry) => entry.email_key === emailKey);
   if (feed) Object.assign(feed, item);
   else state.recent_feed = [item, ...state.recent_feed]
-    .sort((a, b) => String(b.date ?? "").localeCompare(String(a.date ?? "")))
+    .sort((a, b) => byMailDateAsc(b, a))
     .slice(0, 100);
   await saveMailboxState(store, doc?.id, state, ctx);
   return { item, change_ids: changeIds };
 }
 
-export async function undoInboxItem(store: CoreStore, emailKey: string, ctx: CoreContext): Promise<{ item: InboxAutomationItem; change_ids: number[] }> {
+export function undoInboxItem(store: CoreStore, emailKey: string, ctx: CoreContext): Promise<{ item: InboxAutomationItem; change_ids: number[] }> {
+  return withInboxLock(store, () => undoInboxItemLocked(store, emailKey, ctx));
+}
+
+async function undoInboxItemLocked(store: CoreStore, emailKey: string, ctx: CoreContext): Promise<{ item: InboxAutomationItem; change_ids: number[] }> {
   const found = await findStateByEmailKey(store, emailKey);
   if (!found) throw new CoreError(`邮件条目不存在：${emailKey}`, "not_found");
   const { doc, state, index } = found;
   const item = index >= 0 ? state.pending_confirmations[index] : state.recent_feed.find((entry) => entry.email_key === emailKey);
   if (!item) throw new CoreError(`邮件条目不存在：${emailKey}`, "not_found");
-  for (const changeId of [...item.change_ids].reverse()) {
-    await undoChange(store, { change_id: changeId }, ctx);
+  if (item.undone) return { item, change_ids: item.change_ids };
+  // Check the whole chain before touching anything, so a later manual edit
+  // fails the undo up front instead of leaving half of it applied. Changes
+  // already undone (a retry after an older partial undo) are skipped.
+  const rows = [];
+  for (const changeId of item.change_ids) {
+    const row = await store.getChange(changeId);
+    if (!row) throw new CoreError(`改动 #${changeId} 不存在`, "not_found");
+    if (!row.undone_at) rows.push(row);
+  }
+  rows.sort((a, b) => b.id - a.id);
+  const expected = new Map<string, string>();
+  for (const row of rows) {
+    const key = `${row.type}:${row.record_id}`;
+    const current = expected.get(key) ?? stable(plain(await store.get(row.type, row.record_id)));
+    if (current !== stable(row.after)) {
+      throw new CoreError("这封邮件带来的记录之后又被改过，整条撤销会盖掉后面的改动；请先撤销更新的那条", "conflict");
+    }
+    expected.set(key, stable(row.before));
+  }
+  for (const row of rows) {
+    await undoChange(store, { change_id: row.id }, ctx);
   }
   item.undone = true;
   item.needs_confirmation = false;

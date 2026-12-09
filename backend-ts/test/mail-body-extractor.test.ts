@@ -191,3 +191,44 @@ describe("UID paging", () => {
     expect(page.has_more).toBe(true);
   });
 });
+
+describe("mail body extractor review regressions", () => {
+  it("splits a long bare-quote body in linear time and caps the input", () => {
+    const text = "> q\na\n".repeat(20_000);
+    const started = performance.now();
+    const split = splitQuotedBody(text);
+    expect(performance.now() - started).toBeLessThan(200);
+    expect(split.quoted).toHaveLength(2);
+    expect(split.latest.length).toBeLessThanOrEqual(64 * 1024);
+    expect(splitQuotedBody("最新\n> 旧1\n\n> 旧2\n作者补充\n\nOn Mon, HR wrote:\n> 更旧")).toEqual({ latest: "最新\n作者补充", quoted: ["旧1\n\n旧2", "On Mon, HR wrote:\n更旧"] });
+  });
+
+  it("keeps htmlToText fast on pathological attributes", () => {
+    const started = performance.now();
+    htmlToText(`<a ${" style='x'".repeat(20_000)}`);
+    htmlToText(`<div style="display:none">${"<div>".repeat(30_000)}`);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it("does not glue Chinese text or full-width punctuation to a URL", () => {
+    for (const text of ["会议链接：https://meeting.tencent.com/dm/AbCd12请准时参加！", "链接 https://meeting.tencent.com/dm/AbCd12！谢谢", "链接：https://meeting.tencent.com/dm/AbCd12、密码1234", "链接(https://meeting.tencent.com/dm/AbCd12)。"]) {
+      expect(extractMailLinks(text, null).map((item) => item.url)).toEqual(["https://meeting.tencent.com/dm/AbCd12"]);
+    }
+    const invite = parseCalendarInvite("BEGIN:VCALENDAR\nBEGIN:VEVENT\nDESCRIPTION:入会链接：https://meeting.tencent.com/dm/AbCd12请准时\nEND:VEVENT\nEND:VCALENDAR");
+    expect(invite?.url).toBe("https://meeting.tencent.com/dm/AbCd12");
+  });
+
+  it("keeps author text after a non-reply blockquote, cuts at a reply one", () => {
+    const html = "<p>恭喜通过初面！</p><blockquote>温馨提示：请携带身份证</blockquote><p>二面时间：2026-12-10 14:00，腾讯会议 https://meeting.tencent.com/dm/xyz</p>";
+    const kept = extractMailBody({ html });
+    expect(kept.latest_message).toContain("二面时间：2026-12-10 14:00");
+    expect(kept.links.map((item) => item.url)).toEqual(["https://meeting.tencent.com/dm/xyz"]);
+    for (const reply of ['<blockquote type="cite">', '<blockquote class="gmail_quote">']) {
+      const cut = extractMailBody({ html: `<p>新的安排见附件。</p>${reply}<p>旧时间：2026-12-01 10:00</p></blockquote>` });
+      expect(cut.latest_message).not.toContain("旧时间");
+      expect(cut.has_quoted).toBe(true);
+    }
+    const lead = extractMailBody({ html: "<p>好的，收到。</p><div>在 2026年12月1日 HR 写道：</div><blockquote><p>旧时间：2026-12-01 10:00</p></blockquote>" });
+    expect(lead.latest_message).not.toContain("旧时间");
+  });
+});

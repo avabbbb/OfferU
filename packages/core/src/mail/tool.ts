@@ -14,7 +14,7 @@ import type { MailClient, MailDraftRef, MailMessage, MailSummary, OutgoingMail }
 import { mailLocalDate } from "./account";
 
 const PREVIEW_LIMIT = 140;
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/;
+const EMAIL = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 export const MAIL_UNSUPPORTED = "邮箱只在 OfferU 桌面版可用：网页版不能连 IMAP / SMTP。在桌面版 设置 › 邮箱 连上后再用";
 export const MAIL_NOT_CONNECTED = "还没连邮箱：到 设置 › 邮箱 选服务商、填邮箱地址和授权码，连上后再用";
 export const MAIL_CONFIRM = "没有发出：发信要用户本人确认。在对话里的确认卡或岗位详情「投递邮件」卡片上核对后点「确认发送」";
@@ -45,8 +45,15 @@ function client(deps: ToolDeps): MailClient {
 }
 
 const str = (value: unknown) => (typeof value === "string" ? value.trim() : "");
-const addresses = (value: unknown): string[] => (Array.isArray(value) ? value : String(value ?? "").split(/[,，;；\s]+/))
-  .map((item) => String(item).trim()).filter(Boolean);
+// "张三 <zs@x.com>" stays one recipient (its address is what gets checked);
+// otherwise whitespace separates addresses, so "xx yy a@b.com" is three entries.
+const addresses = (value: unknown): string[] => (Array.isArray(value) ? value : String(value ?? "").split(/[,，;；\n]+/))
+  .flatMap((item) => {
+    const entry = String(item).trim();
+    return /^[^<>]*<[^<>\s]+>$/.test(entry) ? [entry] : entry.split(/\s+/);
+  })
+  .filter(Boolean);
+const bareAddress = (entry: string) => /<([^<>\s]+)>$/.exec(entry)?.[1] ?? entry;
 
 async function emailDoc(deps: ToolDeps, id: unknown): Promise<StoredRecord> {
   const doc = typeof id === "number" ? await deps.store.get("doc", id) : null;
@@ -58,7 +65,7 @@ async function emailDoc(deps: ToolDeps, id: unknown): Promise<StoredRecord> {
 export function outgoingOf(doc: Json): OutgoingMail {
   const to = addresses(doc.to);
   const cc = addresses(doc.cc);
-  const bad = [...to, ...cc].filter((item) => !EMAIL.test(item));
+  const bad = [...to, ...cc].filter((item) => !EMAIL.test(bareAddress(item)));
   if (!to.length) throw new CoreError("草稿没有收件人：先补上 to");
   if (bad.length) throw new CoreError(`收件人地址不对：${bad.join("、")}`);
   const subject = str(doc.subject);

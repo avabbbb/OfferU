@@ -53,11 +53,13 @@ const QUOTE_HEADERS: RegExp[] = [
   /^[ \t]*(?:From|发件人)[ \t]*[:：].*(?:\r?\n[ \t]*(?:Sent|Date|发送时间|日期)[ \t]*[:：].*)+/im,
   /^[ \t]*在.{0,140}写道[:：][ \t]*$/im,
 ];
-const BARE_QUOTE_LINE = /^[ \t]*>{1,}[ \t]?/gm;
 
 const FOOTER_MARKERS = /(?:This (?:email|message) and any attachments|CONFIDENTIALITY(?: NOTICE)?|本(?:邮件|电邮)(?:及|和|及其)?(?:其)?附件|保密声明|免责声明|此邮件仅(?:发送|发给)|如果您不是(?:本邮件|该邮件|指定)|Unsubscribe|取消订阅|退订|Privacy Policy|隐私政策)/i;
 
 const SIGNAL = /(?:面试|笔试|测评|截止|有效期|改期|取消|录用|offer|拒|通过|未通过|时间|日期|地点|链接|会议|腾讯会议|zoom|teams|meeting|interview|assessment|deadline|schedule|reschedul|cancel|offer|location|date|time|link|join|\d{1,2}\s*月\s*\d{1,2}\s*日|\d{4}[-/年]\d{1,2}[-/月]\d{1,2}|\d{1,2}:\d{2}|https?:\/\/)/i;
+
+const REPLY_BLOCKQUOTE = /\btype\s*=\s*["']?cite\b|gmail_quote|\bcite\s*=|yahoo_quoted|moz-cite|ReplyQuote/i;
+const REPLY_LEAD = /(?:写道|wrote)\s*[:：]?\s*$/i;
 
 /** HTML mail → readable text that keeps table key/value pairs (面试时间 | 2026-10-20 14:00). */
 export function htmlToText(html: string): string {
@@ -66,7 +68,12 @@ export function htmlToText(html: string): string {
     .replace(/<(script|style|head|noscript|template|svg)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, " ")
     .replace(/<([a-zA-Z][\w:-]*)\b[^>]*style\s*=\s*["'][^"']*(?:display\s*:\s*none|visibility\s*:\s*hidden)[^"']*["'][^>]*>[\s\S]*?<\/\1\s*>/gi, " ");
   const withBreaks = withoutHidden
-    .replace(/<\s*blockquote\b[^>]*>/gi, "\n\n-----Original Message-----\n\n")
+    // Only a reply-style blockquote starts the quote chain; a quoted tip or a
+    // callout inside the author's own text keeps the text after it.
+    .replace(/<\s*blockquote\b([^>]*)>/gi, (_match, attrs: string, offset: number, whole: string) =>
+      (REPLY_BLOCKQUOTE.test(attrs) || REPLY_LEAD.test(whole.slice(Math.max(0, offset - 400), offset).replace(/<[^>]*>/g, " "))
+        ? "\n\n-----Original Message-----\n\n"
+        : "\n"))
     .replace(/<\s*\/\s*blockquote\s*>/gi, "\n")
     .replace(/<\s*(?:td|th)\b[^>]*>/gi, " | ")
     .replace(/<\s*\/\s*(?:td|th)\s*>/gi, " ")
@@ -87,75 +94,64 @@ export function htmlToText(html: string): string {
     .trim();
 }
 
-function headerIndex(text: string, from: number): number {
-  let first = -1;
+const MAX_SPLIT_CHARS = 64 * 1024;
+const BARE_QUOTE = /^[ \t]*>/;
+
+/** Line starts of every explicit quote header, found once per pattern. */
+function headerStarts(text: string): Set<number> {
+  const starts = new Set<number>();
   for (const pattern of QUOTE_HEADERS) {
-    const flags = pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
-    const re = new RegExp(pattern.source, flags);
-    re.lastIndex = from;
-    const match = re.exec(text);
-    if (match && (first < 0 || match.index < first)) first = match.index;
+    const re = new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`);
+    for (const match of text.matchAll(re)) starts.add(match.index);
   }
-  return first;
-}
-
-function nextBareQuote(text: string, from: number): number {
-  const re = new RegExp(BARE_QUOTE_LINE.source, BARE_QUOTE_LINE.flags);
-  re.lastIndex = from;
-  const match = re.exec(text);
-  return match ? match.index : -1;
-}
-
-/** A bare `>` block is continuous: it ends at the first non-blank, non-`>` line. */
-function bareQuoteEnd(text: string, start: number): number {
-  const lines = text.slice(start).split("\n");
-  let offset = start;
-  for (let index = 0; index < lines.length; index += 1) {
-    const raw = lines[index];
-    const line = raw.replace(/\r$/, "");
-    const lineStart = offset;
-    offset += raw.length + 1;
-    if (/^[ \t]*>/.test(line)) continue;
-    if (!line.trim()) {
-      let next = index + 1;
-      while (next < lines.length && !lines[next].trim()) next += 1;
-      if (next < lines.length && /^[ \t]*>/.test(lines[next])) continue;
-      return lineStart;
-    }
-    return lineStart;
-  }
-  return text.length;
+  return starts;
 }
 
 /**
  * Split the newest author text from the quoted reply chain (at most two historical
- * segments). A bare `>` block only covers its continuous lines; a normal line after
- * it belongs to the author again. Explicit headers (`On ... wrote:`) quote everything
- * that follows them.
+ * segments). A bare `>` block only covers its continuous lines (blank lines inside
+ * it included); a normal line after it belongs to the author again. Explicit headers
+ * (`On ... wrote:`) quote everything that follows them. One linear pass over the
+ * lines; input past 64 KB is ignored.
  */
-export function splitQuotedBody(text: string): { latest: string; quoted: string[] } {
+export function splitQuotedBody(input: string): { latest: string; quoted: string[] } {
+  const text = input.length > MAX_SPLIT_CHARS ? input.slice(0, MAX_SPLIT_CHARS) : input;
+  const headers = headerStarts(text);
   const regions: Array<{ start: number; end: number }> = [];
-  let cursor = 0;
-  while (cursor < text.length) {
-    const explicit = headerIndex(text, cursor);
-    const bare = nextBareQuote(text, cursor);
-    const next = explicit < 0 ? bare : bare < 0 ? explicit : Math.min(explicit, bare);
-    if (next < 0) break;
-    if (explicit === next) {
-      regions.push({ start: explicit, end: text.length });
-      break;
-    }
-    const end = bareQuoteEnd(text, next);
-    regions.push({ start: next, end });
-    cursor = end;
-  }
-  let latest = "";
+  let open = -1;
+  let blankStart = -1;
   let position = 0;
-  for (const region of regions) {
-    latest += text.slice(position, region.start);
-    position = region.end;
+  while (position < text.length) {
+    const newline = text.indexOf("\n", position);
+    const lineEnd = newline < 0 ? text.length : newline;
+    const line = text.slice(position, lineEnd);
+    if (open >= 0) {
+      if (BARE_QUOTE.test(line)) blankStart = -1;
+      else if (!line.trim()) blankStart = blankStart < 0 ? position : blankStart;
+      else {
+        regions.push({ start: open, end: blankStart >= 0 ? blankStart : position });
+        open = -1;
+        blankStart = -1;
+      }
+    }
+    if (open < 0) {
+      if (headers.has(position)) {
+        regions.push({ start: position, end: text.length });
+        position = text.length;
+        break;
+      }
+      if (BARE_QUOTE.test(line)) open = position;
+    }
+    position = lineEnd + 1;
   }
-  latest += text.slice(position);
+  if (open >= 0) regions.push({ start: open, end: blankStart >= 0 ? blankStart : text.length });
+  let latest = "";
+  let cursor = 0;
+  for (const region of regions) {
+    latest += text.slice(cursor, region.start);
+    cursor = region.end;
+  }
+  latest += text.slice(cursor);
   const quoted = regions
     .slice(0, 2)
     .map((region) => text.slice(region.start, region.end)
@@ -174,8 +170,11 @@ export function trimMailFooter(text: string): string {
   return text.slice(0, match.index).replace(/\s+$/, "");
 }
 
+// ASCII-only URL charset: CJK text or full-width punctuation glued to a link ends it.
+const URL_TEXT = /https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&*+,;=%()]+/gi;
+
 function normalizeUrl(raw: string): string {
-  return unescapeHtml(raw.trim()).replace(/[),.;:!?]+$/, "");
+  return unescapeHtml(raw.trim()).replace(/[)\],.;:!?*]+$/, "");
 }
 
 function linkKind(url: string, label: string): MailLinkKind {
@@ -226,7 +225,7 @@ export function extractMailLinks(text: string, html: string | null, calendar: Ca
   // Plain-text links are also restricted to the latest author segment, so a
   // caller passing a full body (mailLinks / inbox-sync) cannot pick up quoted ones.
   const latestText = splitQuotedBody(text).latest;
-  for (const match of latestText.matchAll(/https?:\/\/[^\s<>"'（）「」《》，。；;]+/gi)) push(match[0]);
+  for (const match of latestText.matchAll(URL_TEXT)) push(match[0]);
   const priority: Record<MailLinkKind, number> = { meeting: 0, assessment: 1, portal: 2, other: 3 };
   return found.sort((a, b) => priority[a.kind] - priority[b.kind]).slice(0, 20);
 }
@@ -269,7 +268,7 @@ function icsDate(value: string, params: Record<string, string>): { wall: string;
 }
 
 function firstMeetingUrl(values: string[]): string | null {
-  const urls = values.flatMap((value) => value.match(/https?:\/\/[^\s<>"']+/gi) ?? []);
+  const urls = values.flatMap((value) => value.match(URL_TEXT) ?? []).map(normalizeUrl);
   return urls.find((url) => MEETING_URL.test(url)) ?? urls[0] ?? null;
 }
 

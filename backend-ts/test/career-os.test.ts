@@ -483,6 +483,8 @@ describe("Hark+ Career OS core & HTTP routes", () => {
   it("enforces V3 hardening: inbox ambiguity/reschedule/timezone, triage uncertain preservation, Vault lossless roundtrip + base_hash conflict, and Skill allowed-tools security gate", async () => {
     const store = makeStore();
     const ctx = { actor: "你", now: nowIso(), today: todayIso() };
+    // Expected times below are Shanghai wall clock; pin it so the test does not depend on the machine TZ (CI is UTC).
+    await saveRecord(store, { type: "profile", data: { timezone: "Asia/Shanghai" } }, ctx);
     const b1 = await saveRecord(store, { type: "job", data: { company: "字节跳动", title: "AI Agent 产品实习生", status: "saved", url: "https://jobs.bytedance.com/p/101" } }, ctx);
     const b2 = await saveRecord(store, { type: "job", data: { company: "字节跳动", title: "后端研发实习生", status: "saved", url: "https://jobs.bytedance.com/p/102" } }, ctx);
     // Duplicate URL with share tracking param + uncertain missing-JD job
@@ -578,6 +580,8 @@ describe("Hark+ Career OS core & HTTP routes", () => {
   it("blocks security & correctness regressions uncovered in independent review (C2/H1/H2/H3/H4/M1/M2)", async () => {
     const store = makeStore();
     const ctx = { actor: "你", now: nowIso(), today: todayIso() };
+    // Expected times below are Shanghai wall clock; pin it so the test does not depend on the machine TZ (CI is UTC).
+    await saveRecord(store, { type: "profile", data: { timezone: "Asia/Shanghai" } }, ctx);
     const app = createApp({ store, runtime: "node", storage: "sqlite" });
 
     // C2: Multi-line YAML block-list permissions/allowed-tools blocked (403)

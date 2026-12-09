@@ -308,13 +308,13 @@ describe("stage 2 extraction + validator", () => {
 
     const imageOnly = extractMailBody({
       text: "",
-      html: '<p>请查收最新安排，点击会议链接进入。</p><blockquote><p>旧安排：<a href="https://meeting.tencent.com/dm/old-img"><img src="x.png"></a></p></blockquote>',
+      html: '<p>请查收最新安排，点击会议链接进入。</p><blockquote type="cite"><p>旧安排：<a href="https://meeting.tencent.com/dm/old-img"><img src="x.png"></a></p></blockquote>',
     });
     expect(imageOnly.links.map((item) => item.url)).not.toContain("https://meeting.tencent.com/dm/old-img");
 
     const genericLabel = extractMailBody({
       text: "",
-      html: '<p>请查收最新安排，点击会议链接进入。</p><blockquote><p><a href="https://meeting.tencent.com/dm/old-generic">会议链接</a></p></blockquote>',
+      html: '<p>请查收最新安排，点击会议链接进入。</p><blockquote class="gmail_quote"><p><a href="https://meeting.tencent.com/dm/old-generic">会议链接</a></p></blockquote>',
     });
     expect(genericLabel.links.map((item) => item.url)).not.toContain("https://meeting.tencent.com/dm/old-generic");
 
@@ -367,7 +367,7 @@ describe("stage 2 extraction + validator", () => {
   });
 
   it("redacts ID cards, bank cards and assessment passwords", async () => {
-    const quote = "身份证 11010519491231002X 银行卡 6222021234567890123 笔试密码 Abc12345";
+    const quote = "身份证 11010519491231002X 银行卡 6222021234567890128 笔试密码 Abc12345";
     const result = await extractEmailWithAI(mail({ text: `${quote}，面试时间 2026-12-10 14:00` }), {
       engine: fakeEngine([JSON.stringify({
         intent: "interview_invite", company: "DemoCo", role_title: "产品经理",
@@ -376,7 +376,7 @@ describe("stage 2 extraction + validator", () => {
     });
     const evidence = result.validated?.evidence.quote ?? "";
     expect(evidence).not.toContain("11010519491231002X");
-    expect(evidence).not.toContain("6222021234567890123");
+    expect(evidence).not.toContain("6222021234567890128");
     expect(evidence).not.toContain("Abc12345");
     expect(evidence).toContain("[REDACTED_ID]");
     expect(evidence).toContain("[REDACTED_BANK]");
@@ -534,7 +534,7 @@ describe("stage 2 extraction + validator", () => {
   });
 
   it("escalates a sectioned body once when the model needs more context", async () => {
-    const text = `您好，${"公司介绍。".repeat(3000)}\n\n面试时间：2026-12-10 14:00\n\n谢谢`;
+    const text = `您好，${"公司介绍。".repeat(3000)}\n\n应聘岗位：产品经理\n面试时间：2026-12-10 14:00\n\n谢谢`;
     const first = JSON.stringify({
       intent: "interview_invite", company: "DemoCo", role_title: null, event_at: "2026-12-10T14:00",
       confidence: 0.7, rationale: "需要更多上下文", quote: "面试时间：2026-12-10 14:00", needs_more_context: true,

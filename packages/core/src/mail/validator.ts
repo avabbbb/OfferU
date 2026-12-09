@@ -122,9 +122,13 @@ const CONDITION_FAILURE = /不通过|未通过|不符合|不合格|不齐|不全
 const FACTUAL_FAILURE = /由于您|经核实|经评估|现决定|很遗憾|很抱歉|抱歉|本次|未能|已核实/i;
 const CONDITIONAL_OUTCOME = /将|则|即|会|可以|有权|will|may/i;
 const NEGATED_OTHER = /(?:不会|不|未|无法|没有)[^。；;\n]{0,8}(?:录用|offer)[^。；;\n]{0,12}(?:其他|另一|别的|other|another)/i;
-const ASSESSMENT_SECRET = /((?:笔试|考试|测评)(?:密码|口令)|assessment\s*password|passcode)\s*[:：=]?\s*[A-Za-z0-9!@#$%^&*._-]{4,}/gi;
-const ID_CARD = /(?<!\d)\d{17}[\dXx](?!\d)/g;
-const BANK_CARD = /(?<!\d)\d{16,19}(?!\d)/g;
+const ASSESSMENT_SECRET = /((?:笔试|考试|测评|登录|会议)?(?:密码|口令)|(?:笔试|测评|面试)?(?:验证码|邀请码)|assessment\s*password|passcode)\s*(?:(?:为|是|is)\s*)?[:：=]?\s*[A-Za-z0-9!@#$%^&*._-]{4,}/gi;
+// 18-digit (YYYYMMDD) and 15-digit (YYMMDD) IDs, optionally grouped 6-8-4 / 6-6-3.
+const ID_CARD = /(?<![\dA-Za-z])\d{6}[ -]?(?:(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[ -]?\d{3}[\dXx]|\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[ -]?\d{3})(?![\dA-Za-z])/g;
+// Bank cards: 16–19 digits, optionally grouped by spaces / dashes, and Luhn-valid
+// (a 16-digit meeting ID or order number is not a card).
+const BANK_CARD = /(?<![\d-])\d(?:[ -]?\d){15,18}(?![\d-])/g;
+const URL_SPAN = /https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&()*+,;=%]+/gi;
 const IMAGE_URL = /\.(?:png|jpe?g|gif|webp|svg|bmp|ico)(?:[?#].*)?$/i;
 const TRACKING_URL = /(?:unsubscribe|退订|取消订阅|privacy|policy|track(?:ing|er)?|pixel|beacon|click\.mail)/i;
 
@@ -135,11 +139,37 @@ const str = (value: unknown): string => (typeof value === "string" ? value.trim(
  * and assessment passwords. This wrapper runs on every quote/rationale and on
  * every model prompt.
  */
-export function redactMailSensitive(text: string): string {
-  return safeRedactText(text)
+function luhn(digits: string): boolean {
+  let sum = 0;
+  for (let index = 0; index < digits.length; index += 1) {
+    let digit = Number(digits[digits.length - 1 - index]);
+    if (index % 2 === 1) {
+      digit *= 2;
+      if (digit > 9) digit -= 9;
+    }
+    sum += digit;
+  }
+  return sum % 10 === 0;
+}
+
+function redactMailSegment(text: string): string {
+  return text
     .replace(ID_CARD, "[REDACTED_ID]")
-    .replace(BANK_CARD, "[REDACTED_BANK]")
+    .replace(BANK_CARD, (match) => (luhn(match.replace(/[ -]/g, "")) ? "[REDACTED_BANK]" : match))
     .replace(ASSESSMENT_SECRET, (_match, label: string) => `${label} [REDACTED_PASSWORD]`);
+}
+
+export function redactMailSensitive(text: string): string {
+  // Mail-specific passes run before the generic phone pass (which would eat a
+  // grouped ID) and never inside a URL (path ids are not cards).
+  let out = "";
+  let position = 0;
+  for (const match of text.matchAll(URL_SPAN)) {
+    out += redactMailSegment(text.slice(position, match.index)) + match[0];
+    position = match.index + match[0].length;
+  }
+  out += redactMailSegment(text.slice(position));
+  return safeRedactText(out);
 }
 
 export function normalizeIntent(raw: unknown): MailJobEmailIntent | null {
@@ -219,31 +249,81 @@ function zoneOffsetMinutes(date: Date, timeZone: string): number | null {
 }
 
 function numericOffset(timezone: string): number | null {
-  const match = /^(?:UTC|GMT)?([+-])(\d{1,2})(?::?(\d{2}))?$/i.exec(timezone.trim());
+  const match = /^(?:UTC|GMT)?\s*([+-])(\d{1,2})(?::?(\d{2}))?$/i.exec(timezone.trim());
   if (!match) return null;
   const sign = match[1] === "-" ? -1 : 1;
   return sign * (Number(match[2]) * 60 + Number(match[3] ?? 0));
 }
 
-function wallToUserLocal(wall: string, timezone: string | null): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/.exec(wall);
-  if (!match) return wall;
-  const [, year, month, day, hour, minute] = match;
-  if (hour === undefined) return `${year}-${month}-${day}`;
-  const zone = timezone?.trim() || userTimeZone();
-  const userZone = userTimeZone();
-  if (!zone || zone === userZone) return `${year}-${month}-${day}T${hour}:${minute}`;
-  const wallUtc = Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute));
-  const fixed = numericOffset(zone);
-  let offset = fixed;
-  if (offset === null) {
-    const first = zoneOffsetMinutes(new Date(wallUtc), zone);
-    if (first === null) return `${year}-${month}-${day}T${hour}:${minute}`;
-    const second = zoneOffsetMinutes(new Date(wallUtc - first * 60_000), zone);
-    offset = second ?? first;
-  }
-  const local = mailLocalDate(new Date(wallUtc - offset * 60_000).toISOString(), userZone);
-  return local?.iso ?? `${year}-${month}-${day}T${hour}:${minute}`;
+// Model-written zone names. Common unambiguous abbreviations are mapped (DST variants
+// resolve through the IANA zone); ambiguous or unknown ones (IST…) are dirty rather than
+// guessed. CST ≠ US Central here: these are mostly Chinese campus-recruiting mails.
+const ZONE_ALIASES: Record<string, string> = {
+  cst: "Asia/Shanghai",
+  "北京时间": "Asia/Shanghai",
+  "中国标准时间": "Asia/Shanghai",
+  "china standard time": "Asia/Shanghai",
+  "beijing time": "Asia/Shanghai",
+  pst: "America/Los_Angeles",
+  pdt: "America/Los_Angeles",
+  pt: "America/Los_Angeles",
+  est: "America/New_York",
+  edt: "America/New_York",
+  et: "America/New_York",
+  mst: "America/Denver",
+  mdt: "America/Denver",
+  jst: "Asia/Tokyo",
+  "东京时间": "Asia/Tokyo",
+  kst: "Asia/Seoul",
+  sgt: "Asia/Singapore",
+  hkt: "Asia/Hong_Kong",
+  "香港时间": "Asia/Hong_Kong",
+  cet: "Europe/Paris",
+  cest: "Europe/Paris",
+  utc: "UTC",
+  gmt: "UTC",
+  z: "UTC",
+};
+
+/** A zone the model wrote → an IANA name or a fixed offset in minutes; null = unknown. */
+function resolveZone(raw: string): { name: string; offset: number | null } | null {
+  // "PST -> UTC+8" notes mean event_at is already written in the zone after the arrow.
+  const parts = raw.split(/\s*(?:->|→|=>)\s*/);
+  const value = parts[parts.length - 1].trim();
+  const alias = ZONE_ALIASES[value.toLowerCase()];
+  if (alias) return { name: alias, offset: null };
+  const fixed = numericOffset(value);
+  if (fixed !== null) return Math.abs(fixed) <= 14 * 60 ? { name: value, offset: fixed } : null;
+  if (!value.includes("/")) return null;
+  return partsInZone(new Date(0), value) ? { name: value, offset: null } : null;
+}
+
+type ParsedWall = { date: string; hour: string | null; minute: string | null; offset: number | null; zone: string | null };
+
+// YYYY-MM-DD, or YYYY-MM-DD[T| ]HH:MM[:SS][Z|±HH:MM]. An explicit Z / offset wins
+// over the separate event_timezone field.
+function parseWall(raw: string): ParsedWall | null {
+  const match = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i.exec(raw.trim());
+  if (!match) return null;
+  const [, date, hour, minute, zone] = match;
+  const offset = !zone ? null : /^z$/i.test(zone) ? 0 : numericOffset(zone);
+  return { date, hour: hour ?? null, minute: minute ?? null, offset, zone: zone ? (offset === 0 ? "UTC" : zone) : null };
+}
+
+function wallToUserLocal(wall: string, offset: number): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(wall);
+  if (!match) return null;
+  const wallUtc = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5]));
+  return mailLocalDate(new Date(wallUtc - offset * 60_000).toISOString(), userTimeZone())?.iso ?? null;
+}
+
+function zoneOffsetAtWall(wall: string, zone: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(wall);
+  if (!match) return null;
+  const wallUtc = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5]));
+  const first = zoneOffsetMinutes(new Date(wallUtc), zone);
+  if (first === null) return null;
+  return zoneOffsetMinutes(new Date(wallUtc - first * 60_000), zone) ?? first;
 }
 
 function validCalendarDate(value: string): boolean {
@@ -266,19 +346,33 @@ function shiftDate(iso: string, days: number): string {
   return date.toISOString().slice(0, 10);
 }
 
+/**
+ * Model event_at → the user's wall clock (userTimeZone(), never the process TZ).
+ * `timezone` is the zone the mail wrote the time in; absent means the user's own.
+ */
 export function validateEventAt(raw: unknown, emailDate: string | null, timezone?: unknown): { value: string | null; timezone: string | null; dirty: boolean } {
   const original = str(raw);
   if (!original) return { value: null, timezone: null, dirty: false };
-  const wall = original.replace(/\s+/g, "").replace(/Z$/i, "");
-  if (!validCalendarDate(wall)) return { value: null, timezone: null, dirty: true };
-  const zone = str(timezone) || null;
-  const local = wallToUserLocal(wall, zone);
-  if (!validCalendarDate(local)) return { value: null, timezone: zone, dirty: true };
+  const parsed = parseWall(original);
+  const wall = parsed ? (parsed.hour === null ? parsed.date : `${parsed.date}T${parsed.hour}:${parsed.minute}`) : "";
+  if (!parsed || !validCalendarDate(wall)) return { value: null, timezone: null, dirty: true };
+  const zoneText = str(timezone);
+  const zone = zoneText ? resolveZone(zoneText) : null;
+  if (zoneText && !zone && parsed.offset === null) return { value: null, timezone: zoneText, dirty: true };
+  const zoneName = parsed.zone ?? zone?.name ?? null;
+  let local: string | null = wall;
+  if (parsed.hour !== null) {
+    const userZone = userTimeZone();
+    const offset = parsed.offset ?? zone?.offset
+      ?? (zone && zone.name !== userZone ? zoneOffsetAtWall(wall, zone.name) : null);
+    if (offset !== null && offset !== undefined) local = wallToUserLocal(wall, offset);
+  }
+  if (!local || !validCalendarDate(local)) return { value: null, timezone: zoneName, dirty: true };
   const localDate = mailLocalDate(emailDate, userTimeZone());
   if (localDate && local.slice(0, 10) < shiftDate(localDate.iso, -7)) {
-    return { value: null, timezone: zone, dirty: true };
+    return { value: null, timezone: zoneName, dirty: true };
   }
-  return { value: local, timezone: zone, dirty: false };
+  return { value: local, timezone: zoneName, dirty: false };
 }
 
 function normalizeUrl(raw: string): string {
@@ -289,7 +383,25 @@ function usableLink(url: string): boolean {
   return /^https?:\/\/\S+$/i.test(url) && !IMAGE_URL.test(url) && !TRACKING_URL.test(url);
 }
 
+/**
+ * The URLs a Stage-2 prompt shows as placeholders L1, L2…: extracted links, then
+ * the invite URL. Placeholders keep tokens / long ids away from PII redaction;
+ * validateEventUrl maps them back.
+ */
+export function mailLinkRefs(links: readonly MailLink[], calendar: CalendarInvite | null): string[] {
+  const refs = links.map((item) => item.url);
+  if (calendar?.url && !refs.includes(calendar.url)) refs.push(calendar.url);
+  return refs;
+}
+
+const LINK_REF = /^\[?L(\d{1,2})\]?$/i;
+
 export function validateEventUrl(raw: unknown, links: readonly MailLink[], calendar: CalendarInvite | null): { value: string | null; dirty: boolean } {
+  const ref = LINK_REF.exec(str(raw));
+  if (ref) {
+    const url = mailLinkRefs(links, calendar)[Number(ref[1]) - 1];
+    return url ? { value: url, dirty: false } : { value: null, dirty: true };
+  }
   const original = normalizeUrl(str(raw));
   if (!original) return { value: null, dirty: false };
   if (!usableLink(original)) return { value: null, dirty: true };
@@ -302,15 +414,25 @@ function normalizedWhitespace(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
+/**
+ * A quote must be a verbatim substring of the subject or latest message (the
+ * model may have seen redacted / placeholder text, so those forms count too).
+ * Quoted history is deliberately excluded: HTML-only mail has empty email.text,
+ * and the extractor's latest message is the only trustworthy provenance source.
+ */
+function quoteInSource(quote: string, email: MailEvidenceSource, extraction: MailBodyExtraction): boolean {
+  const refs = mailLinkRefs(extraction.links, extraction.calendar_invite);
+  const restored = quote.replace(/\[L(\d{1,2})\]/g, (match, index: string) => refs[Number(index) - 1] ?? match);
+  const haystack = normalizedWhitespace(`${email.subject}\n${extraction.latest_message}`);
+  return haystack.includes(restored) || redactMailSensitive(haystack).includes(quote);
+}
+
 export function buildEmailEvidence(email: MailEvidenceSource, extraction: MailBodyExtraction, quote: string): EmailEvidence {
   const local = mailLocalDate(email.date, userTimeZone());
   const rawQuote = normalizedWhitespace(quote).slice(0, 180);
   // HTML-only mail has empty email.text; the extractor's latest message is the
   // only trustworthy provenance source. Quoted history is deliberately excluded.
-  const haystack = normalizedWhitespace(`${email.subject}\n${extraction.latest_message}`);
-  const safeQuote = rawQuote && haystack.includes(rawQuote.slice(0, Math.min(40, rawQuote.length)))
-    ? rawQuote
-    : email.subject.slice(0, 180);
+  const safeQuote = rawQuote && quoteInSource(rawQuote, email, extraction) ? rawQuote : email.subject.slice(0, 180);
   return {
     message_id: normalizeMessageId(email.message_id),
     email_key: mailEmailKey(email),
@@ -421,6 +543,55 @@ export function offerIntentSignal(text: string): "offer" | "rejection" | null {
   return lastSignal;
 }
 
+const grounding = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** A company / role the model names must be written in the sender, subject or latest message. */
+function groundedIn(value: string | null, source: string): boolean {
+  return !value || grounding(source).includes(grounding(value));
+}
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const pad2 = (value: string | number) => String(value).padStart(2, "0");
+
+/** Date tokens written in the mail: full YYYY-MM-DD plus yearless MM-DD. */
+function sourceDates(text: string): Set<string> {
+  const dates = new Set<string>();
+  for (const match of text.matchAll(/(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})/g)) {
+    dates.add(`${match[1]}-${pad2(match[2])}-${pad2(match[3])}`);
+  }
+  for (const match of text.matchAll(/(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})(?!\d)/g)) dates.add(`${pad2(match[1])}-${pad2(match[2])}`);
+  for (const match of text.matchAll(/(?<![\d/])(\d{1,2})\/(\d{1,2})(?![\d/])/g)) dates.add(`${pad2(match[1])}-${pad2(match[2])}`);
+  const month = "(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?";
+  for (const match of text.matchAll(new RegExp(`\\b${month}\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`, "gi"))) {
+    dates.add(`${pad2(MONTHS.indexOf(match[1].toLowerCase()) + 1)}-${pad2(match[2])}`);
+  }
+  for (const match of text.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${month}`, "gi"))) {
+    dates.add(`${pad2(MONTHS.indexOf(match[2].toLowerCase()) + 1)}-${pad2(match[1])}`);
+  }
+  return dates;
+}
+
+/** The event's own (pre-conversion) date must appear in the body, subject or .ics. */
+function eventDateGrounded(rawEventAt: unknown, source: string, calendar: CalendarInvite | null): boolean {
+  const date = /^(\d{4})-(\d{2})-(\d{2})/.exec(str(rawEventAt));
+  if (!date) return false;
+  if (calendar?.start?.startsWith(date[0])) return true;
+  const dates = sourceDates(source);
+  // A time converted across zones can land on the neighbouring calendar day
+  // (10:00 PST on Dec 6 is 02:00 Dec 7 in Shanghai), so ±1 day still counts.
+  const day = Date.UTC(Number(date[1]), Number(date[2]) - 1, Number(date[3]));
+  return [-1, 0, 1].some((shift) => {
+    const iso = new Date(day + shift * 86_400_000).toISOString().slice(0, 10);
+    return dates.has(iso) || dates.has(iso.slice(5));
+  });
+}
+
+/** Each line joined with the next two, so a cue split over 2–3 lines still reads as one. */
+function lineWindows(text: string): string[] {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return lines.map((_line, index) => lines.slice(index, index + 3).join(" "));
+}
+
 /**
  * Normalize one Stage-2 AI result. Returns null only when the intent is outside
  * the 11-intent contract; every other dirty field is nulled and confidence capped.
@@ -440,11 +611,20 @@ export function validateExtraction(
   const role = cleanRole(raw.role_title);
   const event = validateEventAt(raw.event_at, email.date, raw.event_timezone);
   const eventUrl = validateEventUrl(raw.event_url, extraction.links, extraction.calendar_invite);
+  // Facts a model can invent: company / role must be written by the sender, and
+  // the event date must be a date token of the mail itself.
+  const grounded = `${email.from}\n${text}`;
+  if (!groundedIn(company.value, grounded)) Object.assign(company, { value: null, dirty: true });
+  if (!groundedIn(role.value, grounded)) Object.assign(role, { value: null, dirty: true });
+  if (event.value && !eventDateGrounded(raw.event_at, text, extraction.calendar_invite)) Object.assign(event, { value: null, dirty: true });
+  const evidence = buildEmailEvidence(email, extraction, str(raw.quote));
   const dirty: string[] = [];
   if (company.dirty) dirty.push("company");
   if (role.dirty) dirty.push("role_title");
   if (event.dirty) dirty.push("event_at");
   if (eventUrl.dirty) dirty.push("event_url");
+  const rawQuote = normalizedWhitespace(str(raw.quote)).slice(0, 180);
+  if (rawQuote && !quoteInSource(rawQuote, email, extraction)) dirty.push("quote");
   // A feedback deadline or a past interview time is not a current meeting. A calendar
   // invite, a meeting link, or an explicit 面试时间/面试安排 line counts.
   const meetingLine = /(?:面试|笔试|测评)(?:时间|安排|将于|定于)[^。；;\n]{0,24}(?:\d{1,2}月\d{1,2}日|\d{4}[-/年]\d{1,2}[-/月]\d{1,2})/i.test(extraction.latest_message);
@@ -453,17 +633,18 @@ export function validateExtraction(
     || meetingLine);
   // An invitation cue wins over a survey request: the model's primary intent is
   // safer than forcing feedback on an email that also schedules an interview.
-  // The cue must govern an actual interview, not “诚邀您对此次面试作出评价”.
-  const hay = `${email.subject}\n${extraction.latest_message}`;
+  // The cue must govern an actual interview, not “诚邀您对此次面试作出评价”; it may
+  // span up to three body lines (「面试安排如下：\n时间：…」).
   const feedbackParticipation = /(?:参加|参与|出席)[^。；;\n]{0,10}(?:面试)?(?:反馈|评价|问卷|调研|体验)/i.test(extraction.latest_message);
-  const invitationCue = !feedbackParticipation && (
-    /(?:诚邀|邀请|请您|邀请您于|为您安排|现定于|定于|安排)[^。；;\n]{0,30}(?:参加|出席|进行|到)[^。；;\n]{0,20}面试/i.test(hay)
-    || /(?:为您安排|现定于|定于)[^。；;\n]{0,30}面试/i.test(hay)
-    || /面试(?:时间|安排)[^。；;\n]{0,20}(?:\d{1,2}\s*月\s*\d{1,2}\s*日|\d{4}\s*[-/年]\s*\d{1,2}\s*[-/月]\s*\d{1,2}|下周|明天|后天|周[一二三四五六日天])/i.test(hay)
-    || /面试[^。；;\n]{0,20}(?:地点|地址)/i.test(hay)
-  );
+  const invitationCue = !feedbackParticipation && [email.subject, ...lineWindows(extraction.latest_message)].some((window) =>
+    /(?:诚邀|邀请|请您|邀请您于|为您安排|现定于|定于|安排)[^。；;\n]{0,30}(?:参加|出席|进行|到)[^。；;\n]{0,20}面试/i.test(window)
+    || /(?:为您安排|现定于|定于)[^。；;\n]{0,30}面试/i.test(window)
+    || /面试(?:时间|安排)[^。；;\n]{0,20}(?:\d{1,2}\s*月\s*\d{1,2}\s*日|\d{4}\s*[-/年]\s*\d{1,2}\s*[-/月]\s*\d{1,2}|下周|明天|后天|周[一二三四五六日天])/i.test(window)
+    || /面试[^。；;\n]{0,20}(?:地点|地址)/i.test(window));
+  // A valid current time plus 时间 / 地点 field lines is a schedule, not a survey.
+  const scheduleFields = Boolean(event.value) && /(?:^|\n)[ \t]*(?:面试|笔试)?(?:时间|地点|地址)[ \t]*[:：]/.test(extraction.latest_message);
   let finalIntent = intent;
-  if (intent === "interview_invite" && FEEDBACK.test(text) && !invitationCue && !hasMeeting) finalIntent = "interview_feedback";
+  if (intent === "interview_invite" && FEEDBACK.test(text) && !invitationCue && !hasMeeting && !scheduleFields) finalIntent = "interview_feedback";
   if (intent === "offer" && offerIntentSignal(text) === "rejection") finalIntent = "rejection";
   if (finalIntent !== intent) dirty.push("intent_guard");
   let confidence = clampConfidence(raw.confidence);
@@ -480,13 +661,13 @@ export function validateExtraction(
     application_cycle: str(raw.application_cycle).replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 24) || null,
     confidence,
     rationale: redactMailSensitive(str(raw.rationale)).slice(0, 60),
-    quote: redactMailSensitive(str(raw.quote)).slice(0, 180),
+    quote: evidence.quote,
     needs_more_context: raw.needs_more_context === true,
     missing_fields: Array.isArray(raw.missing_fields) ? raw.missing_fields.map(String).slice(0, 8) : [],
   };
   return {
     output,
-    evidence: buildEmailEvidence(email, extraction, str(raw.quote)),
+    evidence,
     dirty_fields: dirty,
     confidence,
   };

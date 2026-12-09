@@ -5,7 +5,7 @@ import Link from "next/link";
 import useSWR, { mutate as globalMutate } from "swr";
 import { ArrowRight, Calendar, ExternalLink, Inbox, Mail, RefreshCw, RotateCcw } from "lucide-react";
 
-import { Button, Dialog, Field, Input, Pill } from "@/components/ui";
+import { Button, Dialog, Field, Input, Pill, Select } from "@/components/ui";
 import { careerOsApi, type InboxAutomationItemView, type InboxFeedResponse } from "@/lib/api";
 import { JOB_STATUS, refreshAll, write, type JobStatus } from "@/lib/core";
 import { getExtensionMail, stableEmailFingerprint, useExtensionMail, type ReminderStatus } from "@/lib/local/extensionMail";
@@ -77,7 +77,9 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
   };
 
   const items = data?.items ?? [];
-  const pendingItems = (data?.pending_confirmations ?? items.filter((item) => item.needs_confirmation)).slice(0, 20);
+  const allPending = data?.pending_confirmations ?? items.filter((item) => item.needs_confirmation);
+  const pendingCount = allPending.length;
+  const pendingItems = allPending.slice(0, 20);
   const trackedItems = items.filter((item) => !item.needs_confirmation && !item.ignored);
 
   const scanOpenWebmail = async () => {
@@ -287,7 +289,7 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
       {pendingItems.length > 0 && (
         <div className="space-y-2" data-testid="inbox-pending">
           <div className="flex items-center gap-2">
-            <Pill tone="orange">待你确认 · {pendingItems.length}</Pill>
+            <Pill tone="orange">待你确认 · {pendingCount}</Pill>
             <span className="text-xs text-[var(--ou-text-secondary)]">这些邮件没有唯一归属，先确认再进看板。</span>
           </div>
           <ul className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
@@ -306,6 +308,17 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
                       归属 {candidate.label}
                     </Button>
                   ))}
+                  {(item.candidate_jobs?.length ?? 0) > 2 ? (
+                    <Select
+                      size="sm"
+                      value=""
+                      disabled={busy}
+                      aria-label="归属到其他岗位"
+                      placeholder={`其他岗位 · ${(item.candidate_jobs?.length ?? 0) - 2}`}
+                      options={(item.candidate_jobs ?? []).slice(2).map((candidate) => ({ value: String(candidate.id), label: candidate.label }))}
+                      onValueChange={(value) => void resolveItem(item, "attach_job", Number(value))}
+                    />
+                  ) : null}
                   {item.company && item.role_title ? (
                     <Button variant="secondary" size="sm" disabled={busy} onClick={() => void resolveItem(item, "create_job")}>
                       新建岗位

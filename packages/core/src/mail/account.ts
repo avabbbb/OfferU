@@ -217,8 +217,13 @@ export function providerForAddress(address: string): MailProviderId {
 function server(raw: unknown, preset: MailServer | null, what: string): MailServer {
   const value = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
   const host = typeof value.host === "string" && value.host.trim() ? value.host.trim() : preset?.host ?? "";
-  const port = typeof value.port === "number" ? value.port : preset?.port;
-  const secure = typeof value.secure === "boolean" ? value.secure : preset?.secure ?? port !== 587;
+  // Form fields arrive as strings ("993"); an explicit port without `secure` is
+  // implicit-TLS only on 993 / 465 (143 / 587 / 25 are plain or STARTTLS).
+  const typedPort = typeof value.port === "string" && value.port.trim() ? Number(value.port.trim()) : value.port;
+  const port = typeof typedPort === "number" ? typedPort : preset?.port;
+  const secure = typeof value.secure === "boolean" ? value.secure
+    : typeof typedPort !== "number" && preset ? preset.secure
+    : port === 993 || port === 465;
   if (!host || !HOST.test(host)) throw new CoreError(`${what} 服务器地址不对`);
   if (!port || !Number.isInteger(port) || port < 1 || port > 65535) throw new CoreError(`${what} 端口要是 1–65535 的整数`);
   return { host, port, secure };

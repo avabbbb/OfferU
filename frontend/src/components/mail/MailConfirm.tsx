@@ -93,7 +93,7 @@ export function MailConfirm({
           <Pill tone="green">已发送</Pill>
           <span>发给 {to || "收件人"}</span>
         </div>
-        <p className="text-[var(--ou-type-sm)] text-[var(--ou-text-secondary)]">
+        <p className="text-[length:var(--ou-type-sm)] text-[var(--ou-text-secondary)]">
           {subject || "（无标题）"}
           {attachments.length ? ` · 附件 ${attachments.map(fileName).join("，")}` : ""}
         </p>

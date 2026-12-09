@@ -87,9 +87,12 @@ function fakeBox(message: Partial<MailMessage> = {}): Box {
 
 let store: SqliteCoreStore;
 let tmp: string;
-beforeEach(() => {
-  setUserTimeZone("Asia/Shanghai");
+beforeEach(async () => {
   store = new SqliteCoreStore(":memory:");
+  // callTool re-reads the user's time zone from profile.timezone on every call, so pin it in the
+  // store (not just setUserTimeZone) — otherwise CI (TZ=UTC) labels the 10:00 +08 mails as 02:00.
+  await callTool("save", { type: "profile", data: { timezone: "Asia/Shanghai" } }, store);
+  setUserTimeZone("Asia/Shanghai");
   tmp = mkdtempSync(join(tmpdir(), "offeru-mail-"));
 });
 afterEach(() => {
