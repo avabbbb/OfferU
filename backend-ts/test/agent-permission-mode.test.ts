@@ -111,12 +111,16 @@ describe("Part 1 read_only two-layer defense", () => {
       address: "me@example.com",
       async list() {
         return {
-          messages: [{ id: "m1", subject: "面试通知", from: "hr@example.com", date: "2026-12-01", preview: "请准备", seen: false }],
+          messages: [{ id: "m1", subject: "面试通知", from: "hr@example.com", date: "2026-12-01", preview: "请准备", seen: false, message_id: "<m1@example.com>", has_attachments: false, attachment_names: [] }],
           cursor: "1:1",
         };
       },
       async read() {
-        return { id: "m1", subject: "面试通知", from: "hr@example.com", to: ["me@example.com"], cc: [], date: "2026-12-01", text: "明天 14:00 一面", html: null, attachments: [] };
+        return {
+          id: "m1", subject: "面试通知", from: "hr@example.com", to: ["me@example.com"], cc: [], date: "2026-12-01",
+          text: "明天 14:00 一面", html: null, attachments: [], message_id: "<m1@example.com>", in_reply_to: null,
+          references: [], attachment_meta: [], calendar_ics: null,
+        };
       },
       async saveDraft() {
         throw new Error("should not create draft in read_only");

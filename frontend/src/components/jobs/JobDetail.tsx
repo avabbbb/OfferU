@@ -14,6 +14,7 @@ import { ResearchCard } from "@/components/core/ResearchCard";
 import { PageError, PageLoading } from "@/components/layout/PageState";
 import { DisclosurePanel } from "@/components/settings/SettingsLayout";
 import { Button, Pill, Select } from "@/components/ui";
+import { MailConfirm, type EmailDoc } from "@/components/mail/MailConfirm";
 import { type Doc, type Event, JOB_STATUS, type Job, refreshAll, tool, useTool, when, write } from "@/lib/core";
 import { evaluateJobs } from "@/lib/evaluate";
 import { fileToAttachment, useExtensionMail, WEBMAIL_LABEL, WEBMAIL_OPTIONS, type ExtensionMailCapabilities, type WebmailId, getExtensionMail } from "@/lib/local/extensionMail";
@@ -120,8 +121,6 @@ function ApplyChat({ job }: { job: Job }) {
 }
 
 type Draft = { doc_id: number; to: string; cc: string[]; subject: string; body: string; attachment?: string | null; attach_error?: string | null; rules: string[]; missing: string[] };
-/** 岗位下的 email 文档（draft_email 写的；mail draft 存进邮箱草稿箱后带 draft，确认发送后带 sent_at）。 */
-type EmailDoc = Doc & { to?: string; cc?: string[]; subject?: string; attachment?: string | null; resume_id?: number | null; files?: string[]; draft?: { folder: string; message_id: string } | null; sent_at?: string | null; updated_at?: string };
 type MailState = "unsupported" | "disconnected" | { address: string } | null;
 
 /** 桌面版连了邮箱吗：网页版回 501 → unsupported。 */
@@ -135,57 +134,6 @@ function useMailState(): MailState {
     return () => { cancelled = true; };
   }, []);
   return state;
-}
-
-const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
-
-/** 邮箱草稿箱里那份草稿的确认卡：核对收件人、标题、正文、附件，墨黑「确认发送」是这里唯一会发信的地方。 */
-function MailConfirm({ doc, from, missing, onRewrite, busy }: { doc: EmailDoc; from: string; missing: string[]; onRewrite: () => void; busy: boolean }) {
-  const [subject, setSubject] = useState(doc.subject ?? "");
-  const [body, setBody] = useState(doc.body ?? "");
-  const [sending, setSending] = useState(false);
-  const [err, setErr] = useState("");
-  useEffect(() => { setSubject(doc.subject ?? ""); setBody(doc.body ?? ""); }, [doc.id, doc.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
-  const keep = (field: "subject" | "body", value: string) => {
-    if (value !== (doc[field] ?? "")) void write("save", { type: "doc", id: doc.id, data: { [field]: value } });
-  };
-  const attachments = [doc.attachment, ...(doc.files ?? [])].filter((item): item is string => Boolean(item));
-  const send = async () => {
-    setSending(true); setErr("");
-    try {
-      await write("mail", { action: "send", doc_id: doc.id });
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "没发出去，再试一次");
-    } finally {
-      setSending(false);
-    }
-  };
-  return (
-    <section className="jb-mail-confirm" aria-label="确认发送投递邮件" data-testid="mail-confirm">
-      <div className="jb-mail-confirm-head">
-        <Pill tone="yellow">待你确认</Pill>
-        <span>已存进邮箱的草稿箱，点「确认发送」才会发出</span>
-      </div>
-      <dl className="jb-kv">
-        <div><dt>发件人</dt><dd>{from}</dd></div>
-        <div><dt>收件人</dt><dd>{[doc.to, ...(doc.cc ?? [])].filter(Boolean).join("，")}</dd></div>
-        <div><dt>附件</dt><dd>{attachments.length ? attachments.map(fileName).join("，") : "没有附件"}</dd></div>
-      </dl>
-      <label className="jb-subhead" htmlFor={`mail-subject-${doc.id}`}>标题</label>
-      <input id={`mail-subject-${doc.id}`} className="jb-field" value={subject} onChange={(e) => setSubject(e.target.value)} onBlur={() => keep("subject", subject)} />
-      <label className="jb-subhead" htmlFor={`mail-body-${doc.id}`}>正文</label>
-      <textarea id={`mail-body-${doc.id}`} className="jb-textarea" rows={8} value={body} onChange={(e) => setBody(e.target.value)} onBlur={() => keep("body", body)} />
-      {missing.length > 0 && <ul className="jb-list">{missing.map((item) => <li key={item}>{item}</li>)}</ul>}
-      <p className="jb-hero-hint">这里改的标题和正文会照这里发出；发出后草稿箱里那份会删掉，岗位改成「已投递」。</p>
-      <div className="jb-actions jb-mail-confirm-actions">
-        <button type="button" className="jb-text" disabled={busy || sending} onClick={onRewrite}>重写草稿</button>
-        <Button variant="primary" disabled={sending || busy || !subject.trim()} onClick={() => void send()} data-testid="mail-send">
-          <Send size={14} aria-hidden="true" />{sending ? "正在发送…" : "确认发送"}
-        </Button>
-      </div>
-      {err && <p role="alert" className="jb-error">{err}</p>}
-    </section>
-  );
 }
 
 /**

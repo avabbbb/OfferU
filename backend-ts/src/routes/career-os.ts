@@ -38,6 +38,9 @@ import {
   getPerceptibleInboxFeed,
   globalPromptCache,
   ingestJobEmails,
+  loadMailboxState,
+  resolvePendingInboxItem,
+  undoInboxItem,
   listCareerGoals,
   listCareerSchedules,
   listDistilledSkills,
@@ -616,14 +619,19 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
 
   app.get("/api/agent/inbox/feed", async (c) => {
     const deps = c.get("deps");
-    const [feed, mailStatus] = await Promise.all([
-      getPerceptibleInboxFeed(deps.store),
-      deps.mail ? deps.mail.status().catch(() => null) : Promise.resolve(null),
-    ]);
+    const mailStatus = deps.mail ? await deps.mail.status().catch(() => null) : null;
+    const account = mailStatus?.account?.address ?? null;
+    const loaded = await loadMailboxState(deps.store, account);
+    const state = loaded.state;
     return c.json({
       connected: Boolean(mailStatus?.connected),
-      account: mailStatus?.account?.address ?? null,
-      ...feed,
+      account,
+      cursor: state.uid_validity && state.head_uid !== null ? `${state.uid_validity}:${state.head_uid}` : null,
+      last_synced_at: state.last_synced_at,
+      items: state.recent_feed,
+      pending_confirmations: state.pending_confirmations,
+      backfill_done: state.backfill_done,
+      has_more: Boolean(mailStatus?.connected) && !state.backfill_done,
     });
   });
 
@@ -633,8 +641,9 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const policy = await currentAutonomyPolicy(deps);
     const engine = resolveReasoningEngine(deps, policy);
     const ctx = requestContext(c);
+    const mailStatus = deps.mail ? await deps.mail.status().catch(() => null) : null;
+    const account = mailStatus?.account?.address ?? null;
 
-    // Support both pasted/batch emails (web + desktop) AND incremental connected IMAP sync (desktop)
     if (Array.isArray(body.emails) && body.emails.length > 0) {
       const emails: RawInboxEmail[] = body.emails.map((item, idx) => {
         const obj = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
@@ -645,17 +654,53 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
           date: typeof obj.date === "string" ? obj.date : ctx.now,
           text: String(obj.text ?? ""),
           html: typeof obj.html === "string" ? obj.html : null,
+          message_id: typeof obj.message_id === "string" ? obj.message_id : null,
+          account,
         };
       });
-      return c.json(await ingestJobEmails(deps.store, emails, ctx, { engine: body.use_model === true ? engine : null }));
+      return c.json(await ingestJobEmails(deps.store, emails, ctx, {
+        engine: body.use_model === false ? null : engine,
+        account,
+        useModel: body.use_model !== false,
+        bodyPolicy: body.body_policy === "full" || body.body_policy === "compact" ? body.body_policy : "smart",
+      }));
     }
 
     const client = deps.mail?.client() ?? null;
     return c.json(await syncConnectedMailbox(deps.store, client, ctx, {
-      days: typeof body.days === "number" ? body.days : 14,
-      limit: typeof body.limit === "number" ? body.limit : 30,
-      engine: body.use_model === true ? engine : null,
+      days: typeof body.days === "number" ? body.days : 90,
+      pageSize: typeof body.page_size === "number" ? body.page_size : typeof body.limit === "number" ? body.limit : 50,
+      maxPages: typeof body.max_pages === "number" ? body.max_pages : 4,
+      backfill: body.backfill !== false,
+      useModel: body.use_model !== false,
+      bodyPolicy: body.body_policy === "full" || body.body_policy === "compact" ? body.body_policy : "smart",
+      engine: body.use_model === false ? null : engine,
     }));
+  });
+
+  app.post("/api/agent/inbox/confirm", async (c) => {
+    const deps = c.get("deps");
+    const body = await jsonBody(c) as Json;
+    const emailKey = typeof body.email_key === "string" ? body.email_key : "";
+    const action = body.action;
+    if (!emailKey || (action !== "attach_job" && action !== "create_job" && action !== "ignore")) {
+      throw new CoreError("confirm 需要 email_key 和 action（attach_job / create_job / ignore）", "invalid");
+    }
+    return c.json(await resolvePendingInboxItem(deps.store, emailKey, {
+      action,
+      job_id: typeof body.job_id === "number" ? body.job_id : null,
+      company: typeof body.company === "string" ? body.company : null,
+      role_title: typeof body.role_title === "string" ? body.role_title : null,
+      application_cycle: typeof body.application_cycle === "string" ? body.application_cycle : null,
+    }, requestContext(c)));
+  });
+
+  app.post("/api/agent/inbox/undo", async (c) => {
+    const deps = c.get("deps");
+    const body = await jsonBody(c) as Json;
+    const emailKey = typeof body.email_key === "string" ? body.email_key : "";
+    if (!emailKey) throw new CoreError("undo 需要 email_key", "invalid");
+    return c.json(await undoInboxItem(deps.store, emailKey, requestContext(c)));
   });
 
   // ---- 9. P1 CareerOps Two-Stage Zero-Token Triage & Daily Focus Budget ----

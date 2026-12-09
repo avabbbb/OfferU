@@ -59,6 +59,31 @@ export const CONTEXT_RESERVE_TOKENS = compactionPolicyFor(CONTEXT_WINDOW_TOKENS)
 export const CONTEXT_KEEP_RECENT_TOKENS = compactionPolicyFor(CONTEXT_WINDOW_TOKENS).keepRecentTokens;
 const DELTA_FLUSH_CHARS = 512;
 
+/** A mail send that stopped at the user gate; the chat renders it as an inline confirmation card. */
+export function mailConfirmationFromMessages(messages: readonly ChatMessage[]): Json | null {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (message.role !== "tool" || message.name !== "mail" || typeof message.content !== "string") continue;
+    try {
+      const parsed = JSON.parse(message.content) as Record<string, unknown>;
+      if (parsed?.status === "needs_confirmation" && typeof parsed.doc_id === "number" && Number.isInteger(parsed.doc_id)) {
+        return {
+          doc_id: parsed.doc_id,
+          job_id: typeof parsed.job_id === "number" ? parsed.job_id : null,
+          account: typeof parsed.account === "string" ? parsed.account : "",
+          to: Array.isArray(parsed.to) ? parsed.to : [],
+          cc: Array.isArray(parsed.cc) ? parsed.cc : [],
+          subject: typeof parsed.subject === "string" ? parsed.subject : "",
+          attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [],
+        };
+      }
+    } catch {
+      // Not a structured mail result.
+    }
+  }
+  return null;
+}
+
 export interface RunOptions {
   llm_config_id?: string;
   /** Model id inside that service; "" = the service's configured model. */
@@ -1262,6 +1287,7 @@ export class AgentHost {
       const systemPrompt = compiledPrompt ? compiledPrompt.text : await this.deps.systemPrompt(promptReq);
       const consumedSteering = new Set<ChatMessage>();
       const approvalStore = this.deps.store;
+      const mailResults = new Map<string, ChatMessage>();
       const result = await runAgentLoop({
         client: llm.client,
         systemPrompt,
@@ -1291,6 +1317,7 @@ export class AgentHost {
           activeRun.steerClosed = true;
         },
         onMessageAppend: async (msg) => {
+          if (msg.role === "tool" && msg.name === "mail") mailResults.set(msg.tool_call_id ?? "", msg);
           await appendEntryMessage(msg);
           if (consumedSteering.has(msg)) {
             consumedSteering.delete(msg);
@@ -1425,6 +1452,7 @@ export class AgentHost {
         assistant = `步数预算用完（${maxSteps} 轮工具），任务只完成了一部分；已做的改动在「最近改动」里，可以说「继续」接着做。`;
       }
       const pendingActions: Json[] = [];
+      const mailConfirmation = mailConfirmationFromMessages([...mailResults.values()]);
       let inputRequest = turnState.inputRequest;
       if (!inputRequest) inputRequest = (await state.pendingInputRequests(runId))[0] ?? null;
       if (!assistant && !pendingActions.length && !inputRequest) {
@@ -1454,6 +1482,7 @@ export class AgentHost {
           terminal_state: terminalState,
           stop_reason: stopReason,
           steps_used: result.turns,
+          ...(mailConfirmation ? { mail_confirmation: mailConfirmation } : {}),
         },
       });
       await input.onAssistantCommitted?.(assistant);

@@ -41,7 +41,11 @@ for (const path of findFiles(src)) {
 const chosen = args.indexOf("--base");
 let base = chosen !== -1 ? args[chosen + 1] : process.env.DESIGN_AUDIT_BASE;
 if (!base) {
-  base = gitSafe("rev-parse", "--verify", "refs/remotes/origin/main")
+  // Compare against the branch's real upstream. `origin` in this repo is a
+  // stale fork, so origin/main misses commits that are already on upstream/main.
+  base = gitSafe("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+    ?? gitSafe("rev-parse", "--verify", "refs/remotes/upstream/main")
+    ?? gitSafe("rev-parse", "--verify", "refs/remotes/origin/main")
     ?? gitSafe("rev-parse", "--verify", "HEAD^");
 }
 if (!base || !gitSafe("rev-parse", "--verify", base + "^{commit}")) {

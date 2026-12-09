@@ -27,10 +27,13 @@ extension/popup.html
 *.db
 offeru-data/
 
-# ---- 环境配置 ----
+# ---- 环境配置 / 本地凭据 ----
 .env
 .env.local
 .env.*.local
+.scratch/
+offeru-mail.json
+mimo.env
 
 # ---- IDE / 编辑器 ----
 .vscode/
