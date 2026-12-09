@@ -3,6 +3,7 @@
 // The password (QQ / 163「授权码」, Gmail「应用专用密码」) never leaves the companion:
 // mailAccountView drops it, the mail tool never returns it.
 
+import { userTimeZone } from "../labels";
 import { CoreError } from "../types";
 
 export type MailAttachmentMeta = {
@@ -28,9 +29,10 @@ export type MailSummary = {
 
 /**
  * IMAP dates are ISO instants (UTC). The Agent should never have to convert them
- * itself: give it a stable UTC+8 wall clock and a human label with the weekday.
+ * itself: give it the wall clock in the user's zone (profile.timezone → OFFERU_TZ /
+ * TZ → system) and a human label with the weekday.
  */
-export function mailLocalDate(iso: string | null, timeZone = "Asia/Shanghai"): { iso: string; label: string; timezone: string } | null {
+export function mailLocalDate(iso: string | null, timeZone = userTimeZone()): { iso: string; label: string; timezone: string } | null {
   if (!iso) return null;
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;

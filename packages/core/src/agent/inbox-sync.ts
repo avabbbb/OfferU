@@ -201,25 +201,6 @@ function pickCompanyName(value: string): string {
     ? clean : "";
 }
 
-const TZ_OFFSETS: Record<string, number> = {
-  UTC: 0,
-  GMT: 0,
-  CST: 8,
-  "UTC+8": 8,
-  "GMT+8": 8,
-  "北京时间": 8,
-  "东八区": 8,
-  JST: 9,
-  SGT: 8,
-  PST: -8,
-  PDT: -7,
-  MST: -7,
-  MDT: -6,
-  EST: -5,
-  EDT: -4,
-  CET: 1,
-  CEST: 2,
-};
 
 const EN_MONTHS: Record<string, number> = {
   jan: 1, january: 1,
@@ -238,37 +219,19 @@ const EN_MONTHS: Record<string, number> = {
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
-function convertToCstIso(year: number, month: number, day: number, hour: number | null, minute: number | null, tzRaw: string | null): { iso: string; timezone: string | null } {
+/**
+ * The wall clock exactly as the mail wrote it, plus the zone the mail named.
+ * No named zone → timezone null, which means the user's own zone (profile.timezone,
+ * then OFFERU_TZ / TZ / system). A named zone (PST, UTC+8, 北京时间…) is passed on
+ * as written; validator.validateEventAt resolves it and converts into the user's
+ * zone. Nothing here assumes UTC+8.
+ */
+function wallClockIso(year: number, month: number, day: number, hour: number | null, minute: number | null, tzRaw: string | null): { iso: string; timezone: string | null } {
+  const timezone = tzRaw?.trim() || null;
   if (hour === null || minute === null) {
-    return { iso: `${year}-${pad2(month)}-${pad2(day)}`, timezone: tzRaw };
+    return { iso: `${year}-${pad2(month)}-${pad2(day)}`, timezone };
   }
-  let offsetHours: number | null = null;
-  let normalizedTz: string | null = tzRaw ? tzRaw.trim() : null;
-  if (normalizedTz) {
-    const upper = normalizedTz.toUpperCase().replace(/\s+/g, "");
-    const numericOffset = /^(?:UTC|GMT)?([+-])(\d{1,2})(?::?(\d{2}))?$/.exec(upper);
-    if (numericOffset) {
-      const sign = numericOffset[1] === "-" ? -1 : 1;
-      offsetHours = sign * (Number(numericOffset[2]) + (Number(numericOffset[3] ?? 0) / 60));
-    } else if (upper in TZ_OFFSETS) {
-      offsetHours = TZ_OFFSETS[upper];
-    } else if (normalizedTz in TZ_OFFSETS) {
-      offsetHours = TZ_OFFSETS[normalizedTz];
-    }
-  }
-  if (offsetHours === null || offsetHours === 8) {
-    return {
-      iso: `${year}-${pad2(month)}-${pad2(day)}T${pad2(hour)}:${pad2(minute)}`,
-      timezone: normalizedTz ?? "Asia/Shanghai",
-    };
-  }
-  // Convert foreign timezone into Asia/Shanghai (UTC+8) consistently for unified calendar comparison
-  const utcMs = Date.UTC(year, month - 1, day, hour, minute) - offsetHours * 3600_000;
-  const cst = new Date(utcMs + 8 * 3600_000);
-  return {
-    iso: `${cst.getUTCFullYear()}-${pad2(cst.getUTCMonth() + 1)}-${pad2(cst.getUTCDate())}T${pad2(cst.getUTCHours())}:${pad2(cst.getUTCMinutes())}`,
-    timezone: `${normalizedTz} -> UTC+8`,
-  };
+  return { iso: `${year}-${pad2(month)}-${pad2(day)}T${pad2(hour)}:${pad2(minute)}`, timezone };
 }
 
 interface ExtractedDateTime {
@@ -291,7 +254,7 @@ function findAllDateTimes(text: string, fallbackYear: string): ExtractedDateTime
     const mo = Number(m[2]);
     const da = Number(m[3]);
     if (mo < 1 || mo > 12 || da < 1 || da > 31 || (hh !== null && (hh < 0 || hh > 23)) || (mm !== null && (mm < 0 || mm > 59))) continue;
-    const conv = convertToCstIso(Number(m[1]), mo, da, hh, mm, m[7] ?? null);
+    const conv = wallClockIso(Number(m[1]), mo, da, hh, mm, m[7] ?? null);
     results.push({ ...conv, index: m.index ?? 0 });
   }
 
@@ -307,7 +270,7 @@ function findAllDateTimes(text: string, fallbackYear: string): ExtractedDateTime
     const ampm = m[6]?.toUpperCase();
     if (hh !== null && ampm === "PM" && hh < 12) hh += 12;
     if (hh !== null && ampm === "AM" && hh === 12) hh = 0;
-    const conv = convertToCstIso(year, mon, day, hh, mm, m[7] ?? null);
+    const conv = wallClockIso(year, mon, day, hh, mm, m[7] ?? null);
     results.push({ ...conv, index: m.index ?? 0 });
   }
 
@@ -319,7 +282,7 @@ function findAllDateTimes(text: string, fallbackYear: string): ExtractedDateTime
     let hh = m[3] !== undefined ? Number(m[3]) : null;
     const mm = m[4] !== undefined ? Number(m[4]) : null;
     if (hh !== null && /下午|晚上/.test(m[0]) && hh < 12) hh += 12;
-    const conv = convertToCstIso(Number(fallbackYear), Number(m[1]), Number(m[2]), hh, mm, m[5] ?? null);
+    const conv = wallClockIso(Number(fallbackYear), Number(m[1]), Number(m[2]), hh, mm, m[5] ?? null);
     results.push({ ...conv, index: idx });
   }
 

@@ -296,7 +296,7 @@ export function imapSmtpMail(account: MailAccount): MailClient {
         }
         const newestUid = afterNumber !== null
           ? page.next_after_uid ?? afterNumber
-          : all.length ? Math.max(...all) : after?.uid ?? (box ? Number(box.uidNext) - 1 : 0);
+          : all.length ? all.reduce((max, uid) => (uid > max ? uid : max), 0) : after?.uid ?? (box ? Number(box.uidNext) - 1 : 0);
         return {
           messages,
           cursor: validity ? `${validity}:${newestUid}` : null,

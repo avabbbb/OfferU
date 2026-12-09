@@ -264,6 +264,7 @@ const ZONE_ALIASES: Record<string, string> = {
   "中国标准时间": "Asia/Shanghai",
   "china standard time": "Asia/Shanghai",
   "beijing time": "Asia/Shanghai",
+  "东八区": "Asia/Shanghai",
   pst: "America/Los_Angeles",
   pdt: "America/Los_Angeles",
   pt: "America/Los_Angeles",

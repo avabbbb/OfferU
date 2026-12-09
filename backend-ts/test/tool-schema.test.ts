@@ -60,3 +60,24 @@ describe("validateArgs numeric coercion", () => {
     expect(validateArgs(mixed, { value: "23" })).toEqual({ value: "23" });
   });
 });
+
+describe("tool input schemas stay provider-safe", () => {
+  it("no property mixes anyOf with a sibling type (strict JSON-schema providers reject it, and type:string would forbid the null option)", async () => {
+    const { ALL_TOOL_SPECS } = await import("@offeru/core");
+    const offenders: string[] = [];
+    const walk = (node: unknown, path: string) => {
+      if (!node || typeof node !== "object") return;
+      const record = node as Record<string, unknown>;
+      if (Array.isArray(record.anyOf) && "type" in record) offenders.push(path);
+      for (const [key, value] of Object.entries(record)) walk(value, `${path}.${key}`);
+    };
+    for (const spec of ALL_TOOL_SPECS as Array<{ name: string; inputSchema?: unknown }>) walk(spec.inputSchema, spec.name);
+    expect(offenders).toEqual([]);
+  });
+
+  it("sync_inbox_emails accepts pasted mail with message_id / account null", async () => {
+    const { ALL_TOOL_SPECS } = await import("@offeru/core");
+    const spec = (ALL_TOOL_SPECS as Array<{ name: string; inputSchema: JsonSchema }>).find((item) => item.name === "sync_inbox_emails")!;
+    expect(() => validateArgs(spec.inputSchema, { emails: [{ subject: "面试通知", text: "明天 14:00", message_id: null, account: null }] })).not.toThrow();
+  });
+});
