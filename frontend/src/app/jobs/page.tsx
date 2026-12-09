@@ -13,65 +13,11 @@ import { DisclosurePanel } from "@/components/settings/SettingsLayout";
 import { JobBoard, createJob } from "@/components/today/JobBoard";
 import { Plus } from "lucide-react";
 import { type Event, type Job, refreshAll, useTool, write } from "@/lib/core";
+import { AddJob } from "@/components/jobs/AddJob";
 import { careerOsApi, type JobAcquisitionTaskView } from "@/lib/api";
 import { evaluateJobs } from "@/lib/evaluate";
 import { boardColumns, boardGroupField, groupPatch, hiddenCardFields } from "@/lib/jobBoard";
 import { JOBS_MODES, type JobsMode, applyView, resolveJobsMode, defaultState, defaultView, loadViews, saveViews, type ViewConfig, type ViewKind, type ViewState } from "@/lib/jobView";
-
-// 添加岗位：贴链接或 JD 让后端抓正文、拆字段（抓不到就报错，不存空壳）；也能手动填（折叠在「手动填」里）。
-// 打开时它的「添加」是这一屏唯一的墨黑按钮，页头的按钮退成文字「收起」。
-function AddJob() {
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [manual, setManual] = useState(false);
-  const [company, setCompany] = useState("");
-  const [title, setTitle] = useState("");
-  const [url, setUrl] = useState("");
-
-  const paste = async () => {
-    setBusy(true); setError("");
-    try {
-      const { record, existed } = await write<{ record: Job; existed?: boolean }>("add_job", { text: text.trim() });
-      setText("");
-      // 存完接着评估，报告出在岗位页；评估失败只提示，不影响已存的岗位。
-      if (existed) { setError("这个岗位之前存过，已合并到原记录，没有重复新建"); return; }
-      void write("evaluate_jobs", { ids: [record.id] }).catch((e) => setError("岗位已存，评估没做完：" + (e instanceof Error ? e.message : String(e))));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const add = async () => {
-    await write("save", { type: "job", data: { company: company.trim() || null, title: title.trim() || null, url: url.trim() || null } });
-    setCompany(""); setTitle(""); setUrl("");
-  };
-
-  return (
-    <div className="jb-add" data-testid="jobs-add">
-      <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void paste(); }}>
-        <textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} rows={3} aria-label="岗位链接或 JD"
-          placeholder="贴岗位链接、整段 JD，或只写「公司 岗位」（会去官网找）" className="jb-textarea"
-          onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && text.trim() && !busy) { e.preventDefault(); void paste(); } }} />
-        <div className="jb-add-row">
-          <button type="submit" disabled={!text.trim() || busy} className="jb-primary">{busy ? "正在读…" : "添加"}</button>
-          <button type="button" className="jb-text" aria-expanded={manual} onClick={() => setManual((v) => !v)}>手动填</button>
-          {error && <span role="alert" className="jb-alert">{error}</span>}
-        </div>
-      </form>
-      <DisclosurePanel open={manual}>
-        <form className="jb-add-manual" onSubmit={(e) => { e.preventDefault(); void add(); }}>
-          <input value={company} onChange={(e) => setCompany(e.target.value)} placeholder="公司" aria-label="公司" className="jb-field" />
-          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="岗位" aria-label="岗位" className="jb-field" />
-          <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="链接（可选）" aria-label="链接" className="jb-field" />
-          <button type="submit" disabled={!company.trim() || !title.trim()} className="jb-text">添加</button>
-        </form>
-      </DisclosurePanel>
-    </div>
-  );
-}
 
 type Mode = JobsMode;
 const MODE_KEY = "offeru.jobs.mode.v1";

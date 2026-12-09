@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { motion } from "framer-motion";
 import {
   CalendarClock, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, ExternalLink, FileText, Gauge, Maximize2, MessageSquareText,
-  NotebookPen, ScrollText, Send, Telescope,
+  Link2, ListChecks, NotebookPen, ScrollText, Send, ShieldCheck, Telescope,
 } from "lucide-react";
 
 import { AddEvent, EventRow } from "@/components/core/EventList";
@@ -23,6 +23,7 @@ import { isMailUnsupported, mailApi } from "@/lib/mailClient";
 import { exportResume } from "@/lib/resumeExport";
 
 import { JobTag, StatusPicker } from "./JobPickers";
+import { GroundedResume, InterviewPrep, LeadBadges, LeadSource, PendingConfirm, discoveredLabel, groundedResumeOf, interviewNoteOf } from "./LeadPanels";
 import { STAGE_TONE } from "./stage";
 import "@/styles/jobs.css";
 
@@ -30,7 +31,7 @@ import "@/styles/jobs.css";
 // 评估、要求、JD、事项、材料、投递助手、备注都收进分组卡片里的披露行，点开再看。
 // 同一个组件给 /jobs/:id 整页、宽屏列表右侧详情、窄屏推入详情用。
 
-type SectionKey = "evaluation" | "posting" | "jd" | "events" | "docs" | "assist" | "notes" | "research";
+type SectionKey = "lead" | "evaluation" | "posting" | "jd" | "grounded" | "interview" | "events" | "docs" | "assist" | "notes" | "research";
 type Detail = { record: Job; events: Event[]; docs: Doc[] };
 
 const SPRING = { type: "spring", stiffness: 420, damping: 40 } as const;
@@ -435,6 +436,19 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
   const posting = postingParts(job);
   const evaluate = useEvaluate(job);
   const tailor = useTailor(job);
+  const grounded = groundedResumeOf(data.docs);
+  const interviewNote = interviewNoteOf(data.docs);
+  // 演示闭环（M2）：演示种子或已经带证据定制过的岗位，按 评估 → 带证据定制 → 3 道面试题 → 存为待投 走。
+  const evidencePath = Boolean(job.demo || grounded);
+  const [readyErr, setReadyErr] = useState("");
+  const markReady = async () => {
+    setReadyErr("");
+    try {
+      await write("save", { type: "job", id: job.id, data: { status: "ready" } });
+    } catch (e) {
+      setReadyErr(e instanceof Error ? e.message : String(e));
+    }
+  };
   const [open, setOpen] = useState<SectionKey[]>([]);
   const [copied, setCopied] = useState(false);
   const [mailKick, setMailKick] = useState(0);
@@ -456,8 +470,14 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
     ? { key: "jd", label: "贴岗位描述", hint: "有了 JD 才能评估、定制简历和写网申", run: () => reveal("jd", () => jdRef.current?.focus()) }
     : !evaluation && job.score == null
       ? { key: "evaluate", label: evaluate.label || "评估这个岗位", hint: "看匹配度、风险和要补的证据", run: () => void evaluate.run(), disabled: evaluate.busy }
+      : evidencePath && !grounded
+        ? { key: "grounded", label: "带证据定制简历", hint: "每条要点都对到你档案里已确认的经历", run: () => reveal("grounded") }
       : !resumes.length
         ? { key: "tailor", label: tailor.state || "按 JD 定制简历", hint: "复制主简历，按这份 JD 改写", run: () => void tailor.run(), disabled: tailor.busy }
+      : evidencePath && !interviewNote
+        ? { key: "interview", label: "出 3 道面试题", hint: "每道题写明对应的 JD 原文和你能讲的经历", run: () => reveal("interview") }
+      : evidencePath && job.status === "saved"
+        ? { key: "ready", label: "存为待投", hint: "材料齐了：存成「待投」，投递还是你本人去投", run: () => void markReady() }
         : (job.status === "saved" || job.status === "ready") && mailPending
           // 确认卡里的「确认发送」是这一屏唯一的墨黑按钮，这里只带路。
           ? { key: "mail-send", label: "核对投递邮件", hint: "草稿在邮箱草稿箱里，你点「确认发送」才会发出", run: () => reveal("assist"), quiet: true }
@@ -504,6 +524,7 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
               <ChevronDown size={13} strokeWidth={1.75} aria-hidden />
             </button>
           } />
+          <LeadBadges job={job} />
           {job.source && <Pill tone="gray">{jobSourceLabel(job.source)}</Pill>}
           {(job.tags ?? []).slice(0, 4).map((t) => <JobTag key={t} text={t} />)}
           {(job.also_seen_on ?? []).length > 0 && (
@@ -516,6 +537,8 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
           )}
         </div>
       </header>
+
+      <PendingConfirm job={job} />
 
       <motion.section className="jb-hero ou-spiral-card" aria-label="匹配和下一步" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={SPRING} key={job.id}>
         <div className="ou-spiral-rings" aria-hidden>
@@ -542,6 +565,7 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
               : <button type="button" className={next.quiet ? "jb-text" : "jb-primary"} onClick={next.run} disabled={next.disabled} data-testid="job-next-step">{next.label}</button>)}
             {next?.hint && <span className="jb-hero-hint">{next.hint}</span>}
             {evaluate.err && <span role="alert" className="jb-error">{evaluate.err}</span>}
+            {readyErr && <span role="alert" className="jb-error">{readyErr}</span>}
           </div>
         )}
       </motion.section>
@@ -549,6 +573,11 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
       <div className="jb-block">
         <h3 className="jb-card-label">了解岗位</h3>
         <div className="jb-card">
+          <Section id="lead" icon={<Link2 size={16} />} title="线索来源"
+            summary={[job.demo ? "演示种子" : "", discoveredLabel(job.discovered_at) ? `发现于 ${discoveredLabel(job.discovered_at)}` : "", job.url ? "有链接" : "没记链接"].filter(Boolean).join(" · ")}
+            open={open.includes("lead")} onToggle={toggle} testId="job-section-lead">
+            <LeadSource job={job} />
+          </Section>
           <div ref={sectionRef("evaluation")}>
             <Section id="evaluation" icon={<Gauge size={16} />} title="匹配评估" summary={scoreLabel} open={open.includes("evaluation")} onToggle={toggle} testId="job-section-evaluation">
               {evaluation ? <ResearchCard docId={evaluation.id} /> : <p>{hasJd ? "还没评估。评估会给出匹配度、最大风险和要补的证据。" : "先贴岗位描述，才能评估。"}</p>}
@@ -588,6 +617,26 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
               {research.map((d) => <ResearchCard key={d.id} docId={d.id} />)}
             </Section>
           )}
+        </div>
+      </div>
+
+      <div className="jb-block">
+        <h3 className="jb-card-label">准备</h3>
+        <div className="jb-card">
+          <div ref={sectionRef("grounded")}>
+            <Section id="grounded" icon={<ShieldCheck size={16} />} title="带证据定制简历"
+              summary={grounded ? `${(grounded as { grounded_evidence?: unknown[] }).grounded_evidence?.length ?? 0} 条有出处` : "还没生成"}
+              open={open.includes("grounded")} onToggle={toggle} testId="job-section-grounded">
+              <GroundedResume job={job} docs={data.docs} />
+            </Section>
+          </div>
+          <div ref={sectionRef("interview")}>
+            <Section id="interview" icon={<ListChecks size={16} />} title="面试题"
+              summary={interviewNote ? interviewNote.title ?? "已出题" : "还没出题"}
+              open={open.includes("interview")} onToggle={toggle} testId="job-section-interview">
+              <InterviewPrep job={job} docs={data.docs} />
+            </Section>
+          </div>
         </div>
       </div>
 
