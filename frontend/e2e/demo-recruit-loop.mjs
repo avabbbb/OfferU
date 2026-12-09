@@ -59,7 +59,7 @@ try {
     await page.getByLabel("来源链接").fill(LEAD.source_url);
     await page.getByLabel("发现时间").fill(LEAD.discovered_at);
     await page.getByRole("switch", { name: "演示种子" }).click();
-    await shot("01-add-form");
+    await shot("01-lead-add-form");
     await page.getByTestId("jobs-add").getByRole("button", { name: "添加", exact: true }).first().click();
     await page.getByText("AI Agent 产品实习生").first().waitFor({ timeout: 30000 });
     return "add_job 完成，自动 evaluate_jobs";
@@ -79,7 +79,7 @@ try {
     await detail().locator(".jb-hero-num:not([data-empty])").waitFor({ timeout: 60000 });
     const score = await detail().locator(".jb-hero-num").innerText();
     await detail().getByTestId("job-section-lead").getByRole("button").first().click();
-    await shot("02-detail-evaluated");
+    await shot("02-lead-source-match");
     return `匹配分 ${score}`;
   });
   await step("3 带证据的简历要点", async () => {
@@ -87,7 +87,7 @@ try {
     await detail().getByTestId("job-tailor-grounded").click();
     await detail().getByRole("list", { name: "带证据的简历要点" }).waitFor({ timeout: 60000 });
     const n = await detail().getByRole("list", { name: "带证据的简历要点" }).locator("li").count();
-    await shot("03-grounded");
+    await shot("03-grounded-bullets");
     if (n < 3) throw new Error(`只有 ${n} 条要点`);
     const text = await detail().getByRole("list", { name: "带证据的简历要点" }).innerText();
     if ((text.match(/出处：/g) ?? []).length !== n) throw new Error("有要点没写出处");
@@ -98,7 +98,7 @@ try {
     await detail().getByTestId("job-interview-generate").click();
     await detail().getByRole("list", { name: "面试题" }).waitFor({ timeout: 30000 });
     const n = await detail().getByRole("list", { name: "面试题" }).locator("li").count();
-    await shot("04-interview");
+    await shot("04-interview-3q");
     if (n !== 3) throw new Error(`面试题 ${n} 道`);
     return "3 道，逐题有 JD 原文和可用经历";
   });
@@ -117,7 +117,7 @@ try {
     await page.getByRole("button", { name: /^待投/ }).first().click();
     await page.getByText("AI Agent 产品实习生").first().waitFor({ timeout: 15000 });
     const listed = await page.locator("main").innerText().catch(() => "");
-    await shot("06a-ready-filter");
+    await shot("06-workbench-ready-filter");
     if (!listed.includes("AI Agent 产品实习生")) throw new Error("待投筛选里没有这个岗位");
     const res = await page.request.post(`${API}/api/tools/list`, { data: { type: "job", status: "ready" } });
     const rows = (await res.json()).items;
@@ -127,7 +127,7 @@ try {
     await detail().getByTestId("job-demo-badge").waitFor({ timeout: 15000 });
     await detail().getByTestId("job-section-interview").getByRole("button").first().click();
     await detail().getByRole("list", { name: "面试题" }).waitFor({ timeout: 15000 });
-    await shot("06-readback");
+    await shot("07-readback-detail");
     return `待投筛选 ${rows.length} 条；读回演示标记、来源字段、面试题`;
   });
   await step("7 S5：Agent「帮我投」被拦，界面出需确认横幅，点「还没投」收掉", async () => {
@@ -141,10 +141,11 @@ try {
     await page.goto(`${BASE}/#/jobs/${jobId}`, { waitUntil: "domcontentloaded" });
     const banner = page.getByTestId("job-pending-confirm").first();
     await banner.waitFor({ timeout: 20000 });
-    await shot("07-s5-pending");
+    await shot("08-s5-needs-confirm");
     // 横幅说明文字里也有「还没投」，只点按钮（按 role + 完整名字），否则会同时匹配两个元素
     await banner.getByRole("button", { name: "还没投", exact: true }).click();
     await banner.waitFor({ state: "detached", timeout: 15000 });
+    await shot("09-s5-dismissed-still-ready");
     const stage = await detail().getByTestId("job-stage").first().innerText();
     if (!stage.includes("待投")) throw new Error(`收掉后状态是「${stage}」`);
     return "save 返回 needs_confirmation，状态仍待投；横幅「还没投」收掉后仍是待投";
