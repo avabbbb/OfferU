@@ -1822,6 +1822,14 @@ body {
 @media (max-width: 79.99rem) {
   .context-rail.offeru-context-rail { top: 0; right: 0; bottom: 0; margin-left: 0; }
 }
+.context-rail.offeru-context-rail[data-dock="edge"] {
+  margin: 0;
+  height: 100%;
+  border: 0 !important;
+  border-left: var(--ou-border-soft) !important;
+  border-radius: 0;
+  box-shadow: none !important;
+}
 .offeru-rail-scrim { z-index: var(--ou-layer-drawer-scrim); background: var(--ou-scrim); }
 .context-rail.offeru-context-rail { z-index: var(--ou-layer-drawer); }
 @media (min-width: 80rem) {
@@ -1829,7 +1837,9 @@ body {
   /* 浮动卡片形式：卡片叠在主区右侧，主区滚动区一直到窗口右缘，滚动条落在卡片右边的屏幕边上，
      而不是夹在内容和卡片之间的缝里。主区用右内边距给卡片让位，内容不会被盖住。 */
   .offeru-workbench-shell > .context-rail.offeru-context-rail { position: absolute; top: 0; right: 0; }
-  .offeru-workbench-shell:has(> .offeru-context-rail) > .workbench-main {
+  /* 贴边形式：回到正常流里占位，主区在分割线处结束，滚动条紧贴分割线（Notion side peek）。 */
+  .offeru-workbench-shell > .context-rail.offeru-context-rail[data-dock="edge"] { position: relative; }
+  .offeru-workbench-shell:has(> .offeru-context-rail:not([data-dock="edge"])) > .workbench-main {
     padding-right: calc(var(--ou-rail-w, 0px) + var(--ou-pane-inset) + 1.5rem);
   }
 }

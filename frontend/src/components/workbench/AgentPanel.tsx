@@ -30,6 +30,7 @@ import {
   Loader2,
   Mail,
   MoreHorizontal,
+  PanelRight,
   Paperclip,
   PenLine,
   Plus,
@@ -323,12 +324,19 @@ function progressForEvent(event: string, operation: unknown): string | null {
   }
 }
 
-export function AgentPanel({ onClose }: { onClose?: () => void } = {}) {
+type AgentPanelProps = {
+  onClose?: () => void;
+  /** 右栏是「贴边」还是「浮动卡片」，以及切换方法；由 ContextRail 传入，不传就不显示这一项。 */
+  docked?: boolean;
+  onToggleDock?: () => void;
+};
+
+export function AgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps = {}) {
   const bridge = useSyncExternalStore(subscribeBridge, getBridgeState, getBridgeState);
-  return SHOWCASE && !bridge.active ? <DemoAgentPanel /> : <BackendAgentPanel onClose={onClose} />;
+  return SHOWCASE && !bridge.active ? <DemoAgentPanel /> : <BackendAgentPanel onClose={onClose} docked={docked} onToggleDock={onToggleDock} />;
 }
 
-function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
+function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
   const [messages, setMessages] = useState<PanelMessage[]>([
     {
       id: "welcome",
@@ -1536,6 +1544,7 @@ function BackendAgentPanel({ onClose }: { onClose?: () => void }) {
             { label: "历史对话", icon: <History size={15} />, onSelect: () => { void refreshConversations(); setHistoryOpen(true); } },
             { label: "记忆与偏好", icon: <Brain size={15} />, onSelect: () => setMemoryOpen(true) },
             { label: "Skill Hub · 技能进化", icon: <Library size={15} />, onSelect: () => setSkillHubOpen(true) },
+            ...(onToggleDock ? [{ label: docked ? "改为浮动卡片" : "改为贴边面板", icon: <PanelRight size={15} />, onSelect: onToggleDock }] : []),
           ]} trigger={
             <button type="button" className="agent-head-button" aria-label="更多" title="更多">
               <MoreHorizontal size={16} strokeWidth={2} />

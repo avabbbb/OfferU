@@ -53,6 +53,18 @@ function readStoredRailWidth(): number {
   }
 }
 
+// 右栏两种形式（同 Notion）：float = 浮动圆角卡片、主区滚动条在窗口右缘；edge = 贴边整高、方角，滚动条贴分割线。
+const RAIL_DOCK_KEY = "offeru.contextRail.dock";
+type RailDock = "float" | "edge";
+
+function readStoredRailDock(): RailDock {
+  try {
+    return window.localStorage.getItem(RAIL_DOCK_KEY) === "edge" ? "edge" : "float";
+  } catch {
+    return "float";
+  }
+}
+
 function persistRailWidth(width: number) {
   try {
     window.localStorage.setItem(RAIL_WIDTH_KEY, String(width));
@@ -75,6 +87,15 @@ export function ContextRail() {
     railRef.current?.parentElement?.style.setProperty("--ou-rail-w", `${railWidth}px`);
   }, [railOpen, railWidth]);
   const [resizing, setResizing] = useState(false);
+  const [dock, setDock] = useState<RailDock>("float");
+  useEffect(() => setDock(readStoredRailDock()), []);
+  const toggleDock = useCallback(() => {
+    setDock((current) => {
+      const next = current === "edge" ? "float" : "edge";
+      try { window.localStorage.setItem(RAIL_DOCK_KEY, next); } catch { /* 只影响下次默认 */ }
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     setRailWidth(readStoredRailWidth());
@@ -189,6 +210,7 @@ export function ContextRail() {
           <motion.aside
             key="context-rail"
             ref={railRef}
+            data-dock={dock}
             initial={{ width: 0, opacity: 0 }}
             animate={{ width: railWidth, opacity: 1 }}
             exit={{ width: 0, opacity: 0, pointerEvents: "none" }}
@@ -276,7 +298,7 @@ export function ContextRail() {
                     className="absolute inset-0"
                   >
                     <Suspense fallback={null}>
-                      {railMode === "inspector" ? <InspectorPanel /> : <AgentPanel onClose={selection ? undefined : () => setRailOpen(false)} />}
+                      {railMode === "inspector" ? <InspectorPanel /> : <AgentPanel onClose={selection ? undefined : () => setRailOpen(false)} docked={dock === "edge"} onToggleDock={toggleDock} />}
                     </Suspense>
                   </motion.div>
                 </AnimatePresence>
