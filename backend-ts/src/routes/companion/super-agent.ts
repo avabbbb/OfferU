@@ -78,94 +78,123 @@ function killProcessTree(child: ReturnType<typeof spawn>): void {
   }
 }
 
+export const PROMPT_REDACTED = "[prompt redacted]";
+
+const PROMPT_FRAGMENT_CHARS = 12;
+
+/**
+ * Strip prompt text (resumes, mail bodies…) out of an external Agent's error output before it is
+ * stored in health (`last_error`, served by /api/agent/byoa/status and /api/agent/autonomy) or
+ * returned to the caller (D2). Removes `-p=` / `--prompt=` argv values and every run of output that
+ * shares a ≥12-char fragment with the prompt, so a CLI echoing the prompt — whole, truncated or
+ * prefixed with its own text — leaks nothing.
+ */
+export function redactPromptText(text: string, prompts: readonly string[]): string {
+  let out = text.replace(/(^|\s)(-p|--prompt)=[^\n]*/g, `$1$2=${PROMPT_REDACTED}`);
+  const k = PROMPT_FRAGMENT_CHARS;
+  const grams = new Set<string>();
+  for (const prompt of prompts) {
+    for (let i = 0; i + k <= prompt.length; i += 1) grams.add(prompt.slice(i, i + k));
+  }
+  if (!grams.size || out.length < k) return out;
+  const covered = new Uint8Array(out.length);
+  for (let i = 0; i + k <= out.length; i += 1) {
+    if (grams.has(out.slice(i, i + k))) covered.fill(1, i, i + k);
+  }
+  let result = "";
+  for (let i = 0; i < out.length; i += 1) {
+    if (!covered[i]) { result += out[i]; continue; }
+    result += PROMPT_REDACTED;
+    while (i + 1 < out.length && covered[i + 1]) i += 1;
+  }
+  out = result;
+  return out;
+}
+
 function runCommandWithPrompt(
   executable: string,
   args: string[],
-  options: { stdinText?: string; timeoutMs: number; cwd?: string },
+  options: { stdinText?: string; timeoutMs: number; cwd?: string; redact?: readonly string[] },
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const isWinBatch = process.platform === "win32" && /\.(cmd|bat)$/i.test(executable);
-    if (options.stdinText !== undefined) {
-      let settled = false;
-      const finish = (fn: () => void) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        fn();
-      };
-      let child: ReturnType<typeof spawn>;
-      try {
-        if (isWinBatch) {
-          // Safe Windows .cmd/.bat invocation without `shell: true` (avoids DEP0190, quoting bugs on "", and cmd metachar injection).
-          const commandLine = `"${[quoteCmdToken(executable), ...args.map(quoteCmdToken)].join(" ")}"`;
-          child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", commandLine], {
-            cwd: options.cwd,
-            windowsHide: true,
-            windowsVerbatimArguments: true,
-            stdio: ["pipe", "pipe", "pipe"],
-          });
-        } else {
-          child = spawn(executable, args, {
-            cwd: options.cwd,
-            windowsHide: true,
-            stdio: ["pipe", "pipe", "pipe"],
-          });
-        }
-      } catch (err) {
-        return reject(err);
-      }
-      let stdout = "";
-      let stderr = "";
-      let outBytes = 0;
-      const timer = setTimeout(() => {
-        killProcessTree(child);
-        finish(() => reject(new CoreError(`外部 Agent 执行超时（>${Math.round(options.timeoutMs / 1000)}s）`, "upstream")));
-      }, options.timeoutMs);
-      const append = (whichStream: "out" | "err", chunk: Buffer | string) => {
-        const text = String(chunk);
-        outBytes += Buffer.byteLength(text, "utf8");
-        if (outBytes > MAX_OUTPUT_BYTES) {
-          killProcessTree(child);
-          finish(() => reject(new CoreError("外部 Agent 输出超过 4 MB 上限，已中止。", "upstream")));
-          return;
-        }
-        if (whichStream === "out") stdout += text;
-        else stderr += text;
-      };
-      child.stdout?.on("data", (chunk) => append("out", chunk));
-      child.stderr?.on("data", (chunk) => append("err", chunk));
-      child.stdin?.on("error", () => { /* Ignore EPIPE if child exits before consuming stdin */ });
-      child.on("error", (err) => finish(() => reject(err)));
-      child.on("close", (code) => {
-        finish(() => {
-          if (code !== 0) return reject(new CoreError(`外部 Agent 退出码 ${code}: ${(stderr || stdout).trim().slice(0, 260)}`, "upstream"));
-          resolve(stdout.trim());
-        });
-      });
-      child.stdin?.write(options.stdinText, "utf8");
-      child.stdin?.end();
-      return;
-    }
-
+    const promptInArgv = options.stdinText === undefined;
     // SECURITY (C1): NEVER execute a Windows .cmd/.bat shell with untrusted prompt text in argv!
-    if (isWinBatch) {
+    if (promptInArgv && isWinBatch) {
       reject(new CoreError("出于命令注入防护，禁止通过 cmd.exe shell 以命令行参数传递不可信提示词；请改用支持标准输入的原生可执行文件。", "forbidden"));
       return;
     }
-
-    execFile(executable, args, {
-      cwd: options.cwd,
-      timeout: options.timeoutMs,
-      maxBuffer: MAX_OUTPUT_BYTES,
-      windowsHide: true,
-    }, (error, stdout, stderr) => {
-      if (error) {
-        const msg = String(stderr || stdout || error.message || "外部 Agent 调用失败").trim().slice(0, 260);
-        reject(new CoreError(`外部 Agent 调用失败：${msg}`, "upstream"));
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+    // Prompt in argv (agy): stdin is /dev/null so a CLI that also reads stdin sees EOF instead of
+    // hanging until the timeout (D1). Prompt on stdin: pipe, written and closed below.
+    const stdio: ["ignore" | "pipe", "pipe", "pipe"] = [promptInArgv ? "ignore" : "pipe", "pipe", "pipe"];
+    let child: ReturnType<typeof spawn>;
+    try {
+      if (isWinBatch) {
+        // Safe Windows .cmd/.bat invocation without `shell: true` (avoids DEP0190, quoting bugs on "", and cmd metachar injection).
+        const commandLine = `"${[quoteCmdToken(executable), ...args.map(quoteCmdToken)].join(" ")}"`;
+        child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", commandLine], {
+          cwd: options.cwd,
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+          stdio,
+        });
+      } else {
+        child = spawn(executable, args, {
+          cwd: options.cwd,
+          windowsHide: true,
+          stdio,
+        });
+      }
+    } catch {
+      // Node's spawn error text can carry the argv (and with it the prompt): report a fixed message (D2).
+      return reject(new CoreError("外部 Agent 启动失败。", "upstream"));
+    }
+    let stdout = "";
+    let stderr = "";
+    let outBytes = 0;
+    const timer = setTimeout(() => {
+      killProcessTree(child);
+      finish(() => reject(new CoreError(`外部 Agent 执行超时（>${Math.round(options.timeoutMs / 1000)}s）`, "upstream")));
+    }, options.timeoutMs);
+    const append = (whichStream: "out" | "err", chunk: Buffer | string) => {
+      const text = String(chunk);
+      outBytes += Buffer.byteLength(text, "utf8");
+      if (outBytes > MAX_OUTPUT_BYTES) {
+        killProcessTree(child);
+        finish(() => reject(new CoreError("外部 Agent 输出超过 4 MB 上限，已中止。", "upstream")));
         return;
       }
-      resolve(String(stdout ?? "").trim());
+      if (whichStream === "out") stdout += text;
+      else stderr += text;
+    };
+    child.stdout?.on("data", (chunk) => append("out", chunk));
+    child.stderr?.on("data", (chunk) => append("err", chunk));
+    child.stdin?.on("error", () => { /* Ignore EPIPE if child exits before consuming stdin */ });
+    child.on("error", (err) => {
+      const code = (err as NodeJS.ErrnoException).code;
+      finish(() => reject(new CoreError(`外部 Agent 启动失败${code ? `（${code}）` : ""}。`, "upstream")));
     });
+    child.on("close", (code, signal) => {
+      finish(() => {
+        if (code !== 0) {
+          // Only the exit code and a redacted, truncated stderr (or stdout) — never argv or prompt text (D2).
+          const detail = redactPromptText((stderr || stdout).trim().slice(0, 4000), options.redact ?? []).slice(0, 260);
+          return reject(new CoreError(`外部 Agent 退出码 ${code ?? signal ?? "unknown"}${detail ? `: ${detail}` : ""}`, "upstream"));
+        }
+        resolve(stdout.trim());
+      });
+    });
+    if (!promptInArgv) {
+      child.stdin?.write(options.stdinText, "utf8");
+      child.stdin?.end();
+    }
   });
 }
 
@@ -210,17 +239,17 @@ function invokeDescriptor(
       "--print-timeout", `${timeoutSec}s`,
       "--output-format", "text",
       `-p=${safeArgPrompt}`,
-    ], { timeoutMs: timeoutMs + 5000, cwd: isolatedCwd });
+    ], { timeoutMs: timeoutMs + 5000, cwd: isolatedCwd, redact: [combined, safeArgPrompt] });
   } else if (desc.id === "claude") {
-    runPromise = runCommandWithPrompt(exe, ["-p", "--tools", "", "--output-format", "text"], { stdinText: combined, timeoutMs, cwd: isolatedCwd });
+    runPromise = runCommandWithPrompt(exe, ["-p", "--tools", "", "--output-format", "text"], { stdinText: combined, timeoutMs, cwd: isolatedCwd, redact: [combined] });
   } else if (desc.id === "codex") {
-    runPromise = runCommandWithPrompt(exe, ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "-"], { stdinText: combined, timeoutMs, cwd: isolatedCwd });
+    runPromise = runCommandWithPrompt(exe, ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "-"], { stdinText: combined, timeoutMs, cwd: isolatedCwd, redact: [combined] });
   } else if (desc.id === "gemini") {
-    runPromise = runCommandWithPrompt(exe, ["-p", "-"], { stdinText: combined, timeoutMs, cwd: isolatedCwd });
+    runPromise = runCommandWithPrompt(exe, ["-p", "-"], { stdinText: combined, timeoutMs, cwd: isolatedCwd, redact: [combined] });
   } else if (desc.id === "omp" || desc.id === "pi") {
-    runPromise = runCommandWithPrompt(exe, ["-p", "--no-session"], { stdinText: combined, timeoutMs, cwd: isolatedCwd });
+    runPromise = runCommandWithPrompt(exe, ["-p", "--no-session"], { stdinText: combined, timeoutMs, cwd: isolatedCwd, redact: [combined] });
   } else {
-    runPromise = runCommandWithPrompt(exe, ["run"], { stdinText: combined, timeoutMs, cwd: isolatedCwd });
+    runPromise = runCommandWithPrompt(exe, ["run"], { stdinText: combined, timeoutMs, cwd: isolatedCwd, redact: [combined] });
   }
 
   return runPromise.then((text) => ({
@@ -334,9 +363,12 @@ export class NodeSuperAgentRuntime implements SuperAgentService {
             stats.circuitOpenUntil = 0;
             return response;
           } catch (cause) {
-            lastError = cause;
+            // Defense in depth for D2: whatever the executor threw, health and the caller only get prompt-free text.
+            const raw = cause instanceof Error ? cause.message : String(cause);
+            const safe = redactPromptText(raw, [request.systemPrompt, request.userPrompt]);
+            lastError = safe === raw ? cause : new CoreError(safe, cause instanceof CoreError ? cause.code : "upstream");
             stats.failures += 1;
-            stats.lastError = (cause instanceof Error ? cause.message : String(cause)).slice(0, 240);
+            stats.lastError = safe.slice(0, 240);
             stats.circuitOpenUntil = this.now() + CIRCUIT_COOLDOWN_MS;
           }
         }
