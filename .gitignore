@@ -150,6 +150,8 @@ boss-*.json
 references/
 reference/
 /Niuke/
+# Skill 的按需参考文件要入库
+!/.agents/skills/*/references/
 
 # ---- Launcher 打包产物 ----
 launcher/build/

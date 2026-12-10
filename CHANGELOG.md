@@ -12,6 +12,7 @@
 
 ## 未发布（main）
 
+- 内置 Agent 技能：`job-evaluation` 增加机会发现（triage_jobs → career_goal → discover_opportunities，候选由用户挑了才收藏）和 Offer 取舍（只做对比，接不接由用户定）；`interview-practice` 增加面试策略（考点配已确认证据，复盘缺口带进下一轮）。不新增技能，技能清单仍是 7 个。新增开发者用的 `.agents/skills/engineering-taste/`（简短入口，细节放 references/ 按需读，OfferU 与 Iris 共用）。
 - 布局：多比例设备适配——viewport 加 `viewport-fit=cover`；手机底部导航与悬浮状态条避开 iPhone 底部横条（safe-area），横屏左右避开刘海；手机横屏 / 矮窗口（高 ≤ 30rem）压缩底部导航与侧栏留白；弹窗、列表、表格等高度 `vh` 改 / 补 `dvh`，地址栏伸缩时不再跳动。
 - 邮箱能力 v2（PR #242 luyishui，经 #246 审查修复后合入）：两阶段识别（摘要预筛 → 按需读正文，分离引用链和 .ics），90 天回填 + UID 双向翻页，按 Message-ID / UID 去重，跨周期 / 多岗歧义进「待你确认」（归属 / 新建 / 忽略，可撤销），`mail(action=send)` 只出确认卡、仍须你点「确认发送」。审查修复：链接不被脱敏吃掉、模型编造的公司 / 岗位 / 时间 / 引用不过校验、恶意长邮件不再卡死、并发同步不重复建岗、确认幂等且不回退状态、撤销不留半截。时区：邮件里没写时区的时间按你的时区（档案 profile.timezone）原样记，写了时区（PST、UTC+8、北京时间…）才换算，不再默认 UTC+8；`mailLocalDate` 默认用户时区。`sync_inbox_emails` 的 message_id / account 去掉与 anyOf 冲突的 `type`（有守护测试）；伴侣端大邮箱不再因 `Math.max(...)` 爆栈；确认卡样式与岗位详情同级卡一致。
 - 岗位页去掉「画廊」视图：切换器只剩 列表 / 表格 / 看板 / 甘特 / 日历。以前存过 gallery 的（本机 `offeru.jobs.mode.v1` / `offeru.jobs.views.v1`、导入档案带回的界面偏好、`#/jobs?view=gallery` 旧链接）打开岗位页回到默认的「列表」，不白屏（`resolveJobsMode`，有单测和页面测试）。删除 `JobsGallery.tsx`、`lib/jobGallery.ts` 及其测试和约 220 行画廊样式。
