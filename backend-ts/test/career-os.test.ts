@@ -435,7 +435,8 @@ describe("Hark+ Career OS core & HTTP routes", () => {
         id: "mail_001",
         from: "米哈游校招 <hr@mihoyo.com>",
         subject: "【米哈游】AI Agent 产品经理 一面视频面试邀请",
-        text: "同学您好，恭喜进入一面，时间 2026年12月2日 14:30，腾讯会议链接 https://meeting.tencent.com/dm/abc123",
+        // 面试时间必须在未来：写死的 2026-12-02 过期后，过去的面试邀请不再推进状态，这条用例随日历变红。
+        text: `同学您好，恭喜进入一面，时间 ${new Date().getFullYear() + 1}年12月2日 14:30，腾讯会议链接 https://meeting.tencent.com/dm/abc123`,
       }],
     };
     const sync1 = await (await app.request("/api/agent/inbox/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(mailPayload) })).json() as { updated_count: number; items: Array<{ job_id: number; before_status: string; after_status: string; event_url: string; change_ids: number[] }> };
