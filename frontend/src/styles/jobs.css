@@ -174,52 +174,71 @@
 .jb-infer { margin-left: var(--ou-space-2); font-size: var(--ou-type-xs); font-weight: 500; color: var(--ou-text-tertiary); }
 @container jobs (max-width: 30rem) { .jb-hero-actions .jb-primary { flex: 1 1 100%; } }
 
-/* 焦点卡：分数圆环 + 证据细线（JobEvidenceCard）。圆环居中，左边有出处（墨色实线），右边待验证（灰线 + 「待验证」）。
-   线和线头圆点只是装饰（aria-hidden）；灰色文字用 --ou-text-tertiary，白底对比度约 5:1。窄卡回落成纵向列表。 */
-.jb-sig { display: grid; grid-template-columns: minmax(0, 1fr) 10.5rem minmax(0, 1fr); grid-template-areas: "sourced center pending"; align-items: center; column-gap: var(--ou-space-1); padding-top: var(--ou-space-2); }
-.jb-sig-center { grid-area: center; display: flex; min-width: 0; flex-direction: column; align-items: center; gap: var(--ou-space-1); text-align: center; }
-.jb-sig-side { min-width: 0; }
-.jb-sig-side[data-side="sourced"] { grid-area: sourced; }
-.jb-sig-side[data-side="pending"] { grid-area: pending; }
-.jb-sig-list { display: flex; flex-direction: column; gap: var(--ou-space-3); margin: 0; padding: 0; list-style: none; }
-.jb-sig-item { display: flex; align-items: flex-start; gap: var(--ou-space-2); }
-.jb-sig-side[data-side="sourced"] .jb-sig-item { flex-direction: row; text-align: right; }
-.jb-sig-side[data-side="pending"] .jb-sig-item { flex-direction: row-reverse; text-align: left; }
+/* 焦点卡：分数圆环 + 证据细线（JobEvidenceCard，按设计稿）。中间一张竖向圆角卡（粗墨描边、方格纸底）：
+   「匹配评估」→ 圆环（r=84，底圈浅灰粗、墨色细弧走到分数、弧末端品牌橙点）→ 判断说明 → 数量胶囊 → 主操作。
+   证据挂在卡外两侧：衬线短标题 + 两行小字，水平细线 + 空心小圆点连到卡边。左边有出处（墨色），右边待验证（灰色）。
+   线和圆点只是装饰（aria-hidden）；卡里卡外的灰字都用 --ou-text-secondary（压在方格线上也有 5.9:1 以上），待验证只把线和圆点画成灰色、标题用次级墨色。窄卡回落：卡在上、证据纵向列表、不画线。
+   衬线只给短标题、分数和岗位名，用系统字体栈，不打包字体文件。 */
+.jb-detail { --jb-serif: "Noto Serif SC", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", serif; }
+/* 比 .workbench-main h1 更具体，才能把岗位名换成衬线 */
+.jb-detail .jb-dhead .jb-role { font-family: var(--jb-serif); font-weight: 700; letter-spacing: 0; }
+.jb-hero[data-sig] { gap: var(--ou-space-3); padding: var(--ou-space-2) 0 0; border: 0; background: none; box-shadow: none; }
+.jb-hero[data-sig] .jb-hero-body { align-items: center; text-align: center; }
+.jb-hero[data-sig] .jb-hero-essence { font-size: var(--ou-type-sm); font-weight: 500; color: var(--ou-text-secondary); }
+
+.jb-sig { --jb-sig-card: 17.5rem; --jb-sig-wire: 2.5rem; display: grid; grid-template-columns: minmax(0, 1fr) var(--jb-sig-card) minmax(0, 1fr); grid-template-areas: "left card right"; align-items: center; }
+.jb-sig-side { display: flex; min-width: 0; flex-direction: column; gap: var(--ou-space-3); }
+.jb-sig-side[data-side="left"] { grid-area: left; }
+.jb-sig-side[data-side="right"] { grid-area: right; }
+.jb-sig-list { display: flex; flex-direction: column; gap: 2.25rem; margin: 0; padding: 0; list-style: none; }
+.jb-sig-item { display: flex; align-items: flex-start; }
+.jb-sig-side[data-side="left"] .jb-sig-item { flex-direction: row; text-align: right; }
+.jb-sig-side[data-side="right"] .jb-sig-item { flex-direction: row-reverse; text-align: left; }
 .jb-sig-text { display: flex; min-width: 0; flex: 1 1 auto; flex-direction: column; gap: 0.125rem; }
-.jb-sig-title { font-size: var(--ou-type-sm); font-weight: 650; line-height: var(--ou-line-body); color: var(--ou-text-primary); overflow-wrap: anywhere; }
-.jb-sig-detail { font-size: var(--ou-type-xs); line-height: var(--ou-line-body); color: var(--ou-text-secondary); overflow-wrap: anywhere; }
-.jb-sig-item[data-kind="pending"] .jb-sig-title { font-weight: 550; color: var(--ou-text-tertiary); }
-.jb-sig-item[data-kind="pending"] .jb-sig-detail { color: var(--ou-text-tertiary); }
-.jb-sig-tag { display: inline-block; margin-inline-start: var(--ou-space-1); padding: 0 0.375rem; border: var(--ou-border-dashed); border-color: var(--ou-neutral-8); border-radius: var(--ou-radius-pill); font-size: var(--ou-type-xs); font-weight: 600; line-height: 1.125rem; color: var(--ou-text-tertiary); white-space: nowrap; vertical-align: 0.0625rem; }
-/* 细线：1.5px，线头是 8px 空心圆点，圆点挨着文字。 */
-.jb-sig-line { position: relative; flex: 0 0 2.25rem; height: 1.5px; margin-top: 0.625rem; background: var(--ou-line-ink); }
-.jb-sig-line::after { content: ""; position: absolute; top: 50%; width: 0.5rem; height: 0.5rem; translate: 0 -50%; border: 1.5px solid var(--ou-line-ink); border-radius: var(--ou-radius-pill); background: var(--ou-bg-surface); box-sizing: border-box; }
-.jb-sig-side[data-side="sourced"] .jb-sig-line::after { left: 0; }
-.jb-sig-side[data-side="pending"] .jb-sig-line::after { right: 0; }
+.jb-sig-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-family: var(--jb-serif); font-size: 1rem; font-weight: 700; line-height: 1.45; color: var(--ou-text-primary); overflow-wrap: anywhere; }
+.jb-sig-source, .jb-sig-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: var(--ou-line-body); }
+.jb-sig-source { margin-top: 0.125rem; font-size: var(--ou-type-sm); color: var(--ou-text-secondary); }
+.jb-sig-note { font-size: var(--ou-type-xs); color: var(--ou-text-secondary); }
+.jb-sig-item[data-kind="pending"] .jb-sig-title { font-weight: 600; color: var(--ou-text-secondary); }
+/* 细线：1.5px，靠文字一端是 8px 空心圆点，另一端顶到卡边。 */
+.jb-sig-line { position: relative; flex: 0 0 var(--jb-sig-wire); height: 1.5px; margin-top: 0.725rem; background: var(--ou-line-ink); }
+.jb-sig-line::after { content: ""; position: absolute; top: 50%; width: 0.5rem; height: 0.5rem; translate: 0 -50%; border: 1.5px solid var(--ou-line-ink); border-radius: var(--ou-radius-pill); background: var(--ou-bg-canvas); box-sizing: border-box; }
+.jb-sig-side[data-side="left"] .jb-sig-line { margin-inline-start: var(--ou-space-1); }
+.jb-sig-side[data-side="right"] .jb-sig-line { margin-inline-end: var(--ou-space-1); }
+.jb-sig-side[data-side="left"] .jb-sig-line::after { left: 0; }
+.jb-sig-side[data-side="right"] .jb-sig-line::after { right: 0; }
 .jb-sig-item[data-kind="pending"] .jb-sig-line { background: var(--ou-neutral-8); }
 .jb-sig-item[data-kind="pending"] .jb-sig-line::after { border-color: var(--ou-neutral-8); }
-.jb-sig-more { margin-top: var(--ou-space-2); font-size: var(--ou-type-xs); line-height: var(--ou-line-body); color: var(--ou-text-tertiary); }
-.jb-sig-side[data-side="sourced"] .jb-sig-more { text-align: right; }
-/* 圆环：底圈浅灰，墨色弧走到分数百分比，弧末端一个品牌橙点。数字和单位叠在环中间。 */
-.jb-ring { position: relative; width: 9rem; height: 9rem; }
+.jb-sig-more { font-size: var(--ou-type-xs); line-height: var(--ou-line-body); color: var(--ou-text-secondary); }
+.jb-sig-side[data-side="left"] .jb-sig-more { padding-inline-end: calc(var(--jb-sig-wire) + var(--ou-space-1)); text-align: right; }
+.jb-sig-side[data-side="right"] .jb-sig-more { padding-inline-start: calc(var(--jb-sig-wire) + var(--ou-space-1)); }
+
+.jb-sig-card { grid-area: card; display: flex; min-width: 0; flex-direction: column; align-items: center; padding: 1.75rem var(--ou-space-4) var(--ou-space-6); border: 2.5px solid var(--ou-line-ink); border-radius: calc(var(--ou-radius-4) * 2); background-color: var(--ou-bg-surface); background-image: linear-gradient(to right, var(--ou-neutral-4) 1px, transparent 1px), linear-gradient(to bottom, var(--ou-neutral-4) 1px, transparent 1px); background-size: 0.75rem 0.75rem; background-position: -1px -1px; text-align: center; }
+.jb-sig-label { font-size: var(--ou-type-body); font-weight: 650; line-height: 1.4; color: var(--ou-text-primary); }
+.jb-ring { position: relative; width: 12.25rem; height: 12.25rem; margin-top: var(--ou-space-3); }
 .jb-ring-svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.jb-ring-track { fill: none; stroke: var(--ou-neutral-5); stroke-width: 6; }
+.jb-ring-track { fill: none; stroke: var(--ou-neutral-5); stroke-width: 8; }
 .jb-ring-arc { fill: none; stroke: var(--ou-line-ink); stroke-width: 3; stroke-linecap: round; }
-.jb-ring-dot { fill: var(--ou-color-orange); stroke: var(--ou-bg-surface); stroke-width: 1.5; }
-.jb-ring-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.125rem; }
-.jb-ring .jb-hero-num { font-size: 2.5rem; }
-.jb-ring-unit { font-size: var(--ou-type-xs); font-weight: 600; color: var(--ou-text-secondary); }
-.jb-sig-caption { font-size: var(--ou-type-xs); line-height: var(--ou-line-body); color: var(--ou-text-tertiary); }
-.jb-sig-counts { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--ou-space-1); }
-.jb-sig-count { padding: 0 var(--ou-space-2); border: var(--ou-border-ink); border-radius: var(--ou-radius-pill); font-size: var(--ou-type-xs); font-weight: 600; line-height: 1.375rem; color: var(--ou-text-primary); white-space: nowrap; }
-.jb-sig-count[data-kind="pending"] { border: var(--ou-border-dashed); border-color: var(--ou-neutral-8); color: var(--ou-text-tertiary); }
-/* 窄卡：圆环在上，证据排成纵向列表，线缩成文字前面的短引线。 */
+.jb-ring-dot { fill: var(--ou-color-orange); stroke: var(--ou-line-ink); stroke-width: 2; }
+.jb-ring-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--ou-space-2); }
+.jb-ring .jb-hero-num { font-family: var(--jb-serif); font-size: 3.25rem; font-weight: 700; letter-spacing: 0; }
+.jb-ring-unit { font-size: var(--ou-type-xs); color: var(--ou-text-secondary); }
+.jb-sig-caption { margin-top: var(--ou-space-3); font-size: var(--ou-type-xs); line-height: var(--ou-line-body); color: var(--ou-text-secondary); }
+.jb-sig-counts { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.625rem; margin-top: var(--ou-space-4); }
+.jb-sig-count { padding: 0.3125rem var(--ou-space-3); border: var(--ou-border-ink); border-radius: var(--ou-radius-pill); background: var(--ou-bg-surface); font-size: var(--ou-type-sm); line-height: 1.25; color: var(--ou-text-primary); white-space: nowrap; }
+.jb-sig-count[data-kind="pending"] { border-color: var(--ou-neutral-8); color: var(--ou-text-secondary); }
+.jb-sig-action { display: flex; max-width: 100%; flex-direction: column; align-items: center; gap: var(--ou-space-2); margin-top: 1.375rem; }
+.jb-sig-action .jb-primary { min-height: 2.5rem; padding: 0 1.375rem; border-radius: var(--ou-radius-pill); }
+.jb-sig-action .jb-hero-hint { color: var(--ou-text-secondary); display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: var(--ou-line-body); }
+/* 窄卡（容器不到 36rem）：卡在上，证据纵向列表，不画线。 */
 @container jb-hero (max-width: 36rem) {
-  .jb-sig { grid-template-columns: minmax(0, 1fr); grid-template-areas: "center" "sourced" "pending"; row-gap: var(--ou-space-4); }
-  .jb-sig-side[data-side="sourced"] .jb-sig-item, .jb-sig-side[data-side="pending"] .jb-sig-item { flex-direction: row-reverse; text-align: left; }
-  .jb-sig-line { flex-basis: 1.25rem; }
-  .jb-sig-side[data-side="sourced"] .jb-sig-line::after { left: auto; right: 0; }
-  .jb-sig-side[data-side="sourced"] .jb-sig-more { text-align: left; }
+  .jb-sig { grid-template-columns: minmax(0, 1fr); grid-template-areas: "card" "left" "right"; row-gap: var(--ou-space-6); }
+  .jb-sig-card { justify-self: center; width: min(var(--jb-sig-card), 100%); }
+  .jb-sig-side[data-side="left"] .jb-sig-item, .jb-sig-side[data-side="right"] .jb-sig-item { flex-direction: row; text-align: left; }
+  .jb-sig-list { gap: var(--ou-space-4); }
+  .jb-sig-line { display: none; }
+  .jb-sig-side[data-side="left"] .jb-sig-more, .jb-sig-side[data-side="right"] .jb-sig-more { padding-inline: 0; text-align: left; }
+  .jb-sig-side:empty { display: none; }
 }
 
 /* 披露行：一行标题 + 右侧摘要 + 箭头；点开再给细节 */

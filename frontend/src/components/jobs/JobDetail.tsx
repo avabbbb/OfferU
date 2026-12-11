@@ -22,7 +22,7 @@ import { jobSourceLabel } from "@/lib/jobSources";
 import { isMailUnsupported, mailApi } from "@/lib/mailClient";
 import { exportResume } from "@/lib/resumeExport";
 
-import { JobEvidenceSignature } from "./JobEvidenceCard";
+import { JobEvidenceSignature, hasEvidenceSignature } from "./JobEvidenceCard";
 import { JobTag, StatusPicker } from "./JobPickers";
 import { GroundedResume, InterviewPrep, LeadBadges, LeadSource, PendingConfirm, discoveredLabel, groundedResumeOf, interviewNoteOf, mergeGroundedRows } from "./LeadPanels";
 import { STAGE_TONE } from "./stage";
@@ -493,6 +493,18 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
   const scoreLabel = job.score != null ? `${job.score} 分` : evaluation ? "已评估" : "还没评估";
   const company = job.company || "未填公司";
   const initial = Array.from(company)[0] ?? "?";
+  // 焦点卡：有分数或有证据时换成「分数圆环 + 证据细线」构图，唯一的主操作放进中间竖卡最下方。
+  const sig = hasEvidenceSignature(job, data.docs);
+  const actions = (
+    <>
+      {next && (next.href
+        ? <a href={next.href} target="_blank" rel="noreferrer" className="jb-primary" data-testid="job-next-step">{next.label}<ExternalLink size={15} aria-hidden="true" /></a>
+        : <button type="button" className={next.quiet ? "jb-text" : "jb-primary"} onClick={next.run} disabled={next.disabled} data-testid="job-next-step">{next.label}</button>)}
+      {next?.hint && <span className="jb-hero-hint">{next.hint}</span>}
+      {evaluate.err && <span role="alert" className="jb-error">{evaluate.err}</span>}
+      {readyErr && <span role="alert" className="jb-error">{readyErr}</span>}
+    </>
+  );
   const sectionRef = (key: SectionKey) => (el: HTMLDivElement | null) => { sectionRefs.current[key] = el; };
 
   return (
@@ -541,30 +553,26 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
 
       <PendingConfirm job={job} />
 
-      <motion.section className="jb-hero ou-spiral-card" aria-label="匹配和下一步" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={SPRING} key={job.id}>
-        <div className="ou-spiral-rings" aria-hidden>
-          <span className="ou-spiral-ring" />
-          <span className="ou-spiral-ring" />
-          <span className="ou-spiral-ring" />
-          <span className="ou-spiral-ring" />
-        </div>
-        <JobEvidenceSignature job={job} docs={data.docs} />
-        <div className="jb-hero-body">
-          <p className="jb-hero-essence">
-            {job.posting?.essence || (hasJd ? "还没拆出岗位要点" : "还没有岗位描述")}
-            {job.posting?.essence && <span className="jb-infer" title="由 JD 概括，不是原文">推断</span>}
-          </p>
-        </div>
-        {(next || evaluate.err) && (
-          <div className="jb-hero-actions">
-            {next && (next.href
-              ? <a href={next.href} target="_blank" rel="noreferrer" className="jb-primary" data-testid="job-next-step">{next.label}<ExternalLink size={15} aria-hidden="true" /></a>
-              : <button type="button" className={next.quiet ? "jb-text" : "jb-primary"} onClick={next.run} disabled={next.disabled} data-testid="job-next-step">{next.label}</button>)}
-            {next?.hint && <span className="jb-hero-hint">{next.hint}</span>}
-            {evaluate.err && <span role="alert" className="jb-error">{evaluate.err}</span>}
-            {readyErr && <span role="alert" className="jb-error">{readyErr}</span>}
+      <motion.section className={sig ? "jb-hero" : "jb-hero ou-spiral-card"} data-sig={sig ? "" : undefined} aria-label="匹配和下一步" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={SPRING} key={job.id}>
+        {!sig && (
+          <div className="ou-spiral-rings" aria-hidden>
+            <span className="ou-spiral-ring" />
+            <span className="ou-spiral-ring" />
+            <span className="ou-spiral-ring" />
+            <span className="ou-spiral-ring" />
           </div>
         )}
+        {sig && <JobEvidenceSignature job={job} docs={data.docs} action={(next || evaluate.err || readyErr) ? actions : undefined} />}
+        {/* 有证据卡时，没拆出要点的占位句不再重复；真的拆出了要点（推断）才在卡下面留一行 */}
+        {(!sig || job.posting?.essence) && (
+          <div className="jb-hero-body">
+            <p className="jb-hero-essence">
+              {job.posting?.essence || (hasJd ? "还没拆出岗位要点" : "还没有岗位描述")}
+              {job.posting?.essence && <span className="jb-infer" title="由 JD 概括，不是原文">推断</span>}
+            </p>
+          </div>
+        )}
+        {!sig && (next || evaluate.err || readyErr) && <div className="jb-hero-actions">{actions}</div>}
       </motion.section>
 
       <div className="jb-block">

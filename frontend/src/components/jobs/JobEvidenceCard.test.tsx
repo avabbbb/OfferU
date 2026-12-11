@@ -20,6 +20,7 @@ vi.mock("@/lib/core", async (importOriginal) => {
 vi.mock("@/components/core/ResearchCard", () => ({ ResearchCard: () => <div>评估正文</div> }));
 
 import { JobDetail } from "./JobDetail";
+import { EVIDENCE_PER_SIDE, evidenceTextWidth, shortEvidenceTitle } from "./JobEvidenceCard";
 import type { Doc, Job } from "@/lib/core";
 
 const base = { type: "job", job_id: null, created_at: "2026-12-09T10:00:00", updated_at: "2026-12-09T10:00:00" };
@@ -98,37 +99,115 @@ describe("焦点卡：分数圆环", () => {
   });
 });
 
+describe("短标题 shortEvidenceTitle（纯函数，确定性）", () => {
+  it("去掉开头的「有 / 具备 / 熟悉 / 了解 / 掌握」和结尾的「经验 / 能力」", () => {
+    expect(shortEvidenceTitle("了解大模型应用基本原理")).toBe("大模型应用基本原理");
+    expect(shortEvidenceTitle("具备良好的沟通能力")).toBe("良好的沟通");
+    expect(shortEvidenceTitle("熟悉 Python 的能力")).toBe("Python");
+    expect(shortEvidenceTitle("掌握产品设计方法")).toBe("产品设计方法");
+  });
+  it("按「；，、/和与」切开，取前两段用「 · 」连起来", () => {
+    expect(shortEvidenceTitle("有需求调研、PRD 撰写经验；参与 Agent 类产品的需求调研与 PRD 撰写")).toBe("需求调研 · PRD 撰写");
+    expect(shortEvidenceTitle("文档/汇报")).toBe("文档 · 汇报");
+    expect(shortEvidenceTitle("城市与目标方向相符（mock 判断）")).toBe("城市 · 目标方向相符");
+  });
+  it("括号里的限定词挪到前面，mock / 判断之类的注释直接去掉；英文之间的「/」不切", () => {
+    expect(shortEvidenceTitle("有数据分析能力（SQL / Excel）；用 SQL / Excel 分析用户反馈数据，提出迭代建议")).toBe("SQL / Excel 数据分析");
+    expect(shortEvidenceTitle("大模型相关只有课程项目，深度待面试验证（mock 判断）")).toBe("大模型相关只有课程项目");
+  });
+  it("总长不超过 12 个汉字宽（英文算半个）：先去「的」，还超就截断加省略号", () => {
+    expect(shortEvidenceTitle("设计并维护 Agent 回答质量的测试问题集")).toBe("Agent 回答质量测试问题集");
+    const long = shortEvidenceTitle("负责搭建端到端的企业级多模态检索增强生成平台架构");
+    expect(long.endsWith("…")).toBe(true);
+    expect(evidenceTextWidth(long)).toBeLessThanOrEqual(12);
+    for (const t of ["了解大模型应用基本原理", "有需求调研、PRD 撰写经验", "JD 的需求调研、数据分析要求在档案里有对应经历（mock 判断）", "x".repeat(60), "汉".repeat(40)]) {
+      expect(evidenceTextWidth(shortEvidenceTitle(t))).toBeLessThanOrEqual(12);
+      expect(shortEvidenceTitle(t)).toBe(shortEvidenceTitle(t));
+    }
+  });
+  it("空串和只有前缀的不会被削成空", () => {
+    expect(shortEvidenceTitle("")).toBe("");
+    expect(shortEvidenceTitle("有经验")).toBe("有经验");
+  });
+});
+
 describe("焦点卡：证据细线", () => {
-  it("有出处的条目实线深色，评估理由和未核验的线索是灰线并标「待验证」；文案数量 = 画出的线数", () => {
+  it("每侧最多 3 条：左边有出处（深色实线），右边待验证（灰线）；短标题 + 出处行 + 细节行，完整原文在 title 和读屏文字里", () => {
     const { container } = show(demoJob, [evaluationDoc, groundedDoc]);
     const card = screen.getByTestId("job-evidence-card");
-    const sourced = card.querySelectorAll("[data-testid='job-evidence-item'][data-kind='sourced']");
-    const pending = card.querySelectorAll("[data-testid='job-evidence-item'][data-kind='pending']");
-    // 4 条合并后的要点（每条有出处）；3 条评估理由 + 线索本身未核验 = 4 条待验证
-    expect(sourced.length).toBe(4);
-    expect(pending.length).toBe(4);
+    expect(EVIDENCE_PER_SIDE).toBe(3);
+    const left = card.querySelector<HTMLElement>("[data-side='left']")!;
+    const right = card.querySelector("[data-side='right']")!;
+    const leftItems = left.querySelectorAll("[data-testid='job-evidence-item']");
+    const rightItems = right.querySelectorAll("[data-testid='job-evidence-item']");
+    expect(leftItems.length).toBe(3);
+    expect(rightItems.length).toBe(3);
+    for (const item of leftItems) expect(item.getAttribute("data-kind")).toBe("sourced");
+    for (const item of rightItems) expect(item.getAttribute("data-kind")).toBe("pending");
+    // 短标题
+    const titles = [...card.querySelectorAll(".jb-sig-title")].map((el) => el.textContent);
+    expect(titles).toContain("需求调研 · PRD 撰写");
+    expect(titles).toContain("SQL / Excel 数据分析");
+    expect(titles).toContain("线索本身");
+    const prd = [...card.querySelectorAll(".jb-sig-title")].find((el) => el.textContent === "需求调研 · PRD 撰写")!;
+    expect(prd.getAttribute("title")).toContain("有需求调研、PRD 撰写经验");
     expect(card.textContent).toContain("出处：校园二手交易小程序");
-    expect(card.textContent).toContain("线索本身");
-    for (const item of pending) expect(item.textContent).toContain("待验证");
-    for (const item of sourced) expect(item.textContent).not.toContain("待验证");
+    expect(card.textContent).toContain("负责 PRD 撰写与上线后反馈收集");
+    // 读屏：完整原文
+    expect(within(left).getAllByText(/有需求调研、PRD 撰写经验/).length).toBeGreaterThan(0);
+    // 线和圆点只是装饰
+    for (const line of container.querySelectorAll("[data-testid='job-evidence-line']")) expect(line.getAttribute("aria-hidden")).toBe("true");
+    // 每条待验证的都标了
+    for (const item of rightItems) expect(item.textContent).toContain("待验证");
+    for (const item of leftItems) expect(item.textContent).not.toContain("待验证");
+  });
 
+  it("文案数量 = 画出来的线数（同一份数组），多出来的另起一行「另有 N 条…」", () => {
+    show(demoJob, [evaluationDoc, groundedDoc]);
+    const card = screen.getByTestId("job-evidence-card");
     const grayLines = card.querySelectorAll("[data-kind='pending'] [data-testid='job-evidence-line']");
     const inkLines = card.querySelectorAll("[data-kind='sourced'] [data-testid='job-evidence-line']");
     const counts = screen.getByTestId("job-evidence-counts").textContent ?? "";
-    expect(countIn(counts, "待验证")).toBe(grayLines.length);
     expect(countIn(counts, "有出处")).toBe(inkLines.length);
-    // 线只是装饰
-    for (const line of container.querySelectorAll("[data-testid='job-evidence-line']")) expect(line.getAttribute("aria-hidden")).toBe("true");
+    expect(countIn(counts, "待验证")).toBe(grayLines.length);
+    // 4 条要点画 3 条，另有 1 条；3 条评估理由 + 线索本身 = 4 条待验证，画 3 条（线索本身留位），另有 1 条
+    expect(inkLines.length).toBe(3);
+    expect(grayLines.length).toBe(3);
+    const more = [...card.querySelectorAll("[data-testid='job-evidence-more']")].map((el) => el.textContent ?? "");
+    expect(more.some((t) => t.includes("另有 1 条有出处"))).toBe(true);
+    expect(more.some((t) => t.includes("另有 1 条待验证"))).toBe(true);
   });
 
-  it("评估理由很多时最多画 4 条，文案只数画出来的，多出来的另说一句", () => {
+  it("评估理由很多时右边只画 3 条，文案只数画出来的，多出来的另说一句", () => {
     const many = ["理由一", "理由二", "理由三", "理由四", "理由五", "理由六"];
     show({ ...demoJob, reasons: many } as Job, [evaluationDoc]);
     const card = screen.getByTestId("job-evidence-card");
     const grayLines = card.querySelectorAll("[data-kind='pending'] [data-testid='job-evidence-line']");
-    expect(grayLines.length).toBe(4);
-    expect(countIn(screen.getByTestId("job-evidence-counts").textContent ?? "", "待验证")).toBe(4);
-    expect(card.textContent).toContain("另有 3 条");
+    expect(grayLines.length).toBe(3);
+    expect(countIn(screen.getByTestId("job-evidence-counts").textContent ?? "", "待验证")).toBe(3);
+    // 6 条理由 + 线索本身 = 7，画 3 条
+    expect(card.textContent).toContain("另有 4 条");
+  });
+
+  it("待验证不到 3 条时，多出来的有出处条目放到右边、仍是深色", () => {
+    show({ ...demoJob, reasons: ["城市与目标方向相符（mock 判断）"], verification: "official", demo: false } as Job, [evaluationDoc, groundedDoc]);
+    const card = screen.getByTestId("job-evidence-card");
+    const right = card.querySelector("[data-side='right']")!;
+    const kinds = [...right.querySelectorAll("[data-testid='job-evidence-item']")].map((el) => el.getAttribute("data-kind"));
+    expect(kinds).toEqual(["sourced", "pending"]);
+    const counts = screen.getByTestId("job-evidence-counts").textContent ?? "";
+    expect(countIn(counts, "有出处")).toBe(4);
+    expect(countIn(counts, "待验证")).toBe(1);
+    expect(card.querySelectorAll("[data-testid='job-evidence-more']").length).toBe(0);
+  });
+
+  it("主操作按钮放在卡里最下方，卡下面不再重复「还没拆出岗位要点」", () => {
+    show(demoJob, [evaluationDoc, groundedDoc]);
+    const card = screen.getByTestId("job-evidence-card");
+    expect(within(card).getByTestId("job-next-step").textContent).toContain("出 3 道面试题");
+    expect(screen.getAllByTestId("job-next-step").length).toBe(1);
+    expect(screen.queryByText("还没拆出岗位要点")).toBeNull();
+    expect(within(card).getByText("匹配评估")).toBeTruthy();
   });
 });
 
