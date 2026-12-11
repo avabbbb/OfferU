@@ -7,7 +7,10 @@
 // 数据只来自岗位已有的评估结果，不编造：
 //   有出处：带证据定制简历里每条要点 ← 已确认经历（grounded_evidence 合并后的行）
 //   待验证：评估理由（没有出处）、定制时档案里找不到证据的追问、核验级别为「未核验」的线索本身
-// 没有分数不画环，没有证据不画线；数量胶囊和画出来的线从同一份数组算，不会对不上。
+// 没有分数不画环，没有证据不画线。
+// 数量胶囊显示总数（和下方「带证据定制简历」「匹配评估」的条数一致）；线每侧最多画 3 条，
+// 胶囊总数 − 画出来的条数 = 「另有 N 条…」里的 N，同一份数组算，不会对不上。
+// 中间竖卡顶部挂一组 OfferU 线圈环（复用 ou-spiral-rings），整屏只出现这一组。
 
 import type { ReactNode } from "react";
 
@@ -30,9 +33,12 @@ export type EvidenceItem = {
 export type JobEvidence = {
   left: EvidenceItem[];
   right: EvidenceItem[];
-  /** 画出来的有出处 / 待验证条目（数量胶囊就数这两个数组） */
+  /** 画出来的有出处 / 待验证条目 */
   sourced: EvidenceItem[];
   pending: EvidenceItem[];
+  /** 有出处 / 待验证的总条数（数量胶囊显示这两个数） */
+  sourcedTotal: number;
+  pendingTotal: number;
   moreSourced: number;
   morePending: number;
 };
@@ -180,6 +186,8 @@ export function jobEvidence(job: Job, docs: Doc[]): JobEvidence {
     right: [...rightSourced, ...pendingDrawn],
     sourced,
     pending: pendingDrawn,
+    sourcedTotal: sourcedAll.length,
+    pendingTotal,
     moreSourced: sourcedAll.length - sourced.length,
     morePending: pendingTotal - pendingDrawn.length,
   };
@@ -245,7 +253,7 @@ function EvidenceSide({ side, items, more, moreText, label }: { side: "left" | "
 }
 
 /**
- * 焦点卡：中间竖卡（分数圆环 + 数量胶囊 + 主操作），左右两侧证据细线。没有分数也没有证据时什么都不画。
+ * 焦点卡：中间竖卡（顶部线圈环 + 分数圆环 + 数量胶囊 + 主操作），左右两侧证据细线。没有分数也没有证据时什么都不画。
  * action：页面现有逻辑给出的唯一主操作（按钮节点），放在卡里最下方。
  */
 export function JobEvidenceSignature({ job, docs, action }: { job: Job; docs: Doc[]; action?: ReactNode }) {
@@ -259,14 +267,20 @@ export function JobEvidenceSignature({ job, docs, action }: { job: Job; docs: Do
     <div className="jb-sig" data-testid="job-evidence-card" data-lines={hasEvidence ? "" : undefined}>
       <EvidenceSide side="left" items={ev.left} more={ev.moreSourced} label="有出处的证据"
         moreText="有出处的要点见下方「带证据定制简历」" />
-      <div className="jb-sig-card">
+      <div className="jb-sig-card ou-spiral-card">
+        <div className="ou-spiral-rings" aria-hidden="true">
+          <span className="ou-spiral-ring" />
+          <span className="ou-spiral-ring" />
+          <span className="ou-spiral-ring" />
+          <span className="ou-spiral-ring" />
+        </div>
         <p className="jb-sig-label">匹配评估</p>
         {hasScore ? <ScoreRing score={job.score!} caption={caption} /> : <p className="jb-sig-caption">还没有匹配分</p>}
         {hasScore && <p className="jb-sig-caption">{caption}</p>}
         {hasEvidence && (
           <p className="jb-sig-counts" data-testid="job-evidence-counts">
-            <span className="jb-sig-count" data-kind="sourced">{ev.sourced.length} 条有出处</span>
-            <span className="jb-sig-count" data-kind="pending">{ev.pending.length} 条待验证</span>
+            <span className="jb-sig-count" data-kind="sourced">{ev.sourcedTotal} 条有出处</span>
+            <span className="jb-sig-count" data-kind="pending">{ev.pendingTotal} 条待验证</span>
           </p>
         )}
         {action && <div className="jb-sig-action">{action}</div>}

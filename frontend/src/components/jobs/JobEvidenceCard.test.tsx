@@ -1,6 +1,6 @@
 // 岗位详情焦点卡：分数圆环 + 证据细线（2026-12-11）。
 // 数据只来自岗位已有的评估结果：匹配分、评估理由（没有出处 → 待验证）、带证据定制的要点和出处、线索核验级别。
-// 用例覆盖：有分数 / 无分数、证据条数与文案一致（同一份数据算）、下方「了解岗位」「准备」区块原样还在。
+// 用例覆盖：有分数 / 无分数、数量胶囊 = 总数（与下方区块一致）、画线 = min(总数,3)、另有行 = 总数-3、线圈环每屏一组且在竖卡顶部、下方「了解岗位」「准备」区块原样还在。
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -162,15 +162,19 @@ describe("焦点卡：证据细线", () => {
     for (const item of leftItems) expect(item.textContent).not.toContain("待验证");
   });
 
-  it("文案数量 = 画出来的线数（同一份数组），多出来的另起一行「另有 N 条…」", () => {
+  it("数量胶囊显示总数，与下方「带证据定制简历」一致；两侧各画 min(总数,3) 条，多出来的另起一行「另有 总数-3 条…」", () => {
     show(demoJob, [evaluationDoc, groundedDoc]);
     const card = screen.getByTestId("job-evidence-card");
     const grayLines = card.querySelectorAll("[data-kind='pending'] [data-testid='job-evidence-line']");
     const inkLines = card.querySelectorAll("[data-kind='sourced'] [data-testid='job-evidence-line']");
     const counts = screen.getByTestId("job-evidence-counts").textContent ?? "";
-    expect(countIn(counts, "有出处")).toBe(inkLines.length);
-    expect(countIn(counts, "待验证")).toBe(grayLines.length);
-    // 4 条要点画 3 条，另有 1 条；3 条评估理由 + 线索本身 = 4 条待验证，画 3 条（线索本身留位），另有 1 条
+    // 4 条要点 → 胶囊 4、画 3、另有 1；3 条评估理由 + 线索本身 = 4 条待验证 → 胶囊 4、画 3（线索本身留位）、另有 1
+    expect(countIn(counts, "有出处")).toBe(4);
+    expect(countIn(counts, "待验证")).toBe(4);
+    expect(counts).toContain("4 条有出处");
+    expect(counts).toContain("4 条待验证");
+    // 与下方区块的数字一致
+    expect(countIn(screen.getByTestId("job-section-grounded").textContent ?? "", "有出处")).toBe(countIn(counts, "有出处"));
     expect(inkLines.length).toBe(3);
     expect(grayLines.length).toBe(3);
     const more = [...card.querySelectorAll("[data-testid='job-evidence-more']")].map((el) => el.textContent ?? "");
@@ -178,15 +182,39 @@ describe("焦点卡：证据细线", () => {
     expect(more.some((t) => t.includes("另有 1 条待验证"))).toBe(true);
   });
 
-  it("评估理由很多时右边只画 3 条，文案只数画出来的，多出来的另说一句", () => {
+  it("评估理由很多时：胶囊是总数 7，右边只画 3 条，另有 4 条", () => {
     const many = ["理由一", "理由二", "理由三", "理由四", "理由五", "理由六"];
     show({ ...demoJob, reasons: many } as Job, [evaluationDoc]);
     const card = screen.getByTestId("job-evidence-card");
     const grayLines = card.querySelectorAll("[data-kind='pending'] [data-testid='job-evidence-line']");
     expect(grayLines.length).toBe(3);
-    expect(countIn(screen.getByTestId("job-evidence-counts").textContent ?? "", "待验证")).toBe(3);
-    // 6 条理由 + 线索本身 = 7，画 3 条
-    expect(card.textContent).toContain("另有 4 条");
+    // 6 条理由 + 线索本身 = 7
+    expect(countIn(screen.getByTestId("job-evidence-counts").textContent ?? "", "待验证")).toBe(7);
+    expect(card.textContent).toContain("另有 4 条待验证");
+  });
+
+  it.each([1, 2, 3, 4, 5, 6])("待验证共 %i 条：胶囊 = 总数，灰线 = min(总数,3)，另有行 = 总数-3", (n) => {
+    const reasons = Array.from({ length: n }, (_, i) => `理由${i + 1}`);
+    show({ ...demoJob, reasons, verification: "official", demo: false } as Job, [evaluationDoc]);
+    const card = screen.getByTestId("job-evidence-card");
+    expect(countIn(screen.getByTestId("job-evidence-counts").textContent ?? "", "待验证")).toBe(n);
+    expect(card.querySelectorAll("[data-kind='pending'] [data-testid='job-evidence-line']").length).toBe(Math.min(n, 3));
+    const more = card.querySelector("[data-side='right'] [data-testid='job-evidence-more']");
+    if (n > 3) expect(more?.textContent).toContain(`另有 ${n - 3} 条待验证`);
+    else expect(more).toBeNull();
+  });
+
+  it.each([1, 2, 3, 4, 5, 6])("有出处共 %i 条（待验证已满 3 条）：胶囊 = 总数，深色线 = min(总数,3)，另有行 = 总数-3", (n) => {
+    const rows = Array.from({ length: n }, (_, i) => ({ requirement: `要求${i + 1}`, quadrant: "full_match", bullet: `要点${i + 1}`, memory_ids: [i + 1], memory_titles: [`经历${i + 1}`] }));
+    const doc = { ...groundedDoc, grounded_evidence: rows } as unknown as Doc;
+    show({ ...demoJob, reasons: ["理由一", "理由二", "理由三"], verification: "official", demo: false } as Job, [evaluationDoc, doc]);
+    const card = screen.getByTestId("job-evidence-card");
+    expect(countIn(screen.getByTestId("job-evidence-counts").textContent ?? "", "有出处")).toBe(n);
+    expect(countIn(screen.getByTestId("job-section-grounded").textContent ?? "", "有出处")).toBe(n);
+    expect(card.querySelectorAll("[data-kind='sourced'] [data-testid='job-evidence-line']").length).toBe(Math.min(n, 3));
+    const more = card.querySelector("[data-side='left'] [data-testid='job-evidence-more']");
+    if (n > 3) expect(more?.textContent).toContain(`另有 ${n - 3} 条有出处`);
+    else expect(more).toBeNull();
   });
 
   it("待验证不到 3 条时，多出来的有出处条目放到右边、仍是深色", () => {
@@ -208,6 +236,34 @@ describe("焦点卡：证据细线", () => {
     expect(screen.getAllByTestId("job-next-step").length).toBe(1);
     expect(screen.queryByText("还没拆出岗位要点")).toBeNull();
     expect(within(card).getByText("匹配评估")).toBeTruthy();
+  });
+});
+
+describe("焦点卡：线圈环", () => {
+  it("有证据卡时：OfferU 线圈环（复用 ou-spiral-rings）挂在中间竖卡顶部，整屏只有这一组", () => {
+    const { container } = show(demoJob, [evaluationDoc, groundedDoc]);
+    const rings = container.querySelectorAll(".ou-spiral-rings");
+    expect(rings.length).toBe(1);
+    const cardBody = container.querySelector(".jb-sig-card")!;
+    expect(cardBody.classList.contains("ou-spiral-card")).toBe(true);
+    expect(rings[0].parentElement).toBe(cardBody);
+    expect(cardBody.firstElementChild).toBe(rings[0]);
+    expect(rings[0].getAttribute("aria-hidden")).toBe("true");
+    expect(rings[0].querySelectorAll(".ou-spiral-ring").length).toBe(4);
+  });
+
+  it("只有分数、没有证据时也在竖卡顶部，仍只有一组", () => {
+    const { container } = show({ ...demoJob, reasons: [], verification: "official", demo: false } as Job, [evaluationDoc]);
+    const rings = container.querySelectorAll(".ou-spiral-rings");
+    expect(rings.length).toBe(1);
+    expect(rings[0].parentElement?.classList.contains("jb-sig-card")).toBe(true);
+  });
+
+  it("没有分数也没有证据（不画竖卡）：线圈环留在外层焦点卡上，仍只有一组", () => {
+    const { container } = show({ ...demoJob, score: undefined, reasons: undefined, verification: undefined, demo: false } as Job);
+    const rings = container.querySelectorAll(".ou-spiral-rings");
+    expect(rings.length).toBe(1);
+    expect(rings[0].parentElement?.classList.contains("jb-hero")).toBe(true);
   });
 });
 
