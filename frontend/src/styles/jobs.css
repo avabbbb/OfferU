@@ -165,18 +165,62 @@
 .jb-stage-btn:focus-visible { outline: none; box-shadow: var(--ou-ring-focus); }
 
 /* 焦点卡：奶油黄圆章匹配分 + 一句本质 + 唯一的墨黑下一步 */
-.jb-hero { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--ou-space-4) var(--ou-space-6); align-items: center; padding: clamp(var(--ou-space-4), 3cqi, var(--ou-space-6)); border: var(--ou-border-ink); border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); box-shadow: var(--ou-shadow-card-raised); }
-.jb-hero-score { display: flex; width: 4.875rem; height: 4.875rem; flex-direction: column; align-items: center; justify-content: center; gap: 0.125rem; border: var(--ou-border-ink); border-radius: var(--ou-radius-pill); background: var(--ou-nb-butter-bg); box-shadow: var(--ou-shadow-ink-lg); }
+.jb-hero { container: jb-hero / inline-size; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ou-space-4) var(--ou-space-6); align-items: center; padding: clamp(var(--ou-space-4), 3cqi, var(--ou-space-6)); border: var(--ou-border-ink); border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface); box-shadow: var(--ou-shadow-card-raised); }
 .jb-hero-num { font-size: clamp(1.5rem, 1.35rem + 0.4vw, 1.875rem); font-weight: 750; line-height: 1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; color: var(--ou-text-primary); }
-.jb-hero-num[data-empty] { color: var(--ou-text-tertiary); }
-.jb-hero-label { font-size: var(--ou-type-xs); font-weight: 700; color: var(--ou-nb-butter-text); }
 .jb-hero-body { display: flex; min-width: 0; flex-direction: column; gap: var(--ou-space-1); }
 .jb-hero-essence { font-size: var(--ou-type-section); font-weight: 550; line-height: var(--ou-line-body); color: var(--ou-text-primary); }
-.jb-hero-why { font-size: var(--ou-type-sm); line-height: var(--ou-line-body); color: var(--ou-text-secondary); }
 .jb-hero-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--ou-space-2) var(--ou-space-3); }
 .jb-hero-hint { font-size: var(--ou-type-xs); color: var(--ou-text-tertiary); }
 .jb-infer { margin-left: var(--ou-space-2); font-size: var(--ou-type-xs); font-weight: 500; color: var(--ou-text-tertiary); }
 @container jobs (max-width: 30rem) { .jb-hero-actions .jb-primary { flex: 1 1 100%; } }
+
+/* 焦点卡：分数圆环 + 证据细线（JobEvidenceCard）。圆环居中，左边有出处（墨色实线），右边待验证（灰线 + 「待验证」）。
+   线和线头圆点只是装饰（aria-hidden）；灰色文字用 --ou-text-tertiary，白底对比度约 5:1。窄卡回落成纵向列表。 */
+.jb-sig { display: grid; grid-template-columns: minmax(0, 1fr) 10.5rem minmax(0, 1fr); grid-template-areas: "sourced center pending"; align-items: center; column-gap: var(--ou-space-1); padding-top: var(--ou-space-2); }
+.jb-sig-center { grid-area: center; display: flex; min-width: 0; flex-direction: column; align-items: center; gap: var(--ou-space-1); text-align: center; }
+.jb-sig-side { min-width: 0; }
+.jb-sig-side[data-side="sourced"] { grid-area: sourced; }
+.jb-sig-side[data-side="pending"] { grid-area: pending; }
+.jb-sig-list { display: flex; flex-direction: column; gap: var(--ou-space-3); margin: 0; padding: 0; list-style: none; }
+.jb-sig-item { display: flex; align-items: flex-start; gap: var(--ou-space-2); }
+.jb-sig-side[data-side="sourced"] .jb-sig-item { flex-direction: row; text-align: right; }
+.jb-sig-side[data-side="pending"] .jb-sig-item { flex-direction: row-reverse; text-align: left; }
+.jb-sig-text { display: flex; min-width: 0; flex: 1 1 auto; flex-direction: column; gap: 0.125rem; }
+.jb-sig-title { font-size: var(--ou-type-sm); font-weight: 650; line-height: var(--ou-line-body); color: var(--ou-text-primary); overflow-wrap: anywhere; }
+.jb-sig-detail { font-size: var(--ou-type-xs); line-height: var(--ou-line-body); color: var(--ou-text-secondary); overflow-wrap: anywhere; }
+.jb-sig-item[data-kind="pending"] .jb-sig-title { font-weight: 550; color: var(--ou-text-tertiary); }
+.jb-sig-item[data-kind="pending"] .jb-sig-detail { color: var(--ou-text-tertiary); }
+.jb-sig-tag { display: inline-block; margin-inline-start: var(--ou-space-1); padding: 0 0.375rem; border: var(--ou-border-dashed); border-color: var(--ou-neutral-8); border-radius: var(--ou-radius-pill); font-size: var(--ou-type-xs); font-weight: 600; line-height: 1.125rem; color: var(--ou-text-tertiary); white-space: nowrap; vertical-align: 0.0625rem; }
+/* 细线：1.5px，线头是 8px 空心圆点，圆点挨着文字。 */
+.jb-sig-line { position: relative; flex: 0 0 2.25rem; height: 1.5px; margin-top: 0.625rem; background: var(--ou-line-ink); }
+.jb-sig-line::after { content: ""; position: absolute; top: 50%; width: 0.5rem; height: 0.5rem; translate: 0 -50%; border: 1.5px solid var(--ou-line-ink); border-radius: var(--ou-radius-pill); background: var(--ou-bg-surface); box-sizing: border-box; }
+.jb-sig-side[data-side="sourced"] .jb-sig-line::after { left: 0; }
+.jb-sig-side[data-side="pending"] .jb-sig-line::after { right: 0; }
+.jb-sig-item[data-kind="pending"] .jb-sig-line { background: var(--ou-neutral-8); }
+.jb-sig-item[data-kind="pending"] .jb-sig-line::after { border-color: var(--ou-neutral-8); }
+.jb-sig-more { margin-top: var(--ou-space-2); font-size: var(--ou-type-xs); line-height: var(--ou-line-body); color: var(--ou-text-tertiary); }
+.jb-sig-side[data-side="sourced"] .jb-sig-more { text-align: right; }
+/* 圆环：底圈浅灰，墨色弧走到分数百分比，弧末端一个品牌橙点。数字和单位叠在环中间。 */
+.jb-ring { position: relative; width: 9rem; height: 9rem; }
+.jb-ring-svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.jb-ring-track { fill: none; stroke: var(--ou-neutral-5); stroke-width: 6; }
+.jb-ring-arc { fill: none; stroke: var(--ou-line-ink); stroke-width: 3; stroke-linecap: round; }
+.jb-ring-dot { fill: var(--ou-color-orange); stroke: var(--ou-bg-surface); stroke-width: 1.5; }
+.jb-ring-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.125rem; }
+.jb-ring .jb-hero-num { font-size: 2.5rem; }
+.jb-ring-unit { font-size: var(--ou-type-xs); font-weight: 600; color: var(--ou-text-secondary); }
+.jb-sig-caption { font-size: var(--ou-type-xs); line-height: var(--ou-line-body); color: var(--ou-text-tertiary); }
+.jb-sig-counts { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--ou-space-1); }
+.jb-sig-count { padding: 0 var(--ou-space-2); border: var(--ou-border-ink); border-radius: var(--ou-radius-pill); font-size: var(--ou-type-xs); font-weight: 600; line-height: 1.375rem; color: var(--ou-text-primary); white-space: nowrap; }
+.jb-sig-count[data-kind="pending"] { border: var(--ou-border-dashed); border-color: var(--ou-neutral-8); color: var(--ou-text-tertiary); }
+/* 窄卡：圆环在上，证据排成纵向列表，线缩成文字前面的短引线。 */
+@container jb-hero (max-width: 36rem) {
+  .jb-sig { grid-template-columns: minmax(0, 1fr); grid-template-areas: "center" "sourced" "pending"; row-gap: var(--ou-space-4); }
+  .jb-sig-side[data-side="sourced"] .jb-sig-item, .jb-sig-side[data-side="pending"] .jb-sig-item { flex-direction: row-reverse; text-align: left; }
+  .jb-sig-line { flex-basis: 1.25rem; }
+  .jb-sig-side[data-side="sourced"] .jb-sig-line::after { left: auto; right: 0; }
+  .jb-sig-side[data-side="sourced"] .jb-sig-more { text-align: left; }
+}
 
 /* 披露行：一行标题 + 右侧摘要 + 箭头；点开再给细节 */
 .jb-section { border-radius: var(--ou-radius-card); }

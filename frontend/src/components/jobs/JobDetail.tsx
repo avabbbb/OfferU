@@ -22,12 +22,13 @@ import { jobSourceLabel } from "@/lib/jobSources";
 import { isMailUnsupported, mailApi } from "@/lib/mailClient";
 import { exportResume } from "@/lib/resumeExport";
 
+import { JobEvidenceSignature } from "./JobEvidenceCard";
 import { JobTag, StatusPicker } from "./JobPickers";
 import { GroundedResume, InterviewPrep, LeadBadges, LeadSource, PendingConfirm, discoveredLabel, groundedResumeOf, interviewNoteOf, mergeGroundedRows } from "./LeadPanels";
 import { STAGE_TONE } from "./stage";
 import "@/styles/jobs.css";
 
-// 岗位详情（Apple HIG）：页头说清「哪家、什么岗、到哪一步」；焦点卡只有匹配分、一句本质和一个墨黑的下一步；
+// 岗位详情（Apple HIG）：页头说清「哪家、什么岗、到哪一步」；焦点卡是分数圆环 + 证据细线（JobEvidenceCard）、一句本质和一个墨黑的下一步；
 // 评估、要求、JD、事项、材料、投递助手、备注都收进分组卡片里的披露行，点开再看。
 // 同一个组件给 /jobs/:id 整页、宽屏列表右侧详情、窄屏推入详情用。
 
@@ -547,16 +548,12 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
           <span className="ou-spiral-ring" />
           <span className="ou-spiral-ring" />
         </div>
-        <div className="jb-hero-score">
-          <span className="jb-hero-num" data-empty={job.score == null ? "" : undefined}>{job.score ?? "—"}</span>
-          <span className="jb-hero-label">匹配分</span>
-        </div>
+        <JobEvidenceSignature job={job} docs={data.docs} />
         <div className="jb-hero-body">
           <p className="jb-hero-essence">
             {job.posting?.essence || (hasJd ? "还没拆出岗位要点" : "还没有岗位描述")}
             {job.posting?.essence && <span className="jb-infer" title="由 JD 概括，不是原文">推断</span>}
           </p>
-          {!!job.reasons?.length && <p className="jb-hero-why">{job.reasons.slice(0, 2).join("；")}</p>}
         </div>
         {(next || evaluate.err) && (
           <div className="jb-hero-actions">
