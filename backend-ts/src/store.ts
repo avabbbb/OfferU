@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 
 import { recordRow } from "@offeru/core";
@@ -49,6 +49,10 @@ CREATE INDEX IF NOT EXISTS records_job_source
 CREATE TABLE IF NOT EXISTS changes (
   id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, summary TEXT NOT NULL,
   type TEXT NOT NULL, record_id INTEGER NOT NULL, before TEXT, after TEXT, undone_at TEXT);
+-- 新 id = 记录与改动历史里出现过的最大 id + 1（删掉的 id 不复用，撤销靠它）：有索引就是 O(log n)，不用进程内高水位缓存
+CREATE INDEX IF NOT EXISTS changes_record ON changes(record_id);
+-- 「今天邮箱写了几条」按 actor + 时间范围查，不扫全表，也就不需要结果缓存
+CREATE INDEX IF NOT EXISTS changes_actor_at ON changes(actor, at);
 CREATE TABLE IF NOT EXISTS acquisition_source_state (
   source TEXT PRIMARY KEY,
   consecutive_failures INTEGER NOT NULL DEFAULT 0,
@@ -90,23 +94,12 @@ function changeFromRow(row: ChangeSqlRow): ChangeRow {
   };
 }
 
-/** Process-local monotonic write counter per normalized SQLite file path (O(1), ~5ns) so multiple
- *  SqliteCoreStore handles on the same DB file see each other's writes with 0ms lag and 0 syscalls. */
-const PROCESS_DB_EPOCH = new Map<string, number>();
-const PROCESS_DB_REFS = new Map<string, number>();
-/** Minimum interval between cross-process `PRAGMA data_version` probes (<=5ms cross-process freshness bound
- *  while keeping hot in-process bursts at 0 SQLite syscalls). */
-const CROSS_PROCESS_PRAGMA_WINDOW_MS = 5;
-
-function canonicalDbKey(path: string): string {
-  const abs = resolve(path);
-  return process.platform === "win32" ? abs.toLowerCase() : abs;
-}
-
 /**
  * SQLite persistence adapter for OfferU core.
  * - Prepared statement caching (zero repeated SQL compilation).
- * - Dual-layer external coherence: 0ms in-process multi-connection path epoch + <=5ms cross-process PRAGMA data_version.
+ * - External coherence: every read probes `PRAGMA data_version` (about a microsecond), so a write
+ *   committed by any other connection — another handle in this process or `offeru tool` in another
+ *   process — invalidates the caches above this store before the next read, with no time window.
  * - Transaction rollback invalidation hook shared with SqliteAgentRunStore.
  * (L1 in-memory table caching is owned uniformly by `HotCachedCoreStore` in `@offeru/core`.)
  */
@@ -118,28 +111,19 @@ export class SqliteCoreStore implements CoreStore {
   /** Set only inside the async context of the running transaction, so a
    * concurrent caller (another Agent run) queues instead of joining it. */
   private readonly txContext = new AsyncLocalStorage<boolean>();
-  private readonly resolvedPath: string;
   private readonly stmts = new Map<string, StatementSync>();
   private readonly rollbackListeners = new Set<() => void>();
 
-  // Coherence epochs & lightweight query caches (table caching is owned by HotCachedCoreStore)
+  // Coherence epochs (table caching is owned by HotCachedCoreStore)
   private _epoch = 1;
   private _lastDataVersion = -1;
-  private lastPragmaCheckAt = 0;
-  private lastSeenPathEpoch = 0;
   private combinedExtVersion = 1;
   private closed = false;
-  private changeStatsCache = new Map<string, { count: number; last: string | null }>();
-  private nextIdHighWater: number | null = null;
   private readonly dataVersionStmt: StatementSync;
 
   constructor(path: string) {
     this.isMemory = path === ":memory:";
-    this.resolvedPath = this.isMemory ? ":memory:" : canonicalDbKey(path);
-    if (!this.isMemory) {
-      mkdirSync(dirname(path), { recursive: true });
-      PROCESS_DB_REFS.set(this.resolvedPath, (PROCESS_DB_REFS.get(this.resolvedPath) ?? 0) + 1);
-    }
+    if (!this.isMemory) mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     // The desktop app and `offeru tool` can open the same file at once: wait for a lock instead of failing with SQLITE_BUSY.
     this.db.exec("PRAGMA busy_timeout=5000;");
@@ -152,11 +136,7 @@ export class SqliteCoreStore implements CoreStore {
     const columns = (this.db.prepare("PRAGMA table_info(changes)").all() as Array<{ name: string }>).map((col) => col.name);
     if (!columns.includes("op")) this.db.exec("ALTER TABLE changes ADD COLUMN op TEXT");
     this.dataVersionStmt = this.db.prepare("PRAGMA data_version");
-    if (!this.isMemory) {
-      this.lastSeenPathEpoch = PROCESS_DB_EPOCH.get(this.resolvedPath) ?? 0;
-      this._lastDataVersion = this.readDataVersion();
-      this.lastPragmaCheckAt = Date.now();
-    }
+    if (!this.isMemory) this._lastDataVersion = this.readDataVersion();
   }
 
   /** Register a listener invalidated when a shared transaction rolls back or an external writer mutates the DB. */
@@ -179,51 +159,28 @@ export class SqliteCoreStore implements CoreStore {
     return Number(row?.data_version ?? 0);
   }
 
-  private bumpPathEpoch(): void {
-    if (this.isMemory) return;
-    const next = (PROCESS_DB_EPOCH.get(this.resolvedPath) ?? 0) + 1;
-    PROCESS_DB_EPOCH.set(this.resolvedPath, next);
-    this.lastSeenPathEpoch = next;
-  }
-
-  /** Detect writes made by another connection in this process (0ms) or another OS process (<=5ms PRAGMA window). */
+  /** Detect a commit made by any other connection (this process or another one) since the last probe. */
   private syncExternal(): void {
     if (this.isMemory) return;
-    let changed = false;
-    const pathEpoch = PROCESS_DB_EPOCH.get(this.resolvedPath) ?? 0;
-    if (pathEpoch !== this.lastSeenPathEpoch) {
-      this.lastSeenPathEpoch = pathEpoch;
-      changed = true;
-    }
-    const now = Date.now();
-    if (now - this.lastPragmaCheckAt >= CROSS_PROCESS_PRAGMA_WINDOW_MS) {
-      this.lastPragmaCheckAt = now;
-      const dv = this.readDataVersion();
-      if (dv !== this._lastDataVersion) {
-        this._lastDataVersion = dv;
-        changed = true;
-      }
-    }
-    if (changed) {
-      this.combinedExtVersion += 1;
-      this.invalidateAll();
-    }
+    const dv = this.readDataVersion();
+    if (dv === this._lastDataVersion) return;
+    this._lastDataVersion = dv;
+    this.combinedExtVersion += 1;
+    this.invalidateAll();
   }
 
   private invalidateAll(): void {
     this._epoch += 1;
-    this.changeStatsCache.clear();
-    this.nextIdHighWater = null;
     for (const listener of this.rollbackListeners) listener();
   }
 
-  /** Monotonic cache-coherence epoch (0ms in-process, <=5ms cross-process PRAGMA check on file DB). */
+  /** Monotonic cache-coherence epoch (bumps on own writes and on commits from other connections). */
   version(): number {
     this.syncExternal();
     return this._epoch;
   }
 
-  /** Cross-connection / cross-process external mutation version for outer L1 caches (HotCachedCoreStore). */
+  /** Other-connection mutation version for outer L1 caches (HotCachedCoreStore). */
   externalVersion(): number {
     if (this.isMemory) return 1;
     this.syncExternal();
@@ -282,11 +239,7 @@ export class SqliteCoreStore implements CoreStore {
       this.stmt("INSERT INTO records(id, type, job_id, data, created_at, updated_at) VALUES (?,?,?,?,?,?)")
         .run(id, type, jobId, sqlData, createdAt, now);
     }
-    if (this.nextIdHighWater !== null && id >= this.nextIdHighWater) {
-      this.nextIdHighWater = id;
-    }
     this._epoch += 1;
-    this.bumpPathEpoch();
 
     return {
       ...merged,
@@ -301,7 +254,6 @@ export class SqliteCoreStore implements CoreStore {
   async remove(type: RecordType, id: number): Promise<void> {
     this.stmt("DELETE FROM records WHERE type=? AND id=?").run(type, id);
     this._epoch += 1;
-    this.bumpPathEpoch();
   }
 
   async changes(limit: number): Promise<ChangeRow[]> {
@@ -335,11 +287,6 @@ export class SqliteCoreStore implements CoreStore {
     );
     const id = Number(result.lastInsertRowid);
     this._epoch += 1;
-    this.changeStatsCache.clear();
-    if (this.nextIdHighWater !== null && row.record_id > this.nextIdHighWater) {
-      this.nextIdHighWater = row.record_id;
-    }
-    this.bumpPathEpoch();
     return id;
   }
 
@@ -352,8 +299,6 @@ export class SqliteCoreStore implements CoreStore {
     if (!sets.length) return;
     this.stmt(`UPDATE changes SET ${sets.join(", ")} WHERE id=?`).run(...values, id);
     this._epoch += 1;
-    this.changeStatsCache.clear();
-    this.bumpPathEpoch();
   }
 
   /**
@@ -370,7 +315,6 @@ export class SqliteCoreStore implements CoreStore {
       try {
         const result = await fn();
         this.db.exec("COMMIT");
-        this.bumpPathEpoch();
         return result;
       } catch (error) {
         this.db.exec("ROLLBACK");
@@ -387,15 +331,9 @@ export class SqliteCoreStore implements CoreStore {
   }
 
   async changeStats(actor: string, since: string): Promise<{ count: number; last: string | null }> {
-    this.syncExternal();
-    const key = `${actor}|${since}`;
-    const hit = this.changeStatsCache.get(key);
-    if (hit) return hit;
-    const row = this.stmt("SELECT COUNT(id) AS n, MAX(at) AS last FROM changes WHERE actor = ? AND at >= ?")
+    const row = this.stmt("SELECT COUNT(*) AS n, MAX(at) AS last FROM changes WHERE actor = ? AND at >= ?")
       .get(actor, since) as { n: number; last: string | null };
-    const stats = { count: Number(row.n), last: row.last };
-    this.changeStatsCache.set(key, stats);
-    return stats;
+    return { count: Number(row.n), last: row.last };
   }
 
   async dumpAll(): Promise<DataRows> {
@@ -415,7 +353,6 @@ export class SqliteCoreStore implements CoreStore {
         row.before === null ? null : JSON.stringify(row.before), row.after === null ? null : JSON.stringify(row.after), row.undone_at, row.op ?? null);
     }
     this.invalidateAll();
-    this.bumpPathEpoch();
   }
 
   /** /api/agent/data/safety/integrity: SQLite's own checks (Python check_database_integrity). */
@@ -430,15 +367,6 @@ export class SqliteCoreStore implements CoreStore {
     if (this.closed) return;
     this.closed = true;
     this.stmts.clear();
-    if (!this.isMemory) {
-      const remaining = (PROCESS_DB_REFS.get(this.resolvedPath) ?? 1) - 1;
-      if (remaining <= 0) {
-        PROCESS_DB_REFS.delete(this.resolvedPath);
-        PROCESS_DB_EPOCH.delete(this.resolvedPath);
-      } else {
-        PROCESS_DB_REFS.set(this.resolvedPath, remaining);
-      }
-    }
     this.db.close();
   }
 
@@ -447,16 +375,12 @@ export class SqliteCoreStore implements CoreStore {
     return data;
   }
 
+  /** saveRecord 在写事务里调用；MAX 与随后的 INSERT 之间没有 await，看到的是同一份数据库。 */
   private nextRecordId(): number {
-    this.syncExternal();
-    if (this.nextIdHighWater === null) {
-      const row = this.stmt(
-        "SELECT MAX(m) AS m FROM (SELECT MAX(id) AS m FROM records UNION ALL SELECT MAX(record_id) AS m FROM changes)",
-      ).get() as { m: number | null };
-      this.nextIdHighWater = Number(row.m ?? 0);
-    }
-    this.nextIdHighWater += 1;
-    return this.nextIdHighWater;
+    const row = this.stmt(
+      "SELECT MAX(m) AS m FROM (SELECT MAX(id) AS m FROM records UNION ALL SELECT MAX(record_id) AS m FROM changes)",
+    ).get() as { m: number | null };
+    return Number(row.m ?? 0) + 1;
   }
 }
 

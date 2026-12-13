@@ -8,7 +8,7 @@
 //   Arm C: Core Memory + Dynamic Dreaming (real dream.mjs consolidation + memory-check.mjs)
 //   Arm D: Core Memory + Dynamic Dreaming + On-Demand Recall (targeted LESSONS/topics/docs lookup)
 
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -146,6 +146,20 @@ function createSandboxFromRepo() {
   const sand = mkdtempSync(join(tmpdir(), "offeru-dream-eval-"));
   // Copy lightweight repo structure (memory/, AGENTS.md, docs/ core files, key path stubs so path-grounding is 100% real!)
   cpSync(join(ROOT, "memory"), join(sand, "memory"), { recursive: true });
+  // 仓库里尚未被 Dreaming 消化的真实会话日志不属于本评测的固定输入：
+  // 不剔除的话，每新增一篇 journal，评测「3 篇并发日志被合并」就会多数一篇而误判失败。
+  const sandJournalDir = join(sand, "memory/journal");
+  const sandCheckpoint = join(sand, "memory/.checkpoint.json");
+  const alreadyProcessed = new Set(
+    existsSync(sandCheckpoint) ? (JSON.parse(readFileSync(sandCheckpoint, "utf8")).processed_journals ?? []) : [],
+  );
+  if (existsSync(sandJournalDir)) {
+    for (const f of readdirSync(sandJournalDir)) {
+      if (f.endsWith(".md") && f.toLowerCase() !== "readme.md" && !alreadyProcessed.has(f)) {
+        rmSync(join(sandJournalDir, f));
+      }
+    }
+  }
   cpSync(join(ROOT, "AGENTS.md"), join(sand, "AGENTS.md"));
   mkdirSync(join(sand, "docs/design"), { recursive: true });
   mkdirSync(join(sand, "docs/eval"), { recursive: true });
