@@ -118,7 +118,9 @@ export function ContextRail() {
     const startWidth = railWidth;
     let latest = startWidth;
     const { cursor, userSelect } = document.body.style;
-    document.body.style.cursor = "col-resize";
+    // 拖动时指针会滑出 8px 热区，整页沿用把手自己的光标（深色带白描边的自定义 col-resize，见 --ou-cursor-col-resize），
+    // 不再写死系统 col-resize：Windows 下 Chromium 的 col-resize 是白色的，浅色底上几乎看不见。
+    document.body.style.cursor = window.getComputedStyle(handle).cursor || "col-resize";
     document.body.style.userSelect = "none";
     handle.setPointerCapture(event.pointerId);
     setResizing(true);
@@ -231,7 +233,7 @@ export function ContextRail() {
               onPointerDown={startResize}
               onKeyDown={resizeWithKeyboard}
               onDoubleClick={() => applyWidth(RAIL_DEFAULT)}
-              className="context-rail-resizer absolute inset-y-0 left-0 z-20 w-2 -translate-x-px cursor-col-resize touch-none outline-none"
+              className="context-rail-resizer"
             />
             <div className="flex h-full flex-col" style={{ width: railWidth }}>
               {/* 模式切换头：选中了对象时才有「详情 / OfferU」两个标签；只有 Agent 时标题和收起钮并进 Agent 面板自己的头 */}

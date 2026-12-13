@@ -1124,22 +1124,58 @@ body {
   .resume-glass-info { transition: opacity 120ms linear; transform: none; }
 }
 
-/* -- context rail resizer -- */
-.context-rail-resizer::after {
+/* -- context rail resizer --
+   右栏左缘的拖宽热区（8px，压住栏的墨线向里）。2026-12-13 用户反馈：光标是白的、悬停也看不出能拖。
+   · 光标：--ou-cursor-col-resize（深色笔画 + 白描边的自定义光标，退回系统 col-resize）。
+   · 可见态：悬停 / 键盘聚焦 / 拖动时，离墨线 2px 处出一条 2px 深色细线，中段再出一个 4×40 的握把；
+     平时完全透明。只过渡颜色（--ou-motion-hint = 240ms），不加阴影。
+   和输入框两侧的 .agent-composer-grip 是两回事，那个修复（6a9d0e81）不动。 */
+.context-rail-resizer {
   position: absolute;
   inset-block: 0;
   left: 0;
-  width: 2px;
-  content: "";
-  background: transparent;
-  transition: background-color var(--dur-quick) var(--ease-snap);
+  z-index: var(--ou-layer-popover);
+  width: 0.5rem;
+  translate: -1px 0;
+  cursor: var(--ou-cursor-col-resize);
+  touch-action: none;
+  outline: none;
 }
-
+.context-rail-resizer::after,
+.context-rail-resizer::before {
+  position: absolute;
+  content: "";
+  background-color: transparent;
+  pointer-events: none;
+  transition: background-color var(--ou-motion-hint) var(--ou-ease-standard);
+}
+/* 细线：贴着墨线内侧留 2px 缝，不和 1.5px 墨线糊成一条更粗的边。 */
+.context-rail-resizer::after {
+  inset-block: var(--ou-radius-panel);
+  left: 3px;
+  width: 2px;
+  border-radius: var(--ou-radius-pill);
+}
+/* 握把：竖向居中的小胶囊，比细线更显眼，一眼看出「这里能拖」。 */
+.context-rail-resizer::before {
+  top: 50%;
+  left: 2px;
+  width: 4px;
+  height: 2.5rem;
+  translate: 0 -50%;
+  border-radius: var(--ou-radius-pill);
+}
 .context-rail-resizer:hover::after,
 .context-rail-resizer:focus-visible::after,
 .context-rail-resizer[data-resizing]::after {
-  background: var(--accent-clay);
+  background-color: color-mix(in srgb, var(--ou-line-strong) 55%, transparent);
 }
+.context-rail-resizer:hover::before,
+.context-rail-resizer:focus-visible::before,
+.context-rail-resizer[data-resizing]::before {
+  background-color: var(--ou-line-strong);
+}
+.context-rail-resizer[data-resizing]::after { background-color: var(--ou-line-strong); }
 
 .offeru-agent-panel {
   --agent-font: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Helvetica, Arial, sans-serif;
@@ -2624,6 +2660,41 @@ body {
 @media (min-width: 48rem) {
   .context-rail.offeru-context-rail { border: var(--ou-border-ink) !important; }
 }
+
+/* ── 2026-12-13 Agent 栏光学对齐（用户：内容太靠左、离边框太近；要光学对齐，不要代码对齐）──
+   两条竖线，左右对称，和左侧栏同一套节奏（侧栏：搜索框 / 导航胶囊的外框离卡片边 12px，里面的图标和字落在 ~24px）：
+   · 外框线 F = --ou-space-3（12px）：带底色或边框的东西——标题栏紫色小方块、建议胶囊、提示条、卡片、用户气泡、输入框——外框落在这条线上；
+   · 内容线 T = --ou-space-6（24px）：所有「墨迹」——问候标题、说明文字、胶囊里的图标、输入框里的占位字、
+     标题栏最右 × 的笔画右缘、发送键右缘——落在这条线上。
+   选「胶囊里的字和正文对齐、外框悬出去」而不是「外框和正文对齐」：胶囊底色只有 capsule-hover 一档、输入框边只有 7% 墨，
+   外框很淡，眼睛读到的左缘是里面的图标和字；外框和正文齐的话，胶囊里的字会比正文缩进 12px，一列看起来是三条线。
+   悬出的距离 = 胶囊 / 输入框自己的左内边距，所以里外两条线都是同一个 12px 步长。 */
+.offeru-agent-panel {
+  --agent-frame-inset: var(--ou-space-3);
+  --agent-text-inset: var(--ou-space-6);
+  --agent-hang: calc(var(--agent-text-inset) - var(--agent-frame-inset));
+}
+/* 栏的宽度按外框算（content-box）：之前 border-box 下里层内容按整宽 380px 排、边框又占掉 3px，
+   右边被裁掉一截，右侧的 × 和输入框比左边更贴墨线。 */
+.context-rail.offeru-context-rail { box-sizing: content-box; }
+.offeru-agent-panel .agent-head { padding-left: var(--agent-frame-inset); padding-right: var(--agent-frame-inset); }
+/* × 是光秃图标（28px 圆钮里 16px 的 X，笔画离钮边 ≈ 9px）：把钮往里收，让笔画右缘落在内容线 T。 */
+.offeru-agent-panel .agent-head-actions > :last-child { margin-right: calc(var(--agent-hang) - 0.5625rem); }
+.offeru-agent-panel [data-testid="agent-project-bar"] { padding-inline: var(--agent-frame-inset); }
+.offeru-agent-panel .agent-thread { padding-inline: var(--agent-text-inset); }
+.offeru-agent-panel .agent-empty { padding-inline: 0; }
+/* 中文标题 / 说明以「“（这类标点开头时，Safari 让标点悬到线外；其余浏览器忽略。 */
+.offeru-agent-panel .agent-empty-title, .offeru-agent-panel .agent-empty-note, .offeru-agent-panel .agent-msg-assistant { hanging-punctuation: first; }
+/* 胶囊整组悬出 12px；全圆角胶囊的弧边看上去比直边靠里约 1px，再多悬 1px 补回来，胶囊内边距同步 +1px 让图标盒子仍在 T 上。
+   实测（Noto Sans CJK）：14px lucide 图标笔画离盒子 ≈0.6px，正好抵掉中文字形左侧 ≈1px 的字面留白，
+   图标笔画和「今」「改」的第一笔同落在 T+1px，所以这里不再给图标额外负偏移（再 −1px 反而比字靠外）。 */
+.offeru-agent-panel .agent-empty-chips { margin-left: calc(-1 * var(--agent-hang) - 1px); }
+.offeru-agent-panel .agent-empty-chips .agent-chip { padding-left: calc(var(--ou-space-3) + 1px); }
+.offeru-agent-panel .agent-thread .agent-card { margin-inline: calc(-1 * var(--agent-hang)); }
+.offeru-agent-panel .agent-msg-user { margin-right: calc(-1 * var(--agent-hang)); }
+/* 输入框外框落在 F（底栏左右内边距 = F），里面的字和按钮落在 T：内边距 = 悬出距离 − 1px 边框。 */
+.offeru-agent-panel .agent-foot { padding-inline: var(--agent-frame-inset); }
+.offeru-agent-panel .agent-composer { padding-inline: calc(var(--agent-hang) - 1px); }
 
 /* Short viewports (phone in landscape, split-screen): reclaim vertical space. */
 @media (max-width: 47.99rem) and (max-height: 30rem) {

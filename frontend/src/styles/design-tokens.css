@@ -203,6 +203,10 @@
 
   --ou-motion-fast: 120ms;
   --ou-motion-base: 200ms;
+  /* 指示类状态（拖动把手的竖线 / 握把）出现与消失：比 base 稍慢，只过渡颜色，不加阴影。 */
+  --ou-motion-hint: 240ms;
+  /* 拖宽光标：深色笔画 + 白色描边，深浅背景都看得见（系统 col-resize 在 Windows 版 Chromium 是白色，浅底上几乎隐形）。 */
+  --ou-cursor-col-resize: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cg stroke='%23fff' stroke-width='4.5'%3E%3Cpath d='M10.5 5v14M13.5 5v14M8 12H3.5M5.75 9.25 3 12l2.75 2.75M16 12h4.5M18.25 9.25 21 12l-2.75 2.75'/%3E%3C/g%3E%3Cg stroke='%231b1c1f' stroke-width='1.75'%3E%3Cpath d='M10.5 5v14M13.5 5v14M8 12H3.5M5.75 9.25 3 12l2.75 2.75M16 12h4.5M18.25 9.25 21 12l-2.75 2.75'/%3E%3C/g%3E%3C/svg%3E") 12 12, col-resize;
   --ou-ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ou-motion-slow: 320ms;
   --ou-motion-shimmer: 1800ms;
@@ -405,6 +409,7 @@
   :root {
     --ou-motion-fast: 0ms;
     --ou-motion-base: 0ms;
+    --ou-motion-hint: 0ms;
     --ou-motion-slow: 0ms;
     --ou-motion-glide: 0ms;
     --ou-stagger: 0ms;
