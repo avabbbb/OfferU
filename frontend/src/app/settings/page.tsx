@@ -32,6 +32,7 @@ import {
   ShieldCheck,
   TriangleAlert,
   UserRound,
+  Wand2,
 } from "lucide-react";
 import { isLocalLlm, maskKey, normalizeProviderId } from "@offeru/core";
 import {
@@ -57,6 +58,7 @@ import { isMailUnsupported, mailApi } from "@/lib/mailClient";
 import { AgentConnectionPanel } from "@/components/workbench/AgentConnectionPanel";
 import { InfraControlHud } from "@/components/workbench/InfraControlHud";
 import { SkillHubPanel } from "@/components/settings/SkillHubPanel";
+import { UserSkillsPanel } from "@/components/settings/UserSkillsPanel";
 import { SchedulesPanel } from "@/components/settings/SchedulesPanel";
 import { DemoBridgeDialog } from "@/components/workbench/DemoBridgeDialog";
 import { DemoDataDialog } from "@/components/workbench/DemoDataDialog";
@@ -76,7 +78,7 @@ import { useAgentConnection } from "@/lib/agentConnection";
 // 容器够宽（≥ 45rem）时左列表、右详情；窄时目录和详情是两屏，详情从右推入、带返回。
 // 选中的分类写进 ?section=，前进后退、外部深链（?section=models）都能直接打开。
 
-type SectionKey = "agent" | "models" | "mail" | "accounts" | "collect" | "data" | "about" | "feedback";
+type SectionKey = "agent" | "skills" | "models" | "mail" | "accounts" | "collect" | "data" | "about" | "feedback";
 
 const SECTIONS: Array<{ key: SectionKey; title: string; group: string; icon: ReactNode; description: string }> = [
   { key: "agent", title: "我的 Agent", group: "连接", icon: <Bot size={16} />, description: "连接你已有的 Agent，让它读写 OfferU 的岗位、简历和待办。" },
@@ -84,6 +86,7 @@ const SECTIONS: Array<{ key: SectionKey; title: string; group: string; icon: Rea
   { key: "mail", title: "邮箱", group: "连接", icon: <Mail size={16} />, description: "读邀约邮件更新看板，投递邮件写好草稿，你确认后自己发出。桌面版用授权码直连，网页版用浏览器插件。" },
   { key: "accounts", title: "账号与来源", group: "连接", icon: <UserRound size={16} />, description: "求职平台登录，以及 OfferU 读取岗位的数据来源。" },
   { key: "collect", title: "登录态采集", group: "连接", icon: <ShieldAlert size={16} />, description: "BOSS、智联、51job、猎聘与小红书登录态采集的风险说明与同意。" },
+  { key: "skills", title: "技能", group: "写法", icon: <Wand2 size={16} />, description: "你自己的写法 / 思路指导：定制简历、岗位评估、网申回答、面试准备时按岗位自动用上。" },
   { key: "data", title: "数据", group: "数据与隐私", icon: <Database size={16} />, description: "本机存储、云同步、备份恢复与导出。" },
   { key: "about", title: "关于", group: "支持", icon: <Info size={16} />, description: "版本、运行身份与界面提示。" },
   { key: "feedback", title: "报告问题", group: "支持", icon: <LifeBuoy size={16} />, description: "生成一份本地诊断包，发给我们排查。" },
@@ -933,7 +936,7 @@ export default function SettingsPage() {
   const router = useRouter();
   const rootRef = useRef<HTMLDivElement>(null);
   const wide = useContainerWide(rootRef, SPLIT_MIN_WIDTH);
-  const sections = SECTIONS.filter((item) => !(SHOWCASE && item.key === "collect"));
+  const sections = SECTIONS.filter((item) => !(SHOWCASE && (item.key === "collect" || item.key === "skills")));
   const requested = sections.find((item) => item.key === searchParams.get("section"))?.key ?? null;
   // 宽屏总有一项在右侧打开（默认第一项）；窄屏没有选中就是目录。
   const active: SectionKey | null = requested ?? (wide ? sections[0].key : null);
@@ -1290,6 +1293,7 @@ export default function SettingsPage() {
     mail: mailSummary,
     accounts: SHOWCASE ? "求职来源" : "BOSS 与求职来源",
     collect: "风险说明与同意",
+    skills: undefined,
     data: syncSummary,
     about: `v${import.meta.env.VITE_APP_VERSION || "—"}`,
     feedback: undefined,
@@ -1401,6 +1405,8 @@ export default function SettingsPage() {
             {!SHOWCASE && <SchedulesPanel />}
           </>
         );
+      case "skills":
+        return <UserSkillsPanel />;
       case "models":
         return modelSection;
       case "mail":

@@ -58,6 +58,7 @@ const TOOL_VERBS: Record<string, { running: string; done: string }> = {
   add_job: { running: "正在解析并收藏岗位", done: "已收藏岗位" },
   evaluate_jobs: { running: "正在评估岗位匹配度", done: "已完成岗位评估" },
   tailor_resume: { running: "正在按 JD 定制简历", done: "已完成简历定制" },
+  user_skills: { running: "正在管理定制技能", done: "已读取定制技能" },
   split_resume: { running: "正在拆分旧简历入档", done: "已拆分旧简历入档" },
   export_resume_pdf: { running: "正在导出简历 PDF", done: "已导出简历 PDF" },
   apply_answer: { running: "正在生成网申回答", done: "已生成网申回答" },
@@ -109,7 +110,29 @@ export function siteName(url: string): string {
   }
 }
 
+/** 结果里带 skills_used（用了哪些定制技能）就在步骤说明后面标出来：「技能：PM 简历撰写 v2」。evaluate_jobs 按岗位汇总。 */
+export function skillsUsedNote(result?: unknown): string {
+  const payload = parseToolPayload(result);
+  const used: Array<{ name?: unknown; version?: unknown }> = [
+    ...(Array.isArray(payload?.skills_used) ? payload.skills_used : []),
+    ...(Array.isArray(payload?.items) ? payload.items.flatMap((item: any) => (Array.isArray(item?.skills_used) ? item.skills_used : [])) : []),
+  ];
+  const names = [...new Set(used.filter((s) => s && typeof s.name === "string").map((s) => `${s.name} v${String(s.version ?? "1")}`))];
+  return names.length ? `技能：${names.join("、")}` : "";
+}
+
 export function formatToolStep(
+  toolName: string,
+  args?: unknown,
+  status: ToolExecutionStatus = "done",
+  result?: unknown,
+): FormattedToolStep {
+  const step = formatToolStepBase(toolName, args, status, result);
+  const note = status === "done" ? skillsUsedNote(result) : "";
+  return note ? { ...step, detail: step.detail ? `${step.detail} · ${note}` : note } : step;
+}
+
+function formatToolStepBase(
   toolName: string,
   args?: unknown,
   status: ToolExecutionStatus = "done",

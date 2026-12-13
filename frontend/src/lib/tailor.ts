@@ -2,6 +2,7 @@
 // abort 就是取消，后端没跑完不写库。review_only：不重新起草，拿已有的定制简历只跑审稿（档案补了新成果后再改一下）。
 import { apiUrl } from "@/lib/core";
 import { readSse } from "@/lib/sse";
+import type { SkillUsage } from "@/lib/userSkills";
 
 // 审稿给的一条修改：old 按原文精确替换成 new；跳过的带 why。
 export type TailorEdit = { old: string; new: string; reason: string; category: string; why?: string };
@@ -33,6 +34,8 @@ export type TailorChecks = {
   dropped?: TailorDropped[];
   omitted?: string[];
   rubric?: TailorGroundedRubric;
+  /** 用了技能时的事实门：没有出处的数字所在分句被删掉了。 */
+  skill_gate?: { removed: string[] };
 };
 
 export type TailorEvent =
@@ -44,6 +47,7 @@ export type TailorEvent =
     type: "done"; doc_id: number; body: string; resume: unknown; change_id: number; pages: number | null;
     rounds: TailorRound[]; notes: Record<string, string>; grounding: TailorEdit[]; asks?: TailorAsk[]; checks?: TailorChecks;
     role_intelligence?: TailorRoleIntelligenceSummary | null;
+    skills_used?: SkillUsage[];
   }
   | { type: "error"; message: string };
 
@@ -70,10 +74,11 @@ export function tailorNotes(event: Extract<TailorEvent, { type: "done" }>): stri
 }
 
 export async function tailorResume(docId: number, jobId: number, signal: AbortSignal, onEvent: (event: TailorEvent) => void,
-  options: { reviewOnly?: boolean } = {}): Promise<void> {
+  options: { reviewOnly?: boolean; skills?: Array<number | string> | null } = {}): Promise<void> {
   const res = await fetch(apiUrl("/api/resume/" + docId + "/tailor"), {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ job_id: jobId, review_only: Boolean(options.reviewOnly) }), signal,
+    // skills：不传 = 按岗位自动选；[] = 这次不用技能；[id] = 只用这一份
+    body: JSON.stringify({ job_id: jobId, review_only: Boolean(options.reviewOnly), ...(options.skills ? { skills: options.skills } : {}) }), signal,
   });
   if (!res.ok) throw new Error("改写请求失败（" + res.status + "），简历没动");
   await readSse(res, onEvent);

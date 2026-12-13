@@ -172,6 +172,7 @@
 .jb-hero-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--ou-space-2) var(--ou-space-3); }
 .jb-hero-hint { font-size: var(--ou-type-xs); color: var(--ou-text-tertiary); }
 .jb-infer { margin-left: var(--ou-space-2); font-size: var(--ou-type-xs); font-weight: 500; color: var(--ou-text-tertiary); }
+.jb-skills-used { margin: var(--ou-space-2) 0 0; font-size: var(--ou-type-xs); color: var(--ou-text-tertiary); }
 @container jobs (max-width: 30rem) { .jb-hero-actions .jb-primary { flex: 1 1 100%; } }
 
 /* 焦点卡：分数圆环 + 证据细线（JobEvidenceCard，按设计稿）。中间一张竖向圆角卡（粗墨描边、方格纸底）：

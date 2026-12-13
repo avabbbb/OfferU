@@ -16,6 +16,7 @@ import { DisclosurePanel } from "@/components/settings/SettingsLayout";
 import { Button, Pill, Select } from "@/components/ui";
 import { MailConfirm, type EmailDoc } from "@/components/mail/MailConfirm";
 import { type Doc, type Event, JOB_STATUS, type Job, refreshAll, tool, useTool, when, write } from "@/lib/core";
+import { describeSkillsUsed, type SkillUsage } from "@/lib/userSkills";
 import { evaluateJobs } from "@/lib/evaluate";
 import { fileToAttachment, useExtensionMail, WEBMAIL_LABEL, WEBMAIL_OPTIONS, type ExtensionMailCapabilities, type WebmailId, getExtensionMail } from "@/lib/local/extensionMail";
 import { jobSourceLabel } from "@/lib/jobSources";
@@ -586,6 +587,9 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
           <div ref={sectionRef("evaluation")}>
             <Section id="evaluation" icon={<Gauge size={16} />} title="匹配评估" summary={scoreLabel} open={open.includes("evaluation")} onToggle={toggle} testId="job-section-evaluation">
               {evaluation ? <ResearchCard docId={evaluation.id} /> : <p>{hasJd ? "还没评估。评估会给出匹配度、最大风险和要补的证据。" : "先贴岗位描述，才能评估。"}</p>}
+              {evaluation && describeSkillsUsed((evaluation as { skills_used?: SkillUsage[] }).skills_used) && (
+                <p className="jb-skills-used" data-testid="evaluation-skills-used">{describeSkillsUsed((evaluation as { skills_used?: SkillUsage[] }).skills_used)}</p>
+              )}
               {!!job.reasons?.length && <ul className="jb-list">{job.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>}
               {job.greeting && (
                 <div className="jb-block">
