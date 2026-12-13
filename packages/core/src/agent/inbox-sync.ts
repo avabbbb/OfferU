@@ -718,7 +718,7 @@ export async function loadMailboxState(store: CoreStore, account: string | null 
   const meta = (doc?.inbox_sync_state && typeof doc.inbox_sync_state === "object" ? doc.inbox_sync_state : {}) as Record<string, unknown>;
   const key = accountKey(account);
   const accounts = (meta.accounts && typeof meta.accounts === "object" ? meta.accounts : {}) as Record<string, MailboxSyncAccountState>;
-  if (accounts[key]) return { doc, state: { ...emptyAccountState(key, days), ...accounts[key] } };
+  if (accounts[key]) return { doc, state: { ...emptyAccountState(key, days), ...structuredClone(accounts[key]) } };
   // New accounts always start clean. Only a truly legacy doc (no accounts map)
   // may migrate its single-cursor state.
   if (Object.keys(accounts).length > 0) return { doc, state: emptyAccountState(key, days) };
@@ -1611,7 +1611,8 @@ async function findStateByEmailKey(store: CoreStore, emailKey: string): Promise<
   const meta = (doc?.inbox_sync_state && typeof doc.inbox_sync_state === "object" ? doc.inbox_sync_state : {}) as Record<string, unknown>;
   const accounts = (meta.accounts && typeof meta.accounts === "object" ? meta.accounts : {}) as Record<string, MailboxSyncAccountState>;
   for (const account of Object.keys(accounts)) {
-    const state = { ...emptyAccountState(account), ...accounts[account] };
+    // 下面会就地改 state（标忽略、记 processed_keys）：先复制，读到的文档保持原样，改动历史的 before 才是真的「改之前」
+    const state = { ...emptyAccountState(account), ...structuredClone(accounts[account]) };
     const index = state.pending_confirmations.findIndex((item) => item.email_key === emailKey);
     if (index >= 0) return { doc, state, index };
     const feedIndex = state.recent_feed.findIndex((item) => item.email_key === emailKey);
