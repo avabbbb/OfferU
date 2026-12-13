@@ -66,9 +66,15 @@ export function AddJob() {
     }
   };
 
+  // 没存上（如浏览器存储写盘失败）就报错并保留输入，用户直接再点一次即可重试。
   const add = async () => {
-    await write("save", { type: "job", data: { company: company.trim() || null, title: title.trim() || null, url: url.trim() || null } });
-    setCompany(""); setTitle(""); setUrl("");
+    setError("");
+    try {
+      await write("save", { type: "job", data: { company: company.trim() || null, title: title.trim() || null, url: url.trim() || null } });
+      setCompany(""); setTitle(""); setUrl("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
   };
 
   return (

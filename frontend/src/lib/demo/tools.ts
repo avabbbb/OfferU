@@ -38,28 +38,25 @@ export async function demoTool<T = unknown>(name: string, rawArgs: Record<string
   await syncUserTimeZoneFromStore(demoStore);
   const args = argsOf(rawArgs);
   const ctx = context(actor);
-  try {
-    switch (name) {
-      case "overview":
-        return await overview(demoStore, ctx) as T;
-      case "list":
-        return await listRecords(demoStore, args) as T;
-      case "get":
-        return await getRecord(demoStore, args) as T;
-      case "save":
-        return await saveRecord(demoStore, args, ctx) as T;
-      case "delete":
-        return await deleteRecord(demoStore, args, ctx) as T;
-      case "undo":
-        return await undoChange(demoStore, args, ctx) as T;
-      case "changes":
-        return await changesView(demoStore, typeof args.limit === "number" ? args.limit : 20) as T;
-      case "search":
-        return await searchRecords(demoStore, args) as T;
-      default:
-        throw new Error(DEMO_UNSUPPORTED);
-    }
-  } finally {
-    await demoStore.flush();
+  // 写工具（save / delete / undo）在 store.transaction 里提交时落盘；只读工具不写盘。
+  switch (name) {
+    case "overview":
+      return await overview(demoStore, ctx) as T;
+    case "list":
+      return await listRecords(demoStore, args) as T;
+    case "get":
+      return await getRecord(demoStore, args) as T;
+    case "save":
+      return await saveRecord(demoStore, args, ctx) as T;
+    case "delete":
+      return await deleteRecord(demoStore, args, ctx) as T;
+    case "undo":
+      return await undoChange(demoStore, args, ctx) as T;
+    case "changes":
+      return await changesView(demoStore, typeof args.limit === "number" ? args.limit : 20) as T;
+    case "search":
+      return await searchRecords(demoStore, args) as T;
+    default:
+      throw new Error(DEMO_UNSUPPORTED);
   }
 }
