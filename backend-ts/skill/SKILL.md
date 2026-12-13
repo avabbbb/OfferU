@@ -1,7 +1,7 @@
 ---
 name: offeru
 description: OfferU 本机求职工作台：岗位、简历、档案、日程、网申和邮件草稿都存在用户电脑上。用户谈求职、实习、JD、简历、网申、笔试面试、offer 时用。
-version: 2026-12-05
+version: 2026-12-13
 ---
 
 # OfferU
@@ -58,6 +58,7 @@ evaluate_jobs、add_job、tailor_resume、split_resume、apply_answer、run_role
 - **简历**：旧简历用 find_files → read_file → split_resume 拆进档案。用户导入的母简历原样保留，不覆盖。按岗位改写：没有主简历（只有档案）时用 tailor_resume_grounded(job_id)，它直接从已确认档案生成岗位简历；有主简历、想在原稿上改用 tailor_resume（流程见 `<offeru> recipe resume.tailor`）。返回的 asks、socratic_asks 是档案里缺的证据，逐条问用户，不要替用户补。返回的 warnings 照实转告（例如抬头缺姓名、联系方式）；生成后 get 读一遍，板块放错（全职工作在「实习经历」下）也告诉用户补档案。照片、校徽和排版：import_media_asset、search_school_logos、set_resume_media（命中原版会自动建副本）、measure_resume_page；导出 export_resume_pdf。
 - **网申与邮件**：网申题用 apply_answer，返回的 checks 标出的无出处说法要照实告诉用户。投递邮件用 draft_email。桌面版连了邮箱时按 `<offeru> recipe mail.invites` 读邀约、推进岗位状态、存笔试面试事项。
 - **面试准备**（每步存 doc 挂到岗位）：先 prepare_interview(job_id)，它读这个岗位的 JD、评估报告和岗位情报给出要准备的题和自我介绍素材，但只读不写；整理成题目文档后 save 成 doc（kind=note，挂 job_id，标题如「面试准备 · 公司 · 岗位」）。调研按 `<offeru> recipe role.research`，用 web_search + fetch_page，一手来源优先，每条写链接和日期，查不到写「无法确认」，推测不写成公司内部事实，存 research。JD 拆解分「JD 原文」和「推测」两栏。自我介绍和押题只用已确认的经历，缺的标【待补：…】。模拟面试一次一问，不先给答案，复盘存 review（`<offeru> recipe interview.prepare`）。
+- **定制技能**（用户在「设置 › 技能」挂的写法 / 思路指导，一份 Markdown，不是事实来源）：tailor_resume、tailor_resume_grounded、evaluate_jobs、apply_answer、prepare_interview 和模拟面试出题会按岗位公司 / 岗位自动用最多 2 份。这几个工具都收 `skills` 参数：不传 = 自动；`[]` = 这次不用；`["技能名"]` 或 `[技能 id]` = 只用这几份（只认已启用的）。结果里的 skills_used 写着用了哪份、哪个版本，照实告诉用户；skill_gate 是技能参与时被删掉的无出处数字说法，也要转告。管理技能用 user_skills：list / preview（看某一步对某岗位会选哪份）/ examples / save（markdown 整份或 example_id）/ export。只有用户本人能启用、删除技能：你存的一律是停用草稿，改已启用的技能会把它停用，撤销也不能把技能重新启用（返回 forbidden 就照实告诉用户去设置里打开）。
 - **记忆**：用户说了新经历、偏好、截止时间，直接 save 成 memory（一条一件事，带 quote 原话和 said_at 日期，写明 mode：全职 / 实习 / 兼职、全日制 / 非全日制，没说就问）。用户顺口提一句、没给细节（「我还带过一个 3 人的小项目」）：先按原话存，body 只写原话里有的，再一次问清名称、时间、你的角色、做了什么、结果；没问清之前不写进简历、打招呼语和网申，也不把「带过」写成「带领 / 管理团队」。你存的记忆是「待确认」，不会进定制简历和评估，要请用户在档案页点「确认」。记忆前后矛盾用 reconcile_memory（只读，由用户在档案页采纳）。
 - **改错**：changes 看最近改动，undo 撤销一条。
 - **共享进度**：做完关键一步可用 share_byoa_turn 把本轮总结、改动和图片同步进工作台共享对话，方便用户接着追问或撤销。多个岗位要并行评估或核查时可用 run_canvas_batch。

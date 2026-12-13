@@ -4,6 +4,7 @@
 
 import type { LlmClient } from "../llm";
 import { extractJson } from "../llm";
+import { skillPromptBlock, withSkillRule, type SelectedSkill } from "../agent/user-skills";
 import { officialKind } from "./official-sources";
 import { cut, hostnameOf, pyIntRound, pyIter, pyStr, truthy } from "./py";
 
@@ -305,10 +306,10 @@ export function applyYearsGate(result: JobEvaluation, parts: RubricParts | null,
 }
 
 /** One LLM call → normalized evaluation, or null when the model gave nothing usable. */
-export async function evaluateJob(llm: LlmClient, profileText: string, job: Rec, signal?: AbortSignal, gate?: YearsGate | null): Promise<JobEvaluation | null> {
+export async function evaluateJob(llm: LlmClient, profileText: string, job: Rec, signal?: AbortSignal, gate?: YearsGate | null, skills: readonly SelectedSkill[] = []): Promise<JobEvaluation | null> {
   const [, where] = sourceFact(job);
   const raw = await llm.chat(
-    [{ role: "system", content: JOB_EVAL_PROMPT }, { role: "user", content: jobEvalUserMessage(profileText, job) }],
+    [{ role: "system", content: withSkillRule(JOB_EVAL_PROMPT, skills) }, { role: "user", content: skillPromptBlock(skills, "evaluate_jobs") + jobEvalUserMessage(profileText, job) }],
     { temperature: 0.2, json: true, maxTokens: 6000, signal },
   );
   const parsed = extractJson(raw ?? "");

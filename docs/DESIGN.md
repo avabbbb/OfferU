@@ -57,7 +57,7 @@ changes(id, at, actor, summary, type, record_id, before JSON, after JSON, undone
 | memory | 职业记忆，一条一件事 | kind（experience / project / education / skill / award / preference / note）, title, body, start, end, tags |
 | job | 岗位和投递状态 | company, title, status（saved / applied / test / interview / offer / rejected / closed）, url, city, jd, notes, applied_at, source（来源站点）, images（页面图片链接）, tags（最多 12 个，每个 1–20 字，不重复；list 可用 tag 参数筛）, auto_tags（tags 里 Agent 自动打的：招聘类型、城市由代码定，方向和公司属性是模型推断；重拆 JD 只换这部分）, tags_muted（用户删掉的 Agent 标签，重拆不再加回）；截止日期不放这里，存 event kind=deadline |
 | event | 待办和日程 | title, kind（todo / deadline / test / interview）, at, done, job_id, notes, url（笔试、面试链接）, mail_stage（邮件同步写的同一阶段事项，用来把改期信并到原事项）。岗位进 rejected / closed 后，它未完成的事项不再进今天页 |
-| doc | 长文本 | kind（resume / apply_chat / email / review / research / evaluation / note / goal / panel / skill / insight）, title, body（Markdown）, job_id, template；kind=review 另有 questions 数组；goal / panel / skill / insight 均复用 records 表与可撤销 changes，无表结构迁移 |
+| doc | 长文本 | kind（resume / apply_chat / email / review / research / evaluation / note / goal / panel / skill / user_skill / insight）, title, body（Markdown）, job_id, template；kind=review 另有 questions 数组；goal / panel / skill / insight 均复用 records 表与可撤销 changes，无表结构迁移 |
 
 为什么这样设计：
 
@@ -73,6 +73,7 @@ changes(id, at, actor, summary, type, record_id, before JSON, after JSON, undone
 - `undo(change_id)`：把记录恢复到 before（删除的记录会重新插回原 id），并标记 `undone_at`。撤销本身也记一条 change，所以「撤销撤销」也行。
 - 同一个人对同一条记录连续做同一种修改（比如在编辑器里打字），10 分钟内合并成一条 change，撤销时回到第一次修改之前。
 - 界面不做确认弹窗。误操作的成本由撤销承担。
+- 定制技能（kind=user_skill）的启用只属于用户：Agent 写不了 enabled=true，Agent 改已启用技能的内容会自动停用；撤销同样过这道门，Agent 撤销一条改动若会让技能回到已启用（撤销用户的停用、撤销写入门的自动停用、撤销用户的删除）就返回 forbidden，用户本人撤销不受限。
 
 **需要点头的动作**（PRD §4）不通过工具直接执行：工具只生成草稿（比如网申最终答案、邮件正文），真正「发出去」的按钮在界面上，由用户点。批量删除（一次超过 3 条）返回「需要确认」，由界面弹一次确认。
 
@@ -107,6 +108,7 @@ changes(id, at, actor, summary, type, record_id, before JSON, after JSON, undone
 | run_role_intelligence / tailor_resume_grounded | 同级/+1/+2 岗位情报对标与原汤化原食四象限简历定制（带事实门控与官方简历物化） | ✓ |
 | sync_inbox_emails / prepare_interview / debrief_interview | 邮箱增量归档（歧义暂停）、基于证据与 Role Intelligence 的面试准备（只读）与四维面试复盘 | ✓ |
 | career_vault / career_specialty / career_schedule | Obsidian 风格 Career Vault 只读检索与双链阅读、自然语言个人求职专长（Specialties）与周期定时任务（Schedules） | ✓ |
+| user_skills | 应用内定制技能（doc kind=user_skill，「设置 › 技能」）：list / get / export / examples / preview / save / set_enabled / delete。挂到 tailor_resume、tailor_resume_grounded、evaluate_jobs、apply_answer、prepare_interview、模拟面试出题，运行时按公司 / 岗位自动选最多 2 份，这些工具的 `skills` 参数可在这一次换掉或关掉（`[]`），结果带 skills_used。只有用户本人能启用 / 删除，Agent 撤销也不能把技能重新启用（`agent/user-skills.ts`） | ✓ |
 
 工具的说明文字就是 Agent 看到的全部文档。每个工具的说明写清字段和枚举，Skill 只讲「什么时候用哪个工具」，不超过 4KB。
 

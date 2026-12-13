@@ -6,12 +6,14 @@
 // 追问成果：审稿挑出只写了动作、没写结果的句子（最多 3 句），先出一版之后才问；每句可以先不答。
 // 回答由模型整理成记忆草稿，一次给你看完，点一次「存进档案」全部写入；再用新成果只跑审稿改一下（不重新起草）。
 import { useEffect, useRef, useState } from "react";
+import useSWR from "swr";
 
 import { tool, type Job } from "@/lib/core";
 import { Sparkles } from "lucide-react";
 
 import { Button, Select } from "@/components/ui";
 import { captureImpact, tailorNotes, tailorResume, type ImpactDraft, type ImpactDropped, type TailorAsk, type TailorChecks, type TailorEdit, type TailorRoleIntelligenceSummary } from "@/lib/tailor";
+import { describeSkillsUsed, userSkillsApi, type SkillUsage } from "@/lib/userSkills";
 
 type Props = {
   docId: number; jobId: number | null; jobs: Job[]; disabled: boolean; onDone: (docId: number) => Promise<unknown>;
@@ -28,6 +30,7 @@ type Result = {
   job: number | null;
   checks?: TailorChecks | null;
   roleIntelligence?: TailorRoleIntelligenceSummary | null;
+  skillsUsed?: SkillUsage[];
 };
 const results = new Map<number, Result>();
 
@@ -42,6 +45,9 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
   const [grounding, setGrounding] = useState<TailorEdit[]>(() => saved?.grounding ?? []);
   const [checks, setChecks] = useState<TailorChecks | null>(() => saved?.checks ?? null);
   const [roleIntelligence, setRoleIntelligence] = useState<TailorRoleIntelligenceSummary | null>(() => saved?.roleIntelligence ?? null);
+  const [skillsUsed, setSkillsUsed] = useState<SkillUsage[]>(() => saved?.skillsUsed ?? []);
+  // 本次用哪些技能：auto = 按岗位自动选；none = 这次不用；数字 = 只用这一份。
+  const [skillChoice, setSkillChoice] = useState<string>("auto");
   const [kept, setKept] = useState<Set<number>>(new Set());
   // 追问：asks → 你回答 → drafts（给你看）→ 存进档案 → 可以再改一下
   const [asks, setAsks] = useState<TailorAsk[]>(() => saved?.asks ?? []);
@@ -54,6 +60,14 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
   useEffect(() => () => abort.current?.abort(), []);
   // 岗位列表晚于本组件到达时 picked 还是 null：退回第一个有 JD 的岗位（修「下拉是空的」）。
   const target = jobId ?? saved?.job ?? picked ?? withJd[0]?.id ?? null;
+  // 这个岗位会自动用哪几份技能、还有哪些已启用的可以换（设置 › 技能）。没有技能时不显示选择。
+  const { data: skillPreview } = useSWR(target ? ["user-skills-preview", "tailor_resume", target] : null,
+    () => userSkillsApi.preview("tailor_resume", target!), { revalidateOnFocus: false, shouldRetryOnError: false });
+  const skillCandidates = (skillPreview?.candidates ?? []).filter((c) => c.enabled);
+  const autoLabel = skillPreview?.selected?.length
+    ? skillPreview.selected.map((s) => `${s.name} v${s.version}`).join("、")
+    : "这个岗位没有匹配的";
+  useEffect(() => { setSkillChoice("auto"); }, [target]);
 
   const resetAsks = (next: TailorAsk[]) => {
     setAsks(next);
@@ -78,6 +92,7 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
     setGrounding([]);
     setChecks(null);
     setRoleIntelligence(null);
+    setSkillsUsed([]);
     setKept(new Set());
     resetAsks([]);
     results.delete(docId);
@@ -86,6 +101,7 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
     let edits: TailorEdit[] = [];
     let verified = null as TailorChecks | null;
     let riSummary = null as TailorRoleIntelligenceSummary | null;
+    let usedSkills: SkillUsage[] = [];
     let questions: TailorAsk[] = [];
     try {
       await tailorResume(docId, target, controller.signal, (event) => {
@@ -105,11 +121,13 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
           setChecks(verified);
           riSummary = event.role_intelligence ?? null;
           setRoleIntelligence(riSummary);
+          usedSkills = event.skills_used ?? [];
+          setSkillsUsed(usedSkills);
           resetAsks(questions);
         }
-      }, { reviewOnly });
+      }, skillChoice === "auto" ? { reviewOnly } : { reviewOnly, skills: skillChoice === "none" ? [] : [Number(skillChoice)] });
       if (written != null) {
-        results.set(written, { message: outcome ?? "", grounding: edits, asks: questions, job: target, checks: verified, roleIntelligence: riSummary });
+        results.set(written, { message: outcome ?? "", grounding: edits, asks: questions, job: target, checks: verified, roleIntelligence: riSummary, skillsUsed: usedSkills });
         await onDone(written);
       }
       setMessage(outcome ?? "连接断了，简历没动");
@@ -183,6 +201,14 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
             value={pickedValue != null ? String(pickedValue) : undefined} onValueChange={(v) => setPicked(Number(v))}
             options={withJd.map((job) => ({ value: String(job.id), label: job.label ?? [job.company, job.title].filter(Boolean).join(" · ") }))} />
         ) : <span className="tb-muted">先在岗位页贴上 JD，才能按岗位改</span>)}
+        {skillCandidates.length > 0 && (
+          <Select aria-label="这次用哪些技能" className="tb-select tb-skill-select" disabled={running} value={skillChoice} onValueChange={setSkillChoice}
+            options={[
+              { value: "auto", label: "技能：自动", description: autoLabel },
+              { value: "none", label: "技能：这次不用" },
+              ...skillCandidates.map((c) => ({ value: String(c.id), label: `技能：只用 ${c.name}`, description: `v${c.version}` })),
+            ]} />
+        )}
         {running ? (
           <>
             <span className="tb-progress ou-shimmer" role="status">{phase ?? "Agent 在写… " + chars + " 字"}</span>
@@ -196,6 +222,7 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
         )}
       </div>
       {message && <p className="tb-message" role="status">{message}</p>}
+      {skillsUsed.length > 0 && <p className="tb-message tb-skills-used" role="status" data-testid="tailor-skills-used">{describeSkillsUsed(skillsUsed)}</p>}
       {roleIntelligence && (
         <p className="tb-message" role="status">
           岗位对标（原汤化原食）：参考 {roleIntelligence.sample_count} 份样本（有效完整 JD {roleIntelligence.valid_full_jd_count} 份 · 置信度 {roleIntelligence.confidence}）
@@ -214,10 +241,13 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
           ))}
         </ul>
       )}
-      {checks && (checks.block.length > 0 || checks.warn.length > 0 || checks.unchecked || (checks.dropped?.length ?? 0) > 0 || (checks.rubric?.ai_fluff_hits?.length ?? 0) > 0) && (
+      {checks && ((checks.skill_gate?.removed.length ?? 0) > 0 || checks.block.length > 0 || checks.warn.length > 0 || checks.unchecked || (checks.dropped?.length ?? 0) > 0 || (checks.rubric?.ai_fluff_hits?.length ?? 0) > 0) && (
         <ul className="tb-list tb-checks" aria-label="改写结果核对">
-          <li className="tb-lead">程序把改好的简历逐行对了一遍档案和原简历，只提醒，简历没动：</li>
+          <li className="tb-lead">{(checks.skill_gate?.removed.length ?? 0) > 0 ? "程序把改好的简历逐行对了一遍档案和原简历：" : "程序把改好的简历逐行对了一遍档案和原简历，只提醒，简历没动："}</li>
           {checks.unchecked && <li>{checks.unchecked}</li>}
+          {(checks.skill_gate?.removed.length ?? 0) > 0 && (
+            <li className="tb-flag" data-tone="warn" data-testid="tailor-skill-gate">技能参与时，这些没有出处的数字说法已被删掉，没写进简历：{checks.skill_gate!.removed.join("；")}</li>
+          )}
           {checks.block.map((check, i) => (
             <li key={"b" + i} className="tb-flag" data-tone="block">「{check.line}」{check.detail}，投之前请改掉或补进档案</li>
           ))}

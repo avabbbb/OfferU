@@ -499,6 +499,12 @@ export const TOOL_SPECS: ToolSpec[] = [
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "skills": {
+          "anyOf": [{ "items": { "type": "string" }, "type": "array" }, { "type": "null" }],
+          "default": null,
+          "description": "本次用哪些定制技能（设置 › 技能里挂到这一步的写法指导）：不传 = 按岗位公司 / 岗位自动选（最多 2 份）；[] = 这次不用；[\"技能名\" 或 \"技能 id\"] = 只用这几份。只认已启用的技能。",
+          "title": "Skills"
+        },
         "id": {
           "anyOf": [
             {
@@ -675,6 +681,12 @@ export const TOOL_SPECS: ToolSpec[] = [
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "skills": {
+          "anyOf": [{ "items": { "type": "string" }, "type": "array" }, { "type": "null" }],
+          "default": null,
+          "description": "本次用哪些定制技能（设置 › 技能里挂到这一步的写法指导）：不传 = 按岗位公司 / 岗位自动选（最多 2 份）；[] = 这次不用；[\"技能名\" 或 \"技能 id\"] = 只用这几份。只认已启用的技能。",
+          "title": "Skills"
+        },
         "ids": {
           "anyOf": [
             {
@@ -716,6 +728,12 @@ export const TOOL_SPECS: ToolSpec[] = [
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "skills": {
+          "anyOf": [{ "items": { "type": "string" }, "type": "array" }, { "type": "null" }],
+          "default": null,
+          "description": "本次用哪些定制技能（设置 › 技能里挂到这一步的写法指导）：不传 = 按岗位公司 / 岗位自动选（最多 2 份）；[] = 这次不用；[\"技能名\" 或 \"技能 id\"] = 只用这几份。只认已启用的技能。",
+          "title": "Skills"
+        },
         "job_id": {
           "description": "岗位 id（要有 JD）",
           "title": "Job Id",

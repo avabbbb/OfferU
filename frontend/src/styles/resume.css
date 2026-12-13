@@ -142,7 +142,8 @@
 .tb-select { flex: 1 1 12rem; min-width: 0; max-width: 22rem; }
 .tb-action { min-height: 2.75rem; }
 .tb-go svg { color: var(--ou-tone-purple-dot); }
-.tb-progress { flex: 1; min-width: 0; }
+/* 进度文字至少留 8rem，不够就整行换下去，不会被下拉挤成一字一行。 */
+.tb-progress { flex: 1 1 8rem; min-width: 0; }
 .tb-muted { color: var(--ou-text-tertiary); }
 .tb-message { margin: 0; color: var(--ou-text-primary); white-space: pre-line; }
 .tb-list { display: flex; flex-direction: column; gap: var(--ou-space-1); margin: 0; padding: var(--ou-space-3); border-radius: var(--ou-radius-card); background: var(--ou-bg-control); list-style: none; }

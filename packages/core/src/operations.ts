@@ -35,6 +35,7 @@ import type {
 import { CoreError } from "./types";
 import { checkAsks, normalizeResumeDoc } from "./resume/doc";
 import { checkStyle, LEGACY_TEMPLATE } from "./resume/style";
+import { userSkillUndoGate, userSkillWriteGate } from "./agent/user-skills";
 
 type Args = Record<string, unknown>;
 
@@ -536,6 +537,12 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
       throw new CoreError("只有用户本人能启用个人/第三方技能（status=active），Agent 只能创建或更新 draft/verified 草案。", "forbidden");
     }
   }
+  // 定制技能（user_skill）：只有用户本人能启用；Agent 改已启用技能的内容会把它停用（agent/user-skills.ts）。
+  if (type === "doc") {
+    const gate = userSkillWriteGate(data, existing, ctx.actor);
+    if (gate.note) notes = [...notes, gate.note];
+    data = { ...data, ...gate.patch };
+  }
   // Resume docs keep doc.resume as the source of truth and derive body from it (Python _with_resume).
   if (type === "doc") data = normalizeResumeDoc(data, typeof existing?.kind === "string" ? existing.kind : undefined);
   const verb = type === "event" && data.done === true && id !== undefined ? "完成" : id === undefined ? "新建" : "更新";
@@ -684,6 +691,8 @@ async function undoChangeUnsafe(store: CoreStore, args: Args, ctx: CoreContext):
   if (stable(plain(current)) !== stable(row.after)) {
     throw new CoreError("这条记录在这次改动之后又被改过，撤销会盖掉后面的改动；请先撤销更新的那条", "conflict");
   }
+  // 定制技能：撤销不能成为 Agent 绕过「只有用户能启用」的后门。
+  if (row.type === "doc") userSkillUndoGate(row.before, current, ctx.actor);
   if (row.before === null) {
     await store.remove(row.type, row.record_id);
   } else {

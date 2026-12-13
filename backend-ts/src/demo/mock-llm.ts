@@ -6,7 +6,14 @@
 //   - provider = "demo-mock"，model = "scripted"（运行记录、trace 里能看到）；
 //   - 评估报告正文第一行写明「【演示 mock 模型生成，非真实评估】」。
 // 简历要点只从提示词里列出的已确认记忆原文逐字摘取，不编任何数字或经历，所以事实门控照常生效。
+//
+// 定制简历（2026-12-13，应用内定制技能）：起草步骤原样返回「现在的简历」（空简历就用档案原文拼一份），
+// 审稿步骤不给修改、只在 notes 里写明 mock 和这次读到的技能名 / 版本。不改写，所以不会凭空多出数字。
+//
+// 提示词捕获（只给测试 / 演示用）：每次调用按步骤记一条到 `prompts`（内存里，最多 50 条）；
+// 设了 OFFERU_DEMO_PROMPT_LOG=<文件> 时再追加一行 JSONL，用来留证据：技能文本进了哪一步的提示词。
 
+import { appendFileSync } from "node:fs";
 import type { LlmChatOptions, LlmClient, LlmMessage } from "@offeru/core";
 
 export const DEMO_MOCK_PROVIDER = "demo-mock";
@@ -129,17 +136,86 @@ function evaluation(all: string): Record<string, unknown> {
   };
 }
 
+/** 起草：原样返回「现在的简历」；空的就用「档案和经历」原文拼一份（只摘原文，不编）。 */
+function tailorDraft(user: string): string {
+  const current = /## 现在的简历\n([\s\S]*)$/.exec(user)?.[1]?.trim() ?? "";
+  if (current.startsWith("# ") && current.includes("\n## ")) return current;
+  const facts = /## 档案和经历（唯一的事实来源）\n([\s\S]*?)\n\n## 现在的简历/.exec(user)?.[1] ?? "";
+  const name = /^name: (.+)$/m.exec(facts)?.[1]?.trim() || "我的简历";
+  const blocks = facts.split(/\n\n+/).filter((b) => b.startsWith("["));
+  const lines = [`# ${name}`, "", "## 经历", ""];
+  for (const block of blocks) {
+    const [headLine, ...rest] = block.split("\n");
+    lines.push(`### ${headLine.replace(/^\[[^\]]+\]\s*/, "")}`);
+    for (const line of rest) if (line.trim() && !line.startsWith("（")) lines.push(`- ${line.replace(/^\s*[-*•]\s*/, "").trim()}`);
+    lines.push("");
+  }
+  return lines.join("\n").trim();
+}
+
+/** 提示词里 <user_skill name=… version=…> 的名字和版本。 */
+export function skillsInPrompt(text: string): Array<{ name: string; version: string }> {
+  return [...text.matchAll(/<user_skill name="([^"]*)" version="([^"]*)"/g)].map((m) => ({ name: m[1], version: m[2] }));
+}
+
+/** 审稿：不改，notes 写明 mock 和读到的技能。 */
+function tailorReview(user: string): Record<string, unknown> {
+  const skills = skillsInPrompt(user);
+  const skillNote = skills.length
+    ? `读到技能 ${skills.map((s) => `「${s.name}」v${s.version}`).join("、")}，mock 不据此改写`
+    : "这次没有技能";
+  return {
+    edits: [],
+    notes: {
+      关键词: `${DEMO_MOCK_BANNER} 没有改动`,
+      岗位角度: skillNote,
+      动作和结果: "mock 不改写，要点保持档案原文",
+      语气: "无",
+    },
+    asks: [],
+  };
+}
+
+export type CapturedPrompt = { step: string; at: string; skills: Array<{ name: string; version: string }>; messages: LlmMessage[] };
+
+function stepOf(system: string, all: string): string {
+  if (system.startsWith("你是岗位信息整理助手")) return "parse_job";
+  if (system.startsWith("你是简历编辑")) return "tailor_draft";
+  if (system.startsWith("你是简历审稿人")) return "tailor_review";
+  if (all.includes("四象限映射规则")) return "tailor_grounded_mapping";
+  if (all.includes("Role Intelligence")) return "role_intelligence";
+  return "evaluate";
+}
+
 export class DemoMockLlm implements LlmClient {
   readonly local = true;
   readonly provider = DEMO_MOCK_PROVIDER;
   readonly model = "scripted";
   /** 本进程答过多少次（trace 用）。 */
   calls = 0;
+  /** 最近的提示词（只给测试 / 演示留证据用，最多 50 条）。 */
+  readonly prompts: CapturedPrompt[] = [];
+
+  constructor(private readonly promptLog: string | null = null) {}
+
+  private capture(step: string, messages: LlmMessage[], all: string): void {
+    const entry: CapturedPrompt = { step, at: new Date().toISOString(), skills: skillsInPrompt(all), messages: messages.map((m) => ({ ...m })) };
+    this.prompts.push(entry);
+    if (this.prompts.length > 50) this.prompts.shift();
+    if (this.promptLog) {
+      try { appendFileSync(this.promptLog, JSON.stringify(entry) + "\n"); } catch { /* 证据日志写不了不影响演示 */ }
+    }
+  }
 
   async chat(messages: LlmMessage[], _options: LlmChatOptions = {}): Promise<string | null> {
     this.calls += 1;
     const system = String(messages[0]?.content ?? "");
     const all = messages.map((m) => String(m.content)).join("\n");
+    const step = stepOf(system, all);
+    this.capture(step, messages, all);
+    const userText = messages.slice(1).filter((m) => m.role === "user").map((m) => String(m.content)).join("\n");
+    if (step === "tailor_draft") return tailorDraft(userText);
+    if (step === "tailor_review") return JSON.stringify(tailorReview(userText));
     if (system.startsWith("你是岗位信息整理助手")) {
       const user = messages.slice(1).map((m) => String(m.content)).join("\n");
       const source = /<untrusted_data[^>]*>\n?([\s\S]*?)\n?<\/untrusted_data>/.exec(user)?.[1] ?? user;

@@ -57,7 +57,7 @@ describe("TailorBar 追问成果", () => {
     expect(capture).toHaveBeenCalledWith([{ old: asks[0].old, question: asks[0].question, answer: "三个月涨粉大概 2 万" }], 3);
     expect(screen.getByText("+ 三个月涨粉大概 2 万")).toBeInTheDocument();
     expect(screen.getByText(/没记：「很多人」，原话没有具体结果/)).toBeInTheDocument();
-    expect(save).not.toHaveBeenCalled();
+    expect(save.mock.calls.filter(([name]) => name !== "user_skills")).toHaveLength(0); // 技能预览（只读）不算写入
 
     fireEvent.click(screen.getByRole("button", { name: "存进档案" }));
     await screen.findByText("已存进档案，可在最近改动里撤销。");
@@ -81,7 +81,7 @@ describe("TailorBar 追问成果", () => {
     fireEvent.click(screen.getByRole("button", { name: "先不答" }));
     expect(screen.queryByText("活动来了多少人？")).toBeNull();
     expect(capture).not.toHaveBeenCalled();
-    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls.filter(([name]) => name !== "user_skills")).toHaveLength(1);
     expect(save).toHaveBeenCalledWith("save", { type: "doc", id: 41, data: { pending_asks: null } });
   });
 
@@ -103,7 +103,7 @@ describe("TailorBar 追问成果", () => {
     await screen.findByText(/标了「留意」的请看一眼再存/);
     const note = screen.getByText("（留意：" + flags.join("；") + "）");
     expect(note).toHaveAttribute("data-tone", "warn");
-    expect(save).not.toHaveBeenCalled();
+    expect(save.mock.calls.filter(([name]) => name !== "user_skills")).toHaveLength(0); // 技能预览（只读）不算写入
 
     fireEvent.click(screen.getByRole("button", { name: "存进档案" }));
     await screen.findByText("已存进档案，可在最近改动里撤销。");

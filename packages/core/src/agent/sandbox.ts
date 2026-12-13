@@ -42,6 +42,7 @@ export const READ_ONLY_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = 
   dynamic_panel: new Set(["list"]),
   career_specialty: new Set(["list", "export"]),
   career_schedule: new Set(["list"]),
+  user_skills: new Set(["list", "get", "export", "examples", "preview"]),
 };
 
 export function isSandboxMode(value: unknown): value is SandboxMode {

@@ -4,6 +4,7 @@
 
 import { runTailor, type TailorEvent } from "../resume/tailor";
 import { CoreError, type Json, type StoredRecord } from "../types";
+import { parseSkillOverride } from "../agent/user-skills";
 import type { ToolDeps } from "./deps";
 
 type Args = Record<string, unknown>;
@@ -41,6 +42,7 @@ export async function tailorResume(deps: ToolDeps, args: Args): Promise<Json> {
     actor: deps.ctx.actor,
     signal: deps.signal,
     context: () => deps.ctx,
+    skills: parseSkillOverride(args.skills),
   }, doc.id, jobId, { reviewOnly: args.review_only === true })) {
     if (event.type === "error" && event.conflict) throw new CoreError(`${event.message.split("；")[0]}；按最新内容再调一次 tailor_resume`, "conflict");
     if (event.type === "error") throw new CoreError(event.message, event.message.includes("正在改写") ? "conflict" : "invalid");
@@ -65,6 +67,8 @@ export async function tailorResume(deps: ToolDeps, args: Args): Promise<Json> {
       ...(done.checks.rubric ? { rubric: done.checks.rubric } : {}),
     },
     ...(done.role_intelligence ? { role_intelligence: done.role_intelligence } : {}),
+    skills_used: done.skills_used ?? [],
+    ...(done.checks.skill_gate?.removed.length ? { skill_gate: done.checks.skill_gate } : {}),
     rounds: done.rounds.map((round) => ({ round: round.round, applied: round.applied.length, skipped: round.skipped.length, error: round.error ?? null })),
     chars: done.body.length,
     next: done.checks.block.length
