@@ -219,3 +219,7 @@ cd frontend && npm run design:audit && npm run design:audit:test && npm run type
 ## License
 
 [MIT](./LICENSE)
+
+## 演示：招聘线索主路径（DEMO / 合成数据）
+
+`bash scripts/demo/start.sh` 一键在临时目录装好合成人设「张测试」和演示种子、用 mock 模型启动前后端。前置条件、三分钟演示路线、mock 与实测说明、已知限制见 [docs/demo/README.md](docs/demo/README.md)。

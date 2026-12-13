@@ -190,8 +190,15 @@ describe("cold-start friction", () => {
   it("warns when an agent marks a job applied, and when experience has no mode", async () => {
     const post = appWith(null);
     const job = (await post("save", { type: "job", data: { company: "米哈游", title: "AI应用产品经理" } })).record;
+    // 2026-12-09 决策：Agent 改成「已投递」不直接生效，返回需用户确认并把投递交还给用户本人
     const agent = await post("save", { type: "job", id: job.id, data: { status: "applied" } }, "agent");
-    expect(String(agent.warning)).toContain("用户本人");
+    expect(agent.status).toBe("needs_confirmation");
+    expect(agent.record.status).toBe("saved");
+    expect(String(agent.message)).toContain("用户本人");
+    // 用户明确说自己投了：照常记已投递，并保留 saveWarning 的提醒
+    const said = await post("save", { type: "job", id: job.id, data: { status: "applied" }, user_said: "我已经投了" }, "agent");
+    expect(said.record.status).toBe("applied");
+    expect(String(said.warning)).toContain("用户本人");
     const user = await post("save", { type: "job", id: job.id, data: { status: "test" } });
     expect(user.warning).toBeUndefined();
     const mem = await post("save", { type: "memory", data: { kind: "experience", title: "带过一个 3 人的小项目", body: "待补", quote: "对了我还带过一个 3 人的小项目" } }, "agent");

@@ -1,0 +1,162 @@
+// 【DEMO / mock 模型】演示闭环用的确定性脚本模型（2026-12-09，里程碑 2）。
+//
+// 只在显式设置 OFFERU_DEMO_LLM=mock 时启用（llm-env.ts），绝不作为默认；配了真实模型时也不会被用到。
+// 它不调用任何外部服务，按提示词类型给出固定格式的回答，让浏览器 / CLI 演示在没有模型 key 时也能把
+// 录入 → 评估 → 带证据简历要点 → 面试题 → 待投 走通。所有产出都标了「mock」：
+//   - provider = "demo-mock"，model = "scripted"（运行记录、trace 里能看到）；
+//   - 评估报告正文第一行写明「【演示 mock 模型生成，非真实评估】」。
+// 简历要点只从提示词里列出的已确认记忆原文逐字摘取，不编任何数字或经历，所以事实门控照常生效。
+
+import type { LlmChatOptions, LlmClient, LlmMessage } from "@offeru/core";
+
+export const DEMO_MOCK_PROVIDER = "demo-mock";
+export const DEMO_MOCK_BANNER = "【演示 mock 模型生成，非真实评估】";
+
+/** Latin words and CJK bigrams. */
+function grams(text: string): Set<string> {
+  const t = text.toLowerCase();
+  const out = new Set<string>();
+  for (const m of t.matchAll(/[a-z][a-z0-9+#.-]{1,}/g)) out.add(m[0]);
+  for (const run of t.match(/[\u4e00-\u9fff]+/g) ?? []) for (let i = 0; i + 1 < run.length; i++) out.add(run.slice(i, i + 2));
+  return out;
+}
+
+function hits(a: string, b: string): number {
+  const gb = grams(b);
+  let n = 0;
+  for (const w of grams(a)) if (gb.has(w)) n += 1;
+  return n;
+}
+
+const numbered = /^\s*\d{1,2}\s*[、.，,)）]\s*(.+?)[；;。]?\s*$/;
+
+/** 「岗位职责」「任职要求」下面的编号行。 */
+function jdSections(text: string): { responsibilities: string[]; hard_reqs: string[] } {
+  const out = { responsibilities: [] as string[], hard_reqs: [] as string[] };
+  let bucket: keyof typeof out | null = null;
+  for (const raw of text.replace(/\r\n/g, "\n").split("\n")) {
+    const line = raw.trim();
+    if (/^(岗位职责|职位描述|工作内容)/.test(line)) { bucket = "responsibilities"; continue; }
+    if (/^(任职要求|职位要求|岗位要求)/.test(line)) { bucket = "hard_reqs"; continue; }
+    const m = numbered.exec(line);
+    if (m && bucket) out[bucket].push(m[1].trim());
+  }
+  return out;
+}
+
+/** 第一行「公司（演示种子）岗位（城市）」。 */
+function head(text: string): { company?: string; title?: string; city?: string } {
+  const first = text.replace(/\r\n/g, "\n").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+  const m = /^(.+?（演示种子）)\s*(.+?)(?:（([^）]+)）)?$/.exec(first) ?? /^(\S+)\s+(.+?)(?:（([^）]+)）)?$/.exec(first);
+  if (!m) return { title: first.slice(0, 40) };
+  return { company: m[1].trim(), title: m[2].trim(), ...(m[3] ? { city: m[3].trim() } : {}) };
+}
+
+type Memory = { id: number; kind: string; title: string; body: string };
+
+/** 提示词里的「- memory #12 [project] 标题：正文」。 */
+function memoriesIn(text: string): Memory[] {
+  const out: Memory[] = [];
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = /^- memory #(\d+) \[(\w+)\] (.*?)：(.*)$/.exec(lines[i]);
+    if (!m) continue;
+    // 正文可能多行（「- 访谈 20 名同学…」），一直读到下一条 memory 或空行
+    const body = [m[4]];
+    for (let j = i + 1; j < lines.length && !/^- memory #\d+/.test(lines[j]) && lines[j].trim() && !/^===/.test(lines[j]); j += 1) body.push(lines[j]);
+    out.push({ id: Number(m[1]), kind: m[2], title: m[3], body: body.join("\n") });
+  }
+  return out;
+}
+
+function points(body: string): string[] {
+  return body.split("\n").map((l) => l.replace(/^\s*[-*•]\s*/, "").replace(/（原话：.*）$/, "").trim()).filter((l) => [...l].length >= 4);
+}
+
+function mapping(all: string): Record<string, unknown> {
+  const jd = /目标岗位 JD 原文：([\s\S]*?)\n\nRole Intelligence/.exec(all)?.[1] ?? all;
+  const sections = jdSections(jd);
+  const reqs = [...sections.hard_reqs, ...sections.responsibilities].filter((r) => !/届|在校生|本科|学历/.test(r));
+  const memories = memoriesIn(all).filter((m) => m.kind !== "education");
+  const rows: Array<Record<string, unknown>> = [];
+  const bullets: string[] = [];
+  const asks: string[] = [];
+  for (const requirement of reqs.slice(0, 6)) {
+    let best: { m: Memory; line: string; score: number } | null = null;
+    for (const m of memories) {
+      for (const line of points(m.body)) {
+        const score = hits(requirement, `${m.title}\n${line}`);
+        if (!best || score > best.score) best = { m, line, score };
+      }
+    }
+    if (best && best.score >= 2) {
+      rows.push({
+        requirement,
+        quadrant: best.score >= 3 ? "full_match" : "partial_match",
+        matched_memory_ids: [best.m.id],
+        authentic_phrasing: best.line.slice(0, 20),
+        scoped_bullet: best.line,
+      });
+      if (!bullets.includes(best.line)) bullets.push(best.line);
+    } else {
+      const question = `档案里没找到和「${requirement}」对应的经历：你有相关经历吗？有的话具体做了什么？`;
+      rows.push({ requirement, quadrant: "gap_important", matched_memory_ids: [], authentic_phrasing: "", scoped_bullet: "", follow_up_question: question });
+      asks.push(question);
+    }
+  }
+  return { quadrant_mapping: rows, tailored_bullets: bullets, socratic_asks: asks.slice(0, 3) };
+}
+
+function evaluation(all: string): Record<string, unknown> {
+  const sections = jdSections(all);
+  const reqs = [...sections.responsibilities, ...sections.hard_reqs].filter((r) => !/届|在校生|本科|学历/.test(r));
+  const questions = reqs.slice(0, 3).map((r) => `讲一次你和「${r}」相关的真实经历：你具体做了什么、结果怎样`);
+  while (questions.length < 3) questions.push("挑一段最能代表你的经历，讲清背景、你的动作和结果");
+  return {
+    breakdown: { hard: 22, core: 22, evidence: 14, industry: 8, expression: 7 },
+    reasons: ["JD 的需求调研、数据分析要求在档案里有对应经历（mock 判断）", "大模型相关只有课程项目，深度待面试验证（mock 判断）", "城市与目标方向相符（mock 判断）"],
+    greeting: "",
+    markdown: [
+      `# 结论`,
+      `${DEMO_MOCK_BANNER} 可以投，先补齐面试证据。 [inference]`,
+      "## 岗位摘要",
+      "演示种子线索，未核验。 [inference]",
+      "## 面试准备",
+      ...questions.map((q) => `- ${q}`),
+      "## 反问",
+      "- 团队怎么衡量这个岗位的产出质量",
+    ].join("\n"),
+  };
+}
+
+export class DemoMockLlm implements LlmClient {
+  readonly local = true;
+  readonly provider = DEMO_MOCK_PROVIDER;
+  readonly model = "scripted";
+  /** 本进程答过多少次（trace 用）。 */
+  calls = 0;
+
+  async chat(messages: LlmMessage[], _options: LlmChatOptions = {}): Promise<string | null> {
+    this.calls += 1;
+    const system = String(messages[0]?.content ?? "");
+    const all = messages.map((m) => String(m.content)).join("\n");
+    if (system.startsWith("你是岗位信息整理助手")) {
+      const user = messages.slice(1).map((m) => String(m.content)).join("\n");
+      const source = /<untrusted_data[^>]*>\n?([\s\S]*?)\n?<\/untrusted_data>/.exec(user)?.[1] ?? user;
+      const body = source;
+      const deadline = /截止(?:日期|时间)[：:]\s*(\d{4}-\d{2}-\d{2})/.exec(source)?.[1];
+      return JSON.stringify({ ...head(body), ...(deadline ? { deadline } : {}), posting: jdSections(source) });
+    }
+    if (all.includes("四象限映射规则")) return JSON.stringify(mapping(all));
+    if (all.includes("Role Intelligence")) {
+      return JSON.stringify({
+        common_ground: [{ skill: "需求调研与 PRD 撰写", evidence_note: "mock" }],
+        role_delta: [],
+        senior_benchmark: [],
+        evidence_gaps: [],
+        capability_matrix: [],
+      });
+    }
+    return JSON.stringify(evaluation(all));
+  }
+}

@@ -30,11 +30,28 @@ export interface InterviewPrepPlan {
   self_intro_points: string[];
   /** Questions this job is likely to ask: the evaluation report's 「面试准备」 section, else one per JD requirement. */
   likely_questions: string[];
+  /**
+   * likely_questions 逐题带证据（演示闭环 M2）：evidence_jd 是这道题对应的 JD 原文片段（找不到为 null），
+   * memory_ids 是能用来回答它的已确认经历 id（带证据定制简历时映射到同一要求的经历优先）。
+   */
+  likely_questions_detail: InterviewQuestionDetail[];
   candidate_questions: string[];
   evaluation_doc_id: number | null;
   /** The plan is read-only: what the caller does with it. */
   next: string;
   generated_at: string;
+}
+
+export interface InterviewQuestionDetail {
+  question: string;
+  /** 题目从哪来：evaluation＝评估报告「面试准备」；jd＝按 JD 要求逐条出 */
+  source: "evaluation" | "jd";
+  /** 对应的 JD 原文片段（逐字取自 job.jd；JD 里找不到时取拆出来的要求），没有对应要求为 null */
+  evidence_jd: string | null;
+  /** 可以拿来回答这道题的已确认经历 id */
+  memory_ids: number[];
+  /** 这些经历的标题，方便界面直接显示 */
+  memory_titles: string[];
 }
 
 /** Bullet lines of one `## 标题` section of a Markdown report, tags like [inference S2] stripped. */
@@ -70,6 +87,76 @@ function grams(text: string): Set<string> {
   for (const m of t.matchAll(/[a-z][a-z0-9+#.-]{1,}/g)) out.add(m[0]);
   for (const run of t.match(/[\u4e00-\u9fff]+/g) ?? []) for (let i = 0; i + 1 < run.length; i++) out.add(run.slice(i, i + 2));
   return out;
+}
+
+/** a 的双字组 / 英文词里有多少比例出现在 b 里（0–1）。 */
+function overlap(a: string, b: Set<string>): number {
+  const g = grams(a);
+  if (!g.size) return 0;
+  let hit = 0;
+  for (const w of g) if (b.has(w)) hit += 1;
+  return hit / g.size;
+}
+
+/** JD 原文的逐行片段（去掉编号和行尾标点），给面试题找出处用。 */
+function jdLines(job: StoredRecord): string[] {
+  return String(job.jd ?? "").replace(/\r\n/g, "\n").split("\n")
+    .map((line) => line.trim().replace(/^\d{1,2}\s*[、.，,)）]\s*/, "").replace(/[；;。]$/, "").trim())
+    .filter((line) => [...line].length >= 4 && !/^【.*】$/.test(line) && !/^(岗位职责|任职要求|职位描述|职位要求)[：:]?$/.test(line));
+}
+
+/**
+ * 每道题配证据：JD 原文里和题目重合最多的一行（≥2 个共同词组）作 evidence_jd；
+ * 回答它的经历：带证据定制简历里映射到同一要求的经历优先，其次是和题目 / 要求字面重合的已确认经历（最多 2 条）。
+ */
+function questionEvidence(
+  questions: string[],
+  source: InterviewQuestionDetail["source"],
+  job: StoredRecord,
+  requirements: string[],
+  facts: StoredRecord[],
+  grounded: Array<{ requirement: string; memory_ids: number[] }>,
+): InterviewQuestionDetail[] {
+  const lines = jdLines(job);
+  const candidates = [...lines, ...requirements.filter((req) => !lines.some((line) => line.includes(req)))];
+  const factIds = new Set(facts.map((m) => m.id));
+  const titleOf = new Map(facts.map((m) => [m.id, String(m.title ?? `记忆 #${m.id}`)]));
+  return questions.map((question) => {
+    const qGrams = grams(question);
+    let best: string | null = null;
+    let bestHits = 0;
+    for (const line of candidates) {
+      let hits = 0;
+      for (const w of grams(line)) if (qGrams.has(w)) hits += 1;
+      if (hits > bestHits) { bestHits = hits; best = line; }
+    }
+    const evidenceJd = bestHits >= 2 ? best : null;
+    const ids: number[] = [];
+    if (evidenceJd) {
+      const target = grams(evidenceJd);
+      for (const row of grounded) {
+        if (overlap(row.requirement, target) < 0.4 && overlap(evidenceJd, grams(row.requirement)) < 0.4) continue;
+        for (const id of row.memory_ids) if (factIds.has(id) && !ids.includes(id)) ids.push(id);
+      }
+    }
+    if (ids.length < 2) {
+      const about = grams([question, evidenceJd].filter(Boolean).join("\n"));
+      const ranked = facts
+        .filter((m) => m.kind !== "education" && !ids.includes(m.id))
+        .map((m) => {
+          let hits = 0;
+          for (const w of grams(`${String(m.title ?? "")}\n${String(m.body ?? "")}`)) if (about.has(w)) hits += 1;
+          return { id: m.id, hits };
+        })
+        .filter((x) => x.hits >= 3)
+        .sort((a, b) => b.hits - a.hits || b.id - a.id);
+      for (const x of ranked) {
+        if (ids.length >= 2) break;
+        ids.push(x.id);
+      }
+    }
+    return { question, source, evidence_jd: evidenceJd, memory_ids: ids, memory_titles: ids.map((id) => titleOf.get(id) ?? `记忆 #${id}`) };
+  });
 }
 
 export interface InterviewDebriefAnalysis {
@@ -181,6 +268,15 @@ export async function buildInterviewPrepPlan(store: CoreStore, jobId: number): P
     ? fromReport.slice(0, 8)
     : requirements.slice(0, 6).map((req) => `结合你的经历谈谈：${req}`);
 
+  // 带证据定制简历（tailor_resume_grounded）存下的「要求 → 经历」映射，给面试题找经历时优先用。
+  const groundedDoc = [...jobDocs].sort((a, b) => b.id - a.id).find((d) => d.kind === "resume" && Array.isArray(d.grounded_evidence));
+  const grounded = ((groundedDoc?.grounded_evidence ?? []) as Array<Record<string, unknown>>)
+    .filter((row) => typeof row.requirement === "string" && Array.isArray(row.memory_ids))
+    .map((row) => ({ requirement: String(row.requirement), memory_ids: (row.memory_ids as unknown[]).filter((id): id is number => typeof id === "number") }));
+  const likelyDetail = questionEvidence(likelyQuestions, fromReport.length ? "evaluation" : "jd", job, requirements, confirmedFacts, grounded);
+  // JD 逐条出的题，题目本身就是从那条要求来的：证据就是那条要求。
+  if (!fromReport.length) likelyDetail.forEach((item, index) => { item.evidence_jd = item.evidence_jd ?? requirements[index] ?? null; });
+
   const askBack = reportSection(evaluationBody, "反问");
   const candidateQuestions = askBack.length ? askBack.slice(0, 5) : [
     `围绕「${String(job.title ?? "该岗位")}」前 90 天最重要的交付指标是什么？`,
@@ -198,6 +294,7 @@ export async function buildInterviewPrepPlan(store: CoreStore, jobId: number): P
     focus_areas: focusAreas,
     self_intro_points: selfIntroPoints,
     likely_questions: likelyQuestions,
+    likely_questions_detail: likelyDetail,
     candidate_questions: candidateQuestions,
     evaluation_doc_id: evaluationDoc?.id ?? null,
     next: "这是只读方案，库里什么都没写：按它整理成面试题文档后 save(type=doc, data={kind:\"note\", job_id, title:\"面试准备 · …\", body})；只用已确认的经历，缺的标【待补：…】。"

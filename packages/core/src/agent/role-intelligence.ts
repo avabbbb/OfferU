@@ -1101,6 +1101,20 @@ export async function materializeGroundedResumeDoc(
       resume,
       role_intelligence_doc_id: result.role_intelligence_doc_id,
       pending_asks: asks,
+      // 每条写进简历的要点对应哪条 JD 要求、哪段已确认经历（岗位详情的「带证据定制」和面试题证据都读它）。
+      grounded_evidence: result.quadrant_mapping
+        .filter((row) => (row.quadrant === "full_match" || row.quadrant === "partial_match") && (row.matched_memory_ids ?? []).some((id) => byId.has(id)))
+        .map((row) => {
+          const ids = (row.matched_memory_ids ?? []).filter((id) => byId.has(id));
+          const bullet = normBullet(String(row.scoped_bullet ?? ""));
+          return {
+            requirement: String(row.requirement ?? ""),
+            quadrant: row.quadrant,
+            bullet: [...bulletsFor.values()].some((list) => list.includes(bullet)) ? bullet : "",
+            memory_ids: ids,
+            memory_titles: ids.map((id) => String(byId.get(id)?.title ?? `记忆 #${id}`)),
+          };
+        }),
     },
   }, ctx);
   result.resume_doc_id = savedDoc.record.id;

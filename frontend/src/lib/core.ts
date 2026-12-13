@@ -5,8 +5,12 @@ import useSWR, { mutate as globalMutate } from "swr";
 import {
   EVENT_KIND,
   JOB_STATUS,
+  LEAD_STATUS,
+  LEAD_VERIFICATION,
+  LEAD_VERIFICATION_HINT,
   MEMORY_MODE,
   type EventKind,
+  type LeadVerification,
   type JobStatus,
   type MemoryKind,
 } from "@offeru/core";
@@ -17,7 +21,7 @@ import { bridgeActive, bridgeHeaders } from "@/lib/bridge";
 import { DEMO_TOOL_NAMES, demoTool } from "@/lib/demo/tools";
 import { SHOWCASE } from "@/lib/showcase";
 
-export { EVENT_KIND, JOB_STATUS, MEMORY_MODE, type EventKind, type JobStatus, type MemoryKind };
+export { EVENT_KIND, JOB_STATUS, LEAD_STATUS, LEAD_VERIFICATION, LEAD_VERIFICATION_HINT, MEMORY_MODE, type EventKind, type JobStatus, type LeadVerification, type MemoryKind };
 
 type Base = { id: number; type: string; job_id: number | null; created_at: string; updated_at: string; label?: string };
 export type Posting = {
@@ -25,7 +29,11 @@ export type Posting = {
   responsibilities?: string[]; hard_reqs?: string[]; soft_reqs?: string[]; keywords?: string[]; essence?: string;
   collaborators?: string[]; evidence?: Array<{ req: string; need: string }>;
 };
-export type Job = Base & { company?: string; title?: string; status: JobStatus; url?: string; city?: string; jd?: string; notes?: string; applied_at?: string; score?: number; reasons?: string[]; greeting?: string; posting?: Posting; tags?: string[]; auto_tags?: string[]; tags_muted?: string[]; source?: string; source_job_id?: string; canonical_key?: string; also_seen_on?: number[] };
+export type Job = Base & { company?: string; title?: string; status: JobStatus; url?: string; city?: string; jd?: string; notes?: string; applied_at?: string; score?: number; reasons?: string[]; greeting?: string; posting?: Posting; tags?: string[]; auto_tags?: string[]; tags_muted?: string[]; source?: string; source_job_id?: string; canonical_key?: string; also_seen_on?: number[];
+  /** 线索来源（演示闭环 M2）：发现时间、核验级别及其证据、演示种子标记、失效 / 待复核及证据、Agent 挂的待确认项。 */
+  discovered_at?: string; verification?: LeadVerification; verification_evidence?: { url?: string; excerpt?: string; fetched_at?: string; source?: string };
+  demo?: boolean; lead_status?: "stale" | "needs_review"; lead_evidence?: string[]; applied_reported?: string;
+  pending_confirmation?: { kind: "job_status"; to: JobStatus; from: JobStatus | null; requested_by: string; requested_at: string; reason?: string; user_said?: string } };
 export type Event = Base & { title: string; kind?: EventKind; at?: string; done?: boolean; notes?: string; url?: string; job_label?: string };
 export const MEMORY_KIND: Record<MemoryKind, string> = {
   education: "教育", experience: "实习 / 工作", project: "项目", award: "奖项", skill: "技能", preference: "偏好", note: "其他",
