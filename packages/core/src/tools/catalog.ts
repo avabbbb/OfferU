@@ -48,6 +48,7 @@ export const TOOL_BRIEFS: Record<string, string> = {
   career_vault: "Obsidian 风格 Career Vault 只读检索与阅读（list/search/read），带双链引用。",
   career_specialty: "管理个人求职专长（Specialties）：list 查看、draft 建改草案、export 导出 Markdown。",
   career_schedule: "管理周期求职定时任务（Schedules）：list 查看、create 自然语言建任务、toggle 启停、run_now 立即运行。",
+  user_skills: "管理用户在「设置 › 技能」挂到各步骤的定制技能：list / preview 看会用哪份，save 存草稿（启用只有用户能做），export 导出 .md。",
   import_media_asset: "导入外部多模态 GenAI 图片（base64 / URL / 内置校徽）到本地文件库，可选同步为头像或绑定到简历副本。",
   set_resume_media: "为简历设置证件照、高校校徽、照片形状/尺寸、校徽位置与扁平链接样式；命中未解锁原版简历时自动新建副本保护原版。",
   search_school_logos: "检索内置高校校徽库与本地已上传校徽文件（只读）。",
@@ -68,7 +69,7 @@ export const TOOL_GROUPS: Array<{ id: string; title: string; tools: string[] }> 
   { id: "research", title: "联网调研", tools: ["web_search", "fetch_page"] },
   { id: "apply", title: "投递与邮件", tools: ["apply_answer", "draft_email", "mail"] },
   { id: "memory", title: "记忆核对与备份", tools: ["reconcile_memory", "promote_memory", "export_data"] },
-  { id: "career_os", title: "长期目标、面板、专长、定时任务与 BYOA 协同", tools: ["career_goal", "dynamic_panel", "career_specialty", "career_schedule", "share_byoa_turn", "run_canvas_batch"] },
+  { id: "career_os", title: "长期目标、面板、专长、定时任务与 BYOA 协同", tools: ["career_goal", "dynamic_panel", "career_specialty", "career_schedule", "user_skills", "share_byoa_turn", "run_canvas_batch"] },
 ];
 
 export interface Capability {

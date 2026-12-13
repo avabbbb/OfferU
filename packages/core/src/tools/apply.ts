@@ -9,6 +9,7 @@ import { pyStr } from "../research/py";
 import { reconcileScan, type Finding } from "./reconcile";
 import { extractResumeItems } from "./resume-split";
 import { checkResumeFacts } from "../resume/verify";
+import { enforceSkillFactGate, jobTarget, resolveStepSkills, skillPromptBlock, skillUsage, withSkillRule, type SkillOverride } from "../agent/user-skills";
 
 const truthy = (value: unknown) => value !== null && value !== undefined && value !== "" && value !== false && value !== 0
   && !(Array.isArray(value) && !value.length);
@@ -21,7 +22,7 @@ export const APPLY_PROMPT = `你在帮候选人填招聘官网的网申问题。
 之前答过的题要和这次口径一致，不重复同一个例子。`;
 
 /** 按 JD 和这个岗位的定制简历回答官网网申问题，问答追加到岗位下的 apply_chat 文档。 */
-export async function applyAnswer(deps: ToolDeps, jobId: number, rawQuestion: string): Promise<Json> {
+export async function applyAnswer(deps: ToolDeps, jobId: number, rawQuestion: string, skillOverride: SkillOverride = null): Promise<Json> {
   const { store, ctx } = deps;
   const job = await store.get("job", jobId);
   if (!job) throw new CoreError(`岗位 #${jobId} 不存在`, "not_found");
@@ -38,9 +39,14 @@ export async function applyAnswer(deps: ToolDeps, jobId: number, rawQuestion: st
     + "\n\n岗位：\n" + jobText(job)
     + "\n\n定制简历：\n" + (resumeText.slice(0, 6000) || "（这个岗位还没有定制简历）");
   const history = text(chat?.body);
-  const user = context + (history ? "\n\n之前答过的题：\n" + history.slice(-4000) : "") + "\n\n现在要回答：\n" + question;
-  const reply = String(await deps.llm.chat([{ role: "system", content: APPLY_PROMPT }, { role: "user", content: user }], { temperature: 0.4, maxTokens: 1500 }) ?? "").trim();
+  const skills = await resolveStepSkills(store, "apply_answer", jobTarget(job), skillOverride);
+  const user = skillPromptBlock(skills, "apply_answer") + context + (history ? "\n\n之前答过的题：\n" + history.slice(-4000) : "") + "\n\n现在要回答：\n" + question;
+  let reply = String(await deps.llm.chat([{ role: "system", content: withSkillRule(APPLY_PROMPT, skills) }, { role: "user", content: user }], { temperature: 0.4, maxTokens: 1500 }) ?? "").trim();
   if (!reply) throw new CoreError("模型没返回回答，什么都没存");
+  // 有技能参与：没有出处的数字所在分句直接删（技能不能让事实门变弱）。
+  const gated = skills.length ? enforceSkillFactGate(reply, `${facts}\n\n${resumeText}`) : null;
+  if (gated?.removed.length) reply = gated.text.trim();
+  if (!reply) throw new CoreError("回答里的数字在档案里都找不到出处，已全部拦下，什么都没存；补充档案后再试", "invalid");
   const entry = `### 问：${question}\n\n${reply}\n`;
   const body = history.trim() ? `${history.trimEnd()}\n\n${entry}` : entry;
   const saved = await saveRecord(store, {
@@ -52,6 +58,8 @@ export async function applyAnswer(deps: ToolDeps, jobId: number, rawQuestion: st
   const { block, warn } = checkResumeFacts(reply, `${facts}\n\n${resumeText}`);
   return {
     answer: reply, doc_id: saved.record.id, change_id: saved.change_id, used_resume: resume ? resume.id : null,
+    skills_used: skillUsage(skills),
+    ...(gated?.removed.length ? { skill_gate: { removed: gated.removed } } : {}),
     ...(block.length || warn.length ? { checks: { block, warn } } : {}),
   };
 }

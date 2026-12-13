@@ -36,6 +36,7 @@ export const DOC_KIND: Record<DocKind, string> = {
   goal: "职业目标",
   panel: "动态面板",
   skill: "个人技能",
+  user_skill: "定制技能",
   insight: "主动洞察",
 };
 

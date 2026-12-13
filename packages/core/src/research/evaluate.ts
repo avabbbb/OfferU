@@ -10,8 +10,9 @@ import { CoreError } from "../types";
 import { describeUngrounded, ungroundedClaims } from "./fact-guard";
 import { candidateText, evaluateJob, yearsGate, type JobEvaluation } from "./job-eval";
 import { truthy } from "./py";
+import { jobTarget, listUserSkills, selectSkills, skillUsage, type SelectedSkill, type SkillOverride, type SkillUsage } from "../agent/user-skills";
 
-export type EvaluateItem = { id: number; label: string; score: number; reasons: string[]; greeting: string; doc_id: number; checks?: string[] };
+export type EvaluateItem = { id: number; label: string; score: number; reasons: string[]; greeting: string; doc_id: number; checks?: string[]; skills_used?: SkillUsage[] };
 
 export type EvaluateEvent =
   | { type: "start"; total: number }
@@ -34,12 +35,14 @@ export type EvaluateOptions = {
   context: () => CoreContext;
   /** Jobs evaluated at the same time within one call (default EVALUATE_CONCURRENCY). */
   concurrency?: number;
+  /** 本次运行的定制技能：null = 每个岗位按公司 / 岗位自动选；[] = 不用；[名字或 id] = 只用这几份。 */
+  skills?: SkillOverride;
 };
 
 /** Model calls in flight per evaluate call: enough to overlap latency, small enough for free-tier rate limits. */
 export const EVALUATE_CONCURRENCY = 2;
 
-type Outcome = { result: JobEvaluation; checks: string[]; docId: number; changeIds: number[] } | null;
+type Outcome = { result: JobEvaluation; checks: string[]; docId: number; changeIds: number[]; skills: SelectedSkill[] } | null;
 
 /**
  * Evaluations in flight, per store, keyed by job + the inputs it reads (job version, candidate text).
@@ -47,10 +50,11 @@ type Outcome = { result: JobEvaluation; checks: string[]; docId: number; changeI
  */
 const inflight = new WeakMap<CoreStore, Map<string, Promise<Outcome>>>();
 
-function inputKey(job: StoredRecord, profileText: string): string {
+function inputKey(job: StoredRecord, profileText: string, skills: readonly SelectedSkill[] = []): string {
   let hash = 0;
   for (let index = 0; index < profileText.length; index += 1) hash = (hash * 31 + profileText.charCodeAt(index)) | 0;
-  return `${job.id}:${String(job.updated_at ?? "")}:${profileText.length}:${hash}`;
+  const skillKey = skills.map(({ skill }) => `${skill.id}@${skill.version}`).join(",");
+  return `${job.id}:${String(job.updated_at ?? "")}:${profileText.length}:${hash}${skillKey ? `:${skillKey}` : ""}`;
 }
 
 export const NO_MODEL_MESSAGE = "没配模型，没法自动评估。去「设置 › 模型服务」填好模型，或在「设置 › 我的 Agent」接上你自己的 Agent 再评估";
@@ -101,17 +105,18 @@ async function existingEvaluationDoc(store: CoreStore, jobId: number): Promise<S
  * Handoff reruns (CLI without a model: answered prompts replay each round) evaluate the same jobs again with the
  * same answers; without this every round re-wrote every answered job (9 jobs / 5 rounds → 58 changes, not 18).
  */
-async function persist(store: CoreStore, job: StoredRecord, result: JobEvaluation, ctx: CoreContext): Promise<{ docId: number; changeIds: number[] }> {
+async function persist(store: CoreStore, job: StoredRecord, result: JobEvaluation, ctx: CoreContext, skills: readonly SelectedSkill[] = []): Promise<{ docId: number; changeIds: number[] }> {
   return store.transaction(async () => {
     const old = await existingEvaluationDoc(store, job.id);
     const title = `岗位评估 · ${label(job)}`;
-    const sameDoc = old !== undefined && old.body === result.markdown && old.title === title;
+    const used = skills.length ? skillUsage(skills) : null;
+    const sameDoc = old !== undefined && old.body === result.markdown && old.title === title && stable(old.skills_used ?? null) === stable(used);
     const doc = sameDoc
       ? { record: old, change_id: null }
       : await saveRecordInTx(store, {
         type: "doc",
         id: old?.id,
-        data: { kind: "evaluation", job_id: job.id, title, body: result.markdown },
+        data: { kind: "evaluation", job_id: job.id, title, body: result.markdown, ...(used || old?.skills_used ? { skills_used: used } : {}) },
       }, ctx);
     const current = (await store.get("job", job.id)) ?? job;
     const scoreData = { score: result.score, reasons: result.reasons, ...(result.greeting ? { greeting: result.greeting } : {}) };
@@ -181,7 +186,7 @@ export async function* runEvaluation(
   store: CoreStore,
   llm: LlmClient,
   prepared: PreparedEvaluation,
-  options: Pick<EvaluateOptions, "signal" | "enrich" | "context" | "concurrency">,
+  options: Pick<EvaluateOptions, "signal" | "enrich" | "context" | "concurrency" | "skills">,
 ): AsyncGenerator<EvaluateEvent> {
   let jobs = prepared.jobs;
   const { remaining } = prepared;
@@ -191,6 +196,10 @@ export async function* runEvaluation(
   }
   const memories = await store.all("memory");
   const profileText = candidateText(await store.first("profile"), memories);
+  const override = options.skills ?? null;
+  const allSkills = override && !override.length ? [] : await listUserSkills(store);
+  const skillsFor = (job: StoredRecord): SelectedSkill[] => selectSkills(allSkills, "evaluate_jobs", jobTarget(job), override);
+  if (override?.length) skillsFor(jobs[0]); // 手动指定的技能用不了（停用、没挂这一步）就在开始前报错
   const total = jobs.length;
   const changeIds: number[] = [];
   const items: EvaluateItem[] = [];
@@ -213,16 +222,17 @@ export async function* runEvaluation(
   const shared = running;
   // Owner: the first caller for this job + inputs runs the model and writes; later callers join its promise.
   const evaluateOrJoin = (job: StoredRecord): { outcome: Promise<Outcome>; owner: boolean } => {
-    const key = inputKey(job, profileText);
+    const skills = skillsFor(job);
+    const key = inputKey(job, profileText, skills);
     const existing = shared.get(key);
     if (existing) return { outcome: existing, owner: false };
     const outcome = (async (): Promise<Outcome> => {
-      const raw = await evaluateJob(llm, profileText, job, options.signal, yearsGate(job, memories, options.context().today));
+      const raw = await evaluateJob(llm, profileText, job, options.signal, yearsGate(job, memories, options.context().today), skills);
       if (!raw) return null;
       const jobText = [job.jd, job.notes].filter(truthy).map(String).join("\n");
       const { result, checks } = guardEvaluation(raw, profileText, jobText);
-      const { docId, changeIds: written } = await persist(store, job, result, options.context());
-      return { result, checks, docId, changeIds: written };
+      const { docId, changeIds: written } = await persist(store, job, result, options.context(), skills);
+      return { result, checks, docId, changeIds: written, skills };
     })().finally(() => shared.delete(key));
     shared.set(key, outcome);
     return { outcome, owner: true };
@@ -254,6 +264,7 @@ export async function* runEvaluation(
     const item: EvaluateItem = {
       id: job.id, label: label(job), score: done.result.score, reasons: done.result.reasons, greeting: done.result.greeting || "", doc_id: done.docId,
       ...(done.checks.length ? { checks: done.checks } : {}),
+      ...(done.skills.length ? { skills_used: skillUsage(done.skills) } : {}),
     };
     items.push(item);
     yield { type: "job", index, total, ...item };
@@ -277,7 +288,7 @@ export async function evaluateJobs(
   store: CoreStore,
   llm: LlmClient | null | undefined,
   args: Record<string, unknown>,
-  options: Pick<EvaluateOptions, "signal" | "enrich" | "context">,
+  options: Pick<EvaluateOptions, "signal" | "enrich" | "context" | "skills">,
 ): Promise<Omit<Extract<EvaluateEvent, { type: "done" }>, "type">> {
   const limit = args.limit === undefined || args.limit === null ? 3 : args.limit;
   if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 20) throw new CoreError("limit 要是 1–20 的整数");

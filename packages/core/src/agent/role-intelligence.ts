@@ -18,6 +18,7 @@ import { fetchPage, PASTE_ONLY_DOMAINS, RESTRICTED_DOMAINS, webSearch, type Http
 import { CoreError, type CoreContext, type CoreStore, type StoredRecord } from "../types";
 import { extractJsonPayload, wrapUntrustedExternalContent, type ReasoningEngine } from "./autonomy";
 import { getActiveCareerGoal } from "./goals";
+import { enforceSkillFactGate, jobTarget, resolveStepSkills, skillPromptBlock, skillUsage, withSkillRule, type SkillOverride, type SkillUsage } from "./user-skills";
 
 export type MatchQuadrant = "full_match" | "partial_match" | "gap_important" | "gap_minor";
 export type RoleBenchmarkTier = "target" | "peer" | "+1" | "+2";
@@ -122,6 +123,10 @@ export interface GroundedTailoringWorkflowResult {
   status: "ready_for_review" | "waiting_for_user" | "blocked_fact_veto";
   executor: string;
   duration_ms: number;
+  /** 用到的定制技能（挂到「定制简历」这一步的）；没有就是 []。 */
+  skills_used: SkillUsage[];
+  /** 有技能参与时被确定性事实门删掉的、没有出处的数字分句。 */
+  skill_gate?: { removed: string[] };
 }
 
 const NON_FACT_MEMORY_KINDS = new Set(["preference", "practice", "hypothesis", "inference"]);
@@ -773,11 +778,12 @@ export async function runGroundedResumeWorkflow(
   jobId: number,
   engine: ReasoningEngine | null,
   ctx: CoreContext,
-  options: { search?: SearchClient | null; fetch?: HttpFetch | null; refreshRoleIntelligence?: boolean } = {},
+  options: { search?: SearchClient | null; fetch?: HttpFetch | null; refreshRoleIntelligence?: boolean; skills?: SkillOverride } = {},
 ): Promise<GroundedTailoringWorkflowResult> {
   const t0 = Date.now();
   const job = await store.get("job", jobId);
   if (!job) throw new CoreError(`岗位 #${jobId} 不存在`, "not_found");
+  const skills = await resolveStepSkills(store, "tailor_resume", jobTarget(job), options.skills ?? null);
   if (!engine) throw new CoreError("需要可用大模型或本机外部 Super Agent 才能执行原汤化原食定制工作流。", "not_configured");
 
   const jobDocs = (await store.all("doc", jobId)).sort((a, b) => b.id - a.id);
@@ -847,13 +853,14 @@ export async function runGroundedResumeWorkflow(
       ? ["", "=== 系统已检出的记忆指标冲突（必须保守处理并在追问中核实） ===", ...conflictsDetected.map((c) => `- ${c}`)]
       : []),
     "",
+    ...(skills.length ? [skillPromptBlock(skills, "tailor_resume").trim(), ""] : []),
     "=== 候选人已确认真实记忆（唯一事实真值，严禁超出此范围编造或把不确定说法写成确定事实） ===",
     ...(memories.length
       ? memories.map((m) => `- memory #${m.id} [${String(m.kind)}] ${String(m.title ?? "")}：${String(m.body ?? "")}${m.quote ? `（原话：${String(m.quote)}）` : ""}`)
       : ["（空档案：候选人当前无任何已确认项目或实习经历，tailored_bullets 必须为 []）"]),
   ].join("\n");
 
-  const res = await engine.complete({ systemPrompt, userPrompt, expectJson: true, maxTokens: 1800 });
+  const res = await engine.complete({ systemPrompt: withSkillRule(systemPrompt, skills), userPrompt, expectJson: true, maxTokens: 1800 });
   const parsed = extractJsonPayload<{
     quadrant_mapping?: FourQuadrantMappingItem[];
     tailored_bullets?: string[];
@@ -883,9 +890,20 @@ export async function runGroundedResumeWorkflow(
   }).filter((m) => m.requirement);
 
   // Deterministic zero-experience guard: never emit fabricated bullets when candidate has 0 confirmed memories.
-  const tailoredBullets = memories.length === 0
+  let tailoredBullets = memories.length === 0
     ? []
     : parsed.tailored_bullets.map((b) => String(b ?? "").trim()).filter(Boolean).slice(0, 10);
+  // 有技能参与：没有出处的数字所在分句直接删（技能不能让事实门变弱）；整条都没出处就整条删。
+  let skillGate: { removed: string[] } | undefined;
+  if (skills.length && tailoredBullets.length) {
+    const removed: string[] = [];
+    tailoredBullets = tailoredBullets.map((bullet) => {
+      const gated = enforceSkillFactGate(bullet, evidenceCorpus);
+      removed.push(...gated.removed);
+      return gated.text.trim();
+    }).filter(Boolean);
+    skillGate = { removed };
+  }
   const socraticAsks = dedupeAsks([
     ...(Array.isArray(parsed.socratic_asks) ? parsed.socratic_asks.map(String) : []),
     ...mapping.filter((m) => m.quadrant === "gap_important" && m.follow_up_question).map((m) => m.follow_up_question!),
@@ -927,6 +945,8 @@ export async function runGroundedResumeWorkflow(
     status,
     executor: res.executor,
     duration_ms: Date.now() - t0,
+    skills_used: skillUsage(skills),
+    ...(skillGate?.removed.length ? { skill_gate: skillGate } : {}),
   };
 }
 
@@ -1101,6 +1121,7 @@ export async function materializeGroundedResumeDoc(
       resume,
       role_intelligence_doc_id: result.role_intelligence_doc_id,
       pending_asks: asks,
+      skills_used: result.skills_used?.length ? result.skills_used : null,
       // 每条写进简历的要点对应哪条 JD 要求、哪段已确认经历（岗位详情的「带证据定制」和面试题证据都读它）。
       grounded_evidence: result.quadrant_mapping
         .filter((row) => (row.quadrant === "full_match" || row.quadrant === "partial_match") && (row.matched_memory_ids ?? []).some((id) => byId.has(id)))

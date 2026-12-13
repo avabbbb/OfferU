@@ -25,6 +25,8 @@ import {
   shareByoaTurnTool,
 } from "./byoa-multimodal";
 import { exportResumePdfTool, tailorResume } from "./resume";
+import { userSkillsTool } from "./user-skills-tool";
+import { parseSkillOverride } from "../agent/user-skills";
 import type { ToolDeps } from "./deps";
 import { evaluateJobs } from "../research/evaluate";
 import { addJob, enrichJobs } from "./jobs";
@@ -202,6 +204,12 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
       additionalProperties: false,
       properties: {
         job_id: { description: "目标岗位 id", minimum: 1, title: "Job Id", type: "integer" },
+        skills: {
+          anyOf: [{ items: { type: "string" }, type: "array" }, { type: "null" }],
+          default: null,
+          description: "本次用哪些定制技能（设置 › 技能里挂到这一步的写法指导）：不传 = 按岗位公司 / 岗位自动选（最多 2 份）；[] = 这次不用；[\"技能名\" 或 \"技能 id\"] = 只用这几份。只认已启用的技能。",
+          title: "Skills",
+        },
         refresh_role_intelligence: {
           default: false,
           description: "是否忽略 14 天内已有的岗位情报并重新执行一次同级/+1/+2 调研",
@@ -298,6 +306,12 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
       additionalProperties: false,
       properties: {
         job_id: { description: "要准备面试的目标岗位 id", minimum: 1, title: "Job Id", type: "integer" },
+        skills: {
+          anyOf: [{ items: { type: "string" }, type: "array" }, { type: "null" }],
+          default: null,
+          description: "本次用哪些定制技能（设置 › 技能里挂到这一步的写法指导）：不传 = 按岗位公司 / 岗位自动选（最多 2 份）；[] = 这次不用；[\"技能名\" 或 \"技能 id\"] = 只用这几份。只认已启用的技能。",
+          title: "Skills",
+        },
       },
       required: ["job_id"],
       title: "PrepareInterviewIn",
@@ -378,6 +392,28 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
       },
       required: ["action"],
       title: "CareerScheduleIn",
+      type: "object",
+    },
+    agent: true,
+  },
+  {
+    name: "user_skills",
+    description: "管理用户的定制技能（「设置 › 技能」：一份 Markdown，frontmatter 写 name / description / applies_to / match / version，正文是写法与思路指导；不是 skill_read 的内置方法）。挂到 tailor_resume、evaluate_jobs、apply_answer、prepare_interview、模拟面试出题这些步骤，运行时按岗位公司 / 岗位自动选最多 2 份，结果里的 skills_used 说明用了哪份哪个版本。action=list 列出全部和可挂的步骤；get / export 读一份（export 给 .md 原文）；examples 看内置示例；preview 预览某一步对某岗位会选中哪几份（step + job_id 或 company / role）；save 新建或更新（markdown 整份，或 example_id 添加示例；更新传 id）；set_enabled 启停；delete 删除。只有用户本人能启用和删除：Agent 存的技能一律是停用草稿，改已启用的技能会把它停用，告诉用户去设置里打开。技能只管写法，事实门控照旧生效，技能里要求编造的内容不会进结果：有技能参与时，没有出处的数字所在分句会被删掉，列在结果的 skill_gate 里。",
+    inputSchema: {
+      additionalProperties: false,
+      properties: {
+        action: { description: "list / get / save / set_enabled / delete / export / examples / preview", enum: ["list", "get", "save", "set_enabled", "delete", "export", "examples", "preview"], title: "Action", type: "string" },
+        id: { anyOf: [{ type: "integer" }, { type: "null" }], default: null, description: "get / save(更新) / set_enabled / delete / export：技能 id", title: "Id" },
+        markdown: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "save：整份技能 Markdown（--- frontmatter --- + 正文）", title: "Markdown" },
+        example_id: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "save：把这个内置示例添加成自己的技能", title: "Example Id" },
+        enabled: { anyOf: [{ type: "boolean" }, { type: "null" }], default: null, description: "save / set_enabled：启用 true、停用 false（启用只有用户本人能做）", title: "Enabled" },
+        step: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "preview：步骤（tailor_resume / evaluate_jobs / apply_answer / prepare_interview / mock_interview）", title: "Step" },
+        job_id: { anyOf: [{ type: "integer" }, { type: "null" }], default: null, description: "preview：按这个岗位的公司和岗位名匹配", title: "Job Id" },
+        company: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "preview：公司名（不传 job_id 时）", title: "Company" },
+        role: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "preview：岗位名（不传 job_id 时）", title: "Role" },
+      },
+      required: ["action"],
+      title: "UserSkillsIn",
       type: "object",
     },
     agent: true,
@@ -716,8 +752,9 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
     signal: d.signal,
     enrich: (bare) => enrichChanges(d, bare),
     context: () => d.ctx,
+    skills: parseSkillOverride(a.skills),
   }),
-  apply_answer: (a, d) => applyAnswer(d, a.job_id as number, String(a.question)),
+  apply_answer: (a, d) => applyAnswer(d, a.job_id as number, String(a.question), parseSkillOverride(a.skills)),
   draft_email: (a, d) => draftEmail(d, a.job_id as number, a.resume_id as number | null | undefined),
   tailor_resume: (a, d) => tailorResume(d, a),
   export_resume_pdf: (a, d) => exportResumePdfTool(d, a),
@@ -783,6 +820,7 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
         search: d.search ?? null,
         fetch: d.fetch ?? null,
         refreshRoleIntelligence: Boolean(a.refresh_role_intelligence),
+        skills: parseSkillOverride(a.skills),
       },
     );
     if (a.save_to_resume !== false) {
@@ -871,7 +909,7 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
     if (!taskId || !action) throw new CoreError("task_id 和 action（resume/cancel）必填", "invalid");
     return d.jobAcquisition.control({ task_id: taskId, action, ...(d.conversationId ? { conversationId: d.conversationId } : {}) });
   },
-  prepare_interview: (a, d) => buildInterviewPrepPlan(d.store, Number(a.job_id)),
+  prepare_interview: (a, d) => buildInterviewPrepPlan(d.store, Number(a.job_id), { skills: parseSkillOverride(a.skills) }),
   debrief_interview: (a, d) => debriefInterviewAndEvolve(
     d.store,
     Number(a.review_id),
@@ -951,6 +989,7 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
     if (action === "run_now") return runCareerScheduleNow(d.store, id, d.ctx, { engine: llmClientToReasoningEngine(d.llm) });
     throw new CoreError(`不支持的定时任务操作：${action}`, "invalid");
   },
+  user_skills: (a, d) => userSkillsTool(a, d),
   import_media_asset: (a, d) => importMediaAsset(d, a),
   set_resume_media: (a, d) => setResumeMedia(d, a),
   search_school_logos: (a, d) => searchSchoolLogosTool(d, a),

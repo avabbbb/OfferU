@@ -11,6 +11,7 @@ import {
   resumeDocHtml,
   resumeFileName,
   resumeFromMarkdown,
+  parseSkillOverride,
   runTailor,
   isSchoolLogoFile,
   searchSchoolLogos,
@@ -154,6 +155,8 @@ export function registerResume(app: Hono<AppEnv>): void {
       actor: "Agent",
       signal: abort.signal,
       context: () => ({ actor: "Agent", now: nowIso(), today: todayIso() }),
+      // 本次运行的技能：不传 = 按岗位自动选；[] = 不用；[id 或名字] = 只用这几份。
+      skills: parseSkillOverride(body.skills),
     }, Number(c.req.param("doc_id")), truthy(body.job_id) ? Number(body.job_id) : null, { reviewOnly: truthy(body.review_only) });
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({

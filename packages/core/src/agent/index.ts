@@ -10,6 +10,7 @@ export * from "./tools";
 export * from "./tool-specs";
 export * from "./runtime";
 export * from "./skills";
+export * from "./user-skills";
 export * from "./discovery";
 export * from "./compaction";
 export * from "./stream-guard";

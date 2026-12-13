@@ -16,6 +16,7 @@ export type DocKind =
   | "goal"
   | "panel"
   | "skill"
+  | "user_skill"
   | "insight";
 
 export type Json = Record<string, unknown>;

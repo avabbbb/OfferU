@@ -19,6 +19,7 @@ import { CoreError, type CoreContext, type CoreStore, type StoredRecord } from "
 import { extractJsonPayload, wrapUntrustedExternalContent, type ReasoningEngine } from "./autonomy";
 import { getActiveCareerGoal, upsertCareerGoal } from "./goals";
 import { isConfirmedFactMemory, type RoleIntelligenceSpec } from "./role-intelligence";
+import { jobTarget, resolveStepSkills, SKILL_SYSTEM_RULE, skillPromptBlock, skillUsage, type SkillOverride, type SkillUsage } from "./user-skills";
 
 export interface InterviewPrepPlan {
   job_id: number;
@@ -37,6 +38,13 @@ export interface InterviewPrepPlan {
   likely_questions_detail: InterviewQuestionDetail[];
   candidate_questions: string[];
   evaluation_doc_id: number | null;
+  /** 挂到「面试准备」的定制技能（按公司 / 岗位选中）；没有就是 []。 */
+  skills_used: SkillUsage[];
+  /**
+   * 这一步不调模型，技能交给接着写面试准备的模型（内置 Agent / 外部 Agent）：带边界的写法指导，
+   * 只管侧重点和结构，不是事实来源。没选中技能时没有这个字段。
+   */
+  skill_guidance?: string;
   /** The plan is read-only: what the caller does with it. */
   next: string;
   generated_at: string;
@@ -171,9 +179,10 @@ export interface InterviewDebriefAnalysis {
   executor: string;
 }
 
-export async function buildInterviewPrepPlan(store: CoreStore, jobId: number): Promise<InterviewPrepPlan> {
+export async function buildInterviewPrepPlan(store: CoreStore, jobId: number, options: { skills?: SkillOverride } = {}): Promise<InterviewPrepPlan> {
   const job = await store.get("job", jobId);
   if (!job) throw new CoreError(`岗位 #${jobId} 不存在`, "not_found");
+  const skills = await resolveStepSkills(store, "prepare_interview", jobTarget(job), options.skills ?? null);
 
   const [jobDocs, allDocs, allMemories] = await Promise.all([
     store.all("doc", jobId),
@@ -297,9 +306,12 @@ export async function buildInterviewPrepPlan(store: CoreStore, jobId: number): P
     likely_questions_detail: likelyDetail,
     candidate_questions: candidateQuestions,
     evaluation_doc_id: evaluationDoc?.id ?? null,
+    skills_used: skillUsage(skills),
+    ...(skills.length ? { skill_guidance: `${SKILL_SYSTEM_RULE}\n${skillPromptBlock(skills, "prepare_interview").trim()}` } : {}),
     next: "这是只读方案，库里什么都没写：按它整理成面试题文档后 save(type=doc, data={kind:\"note\", job_id, title:\"面试准备 · …\", body})；只用已确认的经历，缺的标【待补：…】。"
       + (ri ? "" : " 还没有岗位情报：需要同级对标时先跑 run_role_intelligence。")
-      + (evaluationDoc ? "" : " 还没有评估报告：先 evaluate_jobs，题目会更贴这个岗位。"),
+      + (evaluationDoc ? "" : " 还没有评估报告：先 evaluate_jobs，题目会更贴这个岗位。")
+      + (skills.length ? ` 整理时按 skill_guidance 里用户挂的技能（${skills.map(({ skill }) => `${skill.name} v${skill.version}`).join("、")}）安排侧重点，并在文档末尾注明用了哪个技能；事实仍只用已确认经历。` : ""),
     generated_at: new Date().toISOString(),
   };
 }

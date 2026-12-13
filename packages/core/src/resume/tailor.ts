@@ -27,6 +27,17 @@ import { resumeDocHtml, type FileSource } from "./render";
 import { REVIEW_PROMPT, REVIEW_RETRY, TAILOR_PROMPT } from "./tailor-prompts";
 import { checkResumeFacts, omittedMemories, retainedFacts, type CheckLine, type DroppedFacts } from "./verify";
 import { buildJobEvidenceLedger, validateTailoredResume, type LedgerIssue } from "../research/evidence-ledger";
+import {
+  enforceSkillFactGate,
+  jobTarget,
+  resolveStepSkills,
+  skillPromptBlock,
+  skillUsage,
+  withSkillRule,
+  type SelectedSkill,
+  type SkillOverride,
+  type SkillUsage,
+} from "../agent/user-skills";
 
 export const ROUNDS = 1; // 2026-11-05 由 2 轮砍到 1 轮
 export const CATEGORIES = ["grounding", "keyword", "depth", "length", "tone"] as const;
@@ -66,6 +77,8 @@ export type TailorChecks = {
   omitted: string[];
   ledger?: LedgerIssue[];
   rubric?: TailorGroundedRubric;
+  /** 有技能参与时的确定性事实门：被删掉的、没有出处的数字分句。 */
+  skill_gate?: { removed: string[] };
 };
 export type TailorEvent =
   | { type: "start"; job: string }
@@ -77,6 +90,8 @@ export type TailorEvent =
     rounds: TailorRound[]; notes: Record<string, string>; asks: TailorAsk[]; checks: TailorChecks;
     timings: Record<string, number>; grounding: TailorEdit[];
     role_intelligence?: TailorRoleIntelligenceSummary | null;
+    /** 这次用到的用户技能（名字、版本、为什么选中）；没用技能时没有这个字段。 */
+    skills_used?: SkillUsage[];
   }
   /** `draft`: a finished body that was not saved (the inputs changed meanwhile), so the page can offer it. */
   | { type: "error"; message: string; draft?: string; conflict?: boolean };
@@ -104,6 +119,8 @@ export interface TailorDeps {
   /** Aborted = client gone: stop, write nothing. */
   signal?: AbortSignal;
   context?: () => CoreContext;
+  /** 本次运行的技能：null / 不传 = 按岗位自动选；[] = 不用；[名字或 id] = 只用这几份。 */
+  skills?: SkillOverride;
 }
 
 // ---------- prompt pieces ----------
@@ -213,7 +230,7 @@ function llmAsEngine(llm: LlmClient): ReasoningEngine {
   };
 }
 
-export async function tailorMessages(store: CoreStore, doc: Json, job: StoredRecord): Promise<LlmMessage[]> {
+export async function tailorMessages(store: CoreStore, doc: Json, job: StoredRecord, skills: readonly SelectedSkill[] = []): Promise<LlmMessage[]> {
   const [notes, ruled, ri] = await Promise.all([
     evaluationNotes(store, job.id),
     tailorRules(store),
@@ -221,25 +238,27 @@ export async function tailorMessages(store: CoreStore, doc: Json, job: StoredRec
   ]);
   const user = jdBlock(job) + "\n\n"
     + (ri ? `## Role Intelligence 岗位对标与原汤化原食指引（事实仍以档案为准）\n${formatRoleIntelligenceForTailor(ri.spec)}\n\n` : "")
+    + skillPromptBlock(skills, "tailor_resume")
     + (notes ? `## 岗位评估（参考，事实仍以档案为准）\n${notes}\n\n` : "")
     + (ruled ? `## 用户的口径和偏好（必须遵守）\n${ruled}\n\n` : "")
     + `## 档案和经历（唯一的事实来源）\n${await tailorFacts(store)}\n\n`
     + `## 现在的简历\n${str(doc.body) || "（空）"}`;
-  return [{ role: "system", content: TAILOR_PROMPT }, { role: "user", content: user }];
+  return [{ role: "system", content: withSkillRule(TAILOR_PROMPT, skills) }, { role: "user", content: user }];
 }
 
-export async function reviewMessages(store: CoreStore, doc: Json, job: StoredRecord, body: string, pages: number | null): Promise<LlmMessage[]> {
+export async function reviewMessages(store: CoreStore, doc: Json, job: StoredRecord, body: string, pages: number | null, skills: readonly SelectedSkill[] = []): Promise<LlmMessage[]> {
   const measured = pages ? `按导出 PDF 的版式量，预计 ${pages.toFixed(2)} 页` : "量不了（本机没有可用的 Chromium），篇幅只按内容判断";
   const [ruled, ri] = await Promise.all([tailorRules(store), latestRoleIntelligence(store, job.id)]);
   const user = jdBlock(job) + "\n\n"
     + (ri ? `## Role Intelligence 岗位对标参考（检查行业术语、四象限降级边界与反 AI 套话）\n${formatRoleIntelligenceForTailor(ri.spec)}\n\n` : "")
+    + skillPromptBlock(skills, "tailor_resume")
     + (ruled ? `## 用户的口径和偏好（必须遵守）\n${ruled}\n\n` : "")
     + `## 档案和经历（事实来源）\n${await tailorFacts(store)}\n\n`
     + `## 原简历（事实来源）\n${str(doc.body) || "（空）"}\n\n`
     + `## 页数\n${measured}\n\n`
     + flaggedBlock(body, `${await tailorFacts(store)}\n\n${str(doc.body)}`)
     + `## 待审简历\n${body}`;
-  return [{ role: "system", content: REVIEW_PROMPT }, { role: "user", content: user }];
+  return [{ role: "system", content: withSkillRule(REVIEW_PROMPT, skills) }, { role: "user", content: user }];
 }
 
 /** 代码先核一遍事实，把找不到出处的行交给审稿人改回有出处的写法（确定性检查只指位置，改法交给模型）。 */
@@ -423,6 +442,13 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
     yield { type: "error", message: `「${label(job)}」还没有 JD，先在岗位页贴上` };
     return;
   }
+  let skills: SelectedSkill[];
+  try {
+    skills = await resolveStepSkills(store, "tailor_resume", jobTarget(job), deps.skills ?? null);
+  } catch (cause) {
+    yield { type: "error", message: cause instanceof Error ? cause.message : String(cause) };
+    return;
+  }
   const locks = busy(store);
   // 锁的是输出（这个岗位的定制简历），不是输入：同一份主简历可以同时给不同岗位改写，
   // 两个请求指向同一岗位才互相挡。检查和占位之间没有 await，并发请求不会一起通过。
@@ -496,7 +522,7 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
     // 核对来源里的原简历；只审稿且审的就是这份时不算
     const origin = reviewOnly && base && base.id === doc.id ? "" : str(doc.body);
     const parts: string[] = [];
-    const iterator = stream(await tailorMessages(store, doc, job), deps.signal)[Symbol.asyncIterator]();
+    const iterator = stream(await tailorMessages(store, doc, job, skills), deps.signal)[Symbol.asyncIterator]();
     const stop = started + deadline;
     try {
       for (;;) {
@@ -543,7 +569,7 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
       let verdict: ReviewVerdict;
       try {
         verdict = await withDeadline(review((msgs) => { calls += 1; return complete(msgs); },
-          await reviewMessages(store, doc, job, body, pages)), deadline);
+          await reviewMessages(store, doc, job, body, pages, skills)), deadline);
       } catch (cause) {
         if (cause instanceof Timeout) entry.error = `超过 ${seconds(deadline)} 秒没审完`;
         else if (cause instanceof TailorFailure) entry.error = cause.message;
@@ -585,11 +611,19 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
     let mark = Date.now();
     const sources = ((await tailorFacts(store)) + "\n\n" + origin).trim();
     const memories = await store.all("memory");
+    // 有技能参与：没有出处的数字所在分句直接删，不只是提示（技能不能让事实门变弱）。
+    let skillGate: { removed: string[] } | null = null;
+    if (skills.length) {
+      const gated = enforceSkillFactGate(body, sources, str(doc.body));
+      skillGate = { removed: gated.removed };
+      if (gated.removed.length) body = gated.text.replace(/\n{3,}/g, "\n\n").trim() + "\n";
+    }
     const factChecks = checkResumeFacts(body, sources);
     const aiFluffHits = AI_FLUFF_PATTERNS.filter((phrase) => body.includes(phrase));
     const includeRubric = Boolean(activeRi || aiFluffHits.length > 0 || factChecks.block.length > 0);
     const checks: TailorChecks = {
       ...factChecks,
+      ...(skillGate ? { skill_gate: skillGate } : {}),
       dropped: retainedFacts(body, memories),
       omitted: omittedMemories(body, memories),
       ...(includeRubric ? {
@@ -623,6 +657,7 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
           ...extra,
           body,
           pending_asks: reviewOnly ? null : asks,
+          skills_used: skills.length ? skillUsage(skills) : null,
           ...(activeRi ? { role_intelligence_doc_id: activeRi.doc_id } : {}),
         },
       }, { ...ctx, actor }) };
@@ -643,6 +678,7 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
       rounds, notes, asks, checks, timings,
       grounding: rounds.flatMap((entry) => entry.applied.filter((edit) => edit.category === "grounding")),
       ...(activeRi ? { role_intelligence: summarizeRi(activeRi.doc_id, activeRi.spec, riReused) } : {}),
+      ...(skills.length ? { skills_used: skillUsage(skills) } : {}),
     };
   } finally {
     locks.delete(job.id);

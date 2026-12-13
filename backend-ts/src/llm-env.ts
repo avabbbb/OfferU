@@ -8,10 +8,11 @@ import { DemoMockLlm } from "./demo/mock-llm";
  *   OFFERU_LLM_FORMAT=anthropic for the Anthropic Messages API
  *   OFFERU_LLM_JSON_MODE=0 for providers that reject response_format.
  *   OFFERU_DEMO_LLM=mock: demo-only scripted model (backend-ts/src/demo/mock-llm.ts), never a default.
+ *   OFFERU_DEMO_PROMPT_LOG=<file>: with the mock only, append each prompt as JSONL (demo / test evidence).
  */
 export function llmFromEnv(env: NodeJS.ProcessEnv = process.env): LlmClient | null {
   // 演示闭环：显式 OFFERU_DEMO_LLM=mock 才用确定性脚本模型（产出都标 mock），永远不是默认。
-  if (env.OFFERU_DEMO_LLM === "mock") return new DemoMockLlm();
+  if (env.OFFERU_DEMO_LLM === "mock") return new DemoMockLlm(env.OFFERU_DEMO_PROMPT_LOG?.trim() || null);
   const baseUrl = env.OFFERU_LLM_BASE_URL?.trim();
   const model = env.OFFERU_LLM_MODEL?.trim();
   if (!baseUrl || !model) return null;
