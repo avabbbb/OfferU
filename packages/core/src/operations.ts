@@ -614,6 +614,16 @@ export async function getRecord(store: CoreStore, args: Args): Promise<{ record:
 
 export async function listRecords(store: CoreStore, args: Args): Promise<{ total: number; items: Array<StoredRecord & { label: string }> }> {
   const type = recordType(args.type);
+  // 拼错的筛选值（interveiw）不报错就会静默返回 0 条，Agent 会据此得出「没有面试」这种错结论
+  if (typeof args.status === "string" && args.status) {
+    if (type !== "job") throw new CoreError(`status 只能筛岗位（type=job），${type} 没有 status`);
+    oneOf(args.status, JOB_STATUS, "status");
+  }
+  const kinds = type === "event" ? EVENT_KIND : type === "doc" ? DOC_KIND : type === "memory" ? MEMORY_KIND : null;
+  if (typeof args.kind === "string" && args.kind) {
+    if (!kinds) throw new CoreError(`kind 只能筛 event / doc / memory，${type} 没有 kind`);
+    oneOf(args.kind, kinds, "kind");
+  }
   let items = await store.all(type);
   if (typeof args.status === "string" && args.status) items = items.filter((item) => item.status === args.status);
   if (typeof args.kind === "string" && args.kind) items = items.filter((item) => item.kind === args.kind);
