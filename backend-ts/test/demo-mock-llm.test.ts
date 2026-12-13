@@ -53,3 +53,56 @@ describe("demo mock 模型", () => {
     expect(llm.calls).toBeGreaterThan(0);
   });
 });
+
+describe("demo mock 模型 · 定制简历（起草 + 审稿）与提示词捕获", () => {
+  const SKILL = `---
+name: PM 简历撰写
+applies_to: [tailor_resume]
+match:
+  role: [产品]
+version: 3
+---
+- 每段经历先写用户问题，再写方案和结果。`;
+
+  async function setup(withSkill: boolean): Promise<{ store: SqliteCoreStore; llm: DemoMockLlm; jobId: number; docId: number }> {
+    const store = new SqliteCoreStore(":memory:");
+    const llm = new DemoMockLlm();
+    const rt = { store, llm: () => llm };
+    const ctx = { actor: "你", now: nowIso(), today: todayIso() };
+    await saveRecord(store, { type: "profile", data: SEED.persona.profile }, ctx);
+    for (const { key: _key, ...data } of SEED.persona.memories) await saveRecord(store, { type: "memory", data }, ctx);
+    const lead = SEED.leads.ali_demo;
+    const jobId = ((await callTool("add_job", { text: lead.text, source_url: lead.source_url, demo: true }, rt, "你")) as Any).record.id;
+    const docId = (await saveRecord(store, { type: "doc", data: { kind: "resume", title: "主简历", body: "" } }, ctx)).record.id;
+    if (withSkill) await callTool("user_skills", { action: "save", markdown: SKILL }, rt, "你");
+    llm.prompts.length = 0;
+    return { store, llm, jobId, docId };
+  }
+
+  it("起草和审稿都能走通；技能进了起草和审稿两步的提示词，结果标出技能和版本", async () => {
+    const { store, llm, jobId, docId } = await setup(true);
+    const out = (await callTool("tailor_resume", { id: docId, job_id: jobId }, { store, llm: () => llm }, "你")) as Any;
+    expect(out.skills_used).toEqual([expect.objectContaining({ name: "PM 简历撰写", version: "3" })]);
+    const steps = llm.prompts.map((p) => p.step);
+    expect(steps).toEqual(expect.arrayContaining(["tailor_draft", "tailor_review"]));
+    for (const p of llm.prompts.filter((p) => p.step.startsWith("tailor_"))) {
+      expect(p.skills).toEqual([{ name: "PM 简历撰写", version: "3" }]);
+      expect(String(p.messages[1].content)).toContain("每段经历先写用户问题");
+    }
+    const saved = await store.get("doc", out.doc_id ?? out.id);
+    expect(String(saved?.body)).toMatch(/^# 张测试/);
+    store.close();
+  });
+
+  it("没有技能时提示词与关掉技能（skills: []）逐字相同，且没有 <user_skill>", async () => {
+    const a = await setup(false);
+    await callTool("tailor_resume", { id: a.docId, job_id: a.jobId }, { store: a.store, llm: () => a.llm }, "你");
+    const b = await setup(true);
+    await callTool("tailor_resume", { id: b.docId, job_id: b.jobId, skills: [] }, { store: b.store, llm: () => b.llm }, "你");
+    const pick = (l: DemoMockLlm) => l.prompts.filter((p) => p.step.startsWith("tailor_")).map((p) => p.messages);
+    expect(pick(a.llm).length).toBe(2);
+    expect(pick(b.llm)).toEqual(pick(a.llm));
+    expect(JSON.stringify(pick(a.llm))).not.toContain("<user_skill");
+    a.store.close(); b.store.close();
+  });
+});

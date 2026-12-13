@@ -68,3 +68,14 @@ describe("agentToolPresentation (Hark live timeline & interactive panels)", () =
     expect(panels.changes.map((item) => item.changeId)).toEqual([21, 22]);
   });
 });
+
+describe("agentToolPresentation · 定制技能标注", () => {
+  it("结果里带 skills_used 就在步骤说明后标出技能名和版本；evaluate_jobs 按岗位汇总", () => {
+    expect(formatToolStep("tailor_resume", {}, "done", { doc_id: 9, skills_used: [{ id: 1, name: "PM 简历撰写", version: "2", reason: "通用" }] })).toEqual({
+      title: "已完成简历定制",
+      detail: "定制简历 #9 · 技能：PM 简历撰写 v2",
+    });
+    expect(formatToolStep("evaluate_jobs", {}, "done", { items: [{ id: 1, skills_used: [{ name: "字节跳动面经", version: "1.1" }] }, { id: 2 }] }).detail).toBe("技能：字节跳动面经 v1.1");
+    expect(formatToolStep("tailor_resume", {}, "running").detail).toBeUndefined();
+  });
+});
