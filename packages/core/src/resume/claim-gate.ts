@@ -25,8 +25,13 @@ export type ClaimGateResult = {
   items: ClaimGateItem[];
   /** 被删掉的分句（兼容 skill_gate.removed 的形状）。 */
   removed: string[];
-  reverted: Array<{ from: string; to: string; detail: string }>;
+  /**
+   * 换回档案原话的行。dropped：同一行里一起没了的无出处数字分句 / 岗位关键词（界面要一并列出，
+   * 2026-12-14 录屏：只说改了「主导」，「知识检索命中率提升 25%」也一起没了，用户不知道）。
+   */
+  reverted: Array<{ from: string; to: string; detail: string; dropped: ClaimGateDrop[] }>;
 };
+export type ClaimGateDrop = { kind: "number" | "keyword"; text: string };
 
 /** 岗位解析出的 JD 关键词（posting.keywords），事实门用它找「档案里没有、只是照抄 JD」的说法。 */
 export function jobKeywords(job: Record<string, unknown>): string[] {
@@ -70,6 +75,23 @@ export function profileWording(claim: string, sources: string): string | null {
   return score >= REVERT_MIN_OVERLAP ? best : null;
 }
 
+/** 换回原话时，原句里有、原话里没有的无出处数字分句和 JD 关键词。 */
+function droppedWith(from: string, to: string, sources: string, keywords: readonly string[]): ClaimGateDrop[] {
+  const out: ClaimGateDrop[] = [];
+  const toFlat = norm(to);
+  for (const piece of from.split(CLAUSE)) {
+    if (!CONTENT.test(piece) || toFlat.includes(norm(piece).replace(/[，,；;。！!？?、]+$/u, ""))) continue;
+    if (checkResumeFacts(piece, sources).block.some((item) => item.kind === "number")) {
+      out.push({ kind: "number", text: piece.trim().replace(/[，,；;。！!？?、]+$/u, "") });
+      continue;
+    }
+    for (const key of unsourcedKeywords(piece, keywords, sources)) {
+      if (!unsourcedKeywords(to, [key], sources).length && !out.some((d) => d.text === key)) out.push({ kind: "keyword", text: key });
+    }
+  }
+  return out;
+}
+
 export function gateResumeClaims(
   text: string,
   options: { sources: string; keep?: string; keywords?: readonly string[] },
@@ -97,7 +119,11 @@ export function gateResumeClaims(
       if (original && !used.has(norm(original))) {
         used.add(norm(original));
         result.items.push({ line: trimmed, kind: "inflation", detail: louder, action: "reverted", text: original });
-        result.reverted.push({ from: rest.trim(), to: original, detail: louder });
+        const dropped = droppedWith(rest, original, sources, keywords);
+        for (const drop of dropped) {
+          result.items.push({ line: trimmed, kind: drop.kind, detail: drop.kind === "number" ? "数字在档案和原简历里找不到出处" : `岗位关键词在档案和原简历里找不到出处：${drop.text}`, action: "removed", text: drop.text });
+        }
+        result.reverted.push({ from: rest.trim(), to: original, detail: louder, dropped });
         rest = original;
       } else {
         rest = rest.split(CLAUSE).filter((piece) => {

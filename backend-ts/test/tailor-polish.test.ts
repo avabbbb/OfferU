@@ -374,3 +374,26 @@ describe("8. small inflation leftovers", () => {
     expect(String(chat?.body)).not.toMatch(/500|90%/);
   });
 });
+
+// ---------- 9. 界面补齐（2026-12-14 录屏后：选项 A） ----------
+
+describe("9a. reverted line lists everything else it dropped", () => {
+  it("a line that falls back to the profile wording reports its unsourced number / JD keyword too", () => {
+    const sources = `${INTERN}\n${PROJECT}`;
+    const out = gateResumeClaims([
+      "- 主导企业 AI 客服知识库项目，整理和清洗 FAQ 约 300 条，按业务线打标签后导入知识库，知识检索命中率提升 25%",
+      "- 主导客服机器人 Prompt 调试，按导师给的评测表每周整理 bad case 并汇总成周报，运用 任务拆解 优化上下文组织",
+      "- 主导跟进测试环境问题，和研发同学沟通修复进度",
+    ].join("\n"), { sources, keywords: [...KEYWORDS, "任务拆解"] });
+    expect(out.reverted).toHaveLength(3);
+    expect(out.reverted[0].dropped).toEqual([{ kind: "number", text: "知识检索命中率提升 25%" }]);
+    expect(out.reverted[1].dropped).toEqual([{ kind: "keyword", text: "任务拆解" }]);
+    expect(out.reverted[2].dropped).toEqual([]);
+    expect(out.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "number", action: "removed", text: "知识检索命中率提升 25%" }),
+      expect.objectContaining({ kind: "keyword", action: "removed", text: "任务拆解" }),
+    ]));
+    // 「已删掉」那一栏不重复列（界面上它们挂在换回原话那一行下面）
+    expect(out.removed).toEqual([]);
+  });
+});

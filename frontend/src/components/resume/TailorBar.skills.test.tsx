@@ -84,6 +84,35 @@ describe("TailorBar · 技能", () => {
     expect(screen.queryByTestId("tailor-skill-gate")).toBeNull();
   });
 
+  it("换回档案原话的那一行：同一行一起删掉的无出处数字、岗位关键词都列出来，不整句复述（2026-12-14 录屏后）", async () => {
+    call.mockResolvedValue({ selected: [], candidates: [] } as never);
+    const from = "主导企业 AI 客服知识库项目，整理和清洗 FAQ 约 300 条，按业务线打标签后导入知识库，知识检索命中率提升 25%，运用 任务拆解 优化上下文组织";
+    run.mockImplementation(async (_d, _j, _s, onEvent) => {
+      onEvent({
+        ...done(), skills_used: [],
+        checks: {
+          block: [], warn: [], unchecked: "",
+          fact_gate: {
+            removed: [],
+            reverted: [{
+              from, to: "参与企业 AI 客服知识库项目，整理和清洗 FAQ 约 300 条，按业务线打标签后导入知识库", detail: "档案里这件事没有这个说法：主导",
+              dropped: [{ kind: "number", text: "知识检索命中率提升 25%" }, { kind: "keyword", text: "任务拆解" }],
+            }],
+            items: [],
+          },
+        },
+      });
+    });
+    wrap(<TailorBar docId={40} jobId={3} jobs={jobs} disabled={false} onDone={async () => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "按岗位改写" }));
+    const row = await screen.findByTestId("tailor-fact-gate-reverted");
+    expect(row).toHaveTextContent("已换回档案原话：「参与企业 AI 客服知识库项目");
+    expect(row).toHaveTextContent("「主导」");
+    expect(row).toHaveTextContent("知识检索命中率提升 25%");
+    expect(row).toHaveTextContent("任务拆解");
+    expect(row.textContent ?? "").not.toContain(from);
+  });
+
   it("这一次可以关掉技能（skills: []）", async () => {
     call.mockResolvedValue({ selected: used, candidates: [{ id: 7, name: "PM 简历撰写", version: "2", enabled: true }] } as never);
     run.mockImplementation(async (_d, _j, _s, onEvent) => { onEvent({ ...done(), skills_used: [] }); });
