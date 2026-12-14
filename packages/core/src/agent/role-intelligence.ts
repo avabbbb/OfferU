@@ -12,13 +12,14 @@
 //     - Unified with official Resume Editor (`runTailor` / `doc.resume`) + Socratic asks + Fact Veto Gate.
 
 import { label } from "../labels";
-import { ungroundedClaims } from "../research/fact-guard";
+import { ungroundedClaims, unsourcedKeywords } from "../research/fact-guard";
+import { gateResumeClaims, jobKeywords } from "../resume/claim-gate";
 import { saveRecord } from "../operations";
 import { fetchPage, PASTE_ONLY_DOMAINS, RESTRICTED_DOMAINS, webSearch, type HttpFetch, type SearchClient } from "../tools/net";
 import { CoreError, type CoreContext, type CoreStore, type StoredRecord } from "../types";
 import { extractJsonPayload, wrapUntrustedExternalContent, type ReasoningEngine } from "./autonomy";
 import { getActiveCareerGoal } from "./goals";
-import { enforceSkillFactGate, jobTarget, resolveStepSkills, skillPromptBlock, skillUsage, withSkillRule, type SkillOverride, type SkillUsage } from "./user-skills";
+import { jobTarget, resolveStepSkills, skillPromptBlock, skillUsage, withSkillRule, type SkillOverride, type SkillUsage } from "./user-skills";
 
 export type MatchQuadrant = "full_match" | "partial_match" | "gap_important" | "gap_minor";
 export type RoleBenchmarkTier = "target" | "peer" | "+1" | "+2";
@@ -127,6 +128,11 @@ export interface GroundedTailoringWorkflowResult {
   skills_used: SkillUsage[];
   /** 有技能参与时被确定性事实门删掉的、没有出处的数字分句。 */
   skill_gate?: { removed: string[] };
+  /**
+   * 确定性事实门（所有定制都过）：removed = 删掉的无出处数字分句；reverted = 拔高换回档案原话；
+   * moved = 用了档案里没有的 JD 关键词的要点：没出处的分句（或括号标签）删掉，原句转成追问（真做过就补进档案再生成）。
+   */
+  fact_gate?: { removed: string[]; reverted: Array<{ from: string; to: string; detail: string }>; moved: Array<{ bullet: string; reason: string; quote?: string }> };
 }
 
 const NON_FACT_MEMORY_KINDS = new Set(["preference", "practice", "hypothesis", "inference"]);
@@ -242,7 +248,12 @@ export function roleFamily(title: string): string | null {
   return ROLE_FAMILIES.find((family) => family.re.test(title))?.id ?? null;
 }
 
+/** 实习岗：职级对标只能是同级（JD 里的「数字专家」「负责人」「高级」说的是产品或团队，不是这个岗位的职级）。 */
+const INTERN_TITLE_RE = /实习|intern(?:ship)?\b/i;
+
 export function classifyBenchmarkTier(title: string, text: string, hint: RoleBenchmarkTier = "peer"): RoleBenchmarkTier {
+  // 2026-12-14 真实评测：字节「AI Agent产品实习生」的团队介绍里有「数字专家」，被判成 +2。
+  if (INTERN_TITLE_RE.test(title)) return "peer";
   // 「解决方案架构师」「方案架构师」是职能名，不是职级。
   const titleAndHead = `${title} ${text.slice(0, 220)}`.replace(/(解决方案|方案|售前)架构师|solution\s*architect/gi, "$1方案岗");
   if (PLUS2_TIER_RE.test(titleAndHead)) return "+2";
@@ -734,8 +745,10 @@ export function evaluateResumeRubricDeterministically(
   // parts (≥ 2 chars, split on spaces, slashes and joiners) appears. Whole-phrase matching hit 0 on honest bullets.
   const lowerJoined = joined.toLowerCase();
   const kwParts = (k: string) => k.toLowerCase().split(/[\s、，,/／与和及的为把将·()（）→-]+/).filter((p) => [...p].length >= 2);
+  // 只算档案里也有出处的词：要点里照抄 JD 而档案没有的词不加分（2026-12-14 评测：堆关键词 91 分）。
+  const backed = (term: string) => confirmedEvidenceText === undefined || unsourcedKeywords(term, [term], confirmedEvidenceText).length === 0;
   const matchedKw = targetKeywords.filter((k) => k.length >= 2
-    && (lowerJoined.includes(k.toLowerCase()) || kwParts(k).some((part) => lowerJoined.includes(part))));
+    && ((lowerJoined.includes(k.toLowerCase()) && backed(k)) || kwParts(k).some((part) => lowerJoined.includes(part) && backed(part))));
   const kwRatio = targetKeywords.length ? matchedKw.length / Math.min(8, targetKeywords.length) : 0.7;
 
   const sFact = factVeto ? 1 : citedIds.length >= 2 ? 5 : 4;
@@ -893,21 +906,38 @@ export async function runGroundedResumeWorkflow(
   let tailoredBullets = memories.length === 0
     ? []
     : parsed.tailored_bullets.map((b) => String(b ?? "").trim()).filter(Boolean).slice(0, 10);
-  // 有技能参与：没有出处的数字所在分句直接删（技能不能让事实门变弱）；整条都没出处就整条删。
-  let skillGate: { removed: string[] } | undefined;
-  if (skills.length && tailoredBullets.length) {
-    const removed: string[] = [];
-    tailoredBullets = tailoredBullets.map((bullet) => {
-      const gated = enforceSkillFactGate(bullet, evidenceCorpus);
-      removed.push(...gated.removed);
-      return gated.text.trim();
-    }).filter(Boolean);
-    skillGate = { removed };
+  // 事实门对所有定制都执行（有没有技能都一样）：
+  // - 用了档案里没有的 JD 关键词：整条不进简历，转成追问（真做过就补进档案再生成）；
+  // - 无出处数字删分句；拔高（主导 / 负责 / 精通…）换回档案原话，没有原话就删分句。
+  const keywords = jobKeywords(job);
+  const gateSources = memories.map((m) => [m.title, m.body, m.quote].filter(Boolean).map(String).join("\n")).join("\n");
+  const factGate: NonNullable<GroundedTailoringWorkflowResult["fact_gate"]> = { removed: [], reverted: [], moved: [] };
+  const gateOne = (bullet: string): string => {
+    const keys = unsourcedKeywords(bullet, keywords, gateSources);
+    if (keys.length) factGate.moved.push({ bullet, reason: `用了岗位关键词「${keys.join("、")}」，档案里找不到出处`, quote: challengedClause(bullet, keys) });
+    const gated = gateResumeClaims(bullet, { sources: gateSources, keywords });
+    factGate.removed.push(...gated.removed);
+    factGate.reverted.push(...gated.reverted);
+    // 删掉无出处的分句后剩下的部分还是真话就留着（「按评测表每周整理 bad case」），太短的残句不要。
+    const left = gated.text.trim();
+    return [...left.replace(/[\p{P}\s]/gu, "")].length >= 6 ? left : "";
+  };
+  if (gateSources.trim()) {
+    tailoredBullets = [...new Set(tailoredBullets.map(gateOne).filter(Boolean))];
+    for (const row of mapping) {
+      if (row.scoped_bullet) row.scoped_bullet = gateResumeClaims(row.scoped_bullet, { sources: gateSources, keywords }).text.trim();
+    }
   }
-  const socraticAsks = dedupeAsks([
+  const skillGate: { removed: string[] } | undefined = skills.length ? { removed: factGate.removed } : undefined;
+  const gateAsks = factGate.moved.map((m) => `「${m.quote ?? m.bullet}」${m.reason}——你真的做过吗？做过的话具体做了什么，补进档案后再生成；没做过这部分就不写。`);
+  // 关键词追问是同一个句式、只差引用那一段，不走近似去重（引用截短后会被误当成重复，2026-12-14 录屏），只去完全相同的；
+  // 模型给的追问照旧近似去重，和某条关键词追问近似的也去掉。
+  const uniqueGateAsks = [...new Set(gateAsks)];
+  const modelAsks = dedupeAsks([
     ...(Array.isArray(parsed.socratic_asks) ? parsed.socratic_asks.map(String) : []),
     ...mapping.filter((m) => m.quadrant === "gap_important" && m.follow_up_question).map((m) => m.follow_up_question!),
-  ]).slice(0, 4);
+  ]).filter((q) => !uniqueGateAsks.some((g) => dedupeAsks([g, q]).length === 1));
+  const socraticAsks = [...uniqueGateAsks, ...modelAsks].slice(0, MAX_GROUNDED_ASKS); // 和 doc.pending_asks 同一个上限：界面显示几条，文档就存几条
 
   const targetKeywords = [
     ...riSpec.common_ground.map((x) => x.skill),
@@ -947,7 +977,28 @@ export async function runGroundedResumeWorkflow(
     duration_ms: Date.now() - t0,
     skills_used: skillUsage(skills),
     ...(skillGate?.removed.length ? { skill_gate: skillGate } : {}),
+    ...(factGate.removed.length || factGate.reverted.length || factGate.moved.length ? { fact_gate: factGate } : {}),
   };
+}
+
+/** 带证据定制的追问上限：工具返回的 socratic_asks 和 doc.pending_asks 都按它截（以前界面 4 条、文档 3 条）。 */
+export const MAX_GROUNDED_ASKS = 3;
+
+/**
+ * 追问里引用的那一段：只取用了无出处关键词的分句（前后被省略的部分用「…」），不整条照抄编出来的要点
+ * （2026-12-14 录屏：追问原样引用整条，被质疑的「运用 工具调用 优化上下文组织」淹在长句里）。最长 40 字。
+ */
+export function challengedClause(bullet: string, keys: readonly string[]): string {
+  const pieces = bullet.split(/(?<=[，,；;。！!？?])/u).map((p) => p.trim()).filter(Boolean);
+  const lower = (t: string) => t.toLowerCase().replace(/\s+/g, "");
+  const hit = pieces.findIndex((p) => keys.some((k) => lower(p).includes(lower(k))));
+  if (hit < 0) return bullet;
+  let last = hit;
+  while (last + 1 < pieces.length && keys.some((k) => lower(pieces[last + 1]).includes(lower(k)))) last += 1;
+  let text = pieces.slice(hit, last + 1).join("").replace(/[，,；;。！!？?、]+$/u, "");
+  const chars = [...text];
+  if (chars.length > 40) text = chars.slice(0, 39).join("") + "…";
+  return `${hit > 0 ? "…" : ""}${text}${last + 1 < pieces.length && !text.endsWith("…") ? "…" : ""}`;
 }
 
 /**
@@ -1106,10 +1157,16 @@ export async function materializeGroundedResumeDoc(
     basics: { name: String(profile?.name ?? "").trim() || "候选人", target: String(profile?.target ?? ""), contacts },
     sections,
   };
+  const movedQuestions = new Set<string>();
   const asks = [
+    ...(result.fact_gate?.moved ?? []).map((m) => {
+      const question = result.socratic_asks.find((q) => q.startsWith(`「${m.quote ?? m.bullet}」`)) ?? `「${m.quote ?? m.bullet}」是真的吗？做过的话补进档案再生成。`;
+      movedQuestions.add(question);
+      return { old: m.bullet, why: `${m.reason}，这部分没写进简历`, question };
+    }),
     ...unsourced.map((b) => ({ old: b, why: "这条要点在档案里找不到出处，没写进简历", question: `「${b}」对应你的哪段经历？有的话补进档案再改一次。` })),
-    ...result.socratic_asks.slice(0, 3).map((q) => ({ old: result.job_label, why: "岗位对标证据缺口", question: q })),
-  ];
+    ...result.socratic_asks.filter((q) => !movedQuestions.has(q)).map((q) => ({ old: result.job_label, why: "岗位对标证据缺口", question: q })),
+  ].slice(0, MAX_GROUNDED_ASKS); // doc.pending_asks 最多 3 项
   const existingResume = allDocs.find((d) => d.kind === "resume" && d.job_id === result.job_id);
   const savedDoc = await saveRecord(store, {
     type: "doc",

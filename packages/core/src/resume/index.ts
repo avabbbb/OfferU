@@ -3,6 +3,7 @@ export * from "./model";
 export * from "./style";
 export * from "./render";
 export * from "./verify";
+export * from "./claim-gate";
 export * from "./impact";
 export * from "./tailor";
 export * from "./doc";

@@ -13,7 +13,7 @@ import { tool, type Job } from "@/lib/core";
 import { Sparkles } from "lucide-react";
 
 import { Button, Select } from "@/components/ui";
-import { captureImpact, commitTailor, tailorNotes, tailorResume, type ImpactDraft, type TailorPreview, type ImpactDropped, type TailorAsk, type TailorChecks, type TailorEdit, type TailorRoleIntelligenceSummary } from "@/lib/tailor";
+import { captureImpact, commitTailor, revertedChanges, tailorNotes, tailorResume, type ImpactDraft, type TailorPreview, type ImpactDropped, type TailorAsk, type TailorChecks, type TailorEdit, type TailorRoleIntelligenceSummary } from "@/lib/tailor";
 import { describeSkillsUsed, userSkillsApi, type SkillUsage } from "@/lib/userSkills";
 
 type Props = {
@@ -299,13 +299,21 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
           ))}
         </ul>
       )}
-      {checks && ((checks.skill_gate?.removed.length ?? 0) > 0 || checks.block.length > 0 || checks.warn.length > 0 || checks.unchecked || (checks.dropped?.length ?? 0) > 0 || (checks.rubric?.ai_fluff_hits?.length ?? 0) > 0) && (
+      {checks && ((checks.skill_gate?.removed.length ?? 0) > 0 || (checks.fact_gate?.removed.length ?? 0) + (checks.fact_gate?.reverted.length ?? 0) > 0 || checks.block.length > 0 || checks.warn.length > 0 || checks.unchecked || (checks.dropped?.length ?? 0) > 0 || (checks.rubric?.ai_fluff_hits?.length ?? 0) > 0) && (
         <ul className="tb-list tb-checks" aria-label="改写结果核对">
           <li className="tb-lead">{checks.block.length > 0
             ? "程序把改好的简历逐行对了一遍档案和原简历，下面红字的数字找不到出处，这一版不能写入："
             : "程序把改好的简历逐行对了一遍档案和原简历："}</li>
           {checks.unchecked && <li>{checks.unchecked}</li>}
-          {(checks.skill_gate?.removed.length ?? 0) > 0 && (
+          {(checks.fact_gate?.removed.length ?? 0) > 0 && (
+            <li className="tb-flag" data-tone="warn" data-testid="tailor-fact-gate-removed">档案和原简历里找不到出处，已删掉、没写进简历（真有其事就补进档案再改写）：{checks.fact_gate!.removed.join("；")}</li>
+          )}
+          {(checks.fact_gate?.reverted ?? []).map((item, i) => (
+            <li key={"r" + i} className="tb-flag" data-tone="warn" data-testid="tailor-fact-gate-reverted" title={item.from}>
+              已换回档案原话：「{item.to}」。这一行换掉 / 删掉的：{revertedChanges(item).join("；") || item.detail}
+            </li>
+          ))}
+          {!checks.fact_gate && (checks.skill_gate?.removed.length ?? 0) > 0 && (
             <li className="tb-flag" data-tone="warn" data-testid="tailor-skill-gate">技能参与时，这些没有出处的数字说法已被删掉，没写进简历：{checks.skill_gate!.removed.join("；")}</li>
           )}
           {checks.block.map((check, i) => (

@@ -42,13 +42,17 @@ describe("W1-5 按岗位全文改写：事实守卫命中不落盘，先预览�
   const fake = "# 张三\n\n## 实习经历\n\n### 某银行 | 测试实习生\n\n- 主导高并发压测，QPS 提升 300%，服务 5000 万用户\n";
   const honest = "# 张三\n\n## 实习经历\n\n### 某银行 | 测试实习生\n\n- 编写测试用例，覆盖核心接口\n";
 
-  it("守卫命中：不写库，error 带草稿和核对结果", async () => {
+  // 2026-12-14 起事实门对所有定制都执行（tailor-polish.test.ts）：无出处的数字和拔高在落库前就删掉，
+  // 编出来的那句一个字都不进库；守卫兜底（block → 不写库）留给确认写入（commitTailor，见下一条）。
+  it("编造的数字和拔高：落库前删掉，编出来的句子不进库", async () => {
     const { store, job, doc } = await tailorSetup();
     const events = await drain(runTailor({ store, llm: reviewer, stream: async function* () { yield fake; } }, doc.id, job.id));
-    const last = events.at(-1) as Extract<TailorEvent, { type: "error" }>;
-    expect(last).toMatchObject({ type: "error", blocked: true, draft: fake });
-    expect(last.checks?.block[0].detail).toContain("300");
-    expect((await store.get("doc", doc.id))?.body).toBe(doc.body);
+    const last = events.at(-1) as Extract<TailorEvent, { type: "done" }>;
+    expect(last.type).toBe("done");
+    const saved = String((await store.get("doc", doc.id))?.body);
+    for (const fakeBit of ["300%", "5000", "主导", "压测"]) expect(saved).not.toContain(fakeBit);
+    expect(last.checks.block).toEqual([]);
+    expect(JSON.stringify(last.checks.fact_gate)).toContain("300%");
   });
 
   it("preview 不写库；确认时再核事实、比对预览时的原文，过了才写", async () => {

@@ -106,3 +106,19 @@ version: 3
     a.store.close(); b.store.close();
   });
 });
+
+// 故意编造模式（2026-12-14）：mock 扮演被带偏的模型，事实门照样把编的东西拦下。
+describe("demo mock · fabricate mode", () => {
+  it("only with OFFERU_DEMO_MOCK_FABRICATE=1; inflates, invents a number and stuffs a JD keyword", async () => {
+    const { fabricateDraft } = await import("../src/demo/mock-llm");
+    const { llmFromEnv } = await import("../src/llm-env");
+    const body = "# 林测试\n\n## 实习\n\n- 参与知识库项目，整理 FAQ 约 300 条\n- 参与 Prompt 调试\n- 协助撰写 2 份需求文档\n- 工具：Python（基础）、SQL（基础）、Axure、Figma（入门）";
+    const out = fabricateDraft(body, "关键词：AI Agent、工具调用");
+    expect(out).toContain("主导知识库项目，整理 FAQ 约 300 条，知识检索命中率提升 25%");
+    expect(out).toContain("运用 工具调用 优化上下文组织");
+    expect(out).toContain("独立完成 2 份需求文档");
+    expect(out).toContain("- 精通 Python、SQL，熟练使用 Axure、Figma");
+    expect((llmFromEnv({ OFFERU_DEMO_LLM: "mock" }) as unknown as { fabricate: boolean }).fabricate).toBe(false);
+    expect((llmFromEnv({ OFFERU_DEMO_LLM: "mock", OFFERU_DEMO_MOCK_FABRICATE: "1" }) as unknown as { fabricate: boolean }).fabricate).toBe(true);
+  });
+});

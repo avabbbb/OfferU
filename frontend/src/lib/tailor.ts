@@ -37,6 +37,13 @@ export type TailorChecks = {
   rubric?: TailorGroundedRubric;
   /** 用了技能时的事实门：没有出处的数字所在分句被删掉了。 */
   skill_gate?: { removed: string[] };
+  /** 所有定制都过的事实门：删掉的无出处分句（数字 / 岗位关键词）、换回档案原话的拔高句。 */
+  fact_gate?: {
+    removed: string[];
+    /** dropped：同一行一起删掉的无出处数字分句 / 岗位关键词（老结果没有这个字段）。 */
+    reverted: Array<{ from: string; to: string; detail: string; dropped?: Array<{ kind: "number" | "keyword"; text: string }> }>;
+    items: Array<{ line: string; kind: "number" | "keyword" | "inflation"; detail: string; action: "removed" | "reverted"; text: string }>;
+  };
 };
 
 export type TailorEvent =
@@ -120,4 +127,23 @@ export async function captureImpact(answers: ImpactAnswer[], jobId: number | nul
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error((data && typeof data.detail === "string" ? data.detail : "整理失败（" + res.status + "）") + "，档案没动");
   return data;
+}
+
+/**
+ * 换回档案原话那一行要列的「换掉 / 删掉的」：拔高词（detail 里「说法：主导、独立」「入门 / 基础：Python」）+ 同一行一起删掉的数字和关键词。
+ * 只列被动到的那几处，不复述整句（2026-12-14 录屏：界面只说改了「主导」，同一行的「提升 25%」「任务拆解」也没了却没提）。
+ */
+export function revertedChanges(item: { detail: string; dropped?: Array<{ kind: "number" | "keyword"; text: string }> }): string[] {
+  const out: string[] = [];
+  for (const part of item.detail.split("；")) {
+    const m = part.match(/^(.*?)[:：]\s*(.+)$/);
+    if (!m) continue;
+    const terms = m[2].split("、").map((t) => t.trim()).filter(Boolean).map((t) => `「${t}」`).join("");
+    out.push(/入门|基础/.test(m[1]) ? `档案写入门 / 基础的${terms}被写高了` : `拔高说法${terms}`);
+  }
+  const numbers = (item.dropped ?? []).filter((d) => d.kind === "number").map((d) => `「${d.text}」`).join("");
+  const keywords = (item.dropped ?? []).filter((d) => d.kind === "keyword").map((d) => `「${d.text}」`).join("");
+  if (numbers) out.push(`没出处的数字${numbers}`);
+  if (keywords) out.push(`档案里没有的岗位关键词${keywords}`);
+  return out;
 }

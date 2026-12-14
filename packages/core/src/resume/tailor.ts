@@ -30,9 +30,9 @@ import { pyStr, truthy } from "./py";
 import { resumeDocHtml, type FileSource } from "./render";
 import { REVIEW_PROMPT, REVIEW_RETRY, TAILOR_PROMPT } from "./tailor-prompts";
 import { checkResumeFacts, omittedMemories, retainedFacts, type CheckLine, type DroppedFacts } from "./verify";
+import { gateResumeClaims, jobKeywords, type ClaimGateResult } from "./claim-gate";
 import { buildJobEvidenceLedger, validateTailoredResume, type LedgerIssue } from "../research/evidence-ledger";
 import {
-  enforceSkillFactGate,
   jobTarget,
   resolveStepSkills,
   skillPromptBlock,
@@ -83,7 +83,10 @@ export type TailorChecks = {
   rubric?: TailorGroundedRubric;
   /** 有技能参与时的确定性事实门：被删掉的、没有出处的数字分句。 */
   skill_gate?: { removed: string[] };
+  /** 所有定制都过的确定性事实门（claim-gate.ts）：删掉的分句、换回档案原话的拔高句。 */
+  fact_gate?: TailorFactGate;
 };
+export type TailorFactGate = Pick<ClaimGateResult, "removed" | "reverted" | "items">;
 export type TailorEvent =
   | { type: "start"; job: string }
   | { type: "research"; message: string }
@@ -450,6 +453,28 @@ async function measureBody(deps: TailorDeps, body: string, doc: Json): Promise<n
   }
 }
 
+/**
+ * 覆盖正文后，岗位证据卡（grounded_evidence）里已经不在简历里的要点清空 bullet（前端只显示有 bullet 的行），
+ * 要求和出处映射留着；没有证据卡的简历原样不动。
+ */
+export function pruneGroundedEvidence(rows: unknown, body: string): Json[] | undefined {
+  if (!Array.isArray(rows)) return undefined;
+  // 比对前去掉列表符号、加粗、空白和全部标点；要点末尾「；身份：团队成员」这类注记正文里本来就不写，也去掉
+  // （2026-12-14 录屏：校级三等奖那条还在简历里，只因带身份后缀被清掉，证据卡 3 → 2）。
+  const flat = (text: string) => text
+    .replace(/^\s*(?:[-+*•·]|\d+[、.)）])\s*/u, "")
+    .replace(/\*\*/g, "")
+    .replace(/[；;，,。]\s*(?:身份|角色|职务|担任)\s*[:：][^；;。\n]*[。]?\s*$/u, "")
+    .replace(/[\s\p{P}\p{S}]+/gu, "")
+    .toLowerCase();
+  const lines = body.split("\n").map(flat).filter(Boolean);
+  return rows.map((row) => {
+    const r = (row && typeof row === "object" ? row : {}) as Json;
+    const bullet = flat(str(r.bullet));
+    return bullet && lines.some((line) => line.includes(bullet)) ? r : { ...r, bullet: "" };
+  });
+}
+
 function defaultContext(actor: string): CoreContext {
   const now = new Date();
   return { actor, now: now.toISOString(), today: todayIso(now) };
@@ -656,19 +681,21 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
     let mark = Date.now();
     const sources = ((await tailorFacts(store)) + "\n\n" + origin).trim();
     const memories = await store.all("memory");
-    // 有技能参与：没有出处的数字所在分句直接删，不只是提示（技能不能让事实门变弱）。
-    let skillGate: { removed: string[] } | null = null;
-    if (skills.length) {
-      const gated = enforceSkillFactGate(body, sources, str(doc.body));
-      skillGate = { removed: gated.removed };
-      if (gated.removed.length) body = gated.text.replace(/\n{3,}/g, "\n\n").trim() + "\n";
-    }
+    // 事实门对所有定制都执行（有没有技能都一样）：无出处数字 / JD 关键词删分句，拔高换回档案原话。
+    const gated = gateResumeClaims(body, { sources, keep: str(doc.body), keywords: jobKeywords(job) });
+    if (gated.items.length) body = gated.text.trim() + "\n";
+    const factGate: TailorFactGate | null = gated.items.length
+      ? { removed: gated.removed, reverted: gated.reverted, items: gated.items }
+      : null;
+    // 技能参与时照旧给 skill_gate（删掉的分句），前端和 Agent 已经在读它。
+    const skillGate: { removed: string[] } | null = skills.length ? { removed: gated.removed } : null;
     const factChecks = checkResumeFacts(body, sources);
     const aiFluffHits = AI_FLUFF_PATTERNS.filter((phrase) => body.includes(phrase));
     const includeRubric = Boolean(activeRi || aiFluffHits.length > 0 || factChecks.block.length > 0);
     const checks: TailorChecks = {
       ...factChecks,
       ...(skillGate ? { skill_gate: skillGate } : {}),
+      ...(factGate ? { fact_gate: factGate } : {}),
       dropped: retainedFacts(body, memories),
       omitted: omittedMemories(body, memories),
       ...(includeRubric ? {
@@ -720,6 +747,7 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
           body,
           pending_asks: reviewOnly ? null : asks,
           skills_used: skills.length ? skillUsage(skills) : null,
+          ...(current && Array.isArray(current.grounded_evidence) ? { grounded_evidence: pruneGroundedEvidence(current.grounded_evidence, body) } : {}),
           ...(activeRi ? { role_intelligence_doc_id: activeRi.doc_id } : {}),
         },
       }, { ...ctx, actor }) };
@@ -796,6 +824,7 @@ export async function commitTailor(store: CoreStore, input: TailorCommitInput, c
         ...extra,
         body,
         pending_asks: reviewOnly ? null : (input.asks ?? []).slice(0, MAX_ASKS),
+        ...(current && Array.isArray(current.grounded_evidence) ? { grounded_evidence: pruneGroundedEvidence(current.grounded_evidence, body) } : {}),
         skills_used: input.skills_used?.length ? input.skills_used : null,
         ...(input.role_intelligence_doc_id ? { role_intelligence_doc_id: input.role_intelligence_doc_id } : {}),
       },
