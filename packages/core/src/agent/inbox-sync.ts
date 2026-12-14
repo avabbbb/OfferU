@@ -22,7 +22,7 @@ import {
   type MailAiUsage,
   type Stage1Verdict,
 } from "../mail/classifier";
-import { cleanCompany, cleanRole, mailEmailKey, validateExtraction, type MailEvidenceSource } from "../mail/validator";
+import { cleanCompany, cleanRole, hasOfferEvidence, hasRejectionEvidence, isRoleShaped, mailEmailKey, validateExtraction, type MailEvidenceSource } from "../mail/validator";
 import { CoreError, type CoreContext, type CoreStore, type JobStatus, type StoredRecord } from "../types";
 import { extractJsonPayload, wrapUntrustedExternalContent, type ReasoningEngine } from "./autonomy";
 
@@ -100,6 +100,8 @@ export interface InboxAutomationItem {
   proposed_status?: JobStatus | null;
   proposed_from?: JobStatus | null;
   proposed_change?: string | null;
+  /** Who decided intent and fields for this mail: the model, or the rules (no engine, use_model=false, bad JSON, budget). */
+  decided_by?: "model" | "rules";
 }
 
 export type InboxEvidenceItem = InboxAutomationItem;
@@ -248,7 +250,7 @@ function findAllDateTimes(text: string, fallbackYear: string): ExtractedDateTime
   const results: ExtractedDateTime[] = [];
 
   // 1. ISO / Chinese numeric YYYY-MM-DD / YYYY年MM月DD日 with optional HH:MM and timezone
-  const re1 = /(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})日?(?:\s*(?:周[一二三四五六日天]|星期[一二三四五六日天])?\s*(?:上午|下午|晚上)?\s*[T ]?(\d{1,2})[:：](\d{2})(?::\d{2})?\s*(AM|PM|am|pm)?\s*(UTC[+-]\d{1,2}(?::?\d{2})?|GMT[+-]\d{1,2}(?::?\d{2})?|[+-]\d{2}:?\d{2}|PST|PDT|EST|EDT|MST|MDT|UTC|GMT|CST|JST|SGT|CET|CEST|北京时间|东八区)?)?/g;
+  const re1 = /(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})日?(?:\s*(?:周[一二三四五六日天]|星期[一二三四五六日天])?\s*(?:上午|下午|晚上)?\s*[T ]?(\d{1,2})[:：](\d{2})(?::\d{2})?\s*(AM|PM|am|pm)?\s*((?:北京时间|东八区)?\s*[(（]\s*(?:UTC|GMT)[+-]\d{1,2}(?::?\d{2})?\s*[)）]|UTC[+-]\d{1,2}(?::?\d{2})?|GMT[+-]\d{1,2}(?::?\d{2})?|[+-]\d{2}:?\d{2}|PST|PDT|EST|EDT|MST|MDT|UTC|GMT|CST|JST|SGT|CET|CEST|北京时间|东八区)?)?/g;
   for (const m of text.matchAll(re1)) {
     let hh = m[4] !== undefined ? Number(m[4]) : null;
     const mm = m[5] !== undefined ? Number(m[5]) : null;
@@ -263,7 +265,7 @@ function findAllDateTimes(text: string, fallbackYear: string): ExtractedDateTime
   }
 
   // 2. English month date: Dec 5, 2026 3:00 PM PST or 5 Dec 2026 14:00 UTC
-  const reEn = /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s*(20\d{2})?(?:(?:\s+at|\s*,)?\s+(\d{1,2}):(\d{2})\s*(AM|PM|am|pm)?\s*(UTC[+-]\d{1,2}(?::?\d{2})?|GMT[+-]\d{1,2}(?::?\d{2})?|[+-]\d{2}:?\d{2}|PST|PDT|EST|EDT|MST|MDT|UTC|GMT|CST|JST|SGT|CET|CEST)?)?/gi;
+  const reEn = /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s*(20\d{2})?(?:(?:\s+at|\s*,)?\s+(\d{1,2}):(\d{2})\s*(AM|PM|am|pm)?\s*((?:北京时间|东八区)?\s*[(（]\s*(?:UTC|GMT)[+-]\d{1,2}(?::?\d{2})?\s*[)）]|UTC[+-]\d{1,2}(?::?\d{2})?|GMT[+-]\d{1,2}(?::?\d{2})?|[+-]\d{2}:?\d{2}|PST|PDT|EST|EDT|MST|MDT|UTC|GMT|CST|JST|SGT|CET|CEST)?)?/gi;
   for (const m of text.matchAll(reEn)) {
     const mon = EN_MONTHS[m[1].toLowerCase()];
     if (!mon) continue;
@@ -279,7 +281,7 @@ function findAllDateTimes(text: string, fallbackYear: string): ExtractedDateTime
   }
 
   // 3. Chinese month-day without year: 12月4日 16:00 (only when not overlapped by YYYY年MM月DD日)
-  const reMd = /(?<!\d年)(\d{1,2})月(\d{1,2})日?(?:\s*(?:周[一二三四五六日天]|星期[一二三四五六日天])?\s*(?:上午|下午|晚上)?\s*(\d{1,2})[:：](\d{2})\s*(UTC[+-]\d{1,2}|GMT[+-]\d{1,2}|PST|PDT|EST|EDT|UTC|GMT|CST|北京时间)?)?/g;
+  const reMd = /(?<!\d年)(\d{1,2})月(\d{1,2})日?(?:\s*(?:周[一二三四五六日天]|星期[一二三四五六日天])?\s*(?:上午|下午|晚上)?\s*(\d{1,2})[:：](\d{2})\s*((?:北京时间|东八区)?\s*[(（]\s*(?:UTC|GMT)[+-]\d{1,2}(?::?\d{2})?\s*[)）]|UTC[+-]\d{1,2}|GMT[+-]\d{1,2}|PST|PDT|EST|EDT|UTC|GMT|CST|北京时间)?)?/g;
   for (const m of text.matchAll(reMd)) {
     const idx = m.index ?? 0;
     if (results.some((r) => Math.abs(r.index - idx) <= 6)) continue;
@@ -377,19 +379,21 @@ function extractCompanyAndRole(email: RawInboxEmail, plainBody: string): { compa
       || pickCompany(domainPart))
     || "未知公司").trim();
 
-  // Extract role title from structured labels, quotes, or English patterns
+  // Role title (I5): the subject's own structure 「【公司】<岗位> <动作>」 first, then labelled fields.
+  // A bare 岗位 / 职位 in running text is not a label (「数据分析师岗位在线笔试」→「在线」).
+  const subjectRole = /^(?:(?:re|fw|fwd|回复|转发)\s*[:：]\s*)*[【\[][^】\]]{2,24}[】\]]\s*([^\n【\[]{2,40}?)\s*(?:的)?(?:一面|二面|三面|终面|复试|技术面|HR面|视频面试|电话面试|面试|笔试|测评|在线测试|邀请|邀约|通知|录用|offer|改期|取消|结果|提醒)/i.exec(subject)?.[1];
   const rolePatterns = [
-    /(?:应聘岗位|申请岗位|目标岗位|应聘职位|申请职位|应聘|岗位|职位|Role|Position)[：:\s「《【"'-]*([^\n，。,；;】」》"']{2,44})/i,
+    /(?:应聘岗位|申请岗位|目标岗位|应聘职位|申请职位|Role|Position)[：:\s「《【"'-]*([^\n，。,；;】」》"']{2,44})/i,
+    /(?:岗位|职位|应聘)\s*[：:]\s*([^\n，。,；;】」》"']{2,44})/,
     /[「《]([^」》]{2,36})[」》]/,
     /(?:for\s+the\s+|for\s+)([A-Z][A-Za-z0-9/+ .-]{2,42}?)\s+(?:role|position|internship|intern|engineer|manager|designer|interview|application)\b/i,
     /(?:[-—|]\s*)([\u4e00-\u9fa5A-Za-z0-9/+ ()（）]{3,40}(?:工程师|实习生|产品经理|设计师|研究员|开发|算法|运营|分析|Engineer|Intern|Manager|Developer|Scientist))/i,
   ];
   let roleTitle = "";
-  for (const re of rolePatterns) {
-    const m = re.exec(combined);
-    if (m?.[1]) {
-      const cleaned = cleanRoleCandidate(m[1]);
-      if (cleaned.length >= 2 && cleaned.toLowerCase() !== company.toLowerCase()) {
+  for (const raw of [subjectRole, ...rolePatterns.map((re) => re.exec(combined)?.[1])]) {
+    if (raw) {
+      const cleaned = cleanRoleCandidate(raw);
+      if (cleaned.length >= 2 && cleaned.toLowerCase() !== company.toLowerCase() && isRoleShaped(cleaned)) {
         roleTitle = cleaned;
         break;
       }
@@ -399,7 +403,11 @@ function extractCompanyAndRole(email: RawInboxEmail, plainBody: string): { compa
   return { company, role_title: roleTitle };
 }
 
-export function classifyEmailDeterministically(email: RawInboxEmail, todayYear: string): {
+/**
+ * Rule path. Intent, time and link come only from the subject, the latest author text and the
+ * .ics (I1): the quoted thread may say 「很遗憾」 about an older round and must not decide anything.
+ */
+export function classifyEmailDeterministically(email: RawInboxEmail, todayYear: string, prepared?: MailBodyExtraction): {
   intent: JobEmailIntent;
   company: string;
   role_title: string;
@@ -408,7 +416,11 @@ export function classifyEmailDeterministically(email: RawInboxEmail, todayYear: 
   event_url: string | null;
   quote: string;
 } {
-  const plainBody = email.text.trim() || (email.html ? mailHtmlText(email.html) : "");
+  const extraction = prepared ?? extractMailBody({
+    text: email.text, html: email.html ?? null, include_quoted: false,
+    attachments: email.attachments ?? [], calendar_ics: email.calendar_ics ?? null,
+  });
+  const plainBody = extraction.latest_message.trim() || (email.text.trim() ? "" : email.html ? mailHtmlText(email.html) : "");
   const combined = `${email.subject}\n${plainBody}`;
   const fullHay = `${email.from}\n${combined}`;
 
@@ -421,21 +433,23 @@ export function classifyEmailDeterministically(email: RawInboxEmail, todayYear: 
   }
 
   const links = email.links?.length ? email.links : mailLinks(plainBody, email.html ?? null);
-  const meetingUrl = pickMeetingUrl(links);
+  const invite = extraction.calendar_invite;
+  const meetingUrl = (invite?.url && /^https?:\/\//i.test(invite.url) ? invite.url : null) ?? pickMeetingUrl(links);
   // "如时间冲突，请回复本邮件改期" is a polite invitation line, not a reschedule.
   const intentText = combined.replace(POLITE_RESCHEDULE_RE, " ");
 
-  // Strict precedence (H3.1): check REJECT_RE BEFORE OFFER_RE so negated offer rejections
-  // (e.g. "很遗憾，本次未能为您发放 offer") NEVER freeze a job as offer!
+  // Offer and rejection both need positive evidence (I2), read clause by clause by the same
+  // offerIntentSignal the model path uses: 「如未通过背调将不予录用」 is a condition of an offer,
+  // and 「很遗憾，本次未能为您发放 offer」 is a rejection. Wording that is neither stays a follow-up.
   let intent: JobEmailIntent = "irrelevant";
   // “很遗憾…面试取消” is a cancellation, not a rejection; cancellation must win
   // over the generic regret/rejection wording.
   if (CANCEL_RE.test(combined)) {
     intent = "cancellation";
-  } else if (REJECT_RE.test(combined)) {
-    intent = "rejection";
-  } else if (OFFER_RE.test(combined) && !/(?:未能|无法|没有|暂未|不再).{0,8}(?:发放|发出|提供|授予)?\s*(?:offer|录用)/i.test(combined)) {
+  } else if (hasOfferEvidence(combined)) {
     intent = "offer";
+  } else if (REJECT_RE.test(combined) && hasRejectionEvidence(combined)) {
+    intent = "rejection";
   } else if (RESCHEDULE_RE.test(intentText)) {
     intent = "reschedule";
   } else if (INTERVIEW_FEEDBACK_RE.test(combined)) {
@@ -448,14 +462,16 @@ export function classifyEmailDeterministically(email: RawInboxEmail, todayYear: 
     intent = "application_receipt";
   } else if (DEADLINE_RE.test(combined)) {
     intent = "deadline";
-  } else if (FOLLOWUP_RE.test(combined) || /(?:面试|笔试|招聘|hr|recruiter)/i.test(email.from)) {
+  } else if (FOLLOWUP_RE.test(combined) || OFFER_RE.test(combined) || REJECT_RE.test(combined) || /(?:面试|笔试|招聘|hr|recruiter)/i.test(email.from)) {
+    // Offer / regret wording without positive evidence is a follow-up, never a status change (I2).
     intent = "recruiter_followup";
   } else {
     return { intent: "irrelevant", company: "", role_title: "", event_at: null, event_timezone: null, event_url: null, quote: "" };
   }
 
   const { company, role_title } = extractCompanyAndRole(email, plainBody);
-  const dt = extractDateTimeDetailed(combined, todayYear, intent === "reschedule");
+  const written = extractDateTimeDetailed(combined, todayYear, intent === "reschedule");
+  const dt = invite?.start ? { iso: invite.start, timezone: invite.start_timezone } : written;
   const quoteLine = plainBody
     .split(/\n+/)
     .map((l) => l.trim())
@@ -781,11 +797,21 @@ function normalizeCompany(value: string): string {
   return name.replace(/[\s\-_/·・.,，。()（）【】[\]]+/g, "");
 }
 
-/** Same company only after suffix normalization; 腾讯 ≠ 腾讯音乐. */
+const INDUSTRY_WORD_RE = /(科技|网络|信息技术|技术)(?:股份有限公司|有限责任公司|有限公司|公司|集团|控股)?[\s,.]*$/;
+
+/** 示例科技 vs 示例网络: both name an industry word and they differ, so they are two companies (腾讯科技 = 腾讯 still). */
+function industryConflict(a: string, b: string): boolean {
+  const word = (value: string) => INDUSTRY_WORD_RE.exec(String(value || "").replace(/[（(][^）)]{0,12}[）)]/g, "").trim())?.[1] ?? null;
+  const left = word(a);
+  const right = word(b);
+  return Boolean(left && right && left !== right);
+}
+
+/** Same company only after suffix normalization; 腾讯 ≠ 腾讯音乐, 示例科技 ≠ 示例网络. */
 function sameCompanyName(a: string, b: string): boolean {
   const left = normalizeCompany(a);
   const right = normalizeCompany(b);
-  return Boolean(left && right && left === right);
+  return Boolean(left && right && left === right && !industryConflict(a, b));
 }
 
 /** One name contains the other but they are not equal: a sibling brand or a parent group, ask the user. */
@@ -908,7 +934,8 @@ function resolveOwnership(jobs: readonly StoredRecord[], output: EmailExtraction
       }
     } else {
       const scored = sameCompany.map((job) => ({ job, score: roleSimilarity(role, String(job.title ?? "")) })).sort((a, b) => b.score - a.score);
-      if (scored[0].score >= 0.7 && (scored.length === 1 || scored[0].score - scored[1].score >= 0.2)
+      // An exact title is unique even next to a sibling (后端开发工程师 vs 前端开发工程师 share 5 of 6 bigrams).
+      if (scored[0].score >= 0.7 && (scored.length === 1 || scored[0].score - scored[1].score >= 0.2 || (scored[0].score === 1 && scored[1].score < 1))
         && !directionConflict(role, String(scored[0].job.title ?? ""))) {
         return { ...none, job: scored[0].job, candidates: sameCompany };
       }
@@ -955,7 +982,7 @@ function resolveOwnership(jobs: readonly StoredRecord[], output: EmailExtraction
   if (sameCompany.length >= 2) {
     if (!role) return { ...none, needsConfirmation: true, confirmationKind: "multi_job_ambiguous", reason: "同公司有多个在投岗位，且邮件未写岗位名，需确认。", candidates: sameCompany };
     const scored = sameCompany.map((job) => ({ job, score: similarity(job) })).sort((a, b) => b.score - a.score);
-    if (scored[0].score >= 0.7 && scored[0].score - scored[1].score >= 0.2
+    if (scored[0].score >= 0.7 && (scored[0].score - scored[1].score >= 0.2 || (scored[0].score === 1 && scored[1].score < 1))
       && !directionConflict(role, String(scored[0].job.title ?? ""))) {
       return { ...none, job: scored[0].job, candidates: sameCompany };
     }
@@ -1071,6 +1098,7 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
   let deduplicatedCount = 0;
   let ambiguousCount = 0;
   let createdJobsCount = 0;
+  let modelDecidedCount = 0;
   let skippedNoiseCount = options.skippedNoiseCount ?? 0;
 
   const targetStatus = (intent: string): JobStatus | null => {
@@ -1082,9 +1110,9 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
     return null;
   };
 
-  const preparedEmail = async (email: RawInboxEmail, key: string) => {
+  const preparedEmail = async (email: RawInboxEmail, key: string): Promise<{ output: EmailExtractionAIOutput; evidence: EmailEvidence; extraction: MailBodyExtraction; decided_by: "model" | "rules" } | null> => {
     const ready = options.prepared?.get(email.id) ?? options.prepared?.get(key);
-    if (ready) return ready;
+    if (ready) return { ...ready, decided_by: "model" };
     const extraction = extractMailBody({
       text: email.text,
       html: email.html ?? null,
@@ -1111,9 +1139,9 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
         budget: options.budget,
         bodyPolicy: options.bodyPolicy,
       });
-      if (ai.validated) return { output: ai.validated.output, evidence: ai.validated.evidence, extraction: ai.extraction };
+      if (ai.validated) return { output: ai.validated.output, evidence: ai.validated.evidence, extraction: ai.extraction, decided_by: "model" };
     }
-    const parsed = classifyEmailDeterministically(email, todayYear);
+    const parsed = classifyEmailDeterministically(email, todayYear, extraction);
     const raw: EmailExtractionAIOutput = {
       intent: parsed.intent as EmailExtractionAIOutput["intent"],
       company: parsed.company || null,
@@ -1135,7 +1163,7 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
       uid: email.uid ?? null, uid_validity: email.uid_validity ?? null, account,
       attachments: email.attachments ?? [],
     }, extraction);
-    return validated ? { output: validated.output, evidence: validated.evidence, extraction } : null;
+    return validated ? { output: validated.output, evidence: validated.evidence, extraction, decided_by: "rules" } : null;
   };
 
   for (const email of emails) {
@@ -1161,6 +1189,7 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
       continue;
     }
     const output = ready.output;
+    if (ready.decided_by === "model") modelDecidedCount += 1;
     if (output.intent === "irrelevant") {
       ledger[key] = { seen_at: ctx.now, disposition: "skipped" };
       skippedNoiseCount += 1;
@@ -1194,12 +1223,14 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
     const terminalMove = Boolean(ownJob && !opensJob && TERMINAL_INTENTS.has(output.intent) && !ownHistorical
       && shouldAdvanceStatus(ownJob.status as JobStatus, proposedStatus));
     const agentSupplied = options.source === "agent_supplied";
-    if (ambiguous || opensJob || terminalMove || agentSupplied) {
+    const tzUnresolved = output.timezone_unresolved === true;
+    if (ambiguous || opensJob || terminalMove || agentSupplied || tzUnresolved) {
       ambiguousCount += 1;
       const single = ambiguous ? (resolution.candidates.length === 1 ? resolution.candidates[0] : null) : ownJob;
       const proposal = proposedChange(output.company, output.role_title, opensJob ? null : single, opensJob, proposedStatus);
       const candidates = ambiguous ? resolution.candidates : ownJob && !opensJob ? [ownJob] : resolution.candidates;
       const viaAgent = agentSupplied ? "这封邮件由助手提供，" : "";
+      const tzNote = tzUnresolved ? `邮件时间「${(output.event_at ?? "").replace("T", " ")} ${output.event_timezone ?? ""}」的时区无法确定，已按原文保留；` : "";
       const item: InboxAutomationItem = {
         email_id: email.id,
         subject: email.subject,
@@ -1222,19 +1253,20 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
         created_job: false,
         deduplicated: false,
         needs_confirmation: true,
-        ambiguity_reason: ambiguous ? `${viaAgent}${resolution.reason ?? "需要确认归属。"}` : `${viaAgent}${proposal}，需你确认。`,
+        ambiguity_reason: ambiguous ? `${viaAgent}${tzNote}${resolution.reason ?? "需要确认归属。"}` : `${viaAgent}${tzNote}${proposal}，需你确认。`,
         candidate_job_ids: candidates.map((job) => job.id),
         evidence,
         department: output.department,
         round: output.round,
         application_cycle: output.application_cycle ?? cycle,
         confidence: output.confidence,
-        confirmation_kind: ambiguous ? resolution.confirmationKind ?? "no_match" : agentSupplied ? "agent_supplied" : opensJob ? "new_job" : "terminal_status",
+        confirmation_kind: ambiguous ? resolution.confirmationKind ?? "no_match" : agentSupplied ? "agent_supplied" : opensJob ? "new_job" : terminalMove ? "terminal_status" : "timezone_unresolved",
         candidate_jobs: ambiguous ? candidateItems : candidates.map((job) => ({ id: job.id, label: label(job), status: String(job.status), application_cycle: typeof job.application_cycle === "string" ? job.application_cycle : null })),
         email_key: key,
         proposed_status: proposedStatus ?? (opensJob ? "applied" : null),
         proposed_from: single && !opensJob ? (single.status as JobStatus) ?? null : null,
         proposed_change: proposal,
+        decided_by: ready.decided_by,
       };
       newItems.push(item);
       pending.push(item);
@@ -1393,6 +1425,7 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
       candidate_jobs: [],
       historical_guard: historical,
       email_key: key,
+      decided_by: ready.decided_by,
     };
     newItems.push(item);
     ledger[key] = { seen_at: ctx.now, disposition: "applied", job_id: job.id };
@@ -1414,7 +1447,7 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
   const updatedCount = newItems.filter((item) => !item.needs_confirmation).length;
   const listed = options.listedCount ?? emails.length;
   const summary = (newItems.length
-    ? `已识别并更新 ${updatedCount} 项求职进度${ambiguousCount ? `，另拦截 ${ambiguousCount} 封歧义邮件待确认` : ""}（检查 ${listed} 封，求职相关 ${jobRelatedCount} 封，去重 ${deduplicatedCount} 封）`
+    ? `已识别并更新 ${updatedCount} 项求职进度${ambiguousCount ? `，另有 ${ambiguousCount} 封待你确认（确认前不改看板）` : ""}（检查 ${listed} 封，求职相关 ${jobRelatedCount} 封，去重 ${deduplicatedCount} 封）`
     : `已检查 ${listed} 封邮件，暂无新增求职状态变化（求职相关 ${jobRelatedCount} 封，去重 ${deduplicatedCount} 封）`) + (options.hasMore ? "；还有更早邮件，可继续回填" : "") + "。";
 
   return {
@@ -1435,6 +1468,8 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
     backfill_done: state.backfill_done,
     next_before_uid: state.backfill_before_uid === null ? null : String(state.backfill_before_uid),
     account: state.account,
+    // Honest about who decided: ai_two_stage only when the model actually decided at least one mail.
+    triage_mode: modelDecidedCount > 0 ? "ai_two_stage" : "deterministic_fallback",
     needs_confirmation: pending.slice(-500),
     progress: {
       window_days: state.backfill_since_days,
@@ -1625,7 +1660,7 @@ export async function syncConnectedMailbox(
   });
   return {
     ...report,
-    triage_mode: options.engine && options.useModel !== false ? "ai_two_stage" : "deterministic_fallback",
+    triage_mode: report.triage_mode,
     progress: {
       window_days: report.progress?.window_days ?? days,
       head_uid: report.progress?.head_uid ?? headUid,
