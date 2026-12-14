@@ -13,7 +13,8 @@ import { type Doc, useTool } from "@/lib/core";
 type Point = { text: string; label?: string; refs: string[] };
 type Section = { title: string; summary: Point; points: Point[] };
 type Source = { id: string; text: string; url?: string };
-export type Research = { verdict: Point; risk: Point; highlights: Point[]; sections: Section[]; sources: Record<string, Source> };
+// notices：系统写在结论前的提示行（分数与结论不一致、硬门槛封顶），单独一栏显示，不和风险行抢同一个位置。
+export type Research = { verdict: Point; risk: Point; notices: Point[]; highlights: Point[]; sections: Section[]; sources: Record<string, Source> };
 
 // 口径 → 标签文字，纯灰字不分颜色（样式在 globals.css .notion-tag）。
 const LABELS: Record<string, string> = {
@@ -37,7 +38,7 @@ function toPoint(line: string): Point {
 const EMPTY: Point = { text: "", refs: [] };
 
 export function parseResearch(markdown: string): Research {
-  const out: Research = { verdict: EMPTY, risk: EMPTY, highlights: [], sections: [], sources: {} };
+  const out: Research = { verdict: EMPTY, risk: EMPTY, notices: [], highlights: [], sections: [], sources: {} };
   let current: Section | null = null;
   let head = true;
   let inSources = false;
@@ -62,7 +63,14 @@ export function parseResearch(markdown: string): Research {
       continue;
     }
     if (head) {
-      if (line.startsWith(">")) out.risk = toPoint(line.replace(/^>\s?(风险[:：])?\s?/, ""));
+      if (line.startsWith(">")) {
+        const quote = line.replace(/^>\s?/, "");
+        const risk = quote.match(/^风险[:：]\s?/);
+        // 明写「风险：」的才是风险；结论之前的其它引用行是系统提示；结论之后不带前缀的老写法仍当风险（只取第一条）。
+        if (risk) out.risk = toPoint(quote.slice(risk[0].length));
+        else if (!out.verdict.text || out.risk.text) out.notices.push(toPoint(quote));
+        else out.risk = toPoint(quote);
+      }
       else if (bullet !== null) out.highlights.push(toPoint(bullet));
       else if (!out.verdict.text) out.verdict = toPoint(line);
       continue;
@@ -127,6 +135,11 @@ export function ResearchCard({ docId }: { docId: number }) {
         <h2 className="text-[13px] font-medium text-[var(--foreground-muted)]">{doc.title || "岗位调研"}</h2>
         <span className="text-[12px] text-[var(--foreground-muted)]">{String(doc.updated_at || "").slice(0, 10)}</span>
       </div>
+      {research.notices.map((p, i) => (
+        <p key={i} role="note" className="mt-2 rounded-md border border-[var(--ou-tone-yellow-border)] bg-[var(--ou-tone-yellow-bg)] px-2.5 py-1.5 text-[length:var(--ou-type-sm)] leading-relaxed text-[var(--ou-tone-yellow-text)]">
+          {p.text}<Tag point={p} sources={research.sources} />
+        </p>
+      ))}
       {research.verdict.text && (
         <div className="mt-2 text-[15px] font-medium leading-relaxed text-[var(--foreground)]">
           {research.verdict.text}<Tag point={research.verdict} sources={research.sources} />
