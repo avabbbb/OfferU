@@ -4,7 +4,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { AGENT_SKILLS, CORE_RULES, type ChatRequest, type LlmClient, type LlmStreamEvent, type ParsedToolCall } from "@offeru/core";
+import { AGENT_SKILLS, CORE_RULES, matchSkills, type ChatRequest, type LlmClient, type LlmStreamEvent, type ParsedToolCall } from "@offeru/core";
 
 import { SqliteAgentRunStore } from "../src/agent-store";
 import { createApp } from "../src/app";
@@ -90,5 +90,37 @@ describe("progressive skills", () => {
     expect(replies[0].body).toContain("## 面试方案 里加「Gap 质疑题」");
     expect(replies[1]).toMatchObject({ ok: false, error: { code: "not_found" } });
     expect(replies[1].error.suggestedAction).toContain("interview-practice");
+  });
+});
+
+// 求职经验落到技能（2026-12-14）：用户真实说法要能加载到对应技能，近似词不误触发。
+describe("career skill triggers", () => {
+  const ids = (text: string) => matchSkills([text]).map((skill) => skill.id);
+  it.each([
+    ["我想找新工作，最近有什么机会", "job-evaluation"],
+    ["这两个offer怎么选", "job-evaluation"],
+    ["今天投什么", "job-evaluation"],
+    ["年限不够还值得投吗", "job-evaluation"],
+    ["我拿到口头offer了，可以先离职吗", "job-evaluation"],
+    ["下周有个HR面，离职原因怎么说", "role-research"],
+    ["这个岗位是新增还是替补", "role-research"],
+    ["我同时有三家公司在约面试，时间都还没定，应该先面哪家？", "interview-practice"],
+  ])("「%s」加载 %s", (text, id) => {
+    expect(ids(text)).toContain(id);
+  });
+  it.each([
+    ["我在找工作室的地址", "job-evaluation"],
+    ["帮我改一下简历", "job-evaluation"],
+    ["帮我写封邮件回复HR", "role-research"],
+  ])("「%s」不加载 %s", (text, id) => {
+    expect(ids(text)).not.toContain(id);
+  });
+  it("新增的几条做法写进了对应技能", () => {
+    const body = (id: string) => AGENT_SKILLS.find((skill) => skill.id === id)?.body ?? "";
+    expect(body("role-research")).toMatch(/离职原因/);
+    expect(body("role-research")).toMatch(/新增还是替补/);
+    expect(body("job-evaluation")).toMatch(/书面/);
+    expect(body("job-evaluation")).toMatch(/写明必须/);
+    expect(body("interview-practice")).toMatch(/热身/);
   });
 });
