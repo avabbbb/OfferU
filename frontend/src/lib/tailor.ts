@@ -1,5 +1,6 @@
-// 按岗位改简历：POST /api/resume/{id}/tailor，SSE 推 start → delta…（起草）→ review…（每轮审稿）→ done | error。
-// abort 就是取消，后端没跑完不写库。review_only：不重新起草，拿已有的定制简历只跑审稿（档案补了新成果后再改一下）。
+// 按岗位改简历：POST /api/resume/{id}/tailor（preview=true），SSE 推 start → delta…（起草）→ review…（每轮审稿）→ preview | error。
+// 先预览后确认：preview 只是终稿和核对结果，一个字没写；用户点「确认写入」才 POST /tailor/commit（后端再核一遍事实）。
+// abort 就是取消。review_only：不重新起草，拿已有的定制简历只跑审稿（档案补了新成果后再改一下）。
 import { apiUrl } from "@/lib/core";
 import { readSse } from "@/lib/sse";
 import type { SkillUsage } from "@/lib/userSkills";
@@ -9,7 +10,7 @@ export type TailorEdit = { old: string; new: string; reason: string; category: s
 export type TailorRound = { round: number; pages: number | null; applied: TailorEdit[]; skipped: TailorEdit[]; error?: string };
 // 只写了动作、没写结果的句子（最多 3 句），拿去问用户。
 export type TailorAsk = { old: string; why: string; question: string };
-// 改写结果核对：终稿逐行对照档案和原简历。block 是数字找不到出处，warn 是说法可能拔高；只提醒，简历没改。
+// 改写结果核对：终稿逐行对照档案和原简历。block 是数字找不到出处（有 block 的这一版不能写入），warn 是说法可能拔高。
 export type TailorCheck = { line: string; kind: string; detail: string };
 // dropped：终稿留了某条确认过的经历，它的数字或强动词却不见了；omitted：整条没写进去的经历标题（按相关性取舍，不提醒）。
 export type TailorDropped = { memory_id: number; title: string; missing: string[] };
@@ -49,12 +50,21 @@ export type TailorEvent =
     role_intelligence?: TailorRoleIntelligenceSummary | null;
     skills_used?: SkillUsage[];
   }
-  | { type: "error"; message: string };
+  | {
+    type: "preview"; target_doc_id: number | null; base_body: string | null; body: string; pages: number | null;
+    rounds: TailorRound[]; notes: Record<string, string>; grounding: TailorEdit[]; asks?: TailorAsk[]; checks?: TailorChecks;
+    blocked: boolean; review_only: boolean;
+    role_intelligence?: TailorRoleIntelligenceSummary | null; role_intelligence_doc_id?: number | null;
+    skills_used?: SkillUsage[];
+  }
+  | { type: "error"; message: string; draft?: string; blocked?: boolean; checks?: TailorChecks };
+
+export type TailorPreview = Extract<TailorEvent, { type: "preview" }>;
 
 const CATEGORY: Record<string, string> = { grounding: "出处", keyword: "关键词", depth: "技术深度", length: "篇幅", tone: "语气" };
 
 // 把审稿过程拼成几行给人看：每轮改了什么、跳过了什么，最终页数，审稿人没法替你补的缺口。
-export function tailorNotes(event: Extract<TailorEvent, { type: "done" }>): string[] {
+export function tailorNotes(event: Pick<Extract<TailorEvent, { type: "done" }>, "rounds" | "pages" | "notes">): string[] {
   const notes: string[] = [];
   for (const round of event.rounds) {
     if (round.error) {
@@ -78,10 +88,24 @@ export async function tailorResume(docId: number, jobId: number, signal: AbortSi
   const res = await fetch(apiUrl("/api/resume/" + docId + "/tailor"), {
     method: "POST", headers: { "Content-Type": "application/json" },
     // skills：不传 = 按岗位自动选；[] = 这次不用技能；[id] = 只用这一份
-    body: JSON.stringify({ job_id: jobId, review_only: Boolean(options.reviewOnly), ...(options.skills ? { skills: options.skills } : {}) }), signal,
+    body: JSON.stringify({ job_id: jobId, review_only: Boolean(options.reviewOnly), preview: true, ...(options.skills ? { skills: options.skills } : {}) }), signal,
   });
   if (!res.ok) throw new Error("改写请求失败（" + res.status + "），简历没动");
   await readSse(res, onEvent);
+}
+
+// 确认写入预览过的终稿：后端再核一遍事实（守卫命中 400）、预览之后目标简历被改过（409）都不写。
+export async function commitTailor(docId: number, jobId: number, preview: TailorPreview): Promise<{ doc_id: number; change_id: number | null }> {
+  const res = await fetch(apiUrl("/api/resume/" + docId + "/tailor/commit"), {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      job_id: jobId, body: preview.body, base_body: preview.base_body, review_only: preview.review_only,
+      asks: preview.asks ?? [], skills_used: preview.skills_used ?? null, role_intelligence_doc_id: preview.role_intelligence_doc_id ?? null,
+    }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error((data && typeof data.detail === "string" ? data.detail : "写入失败（" + res.status + "）") + "。简历没动");
+  return data;
 }
 
 // 追问成果：回答 → 记忆草稿（只出草稿不写库）。data 原样传给 save("memory", data, memory_id)。

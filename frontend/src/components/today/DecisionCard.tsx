@@ -1,7 +1,7 @@
 "use client";
 
 // 「等你决定」：只在真有待你点头的事时出现——Agent 写下但你还没确认的经历、排队等确认的操作、Run 里等你回答的问题、
-// 浏览器插件请求的写操作（插件自己批不了，只能你在这里点）。
+// 浏览器插件请求的写操作（插件自己批不了，只能你在这里点）、被模型失败熔断暂停的后台任务。
 import { useState } from "react";
 import Link from "next/link";
 import useSWR from "swr";
@@ -10,7 +10,7 @@ import { Button, Pill } from "@/components/ui";
 import { useAgentStatus } from "@/lib/agentStatus";
 import { openAgentRail } from "@/lib/agentCompose";
 import { MEMORY_KIND, useTool, write, type Memory } from "@/lib/core";
-import { extensionApprovalsApi, type ExtensionApproval } from "@/lib/api";
+import { careerOsApi, extensionApprovalsApi, type ExtensionApproval, type JobAcquisitionTaskList } from "@/lib/api";
 
 export function DecisionCard() {
   const { pending, asking } = useAgentStatus();
@@ -21,7 +21,10 @@ export function DecisionCard() {
   const ext = useSWR<{ items: ExtensionApproval[] }>("extension-approvals", () => extensionApprovalsApi.list(), { refreshInterval: 5000, shouldRetryOnError: false, revalidateOnFocus: true });
   const requests = ext.error ? [] : (ext.data?.items ?? []);
   const [extError, setExtError] = useState<string | null>(null);
-  const total = unconfirmed.length + (pending.length ? 1 : 0) + (asking ? 1 : 0) + requests.length;
+  // 熔断暂停的后台任务（状态 paused 且带原因）；你自己手动暂停的不带原因，不来打扰。
+  const bg = useSWR<JobAcquisitionTaskList>("background-tasks-paused", () => careerOsApi.backgroundTasks({ limit: 40 }), { refreshInterval: 30000, shouldRetryOnError: false });
+  const halted = bg.error ? [] : (bg.data?.tasks ?? []).filter((task) => task.status === "paused" && task.error);
+  const total = unconfirmed.length + (pending.length ? 1 : 0) + (asking ? 1 : 0) + requests.length + (halted.length ? 1 : 0);
   if (!total) return null;
 
   const decide = async (keep: boolean) => {
@@ -46,6 +49,19 @@ export function DecisionCard() {
     } finally {
       setBusy(false);
       void ext.mutate();
+    }
+  };
+
+  const resumeHalted = async () => {
+    setBusy(true);
+    setExtError(null);
+    try {
+      for (const task of halted) await careerOsApi.controlBackgroundTask(task.task_id, "resume");
+    } catch (error) {
+      setExtError(error instanceof Error ? error.message : "没恢复成功");
+    } finally {
+      setBusy(false);
+      void bg.mutate();
     }
   };
 
@@ -87,6 +103,16 @@ export function DecisionCard() {
             </div>
           </div>
         ))}
+        {halted.length > 0 && (
+          <div className="ou-decide-item" data-testid="halted-background">
+            <p className="ou-decide-q"><Pill tone="yellow">后台任务</Pill><b>{halted.length} 个后台任务因模型出错已暂停</b></p>
+            <p className="ou-decide-why">{halted[0].error}</p>
+            <div className="ou-decide-actions">
+              <Link className="ou-button ou-button-primary ou-button-sm" href="/settings">去设置</Link>
+              <Button variant="secondary" size="sm" disabled={busy} onClick={() => void resumeHalted()}>已修好，恢复</Button>
+            </div>
+          </div>
+        )}
         {extError && <p className="ou-decide-why" role="alert">{extError}</p>}
         {asking && (
           <div className="ou-decide-item">

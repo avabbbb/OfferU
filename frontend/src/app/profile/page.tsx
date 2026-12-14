@@ -6,6 +6,7 @@ import { ProductDreamingCard } from "@/components/profile/ProductDreamingCard";
 import { Select } from "@/components/ui";
 import { apiUrl, MEMORY_KIND, MEMORY_MODE, type Memory, type MemoryKind, type Profile, tool, upload, useTool, write } from "@/lib/core";
 import { ApiImg } from "@/lib/apiAsset";
+import { saveErrorText, useFieldDraft } from "@/lib/saveGuard";
 
 const FIELDS: Array<[Exclude<keyof Profile, "id">, string, string]> = [
   ["name", "姓名", "张三"], ["phone", "电话", "138 0000 0000"], ["email", "邮箱", "you@example.com"], ["city", "城市", "上海"],
@@ -14,36 +15,59 @@ const FIELDS: Array<[Exclude<keyof Profile, "id">, string, string]> = [
 ];
 const input = "w-full rounded-md bg-transparent px-2 py-1 text-[length:var(--ou-type-body)] text-[var(--ou-text-primary)] outline-none placeholder:text-[var(--ou-text-secondary)] placeholder:opacity-50 hover:bg-[var(--ou-bg-surface)] focus:bg-[var(--ou-bg-surface)]";
 
-/** 失焦就存；空字符串等于删掉这个字段。 */
-function Field({ value, onSave, ...rest }: { value?: string; onSave: (v: string | null) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value">) {
-  const [v, setV] = useState(value ?? "");
-  useEffect(() => setV(value ?? ""), [value]);
-  return <input {...rest} value={v} onChange={(e) => setV(e.target.value)} style={{ fontSize: 13.5 }}
-    onBlur={() => { if (v !== (value ?? "")) onSave(v.trim() || null); }} className={`${input} ${rest.className ?? ""}`} />;
+type Save = (v: string | null) => Promise<unknown>;
+
+/** 没存上：留住输入，说清楚，给重试。 */
+function SaveError({ error, onRetry }: { error: string | null; onRetry: () => void }) {
+  if (!error) return null;
+  return (
+    <span role="alert" className="shrink-0 text-[length:var(--ou-type-xs)] text-[var(--ou-tone-red-text)]">
+      {error} <button type="button" className="underline" onClick={onRetry}>重试</button>
+    </span>
+  );
 }
 
-function Body({ value, onSave }: { value?: string; onSave: (v: string | null) => void }) {
-  const [v, setV] = useState(value ?? "");
+/** 失焦就存；空字符串等于删掉这个字段。正在输入时外面的新值不覆盖，没存上会提示并可重试。 */
+function Field({ value, onSave, ...rest }: { value?: string; onSave: Save } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value">) {
+  const f = useFieldDraft(value, onSave);
+  return (
+    <>
+      <input {...rest} value={f.draft} onChange={(e) => f.setDraft(e.target.value)} style={{ fontSize: 13.5 }}
+        onFocus={f.onFocus} onBlur={f.onBlur} aria-invalid={f.error ? true : undefined} className={`${input} ${rest.className ?? ""}`} />
+      <SaveError error={f.error} onRetry={f.retry} />
+    </>
+  );
+}
+
+function Body({ value, onSave }: { value?: string; onSave: Save }) {
+  const f = useFieldDraft(value, onSave);
   const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => setV(value ?? ""), [value]);
-  useEffect(() => { const el = ref.current; if (el) { el.style.height = "auto"; el.style.height = `${el.scrollHeight}px`; } }, [v]);
-  return <textarea ref={ref} value={v} rows={1} onChange={(e) => setV(e.target.value)} placeholder="做了什么、结果是多少、用了什么。越具体，简历和网申越好写。"
-    aria-label="经历内容" style={{ fontSize: 13 }} onBlur={() => { if (v !== (value ?? "")) onSave(v.trim() || null); }}
-    className={`${input} resize-none overflow-hidden leading-6 text-[var(--foreground-muted)] focus:text-[var(--foreground)]`} />;
+  useEffect(() => { const el = ref.current; if (el) { el.style.height = "auto"; el.style.height = `${el.scrollHeight}px`; } }, [f.draft]);
+  return (
+    <>
+      <textarea ref={ref} value={f.draft} rows={1} onChange={(e) => f.setDraft(e.target.value)} placeholder="做了什么、结果是多少、用了什么。越具体，简历和网申越好写。"
+        aria-label="经历内容" style={{ fontSize: 13 }} onFocus={f.onFocus} onBlur={f.onBlur} aria-invalid={f.error ? true : undefined}
+        className={`${input} resize-none overflow-hidden leading-6 text-[var(--foreground-muted)] focus:text-[var(--foreground)]`} />
+      <SaveError error={f.error} onRetry={f.retry} />
+    </>
+  );
 }
 
 // Radix Select 不接受空字符串作值，用一个占位值表示「未填」。
 const NO_MODE = "__none";
 
 function MemoryItem({ memory }: { memory: Memory }) {
-  const save = (data: Record<string, unknown>) => void write("save", { type: "memory", id: memory.id, data });
+  const save = (data: Record<string, unknown>) => write("save", { type: "memory", id: memory.id, data });
+  // 选择框、确认、删除这类一次性操作失败也要说出来。
+  const [actionError, setActionError] = useState<string | null>(null);
+  const act = (run: () => Promise<unknown>) => { setActionError(null); void run().catch((e) => setActionError(saveErrorText(e))); };
   return (
     <li className="group py-2">
       <div className="flex items-center gap-2">
         <Field value={memory.title} placeholder="标题，比如：字节跳动 | 后端开发实习生" aria-label="经历标题" className="font-medium" onSave={(title) => save({ title })} />
         {MEMORY_MODE[memory.kind] && (
           <Select size="sm" className="shrink-0" aria-label="性质" value={memory.mode || NO_MODE}
-            onValueChange={(mode) => save({ mode: mode === NO_MODE ? null : mode })}
+            onValueChange={(mode) => act(() => save({ mode: mode === NO_MODE ? null : mode }))}
             options={[{ value: NO_MODE, label: "性质未填" }, ...(MEMORY_MODE[memory.kind] ?? []).map((m) => ({ value: m, label: m }))]} />
         )}
         <Field value={memory.start} placeholder="开始" aria-label="开始时间" className="!w-20 text-right text-[12.5px] text-[var(--foreground-muted)]" onSave={(start) => save({ start })} />
@@ -54,11 +78,12 @@ function MemoryItem({ memory }: { memory: Memory }) {
             <span className="shrink-0 text-[length:var(--ou-type-xs)] text-[var(--ou-tone-yellow-text)]" title="确认前不会写进定制简历">
               待确认{memory.source === "agent" ? " · 来源：Agent 推断" : ""}
             </span>
-            <button type="button" onClick={() => save({ confirmed: true })}
+            <button type="button" onClick={() => act(() => save({ confirmed: true }))}
               className="shrink-0 ou-button ou-button-secondary ou-button-sm">确认</button>
           </>
         )}
-        <button type="button" onClick={() => void write("delete", { type: "memory", id: memory.id })}
+        {actionError && <span role="alert" className="shrink-0 text-[length:var(--ou-type-xs)] text-[var(--ou-tone-red-text)]">{actionError}</span>}
+        <button type="button" onClick={() => act(() => write("delete", { type: "memory", id: memory.id }))}
           className="shrink-0 text-[12px] text-[var(--foreground-muted)] opacity-0 hover:text-[var(--foreground)] group-hover:opacity-100 focus:opacity-100">删除</button>
       </div>
       <Body value={memory.body} onSave={(body) => save({ body })} />
@@ -117,7 +142,7 @@ export default function ProfilePage() {
   const photoRef = useRef<HTMLInputElement>(null);
   const profile = profileData?.record ?? {};
   const memories = [...(memoryData?.items ?? [])].sort((a, b) => a.id - b.id);
-  const saveProfile = (data: Record<string, unknown>) => void write("save", { type: "profile", data });
+  const saveProfile = (data: Record<string, unknown>) => write("save", { type: "profile", data });
 
   const [lastImport, setLastImport] = useState<number[]>([]);
   const importResume = async (file: File) => {
@@ -174,7 +199,7 @@ export default function ProfilePage() {
           {profile.photo ? <ApiImg src={apiUrl(`/api/files/${profile.photo}`)} alt="证件照" className="h-full w-full object-cover" /> : "证件照"}
         </button>
         <input ref={photoRef} type="file" accept="image/png,image/jpeg,image/webp" hidden
-          onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) saveProfile({ photo: (await upload(f)).name }); }} />
+          onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; try { await saveProfile({ photo: (await upload(f)).name }); } catch (err) { setImporting(saveErrorText(err)); } }} />
       </section>
 
       <Reconcile />
