@@ -17,6 +17,13 @@ export type SyncState = {
   uids: Record<string, string>;
   /** uid -> record as of the last synced snapshot */
   base: Record<string, BaseEntry>;
+  /**
+   * CoreStore.datasetId() the base was taken over. A full reset or a restore switches the
+   * store to a new dataset: the old base and id map no longer describe it, so they are dropped
+   * and the next sync matches records by content (first-sync path) instead of pushing deletions.
+   * Missing in state saved before datasets existed: the store's initial dataset.
+   */
+  dataset?: string;
 };
 
 export interface SyncStateStore {

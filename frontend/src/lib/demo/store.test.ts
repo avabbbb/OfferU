@@ -40,3 +40,13 @@ describe("BrowserDemoStore.transaction", () => {
     expect((await store.all("job")).map((job) => job.title)).toEqual(["B"]);
   });
 });
+
+it("BrowserDemoStore.replaceAll（全清 / 恢复）does not hand out old ids again and switches the dataset id for sync", async () => {
+  const store = new BrowserDemoStore(empty, "replace-all-ids");
+  await store.ready();
+  await store.transaction(async () => { await store.put("job", { title: "A" }, { now }); await store.put("job", { title: "B" }, { now }); });
+  const before = await store.datasetId();
+  await store.transaction(() => store.replaceAll({ records: [], changes: [] }));
+  expect((await store.transaction(() => store.put("job", { title: "C" }, { now }))).id).toBe(3);
+  expect(await store.datasetId()).not.toBe(before);
+});

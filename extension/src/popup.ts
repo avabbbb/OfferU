@@ -30,6 +30,7 @@ import {
   type UiTheme,
 } from "./lib/storage-keys.js";
 import { initListSelect } from "./popup-list-select.js";
+import { checkIngestToken } from "./background/ingest-pair.js";
 
 type MessageType = "success" | "error" | "info";
 type TabKey = "cart" | "resumes" | "settings";
@@ -1250,7 +1251,13 @@ async function checkServerConnection(): Promise<void> {
       throw new Error("OfferU 后端健康检查失败");
     }
     const runtimeLabel = health.runtime ? ` · ${health.runtime}` : "";
-    setServiceStatus(`连接正常：${health.service} (${health.status}${runtimeLabel})`, "ok");
+    // 后端在线还不够：存岗要带对采集 Token。空的或错的 → 说明怎么配对，而不是「连接正常」。
+    const check = await checkIngestToken(serverUrl, ingestTokenInput.value.trim());
+    if (!check.ok) {
+      setServiceStatus(`已连上 ${health.service}，但存不了岗位：${check.message}`, "error");
+      return;
+    }
+    setServiceStatus(`连接正常：${health.service} (${health.status}${runtimeLabel})，采集 Token 有效`, "ok");
   } catch {
     setServiceStatus("连接失败：请先启动 OfferU 后端服务", "error");
   }

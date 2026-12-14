@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { NodeAgentBoard } from "./routes/companion/agent-board";
 import { NodeSuperAgentRuntime } from "./routes/companion/super-agent";
-import { dbPath } from "./paths";
+import { dbPath, defaultDataRoot } from "./paths";
 import { startHttpServer } from "./server";
 import { AGENT_TOOL_SPECS, ALL_TOOL_SPECS, CAPABILITIES, CoreError, buildByoaContextPack, executeByoaBatch, syncUserTimeZoneFromStore, isCoreError, nowIso, todayIso, TOOL_GROUPS, TOOL_INSTRUCTIONS, toolBrief, toolManual, withHotCache } from "@offeru/core";
 
@@ -169,6 +169,9 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
   // Python `offeru --data-dir <dir> ...`: the Skill command pins the database of this install.
   const dataDir = takeFlag(args, "--data-dir");
   if (dataDir) process.env.OFFERU_DATA_DIR = dataDir;
+  // One default for start / serve / tool / doctor, independent of the cwd (paths.ts), and visible
+  // to everything that reads the env (runtime identity data_root, acquisition profiles).
+  else if (!process.env.OFFERU_DATA_DIR && !process.env.OFFERU_DB_PATH) process.env.OFFERU_DATA_DIR = defaultDataRoot();
   const actor = takeFlag(args, "--actor") || process.env.OFFERU_ACTOR || "agent";
   const command = args.shift() || "help";
   const pretty = args.includes("--pretty");

@@ -32,6 +32,8 @@ const ROUTES: Record<string, { runtime: string; ack: string; payload: (data: Rec
     }),
   },
   "reminders-status": { runtime: "OFFERU_REMINDERS_STATUS", ack: "reminders-status-ack", payload: () => ({}) },
+  // 本机 OfferU 页面把 ingest_token 推给插件（后台只收本机 origin、先校验再存，见 background/ingest-pair.ts）。
+  "ingest-pair": { runtime: "OFFERU_INGEST_PAIR", ack: "ingest-pair-ack", payload: (data) => ({ token: data.token }) },
 };
 
 /** 装桥；不在 OfferU 顶层页面时什么都不做并返回 false。 */

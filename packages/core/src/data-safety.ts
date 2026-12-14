@@ -100,7 +100,14 @@ export async function freshLocalReset(store: CoreStore, files: BackupFiles | nul
     deleted,
     deleted_total_rows: before.records.length + before.changes.length,
     workspace_reinitialized: true,
-    file_cleanup_complete: true,
+    // Only records and changes are removed: Agent conversations, background tasks, uploads and
+    // exports stay (FreshResetPanel says so). Ids are never reused, so old chats keyed by a job id
+    // do not attach to a new job.
+    file_cleanup_complete: false,
+    kept: ["agent_conversations", "background_tasks", "files", "exports", "settings", "backups"],
+    // replaceAll switched the store's dataset: the next sync re-matches by content and does not
+    // delete anything in the bucket (cloud records come back on the next sync).
+    sync_baseline_reset: Boolean(store.datasetId),
     backup: { backup_id: backup.backup_id, created_at: backup.created_at, size_bytes: backup.size_bytes },
   };
 }
@@ -115,6 +122,8 @@ export type DiagnosticsInput = {
   platform: string;
   storage: string;
   backups: BackupFiles | null | undefined;
+  /** The companion's startup recoveries (/api/health startup_recovery); absent = nothing to recover (web). */
+  startupRecovery?: { status: string; checks: Record<string, unknown>; failed_checks: string[] } | null;
   /** Recent failed Agent runs (id, error, time) — no message content. */
   failedRuns?: Array<{ run_id: string; status: string; error: string; updated_at: string }>;
 };
@@ -136,7 +145,7 @@ export async function diagnosticBundle(store: CoreStore, input: DiagnosticsInput
       storage_mode: input.storage,
       foreign_key_violation_count: integrity.foreign_key_violations.length,
     },
-    startup_recovery: { status: "ok", checks: {}, failed_checks: [] },
+    startup_recovery: input.startupRecovery ?? { status: "ok", checks: {}, failed_checks: [] },
     agent_providers: [],
     durable_failures: {
       status: "ok",

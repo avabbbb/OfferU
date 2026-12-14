@@ -14,7 +14,9 @@ export type BackgroundTaskKind =
   | "follow_up_draft"
   | "skill_distillation"
   | "mail_scan"
-  | "job_acquisition";
+  | "job_acquisition"
+  /** A user's career_schedule whose next_run_at came due (payload.schedule_id). */
+  | "career_schedule";
 
 export type BackgroundTaskStatus =
   | "queued"

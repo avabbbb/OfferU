@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { CoreStore } from "@offeru/core";
@@ -26,15 +26,41 @@ import { restoredSyncSettings, type SyncController, type SyncSettings, type Sync
  */
 type StoredConfig = S3Config & { passphrase: string };
 
+/** tmp + rename: a process killed mid-write (desktop window closed) leaves the old file, never half of one. */
+function writeAtomic(path: string, body: string, mode?: number): void {
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    writeFileSync(tmp, body, mode === undefined ? undefined : { mode });
+    renameSync(tmp, path);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
+}
+
 class FileStateStore implements SyncStateStore {
   constructor(private readonly path: string) {}
 
+  /**
+   * A damaged state file (written by an older version that was killed mid-write) is moved aside
+   * and sync starts from an empty baseline: the first-sync path matches records by content and
+   * never turns "not in the base" into deletions, so nothing is lost on either side.
+   */
   async load(): Promise<SyncState | null> {
-    return existsSync(this.path) ? JSON.parse(readFileSync(this.path, "utf8")) as SyncState : null;
+    if (!existsSync(this.path)) return null;
+    const raw = readFileSync(this.path, "utf8");
+    try {
+      const state = JSON.parse(raw) as SyncState;
+      if (state && typeof state === "object" && typeof state.device === "string" && state.uids && state.base) return state;
+    } catch {
+      // fall through
+    }
+    renameSync(this.path, `${this.path}.corrupt-${Date.now()}`);
+    return null;
   }
 
   async save(state: SyncState): Promise<void> {
-    writeFileSync(this.path, JSON.stringify(state));
+    writeAtomic(this.path, JSON.stringify(state));
   }
 }
 
@@ -65,7 +91,22 @@ export class CompanionSync implements SyncController {
   }
 
   private readConfig(): StoredConfig | null {
-    return existsSync(this.configPath) ? JSON.parse(readFileSync(this.configPath, "utf8")) as StoredConfig : null;
+    if (!existsSync(this.configPath)) return null;
+    try {
+      return JSON.parse(readFileSync(this.configPath, "utf8")) as StoredConfig;
+    } catch {
+      // Kept as it is (it holds the bucket secret): the user re-enters the settings to overwrite it.
+      throw new SyncError("config", `同步设置文件 ${this.configPath} 已损坏，读不出来：请在设置里重新填写存储桶和口令`);
+    }
+  }
+
+  private writeConfig(config: StoredConfig): void {
+    writeAtomic(this.configPath, JSON.stringify(config, null, 2), 0o600);
+    try {
+      chmodSync(this.configPath, 0o600);
+    } catch {
+      // Windows: ACLs, not modes
+    }
   }
 
   private blobs(config: StoredConfig): S3BlobStore {
@@ -123,7 +164,12 @@ export class CompanionSync implements SyncController {
       this.lastError = null;
       return this.status();
     }
-    const previous = this.readConfig();
+    let previous: StoredConfig | null = null;
+    try {
+      previous = this.readConfig();
+    } catch {
+      // a damaged file is replaced by what the user enters now
+    }
     const config: StoredConfig = {
       endpoint: text(input.endpoint) || undefined,
       bucket: text(input.bucket),
@@ -136,12 +182,7 @@ export class CompanionSync implements SyncController {
     };
     if (config.passphrase.length < 8) throw new SyncError("config", "同步口令至少 8 个字符；它加密你的全部数据，丢了就解不开");
     await RemoteRepo.open(this.blobs(config), config.passphrase, { iterations: this.options.kdfIterations });
-    writeFileSync(this.configPath, JSON.stringify(config, null, 2), { mode: 0o600 });
-    try {
-      chmodSync(this.configPath, 0o600);
-    } catch {
-      // Windows: ACLs, not modes
-    }
+    this.writeConfig(config);
     this.engine = null;
     this.lastError = null;
     return this.status();
@@ -166,12 +207,7 @@ export class CompanionSync implements SyncController {
 
   async importSettings(input: Record<string, unknown>): Promise<void> {
     const config = restoredSyncSettings(input);
-    writeFileSync(this.configPath, JSON.stringify(config, null, 2), { mode: 0o600 });
-    try {
-      chmodSync(this.configPath, 0o600);
-    } catch {
-      // Windows: ACLs, not modes
-    }
+    this.writeConfig(config);
     this.engine = null;
     this.lastError = null;
   }

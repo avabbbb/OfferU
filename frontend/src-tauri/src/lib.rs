@@ -4,12 +4,14 @@
 //   dev:     node --import tsx backend-ts/src/server-main.ts
 // frontend Vite dev @ :7410 由 tauri.conf.json 的 beforeDevCommand 负责，避免重复启动。
 // dev WebView 加载 http://127.0.0.1:7410；release WebView 直接加载嵌入的 dist。
-// 关窗时 kill 后端子进程
+// 后端启动失败或运行中崩溃时由看门狗带退避自动重启（端口被别的程序占用时不重启，提示 port_in_use）；
+// 前端「重新检查」调用 restart_desktop_backend 重新拉起。关窗时 kill 后端子进程
 
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -233,6 +235,17 @@ mod desktop_runtime_tests {
     };
     use std::ffi::OsString;
     use std::process::Command;
+    #[test]
+    fn watchdog_backs_off_and_stops_on_port_conflicts() {
+        assert_eq!(super::restart_delay(1), std::time::Duration::from_secs(1));
+        assert_eq!(super::restart_delay(3), std::time::Duration::from_secs(4));
+        assert_eq!(super::restart_delay(9), std::time::Duration::from_secs(16));
+        assert!(super::should_auto_restart(&["RuntimeError"], 0));
+        assert!(!super::should_auto_restart(&[], super::WATCHDOG_MAX_RESTARTS));
+        // Another program on :8766: restarting our backend cannot help.
+        assert!(!super::should_auto_restart(&["Address already in use"], 0));
+    }
+
     #[test]
     fn data_root_override_requires_an_absolute_path() {
         assert!(validate_data_root_override(Some(OsString::from("relative/data"))).is_err());
@@ -826,6 +839,297 @@ fn wait_for_backend(
     }
 }
 
+/// What every (re)launch of the backend needs; set once the data root is resolved in setup.
+struct BackendLaunch {
+    data_root: PathBuf,
+    expected_runtime_type: String,
+}
+
+#[derive(Default)]
+struct BackendLaunchState(Mutex<Option<BackendLaunch>>);
+
+/// Watchdog bookkeeping: each launch gets a new generation, and a supervising thread stops as
+/// soon as a newer launch exists (manual restart) or the app is closing.
+#[derive(Default)]
+struct BackendSupervisor {
+    generation: AtomicU64,
+    shutting_down: AtomicBool,
+}
+
+/// Consecutive automatic restarts before the watchdog gives up and shows the failure; the count
+/// starts over once the backend has stayed up for `WATCHDOG_HEALTHY_RESET`.
+const WATCHDOG_MAX_RESTARTS: u32 = 5;
+const WATCHDOG_POLL: Duration = Duration::from_secs(2);
+const WATCHDOG_HEALTHY_RESET: Duration = Duration::from_secs(60);
+const PORT_IN_USE_MARKER: &str = "Address already in use";
+
+/// 1s, 2s, 4s, 8s, then 16s between automatic restarts.
+fn restart_delay(restart: u32) -> Duration {
+    Duration::from_secs(1u64 << restart.saturating_sub(1).min(4))
+}
+
+/// Another program on :8766 is not fixed by restarting our backend: say so instead (reason port_in_use).
+fn should_auto_restart(stderr_markers: &[&'static str], restarts_so_far: u32) -> bool {
+    !stderr_markers.contains(&PORT_IN_USE_MARKER) && restarts_so_far < WATCHDOG_MAX_RESTARTS
+}
+
+fn supervision_current(handle: &AppHandle, generation: u64) -> bool {
+    let supervisor = handle.state::<BackendSupervisor>();
+    supervisor.generation.load(Ordering::SeqCst) == generation
+        && !supervisor.shutting_down.load(Ordering::SeqCst)
+}
+
+/// 「重新检查」: start the backend again (killing a stuck one), with a fresh restart budget.
+#[tauri::command]
+fn restart_desktop_backend(app: AppHandle) -> Result<(), String> {
+    let initialized = app
+        .state::<BackendLaunchState>()
+        .0
+        .lock()
+        .map(|launch| launch.is_some())
+        .unwrap_or(false);
+    if !initialized {
+        return Err("OfferU 数据目录不可用，无法启动本地服务".to_string());
+    }
+    thread::spawn(move || launch_backend(app, Uuid::new_v4().to_string(), 0));
+    Ok(())
+}
+
+/// Spawn the backend (replacing any previous one) and supervise it on its own thread.
+fn launch_backend(handle: AppHandle, runtime_instance_id: String, restarts: u32) {
+    let generation = {
+        let supervisor = handle.state::<BackendSupervisor>();
+        if supervisor.shutting_down.load(Ordering::SeqCst) {
+            return;
+        }
+        supervisor.generation.fetch_add(1, Ordering::SeqCst) + 1
+    };
+    let launch = handle
+        .state::<BackendLaunchState>()
+        .0
+        .lock()
+        .ok()
+        .and_then(|launch| {
+            launch
+                .as_ref()
+                .map(|launch| (launch.data_root.clone(), launch.expected_runtime_type.clone()))
+        });
+    let Some((data_root, expected_runtime_type)) = launch else {
+        return;
+    };
+    let children = handle.state::<Children>().0.clone();
+    terminate_owned_backend(&children);
+    // The health check of the new process is matched against this id.
+    if let Ok(mut identity) = handle.state::<DesktopRuntimeIdentityState>().0.lock() {
+        if let Some(identity) = identity.as_mut() {
+            identity.runtime_instance_id = runtime_instance_id.clone();
+        }
+    }
+    set_desktop_backend_status(
+        &handle,
+        DesktopBackendStatus {
+            state: "starting",
+            reason: if restarts > 0 { Some("restarting") } else { None },
+            ..Default::default()
+        },
+    );
+    let approval_token = handle.state::<UiApprovalCapability>().0.clone();
+    let startup = spawn_backend(&handle, &data_root, &runtime_instance_id, &approval_token)
+        .and_then(|command| {
+            ProcessTree::spawn(command)
+                .map_err(|error| format!("cannot start owned backend process tree: {error}"))
+        });
+    match startup {
+        Ok(child) => {
+            *children.lock().unwrap() = Some(child);
+            thread::spawn(move || {
+                supervise_backend(
+                    handle,
+                    generation,
+                    children,
+                    data_root,
+                    runtime_instance_id,
+                    expected_runtime_type,
+                    restarts,
+                )
+            });
+        }
+        Err(error) => {
+            eprintln!("[OfferU] backend startup failed: {error}");
+            set_desktop_backend_status(
+                &handle,
+                DesktopBackendStatus {
+                    state: "failed",
+                    reason: Some("spawn_failed"),
+                    ..Default::default()
+                },
+            );
+            handle.emit("offeru-ready", false).ok();
+        }
+    }
+}
+
+fn schedule_restart(handle: AppHandle, generation: u64, restarts: u32) {
+    set_desktop_backend_status(
+        &handle,
+        DesktopBackendStatus {
+            state: "starting",
+            reason: Some("restarting"),
+            ..Default::default()
+        },
+    );
+    thread::sleep(restart_delay(restarts));
+    if supervision_current(&handle, generation) {
+        launch_backend(handle, Uuid::new_v4().to_string(), restarts);
+    }
+}
+
+fn supervise_backend(
+    handle: AppHandle,
+    generation: u64,
+    children: Arc<Mutex<Option<ProcessTree>>>,
+    data_root: PathBuf,
+    runtime_instance_id: String,
+    expected_runtime_type: String,
+    restarts: u32,
+) {
+    let startup = wait_for_backend(
+        &children,
+        &data_root,
+        &runtime_instance_id,
+        &expected_runtime_type,
+        45,
+    );
+    if !supervision_current(&handle, generation) {
+        return;
+    }
+    let process = startup.process.as_ref();
+    let exit_code = match process.map(|process| process.state) {
+        Some(ProcessState::Exited(code)) => code,
+        _ => None,
+    };
+    let error_kind = process.and_then(|process| match process.state {
+        ProcessState::WaitError(kind) => Some(format!("{kind:?}")),
+        _ => process.job_query_error_kind.map(|kind| format!("{kind:?}")),
+    });
+    let owned_job_state = match process {
+        None => "unavailable",
+        Some(process) if process.job_query_error_kind.is_some() => "query_error",
+        Some(process) => match process.job_live_process_ids.as_deref() {
+            None => "unavailable",
+            Some(process_ids) if process_ids.iter().any(|pid| *pid != process.pid) => {
+                "payload_alive"
+            }
+            Some(process_ids) if process_ids.contains(&process.pid) => "root_alive",
+            Some(_) => "empty",
+        },
+    };
+    println!(
+        "[OfferU] backend_startup={}",
+        serde_json::json!({
+            "pid": process.map(|process| process.pid),
+            "status": startup.state,
+            "root_status": process.map(|process| process.state.name()),
+            "exit_code": exit_code,
+            "error_kind": error_kind,
+            "elapsed_ms": startup.elapsed_ms,
+            "stderr_bytes": process.map(|process| process.stderr.bytes),
+            "stderr_markers": process.map(|process| &process.stderr.markers),
+            "restarts": restarts,
+            "owned_job": {
+                "status": owned_job_state,
+                "active_process_count_snapshot": process.and_then(|process| process.job_active_process_count_snapshot),
+            },
+        })
+    );
+    if !startup.ready {
+        let markers: Vec<&'static str> = process
+            .map(|process| process.stderr.markers.clone())
+            .unwrap_or_default();
+        let pid = process.map(|process| process.pid);
+        terminate_owned_backend(&children);
+        if should_auto_restart(&markers, restarts) {
+            schedule_restart(handle, generation, restarts + 1);
+            return;
+        }
+        let reason = if markers.contains(&PORT_IN_USE_MARKER) {
+            "port_in_use"
+        } else {
+            startup.state
+        };
+        set_desktop_backend_status(
+            &handle,
+            DesktopBackendStatus {
+                state: "failed",
+                reason: Some(reason),
+                pid,
+                exit_code,
+            },
+        );
+        handle.emit("offeru-ready", false).ok();
+        return;
+    }
+    set_desktop_backend_status(
+        &handle,
+        DesktopBackendStatus {
+            state: "ready",
+            reason: None,
+            pid: process.map(|process| process.pid),
+            exit_code: None,
+        },
+    );
+    handle.emit("offeru-ready", true).ok();
+
+    // Watchdog: a backend that dies after it was ready (crash, OOM) is started again with backoff.
+    let ready_at = std::time::Instant::now();
+    loop {
+        thread::sleep(WATCHDOG_POLL);
+        if !supervision_current(&handle, generation) {
+            return;
+        }
+        let Some(snapshot) = owned_backend_snapshot(&children) else {
+            return;
+        };
+        if snapshot.state == ProcessState::Running {
+            continue;
+        }
+        let exit_code = match snapshot.state {
+            ProcessState::Exited(code) => code,
+            _ => None,
+        };
+        println!(
+            "[OfferU] backend_exited={}",
+            serde_json::json!({
+                "pid": snapshot.pid,
+                "exit_code": exit_code,
+                "stderr_markers": &snapshot.stderr.markers,
+                "uptime_ms": ready_at.elapsed().as_millis(),
+            })
+        );
+        terminate_owned_backend(&children);
+        let so_far = if ready_at.elapsed() >= WATCHDOG_HEALTHY_RESET {
+            0
+        } else {
+            restarts
+        };
+        if so_far < WATCHDOG_MAX_RESTARTS {
+            schedule_restart(handle, generation, so_far + 1);
+        } else {
+            set_desktop_backend_status(
+                &handle,
+                DesktopBackendStatus {
+                    state: "failed",
+                    reason: Some("crashed"),
+                    pid: Some(snapshot.pid),
+                    exit_code,
+                },
+            );
+            handle.emit("offeru-ready", false).ok();
+        }
+        return;
+    }
+}
+
 fn exited_job_state(process: &ProcessSnapshot) -> &'static str {
     let Some(process_ids) = process.job_live_process_ids.as_ref() else {
         return "process_exited_job_state_unknown";
@@ -890,12 +1194,15 @@ pub fn run() {
         .manage(Children::default())
         .manage(DesktopRuntimeIdentityState::default())
         .manage(DesktopBackendStatusState::default())
+        .manage(BackendLaunchState::default())
+        .manage(BackendSupervisor::default())
         .manage(UiApprovalCapability(Uuid::new_v4().to_string()))
         .invoke_handler(tauri::generate_handler![
             decide_agent_action,
             launch_agent,
             get_desktop_runtime_identity,
             get_desktop_backend_status,
+            restart_desktop_backend,
             open_external_url
         ])
         .setup(|app| {
@@ -929,101 +1236,21 @@ pub fn run() {
             };
             *app.state::<DesktopRuntimeIdentityState>().0.lock().unwrap() = Some(identity);
 
-            let approval_token = app.state::<UiApprovalCapability>().0.clone();
-            let children = app.state::<Children>().0.clone();
-            let handle = app.handle().clone();
-            let startup = spawn_backend(
-                app.handle(),
-                &data_root,
-                &runtime_instance_id,
-                &approval_token,
-            )
-            .and_then(|command| {
-                ProcessTree::spawn(command)
-                    .map_err(|error| format!("cannot start owned backend process tree: {error}"))
+            *app.state::<BackendLaunchState>().0.lock().unwrap() = Some(BackendLaunch {
+                data_root,
+                expected_runtime_type,
             });
-
-            match startup {
-                Ok(child) => {
-                    *children.lock().unwrap() = Some(child);
-                    let children_for_wait = children.clone();
-                    thread::spawn(move || {
-                        let startup = wait_for_backend(
-                            &children_for_wait,
-                            &data_root,
-                            &runtime_instance_id,
-                            &expected_runtime_type,
-                            45,
-                        );
-                        let process = startup.process.as_ref();
-                        let exit_code = match process.map(|process| process.state) {
-                            Some(ProcessState::Exited(code)) => code,
-                            _ => None,
-                        };
-                        let error_kind = process.and_then(|process| match process.state {
-                            ProcessState::WaitError(kind) => Some(format!("{kind:?}")),
-                            _ => process.job_query_error_kind.map(|kind| format!("{kind:?}")),
-                        });
-                        set_desktop_backend_status(&handle, DesktopBackendStatus {
-                            state: if startup.ready { "ready" } else { "failed" },
-                            reason: if startup.ready { None } else { Some(startup.state) },
-                            pid: process.map(|process| process.pid),
-                            exit_code,
-                        });
-                        let owned_job_state = match process {
-                            None => "unavailable",
-                            Some(process) if process.job_query_error_kind.is_some() => {
-                                "query_error"
-                            }
-                            Some(process) => match process.job_live_process_ids.as_deref() {
-                                None => "unavailable",
-                                Some(process_ids)
-                                    if process_ids.iter().any(|pid| *pid != process.pid) =>
-                                {
-                                    "payload_alive"
-                                }
-                                Some(process_ids) if process_ids.contains(&process.pid) => {
-                                    "root_alive"
-                                }
-                                Some(_) => "empty",
-                            },
-                        };
-                        println!(
-                            "[OfferU] backend_startup={}",
-                            serde_json::json!({
-                                "pid": process.map(|process| process.pid),
-                                "status": startup.state,
-                                "root_status": process.map(|process| process.state.name()),
-                                "exit_code": exit_code,
-                                "error_kind": error_kind,
-                                "elapsed_ms": startup.elapsed_ms,
-                                "stderr_bytes": process.map(|process| process.stderr.bytes),
-                                "stderr_markers": process.map(|process| &process.stderr.markers),
-                                "owned_job": {
-                                    "status": owned_job_state,
-                                    "active_process_count_snapshot": process.and_then(|process| process.job_active_process_count_snapshot),
-                                },
-                            })
-                        );
-                        if !startup.ready {
-                            terminate_owned_backend(&children_for_wait);
-                        }
-                        handle
-                            .emit("offeru-ready", startup.ready)
-                            .ok();
-                    });
-                }
-                Err(error) => {
-                    eprintln!("[OfferU] backend startup failed: {error}");
-                    set_desktop_backend_status(app.handle(), DesktopBackendStatus { state: "failed", reason: Some("spawn_failed"), ..Default::default() });
-                    handle.emit("offeru-ready", false).ok();
-                }
-            }
+            let handle = app.handle().clone();
+            launch_backend(handle, runtime_instance_id, 0);
 
             Ok(())
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {
+                // The watchdog must not bring the backend back while the app is closing.
+                if let Some(supervisor) = window.app_handle().try_state::<BackendSupervisor>() {
+                    supervisor.shutting_down.store(true, Ordering::SeqCst);
+                }
                 if let Some(state) = window.app_handle().try_state::<Children>() {
                     let child = state.0.lock().ok().and_then(|mut children| children.take());
                     drop(child);

@@ -222,6 +222,13 @@ export interface AutonomySchedulerController {
   runTaskById(id: string, options?: { manualTrigger?: boolean }): Promise<BackgroundTask>;
 }
 
+/** What /api/health says about the startup recoveries (frontend providers.tsx shows a banner when degraded). */
+export type StartupRecovery = {
+  status: "ok" | "running" | "degraded";
+  checks: Record<string, { status: "ok" | "running" | "failed"; error_id?: string }>;
+  failed_checks: string[];
+};
+
 /**
  * Runtime-agnostic HTTP app dependencies. Anything runtime-specific (SQLite file,
  * pairing token file, IMAP, Playwright) is injected through AppDeps.
@@ -284,6 +291,8 @@ export interface AppDeps {
   canvasBatch?: ToolDeps["runCanvasBatch"];
   /** Logged-in platform collection consent (/api/consent; companion: <data>/platform-consent.json, web: IndexedDB). Absent = 501. */
   consent?: ConsentStore | null;
+  /** Companion only: outcome of the startup recoveries (interrupted Agent runs, background tasks); /api/health reports it. */
+  startupRecovery?: StartupRecovery | null;
   /** Build / instance identity and lite pairing (companion). Absent = web identity, /api/ui/pair 403. */
   runtimeInfo?: RuntimeInfo | null;
   /** Desktop shell's UI approval token (OFFERU_APPROVAL_TOKEN): accepted like the pairing token for Agent-board launch. */

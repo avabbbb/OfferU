@@ -418,8 +418,8 @@ describe("runtime + browser-shaped store", () => {
     expect(recovered).toMatchObject({ status: "interrupted", recovery_cursor: { reason: "backend_or_worker_restart", previous_status: "executing" } });
     const events = await second.state.listEvents(run.id);
     expect(events.at(-1)).toMatchObject({ type: "recovery.interrupted", payload: { resume_available: true } });
-    // records/changes untouched by the new tables
+    // records/changes untouched by the new tables（store_meta 存数据集 id，见 store.ts）
     const tables = store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map((row: any) => row.name);
-    expect(tables).toEqual(["acquisition_source_state", "agent_conversation_entries", "agent_conversations", "agent_input_requests", "agent_run_events", "agent_runs", "agent_sessions", "changes", "records"]);
+    expect(tables).toEqual(["acquisition_source_state", "agent_conversation_entries", "agent_conversations", "agent_input_requests", "agent_run_events", "agent_runs", "agent_sessions", "changes", "records", "store_meta"]);
   });
 });

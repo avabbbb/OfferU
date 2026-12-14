@@ -2,7 +2,7 @@
 // adapters here; the registry/service stay source-agnostic.
 
 import type { DatabaseSync } from "node:sqlite";
-import { join } from "node:path";
+import { defaultDataRoot } from "../../../paths";
 
 import {
   AcquisitionService,
@@ -43,7 +43,7 @@ export interface AcquisitionRuntimeOptions {
   now?: () => string;
   /** Per-source timeout; login boards with 10 paced pages need > 180s. */
   sourceTimeoutMs?: number;
-  /** Root for profiles/ (default OFFERU_DATA_DIR or cwd/.offeru). */
+  /** Root for profiles/ (default OFFERU_DATA_DIR, else the same default data directory as the database). */
   dataDir?: string;
   /** Test seam; defaults to a Playwright persistent-context sidecar. */
   boardSidecar?: BoardBrowserSidecar;
@@ -67,7 +67,7 @@ export function createAcquisitionRuntime(options: AcquisitionRuntimeOptions): Ac
   for (const platform of ATS_PLATFORMS) {
     registry.register(new AtsAdapter(platform, platform === "ats_workday" ? { browserPool: sharedBrowserPool() } : {}));
   }
-  const dataDir = options.dataDir ?? process.env.OFFERU_DATA_DIR ?? join(process.cwd(), ".offeru");
+  const dataDir = options.dataDir ?? process.env.OFFERU_DATA_DIR ?? defaultDataRoot();
   const sidecar = options.boardSidecar ?? new BoardBrowserSidecar(dataDir, {
     // Liepin's search XHR body is not retained by CDP's Network domain; its
     // Playwright path is still the reliable one and did not trip a challenge.

@@ -59,6 +59,12 @@ export async function getDesktopBackendStatus(timeoutMs = 1_000): Promise<Deskto
   };
 }
 
+/** 「重新检查」：让桌面壳重新拉起本地服务（restart_desktop_backend）；非桌面或调用失败返回 false。 */
+export async function restartDesktopBackend(): Promise<boolean> {
+  if (!isTauri()) return false;
+  return invoke("restart_desktop_backend").then(() => true, () => false);
+}
+
 function nullableText(value: unknown): string | null {
   return typeof value === "string" && value.trim() && value !== "unknown" ? value : null;
 }
