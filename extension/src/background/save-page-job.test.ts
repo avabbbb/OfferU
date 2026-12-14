@@ -92,4 +92,10 @@ describe("savePageAsJob", () => {
     expect(result.ok).toBe(true);
     expect(result.message).toContain("线上 OfferU");
   });
+
+  it("403（首次使用 token 为空）时给出配对恢复办法", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 403, json: async () => ({ detail: "请求被拒绝", code: "forbidden", reason: "needs_pairing" }) }));
+    const result = await savePageAsJob(undefined, SERVER, snapshot);
+    expect(result).toMatchObject({ ok: false, needsPairing: true, message: expect.stringContaining("打开一次本机 OfferU 页面") });
+  });
 });

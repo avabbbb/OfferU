@@ -17,6 +17,7 @@ import type {
 } from "./types.js";
 import { copyImageToClipboardViaOffscreen, resolveOffscreenClipboardResult } from "./background/offscreen-clipboard.js";
 import { senderOrigin } from "./background/origin.js";
+import { handleIngestPair, INGEST_PAIR_MESSAGE } from "./background/ingest-pair.js";
 import { SETTINGS_KEY } from "./lib/storage-keys.js";
 import { savePageAsJob, showToast, type PageSnapshot, type SavePageResult } from "./background/save-page-job.js";
 import { saveListJobs } from "./background/list-jobs.js";
@@ -1308,7 +1309,7 @@ chrome.runtime.onMessage.addListener(
 
       default:
         // 模型直连握手 / 邮箱桥 / 日程提醒由下方单独的监听器回答
-        if ((message as { type?: string }).type === "OFFERU_LLM_HELLO" || isMailMessage(message) || isReminderMessage(message)) return false;
+        if ((message as { type?: string }).type === "OFFERU_LLM_HELLO" || (message as { type?: string }).type === INGEST_PAIR_MESSAGE || isMailMessage(message) || isReminderMessage(message)) return false;
         sendResponse({ error: "Unknown message type" });
     }
   }
@@ -1356,6 +1357,25 @@ chrome.runtime.onMessage.addListener((message: { type?: string } | null, sender,
   }
   sendResponse({ ok: true, capabilities: relayCapabilities(chrome.runtime.getManifest().version) });
   return undefined;
+});
+
+// ---- 采集 Token 自动配对：本机 OfferU 页面经 content script 推来 ingest_token，校验通过才存 ----
+chrome.runtime.onMessage.addListener((message: { type?: string; token?: unknown } | null, sender, sendResponse) => {
+  if (message?.type !== INGEST_PAIR_MESSAGE) return undefined;
+  if (sender.id !== chrome.runtime.id) {
+    sendResponse({ ok: false });
+    return undefined;
+  }
+  void handleIngestPair(message, senderOrigin(sender), {
+    serverUrl: async () => (await getSettings()).serverUrl,
+    saveToken: async (token) => {
+      const stored = ((await chrome.storage.local.get(SETTINGS_KEY))[SETTINGS_KEY] as Partial<ExtensionSettings> | undefined) || {};
+      if (stored.ingestToken === token) return;
+      await chrome.storage.local.set({ [SETTINGS_KEY]: { ...stored, ingestToken: token } });
+      settingsMemoryCache = null;
+    },
+  }).then(sendResponse, () => sendResponse({ ok: false, error: "配对失败" }));
+  return true;
 });
 
 // ---- 网页版邮箱（插件填写邮箱网页的写信页、接收「交给 OfferU」；不调邮件 API、不发信）----

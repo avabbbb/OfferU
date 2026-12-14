@@ -2,6 +2,8 @@
 // 只在点击时注入、不常驻，不发任何额外请求：读的就是用户已经看到的页面，等同复制粘贴。
 // 任何网站都能用（飞书 / Moka / 北森 / BOSS / 小红书……），不按站点适配。
 
+import { NEEDS_PAIRING_MESSAGE } from "./ingest-pair.js";
+
 export interface PageSnapshot {
   url: string;
   title: string;
@@ -16,6 +18,8 @@ export interface SavePageResult {
   ok: boolean;
   message: string;
   id?: number;
+  /** 403：插件还没和本机 OfferU 配对，popup 据此给「打开本机 OfferU」按钮。 */
+  needsPairing?: boolean;
 }
 
 export const ACTOR = "插件";
@@ -155,6 +159,8 @@ export async function savePageAsJob(
     return { ok: false, message: "连不上 OfferU（" + serverUrl + "），后端启动了吗？" };
   }
   const body = await resp.json();
+  // 403 = 采集 Token 空或已变化（首次使用 / 换了数据目录）：给出恢复办法，而不是只说「被拒绝」。
+  if (resp.status === 403 && (body?.reason === "needs_pairing" || !ingestToken)) return { ok: false, message: "没存上：" + NEEDS_PAIRING_MESSAGE, needsPairing: true };
   if (!resp.ok) return { ok: false, message: "没存上：" + (body.detail ?? resp.status) };
   // 截止日期按设计存成 event（kind=deadline），挂在刚建的岗位下；没存上不影响岗位本身。
   if (deadline && !body.existed) {

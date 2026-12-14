@@ -74,6 +74,8 @@ describe("companion job ingest token", () => {
       body,
     });
     expect(blocked.status).toBe(403);
+    // W4-4：插件首次使用 token 为空时，403 带上 needs_pairing 和恢复办法（旧代码只有「请求被拒绝」）。
+    expect(await blocked.json()).toMatchObject({ reason: "needs_pairing", detail: expect.stringContaining("打开") });
 
     // A valid token imports jobs directly; a generic save waits for the user's yes (202) and writes nothing yet.
     const outOfScope = await app.request("/api/tools/save", {
@@ -133,6 +135,19 @@ describe("companion job ingest token", () => {
 
     const remote = await app.request("/api/pairing", { headers: { origin: "https://evil.example" } });
     expect(remote.status).toBe(403);
+    expect((await app.request("/api/pairing", { headers: { origin: "chrome-extension://abc" } })).status).toBe(403);
+    store.close();
+  });
+
+  it("「检查连接」的只读探针：token 对才算连好，空的或错的返回 needs_pairing", async () => {
+    const { app, store } = appWith(TOKEN);
+    const check = (token: string) => app.request("/api/companion/ingest/check", { headers: { origin: "chrome-extension://abc", "x-offeru-ingest-token": token } });
+    // 旧代码：没有这个探针（404），「检查连接」只看 /api/health，token 为空也显示「连接正常」。
+    expect(await (await check(TOKEN)).json()).toEqual({ ok: true });
+    for (const bad of await Promise.all(["", "wrong-token-000000000000000000"].map(check))) {
+      expect(bad.status).toBe(403);
+      expect(await bad.json()).toMatchObject({ ok: false, reason: "needs_pairing" });
+    }
     store.close();
   });
 

@@ -20,6 +20,7 @@ import {
   matchesDesktopRuntimeIdentity,
   probeBackendHealth,
 } from "@/lib/runtimeIdentityApi";
+import { pairExtensionWithCompanion } from "@/lib/extensionPairing";
 
 const BACKEND_STARTUP_TIMEOUT_MS = 45_000;
 const BACKEND_STARTUP_SLOW_HINT_MS = 8_000;
@@ -117,6 +118,12 @@ export function BackendReadyGate({ children }: { children: React.ReactNode }) {
       clearTimeout(slowHintTimer);
     };
   }, [probeNonce]);
+
+  // 本机工作台打开后把采集 Token 交给浏览器插件（没装插件时静默结束），插件首次存岗就不会 403。
+  useEffect(() => {
+    if (!ready || SHOWCASE || LOCAL_WEB || isDesktopRuntime()) return;
+    void pairExtensionWithCompanion().catch(() => undefined);
+  }, [ready]);
 
   if (!ready) {
     return (

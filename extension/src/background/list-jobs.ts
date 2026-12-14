@@ -2,6 +2,8 @@
 // 只读当前页已经渲染出来的卡片（用户已经看到的内容），不翻页、不点详情、不发额外请求。
 // 登录态平台要先在 OfferU 设置里读完风险告知并同意（/api/consent/platform-collect），没同意一条都不存。
 
+import { NEEDS_PAIRING_MESSAGE } from "./ingest-pair.js";
+
 export interface ListCard {
   url: string;
   title: string;
@@ -115,6 +117,7 @@ export async function saveListJobs(serverUrl: string, cards: ListCard[], ingestT
         body: JSON.stringify({ type: "job", data: cardToJob(card) }),
       });
       const body = await resp.json();
+      if (resp.status === 403) return { ok: false, message: "没存上：" + NEEDS_PAIRING_MESSAGE };
       if (resp.ok) {
         ids.push(body.record.id);
         if (body.existed) existed += 1;
