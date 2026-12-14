@@ -425,3 +425,45 @@ describe("9b. stale evidence pruning ignores punctuation and 身份 suffixes", (
     expect(rows.filter((r) => r.bullet)).toHaveLength(0);
   });
 });
+
+describe("9c. grounded follow-up asks: short quote, same count as the doc", () => {
+  it("the ask quotes only the challenged clause, and the UI list equals pending_asks (≤ 3)", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    stores.push(store);
+    const { job, intern, project } = await seedLin(store);
+    const bullets = [
+      "参与客服机器人 Prompt 调试，按导师给的评测表每周整理 bad case 并汇总成周报，运用 Context Engineering 优化上下文组织",
+      "搭建客服机器人评测数据集，按评测表每周整理 bad case 并汇总成周报",
+      "用 Cursor 辅助开发课表小程序，已上线，身边同学在用",
+      "搭建工作流编排，团队项目「校园二手交易平台」获校级三等奖，我负责市场调研部分（问卷设计与整理）；身份：团队成员",
+    ];
+    const engine: ReasoningEngine = {
+      origin: "external_agent", name: "fake", model: "test",
+      async complete(req) {
+        const text = req.systemPrompt.includes("岗位情报与职级对标")
+          ? JSON.stringify({ common_ground: [{ skill: "工具调用", evidence_note: "S1" }], role_delta: [], senior_benchmark: [], evidence_gaps: [], capability_matrix: [] })
+          : JSON.stringify({
+            quadrant_mapping: [
+              { requirement: "Context Engineering", quadrant: "partial_match", matched_memory_ids: [intern.id], authentic_phrasing: "Prompt 调试", scoped_bullet: bullets[0] },
+              { requirement: "Vibe Coding", quadrant: "full_match", matched_memory_ids: [project.id], authentic_phrasing: "Cursor", scoped_bullet: bullets[2] },
+            ],
+            tailored_bullets: bullets,
+            socratic_asks: ["你在实习里做过 Agent 效果评估吗？具体怎么评的？", "工作流编排你接触过哪些工具？"],
+          });
+        return { text, executor: "fake", origin: "external_agent", model: "test", tokens_used: 1, duration_ms: 1 };
+      },
+    };
+    const result = await runGroundedResumeWorkflow(store, job.id, engine, ctx(), { skills: [] });
+    await materializeGroundedResumeDoc(store, result, ctx());
+    const doc = result.resume_doc_id ? await store.get("doc", result.resume_doc_id) : null;
+    const ce = result.socratic_asks.find((q) => q.includes("Context Engineering"))!;
+    expect(ce.startsWith("「…运用 Context Engineering 优化上下文组织」")).toBe(true);
+    expect(ce).not.toContain("按导师给的评测表");
+    // 引用变短后两条关键词追问只差引用那一段，不能被当成近似重复去掉（录屏第二轮发现）
+    expect(result.socratic_asks.some((q) => q.startsWith("「搭建工作流编排…」"))).toBe(true);
+    const pending = (doc?.pending_asks ?? []) as Array<{ old: string; question: string }>;
+    expect(pending.find((a) => a.question === ce)?.old).toBe(bullets[0]); // 文档里仍存整条原句
+    expect(result.socratic_asks.length).toBeLessThanOrEqual(3);
+    expect(result.socratic_asks).toEqual(pending.map((a) => a.question));
+  });
+});
