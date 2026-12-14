@@ -474,6 +474,8 @@ export type SaveResult = {
   pending_confirmation?: Json;
   /** SaveOptions.deadline 这次新建的截止事项（同一事务、同一批次）。 */
   deadline_event?: StoredRecord;
+  /** deadline_event 那条改动的 id（调用方要把它列进自己的 change_ids）。 */
+  deadline_change_id?: number;
   /** 写入时被规范化的提示（如 official 没证据降为 unverified、演示种子一律 unverified）。 */
   notes?: string[];
 };
@@ -538,7 +540,7 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
     data = mergeSavedJob(previous, data);
     if (!Object.keys(data).length) {
       const added = deadline ? await addDeadlineEvent(store, previous, deadline, ctx) : null;
-      return { record: previous, change_id: null, existed: true, ...(added ? { deadline_event: added } : {}) };
+      return { record: previous, change_id: null, existed: true, ...(added ?? {}) };
     }
   }
 
@@ -624,7 +626,7 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
   // 岗位上什么都没变（邮件把状态再写成原样、重复存同一个值）：不写、不记改动行，回执也不会说没发生的事。
   if (type === "job" && existing && !jobChanges(existing, data)) {
     const added = deadline ? await addDeadlineEvent(store, existing, deadline, ctx) : null;
-    return { record: existing, change_id: null, existed, ...(added ? { deadline_event: added } : {}), ...(notes.length ? { notes } : {}) };
+    return { record: existing, change_id: null, existed, ...(added ?? {}), ...(notes.length ? { notes } : {}) };
   }
 
   const preview = {
@@ -664,7 +666,7 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
     existed,
     ...(openEvents ? { open_events: openEvents } : {}),
     ...(pending ? { needs_confirmation: true, pending_confirmation: pending } : {}),
-    ...(added ? { deadline_event: added } : {}),
+    ...(added ?? {}),
     ...(notes.length ? { notes } : {}),
   };
 }
@@ -686,14 +688,14 @@ async function findSameJob(store: CoreStore, data: Json): Promise<StoredRecord |
 }
 
 /** 岗位还没有截止事项就补一条（和岗位同一事务、同一批次）；已有就不动，返回 null。 */
-async function addDeadlineEvent(store: CoreStore, job: StoredRecord, at: string, ctx: CoreContext): Promise<StoredRecord | null> {
+async function addDeadlineEvent(store: CoreStore, job: StoredRecord, at: string, ctx: CoreContext): Promise<{ deadline_event: StoredRecord; deadline_change_id?: number } | null> {
   const events = await store.all("event", job.id);
   if (events.some((event) => event.kind === "deadline")) return null;
   const saved = await saveRecordUnsafe(store, {
     type: "event",
     data: { title: `截止：${label(job)}`, kind: "deadline", at, job_id: job.id },
   }, ctx, {});
-  return saved.record;
+  return { deadline_event: saved.record, ...(saved.change_id ? { deadline_change_id: saved.change_id } : {}) };
 }
 
 export async function getRecord(store: CoreStore, args: Args): Promise<{ record: StoredRecord | null; events?: StoredRecord[]; docs?: StoredRecord[] }> {

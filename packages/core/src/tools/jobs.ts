@@ -209,7 +209,8 @@ export async function addJob(deps: ToolDeps, rawText: string, sourceUrl?: string
   }
   if (!data.company && !data.title) data.title = guessIntake(source).title;
   Object.assign(data, mergeAutoTags(url ? await findJobByUrl(store, url, data) : null, auto));
-  const saved = await saveRecord(store, { type: "job", data: compact(data) }, ctx);
+  // 岗位和截止事项同一事务、同一批次写入（W2-3）：撤销一起撤，不会只剩一半。
+  const saved = await saveRecord(store, { type: "job", data: compact(data) }, ctx, deadline ? { deadline } : {});
   // 链接撞上了公司 / 岗位名明显不同的已存岗位：没合并，另存一条，并告诉用户（可能是列表页链接，或同一链接换了岗位）。
   const clash = url && !saved.existed
     ? (await jobsByUrl(store, url)).filter((job) => job.id !== saved.record.id).map((job) => `#${job.id}「${label(job)}」`)
@@ -234,13 +235,7 @@ export async function addJob(deps: ToolDeps, rawText: string, sourceUrl?: string
     guard: guardInfo,
   };
   if (warn) out.warning = warn;
-  if (deadline && !saved.existed) {
-    const event = await saveRecord(store, {
-      type: "event",
-      data: { title: `截止：${label(saved.record)}`, kind: "deadline", at: deadline, job_id: saved.record.id },
-    }, ctx);
-    (out.change_ids as number[]).push(event.change_id!);
-  }
+  if (saved.deadline_change_id) (out.change_ids as number[]).push(saved.deadline_change_id);
   return out;
 }
 

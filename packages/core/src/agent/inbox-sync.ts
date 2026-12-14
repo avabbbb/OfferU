@@ -9,6 +9,7 @@
 
 import { JOB_ORDER, JOB_STATUS, label, plain, stable } from "../labels";
 import { MAIL_ACTOR, saveRecord, undoChange } from "../operations";
+import { companyKey, newBatchId } from "../job-identity";
 import type { MailAttachmentMeta, MailClient, MailSummary } from "../mail/account";
 import { mailHtmlText, mailLinks } from "../mail/tool";
 import { extractMailBody, type MailBodyExtraction, type MailBodyPolicy } from "../mail/body-extractor";
@@ -787,15 +788,8 @@ export async function saveMailboxState(store: CoreStore, docId: number | undefin
   }, { ...ctx, actor: MAIL_ACTOR });
 }
 
-// Legal / generic suffixes dropped before comparing names. English ones need a
-// separator so "DemoCo" keeps its "co".
-const COMPANY_SUFFIX_RE = /(?:股份有限公司|有限责任公司|有限公司|公司|集团|控股|科技|网络|信息技术|技术|[\s,.]+(?:inc|ltd|limited|llc|corp|corporation|co|group|holdings|technologies|technology|tech))[\s,.]*$/;
-
-function normalizeCompany(value: string): string {
-  let name = String(value || "").toLowerCase().replace(/[（(][^）)]{0,12}[）)]/g, "").trim();
-  for (let next = name.replace(COMPANY_SUFFIX_RE, ""); next && next !== name; next = name.replace(COMPANY_SUFFIX_RE, "")) name = next;
-  return name.replace(/[\s\-_/·・.,，。()（）【】[\]]+/g, "");
-}
+// 公司名归一化只有一套：job-identity.companyKey（手动加岗、贴 JD、插件存岗的去重也用它）。
+const normalizeCompany = companyKey;
 
 const INDUSTRY_WORD_RE = /(科技|网络|信息技术|技术)(?:股份有限公司|有限责任公司|有限公司|公司|集团|控股)?[\s,.]*$/;
 
@@ -1274,6 +1268,8 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
       continue;
     }
 
+    // 这封邮件带来的所有写入（新建岗位、状态、元数据、事项）是一个批次：从「最近改动」撤其中任意一条，整封邮件一起撤。
+    const mailCtx = { ...ctx, actor: MAIL_ACTOR, op: newBatchId("mail") };
     let job = resolution.job;
     const beforeStatus: JobStatus | null = job ? (job.status as JobStatus) : null;
     let createdJob = false;
@@ -1294,7 +1290,7 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
           latest_mail_at: email.date,
           mail_threads: mailThreadsOf(null, email),
         },
-      }, { ...ctx, actor: MAIL_ACTOR });
+      }, mailCtx);
       job = created.record;
       jobs.push(job);
       createdJob = true;
@@ -1307,12 +1303,18 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
     const historical = emailMs !== null && latestMs !== null && emailMs < latestMs;
     const nextStatus = targetStatus(output.intent);
     let afterStatus = job.status as JobStatus;
+    let statusPending = false;
     if (!historical && shouldAdvanceStatus(beforeStatus ?? undefined, nextStatus)) {
-      const updated = await saveRecord(store, { type: "job", id: job.id, data: { status: nextStatus } }, { ...ctx, actor: MAIL_ACTOR });
+      const updated = await saveRecord(store, { type: "job", id: job.id, data: { status: nextStatus } }, mailCtx);
       job = updated.record;
       const statusIndex = jobs.findIndex((item) => item.id === job!.id);
       if (statusIndex >= 0) jobs[statusIndex] = job;
-      afterStatus = nextStatus!;
+      // 终态（offer / 未通过 / 不投了）在 operations 层只挂待确认项、状态没动：读回真实状态，这封计入待确认而不是已更新。
+      afterStatus = job.status as JobStatus;
+      if (updated.needs_confirmation) {
+        statusPending = true;
+        ambiguousCount += 1;
+      }
       if (updated.change_id) changeIds.push(updated.change_id);
     }
     const latestMailAt = emailMs !== null && (latestMs === null || emailMs > latestMs) ? email.date : job.latest_mail_at ?? email.date;
@@ -1326,7 +1328,7 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
         mail_threads: mailThreadsOf(job, email),
         latest_mail_at: latestMailAt,
       },
-    }, { ...ctx, actor: MAIL_ACTOR });
+    }, mailCtx);
     job = metadata.record;
     const metadataIndex = jobs.findIndex((item) => item.id === job!.id);
     if (metadataIndex >= 0) jobs[metadataIndex] = job;
@@ -1343,7 +1345,7 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
       if (output.intent === "cancellation") {
         const target = open[open.length - 1];
         if (target) {
-          const cancelled = await saveRecord(store, { type: "event", id: target.id, data: { done: true, notes: `[已取消] 源自邮件「${email.subject}」` } }, { ...ctx, actor: MAIL_ACTOR });
+          const cancelled = await saveRecord(store, { type: "event", id: target.id, data: { done: true, notes: `[已取消] 源自邮件「${email.subject}」` } }, mailCtx);
           eventId = cancelled.record.id;
           eventTitle = `${String(cancelled.record.title ?? "日程")}（已取消）`;
           if (cancelled.change_id) changeIds.push(cancelled.change_id);
@@ -1355,7 +1357,7 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
             ...(output.event_at ? { at: output.event_at } : {}),
             ...(output.event_url ? { url: output.event_url } : {}),
             notes: `[已改期] 源自邮件「${email.subject}」：${evidence.quote}`,
-          } }, { ...ctx, actor: MAIL_ACTOR });
+          } }, mailCtx);
           eventId = updated.record.id;
           eventTitle = String(updated.record.title ?? "日程");
           if (updated.change_id) changeIds.push(updated.change_id);
@@ -1368,7 +1370,7 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
           eventId = existing.id;
           eventTitle = String(existing.title ?? "日程");
           if (output.event_url && !existing.url) {
-            const updated = await saveRecord(store, { type: "event", id: existing.id, data: { url: output.event_url } }, { ...ctx, actor: MAIL_ACTOR });
+            const updated = await saveRecord(store, { type: "event", id: existing.id, data: { url: output.event_url } }, mailCtx);
             eventId = updated.record.id;
             if (updated.change_id) changeIds.push(updated.change_id);
           }
@@ -1384,7 +1386,7 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
           round: output.round,
           mail_stage: `${kind}:${output.round ?? ""}`,
           source_email_key: key,
-        } }, { ...ctx, actor: MAIL_ACTOR });
+        } }, mailCtx);
         eventId = created.record.id;
         eventTitle = title;
         events.push(created.record);
@@ -1426,6 +1428,11 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
       historical_guard: historical,
       email_key: key,
       decided_by: ready.decided_by,
+      ...(statusPending ? {
+        proposed_status: nextStatus,
+        proposed_from: beforeStatus,
+        proposed_change: `将把「${label(job)}」从「${statusText(beforeStatus)}」改为「${statusText(nextStatus)}」，已在岗位上挂了待确认项`,
+      } : {}),
     };
     newItems.push(item);
     ledger[key] = { seen_at: ctx.now, disposition: "applied", job_id: job.id };
@@ -1444,7 +1451,8 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
   state.backfill_since_iso = options.backfillSinceIso ?? state.backfill_since_iso;
   await saveMailboxState(store, loaded.doc?.id, state, ctx);
 
-  const updatedCount = newItems.filter((item) => !item.needs_confirmation).length;
+  // 岗位上挂了终态待确认项的（proposed_status）也不算「已更新」。
+  const updatedCount = newItems.filter((item) => !item.needs_confirmation && !item.proposed_status).length;
   const listed = options.listedCount ?? emails.length;
   const summary = (newItems.length
     ? `已识别并更新 ${updatedCount} 项求职进度${ambiguousCount ? `，另有 ${ambiguousCount} 封待你确认（确认前不改看板）` : ""}（检查 ${listed} 封，求职相关 ${jobRelatedCount} 封，去重 ${deduplicatedCount} 封）`
@@ -1777,6 +1785,8 @@ async function resolvePendingInboxItemLocked(store: CoreStore, emailKey: string,
     await saveMailboxState(store, doc?.id, state, ctx);
     return { item, change_ids: [] };
   }
+  // 确认这封邮件带来的写入（新建岗位、状态、事项）也是一个批次。
+  ctx = ctx.op ? ctx : { ...ctx, op: newBatchId("mail") };
   let job = input.action === "attach_job" && input.job_id ? await store.get("job", input.job_id) : null;
   const changeIds: number[] = [];
   if (input.action === "create_job") {
@@ -1843,8 +1853,9 @@ async function undoInboxItemLocked(store: CoreStore, emailKey: string, ctx: Core
     }
     expected.set(key, stable(row.before));
   }
+  // 逐条撤（batch:false）：这里已经把整封邮件的改动链核对好了；按批次撤会在第一条就撤掉整批，后面的报「已经撤销过了」。
   for (const row of rows) {
-    await undoChange(store, { change_id: row.id }, ctx);
+    await undoChange(store, { change_id: row.id, batch: false }, ctx);
   }
   item.undone = true;
   item.needs_confirmation = false;
