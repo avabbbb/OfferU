@@ -17,6 +17,12 @@ export const INFLATION_TERMS = [
   "从0到1", "从零到一", "精通", "熟练掌握", "专家", "首席",
 ] as const;
 
+/**
+ * Resume lines (not greetings) also check 负责 / 推动: everyday words, so they too need an un-negated, same-thing clause
+ * in the evidence. Real tailoring eval 2026-12-14: 「参与 Prompt 调试」→「负责 Prompt 调优」, 「协助撰写」→「推动方案上线」.
+ */
+export const RESUME_INFLATION_TERMS = [...INFLATION_TERMS, "负责", "推动"] as const;
+
 export type UngroundedClaims = { metrics: string[]; inflated: string[] };
 
 /** Units that make a number a claim. Dates (年/月/日) and versions stay out on purpose. */
@@ -64,7 +70,7 @@ const metricKey = (raw: string) => {
 /** Distinctive words of a text: latin/digit runs and CJK bigrams, minus generic ones and inflation terms. */
 function distinctive(text: string): Set<string> {
   let t = squash(text);
-  for (const term of INFLATION_TERMS) t = t.split(squash(term)).join(" ");
+  for (const term of RESUME_INFLATION_TERMS) t = t.split(squash(term)).join(" ");
   const out = new Set<string>();
   for (const m of t.matchAll(/[a-z][a-z0-9.+#-]*/g)) out.add(m[0]);
   for (const run of t.match(/[\u4e00-\u9fff]+/g) ?? []) {
@@ -87,7 +93,8 @@ function affirmed(clause: string, term: string): boolean {
   }
 }
 
-export function ungroundedClaims(claim: string, evidence: string): UngroundedClaims {
+export function ungroundedClaims(claim: string, evidence: string, options: { resume?: boolean } = {}): UngroundedClaims {
+  const terms: readonly string[] = options.resume ? RESUME_INFLATION_TERMS : INFLATION_TERMS;
   const evMetrics = new Set([...squash(evidence).matchAll(METRIC_RE)].map((m) => metricKey(m[0])));
   for (const m of cnHeadcounts(evidence)) evMetrics.add(m.key.replace(/\+$/, ""));
   const metrics: string[] = [];
@@ -101,9 +108,11 @@ export function ungroundedClaims(claim: string, evidence: string): UngroundedCla
   const claimSquashed = squash(claim);
   const claimWords = distinctive(claim);
   const clauses = evidence.split("\n").flatMap((line) => line.split(CLAUSE_SPLIT)).map(squash).filter(Boolean);
-  const inflated: string[] = INFLATION_TERMS.filter((term) => {
+  const inflated: string[] = terms.filter((term) => {
     const t = squash(term);
     if (!claimSquashed.includes(t)) return false;
+    // 「全权负责」已经按自己核过，里面的「负责」不再单算一次。
+    if (terms.some((other) => other !== term && other.includes(term) && claimSquashed.includes(squash(other)))) return false;
     return !clauses.some((clause) => affirmed(clause, t)
       && (claimWords.size === 0 || [...distinctive(clause)].some((w) => claimWords.has(w))));
   });
@@ -120,4 +129,32 @@ export function describeUngrounded(found: UngroundedClaims): string | null {
     found.inflated.length ? `档案里没有的拔高说法：${found.inflated.join("、")}` : "",
   ].filter(Boolean);
   return parts.length ? parts.join("；") : null;
+}
+
+// ---------- 程度词对档案程度（2026-12-14 真实评测：「Figma（入门）」被写成「熟练使用 Figma」） ----------
+
+const LEVEL_UP_RE = /精通|熟练掌握|熟练使用|熟练运用|熟练|擅长|深入掌握|深度掌握/;
+const LOW_LEVEL_RE = /入门|基础|了解|初学|接触过|简单/;
+const LEVELED_TOOL_RE = /([A-Za-z][A-Za-z0-9.+#-]*|[\u4e00-\u9fff]{2,8})\s*[（(]([^）)]*)[）)]/g;
+
+/**
+ * Tools the claim calls 精通 / 熟练 / 擅长 while the evidence marks them 入门 / 基础 / 了解 (「Figma（入门）」).
+ * Tools the evidence gives no level for pass: only a stated low level conflicts.
+ */
+export function levelConflicts(claim: string, evidence: string): string[] {
+  if (!LEVEL_UP_RE.test(claim)) return [];
+  const low = new Map<string, string>();
+  for (const m of evidence.matchAll(LEVELED_TOOL_RE)) {
+    if (LOW_LEVEL_RE.test(m[2]) && !low.has(m[1].toLowerCase())) low.set(m[1].toLowerCase(), m[1]);
+  }
+  const lower = claim.toLowerCase();
+  return [...low].filter(([key]) => new RegExp(`(?<![a-z0-9])${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`).test(lower)).map(([, name]) => name);
+}
+
+/** Share of the claim's distinctive words (latin runs, CJK bigrams) that the source line also has. */
+export function claimOverlap(claim: string, source: string): number {
+  const words = distinctive(claim);
+  if (!words.size) return 0;
+  const there = distinctive(source);
+  return [...words].filter((word) => there.has(word)).length / words.size;
 }

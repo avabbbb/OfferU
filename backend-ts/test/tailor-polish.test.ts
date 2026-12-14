@@ -12,6 +12,7 @@ import {
   classifyBenchmarkTier,
   evaluateJob,
   gateResumeClaims,
+  levelConflicts,
   materializeGroundedResumeDoc,
   nowIso,
   runGroundedResumeWorkflow,
@@ -112,6 +113,43 @@ describe("1. fact gate runs without skills", () => {
     expect(done.checks.block).toEqual([]);
     expect(JSON.stringify(done.checks.fact_gate)).toContain("25%");
     expect(done.skills_used ?? []).toEqual([]);
+  });
+});
+
+// ---------- 2. 拔高词 ----------
+
+describe("2. inflated wording against the profile", () => {
+  it("level words: 熟练使用 / 精通 a tool the profile marks 入门 / 基础 is a conflict; tools without a level pass", () => {
+    expect(levelConflicts("熟练使用 Axure、Figma", SKILLS)).toEqual(["Figma"]);
+    expect(levelConflicts("精通 Python、SQL", SKILLS)).toEqual(["Python", "SQL"]);
+    expect(levelConflicts("熟练使用 Axure 画原型", SKILLS)).toEqual([]);
+    expect(levelConflicts("工具：Python（基础）、Figma（入门）", SKILLS)).toEqual([]);
+  });
+
+  it("负责 / 推动 need same-thing evidence; the profile's own 负责 passes", () => {
+    const evidence = `${INTERN}\n${PROJECT}\n${COURSE}\n- 团队项目获校级三等奖，我负责市场调研部分（问卷设计与整理）`;
+    expect(ungroundedClaims("负责客服机器人 Prompt 调优", evidence, { resume: true }).inflated).toContain("负责");
+    expect(ungroundedClaims("独立完成 2 份 PRD，推动方案上线", evidence, { resume: true }).inflated).toEqual(expect.arrayContaining(["独立", "推动"]));
+    expect(ungroundedClaims("负责需求分析文档和 E-R 图", evidence, { resume: true }).inflated).toEqual([]);
+    expect(ungroundedClaims("负责市场调研部分（问卷设计与整理）", evidence, { resume: true }).inflated).toEqual([]);
+    expect(ungroundedClaims("参与客服机器人 Prompt 调试", evidence, { resume: true }).inflated).toEqual([]);
+    // 默认（打招呼语等）不加 负责 / 推动，旧行为不变。
+    expect(ungroundedClaims("负责客服机器人 Prompt 调优", evidence).inflated).toEqual([]);
+  });
+
+  it("tailor_resume: inflated lines fall back to the profile's wording, honest lines stay", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    stores.push(store);
+    const { job, doc } = await seedLin(store);
+    const done = (await drain(store, draftLlm(ADVERSARIAL), doc.id, job.id)).at(-1);
+    expect(done.type).toBe("done");
+    const saved = String((await store.get("doc", done.doc_id))?.body);
+    for (const word of ["主导", "独立完成", "精通", "熟练使用", "推动方案上线", "负责客服机器人"]) expect(saved).not.toContain(word);
+    expect(saved).toContain("参与企业 AI 客服知识库项目，整理和清洗 FAQ 约 300 条，按业务线打标签后导入知识库");
+    expect(saved).toContain(SKILLS);
+    expect(saved).toContain("负责需求分析文档和 E-R 图"); // 档案原话，放行
+    expect(done.checks.warn.filter((w: Any) => w.kind === "verb")).toEqual([]);
+    expect(done.checks.fact_gate.reverted.length).toBeGreaterThanOrEqual(3);
   });
 });
 

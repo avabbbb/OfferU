@@ -1,18 +1,22 @@
 // 简历定制的确定性事实门（不调模型，不猜改法）：起草 + 审稿之后、落库之前，对所有定制都执行，有没有用户技能都一样。
 //
 // 逐行看终稿里「原简历没有原样出现」的行：
+//   - 拔高（主导 / 独立 / 负责 / 推动 / 精通…，或把档案写「入门 / 基础」的工具写成「熟练」）：
+//     换回档案里讲同一件事的原话（≥40% 的特征词对得上）；找不到原话就删掉拔高的分句。
 //   - 数字在档案和原简历里找不到（checkResumeFacts 的 number 类）：删掉所在分句。
 // 整行只剩空壳就删行。原样出现在 keep（原简历）里的行不动：用户自己写的不归这道门管。
-// 2026-12-14 真实评测（合成人物「林测试」）：不挂技能时「提升 25%」「500+ 名、满意度 90%」落库。
+// 2026-12-14 真实评测（合成人物「林测试」）：不挂技能时「提升 25%」「500+ 名、满意度 90%」落库、
+// 「主导 / 独立完成 / 精通」只 warn。
 
+import { claimOverlap, levelConflicts, ungroundedClaims } from "../research/fact-guard";
 import { checkResumeFacts } from "./verify";
 
 export type ClaimGateItem = {
   line: string;
-  kind: "number";
+  kind: "number" | "inflation";
   detail: string;
-  action: "removed";
-  /** 删掉的分句。 */
+  action: "removed" | "reverted";
+  /** 删掉的分句（removed）或换回的档案原话（reverted）。 */
   text: string;
 };
 export type ClaimGateResult = {
@@ -20,17 +24,41 @@ export type ClaimGateResult = {
   items: ClaimGateItem[];
   /** 被删掉的分句（兼容 skill_gate.removed 的形状）。 */
   removed: string[];
-  /** 拔高换回档案原话（这一步还没有，始终为空）。 */
   reverted: Array<{ from: string; to: string; detail: string }>;
 };
 
 const LIST_PREFIX = /^(\s*(?:[-+*•·]|\d+[、.)）])\s*)/u;
 const CONTENT = /[\p{L}\p{Nd}]/u;
 const CLAUSE = /(?<=[，,；;。！!？?])/u;
+const REVERT_MIN_OVERLAP = 0.4;
+
+const norm = (text: string) => text.replace(LIST_PREFIX, "").replace(/\*\*/g, "").replace(/\s+/g, "").trim();
+
+function inflation(fragment: string, sources: string): string {
+  const terms = ungroundedClaims(fragment, sources, { resume: true }).inflated;
+  const levels = levelConflicts(fragment, sources);
+  return [
+    terms.length ? `档案里这件事没有这个说法：${terms.join("、")}` : "",
+    levels.length ? `档案写的是入门 / 基础：${levels.join("、")}` : "",
+  ].filter(Boolean).join("；");
+}
 
 function unsupported(fragment: string, sources: string): { kind: "number"; detail: string } | null {
   const number = checkResumeFacts(fragment, sources).block.find((item) => item.kind === "number");
   return number ? { kind: "number", detail: number.detail } : null;
+}
+
+/** 档案 / 原简历里和这句讲同一件事的原话（去掉列表符号），对不上返回 null。 */
+export function profileWording(claim: string, sources: string): string | null {
+  let best: string | null = null;
+  let score = 0;
+  for (const raw of sources.split("\n")) {
+    const line = raw.replace(LIST_PREFIX, "").trim();
+    if ([...line].length < 6 || /^#{1,6}\s/.test(line)) continue;
+    const s = claimOverlap(claim, line);
+    if (s > score) { score = s; best = line; }
+  }
+  return score >= REVERT_MIN_OVERLAP ? best : null;
 }
 
 export function gateResumeClaims(
@@ -41,6 +69,7 @@ export function gateResumeClaims(
   const result: ClaimGateResult = { text, items: [], removed: [], reverted: [] };
   if (!sources.trim()) return result;
   const keepLines = new Set((options.keep ?? "").split("\n").map((line) => line.trim()).filter(Boolean));
+  const used = new Set(text.split("\n").map(norm).filter(Boolean));
   const out: string[] = [];
   for (const line of text.split("\n")) {
     const trimmed = line.trim();
@@ -51,7 +80,27 @@ export function gateResumeClaims(
     const prefix = LIST_PREFIX.exec(line)?.[1] ?? "";
     let rest = line.slice(prefix.length);
 
-    // 无出处数字：删所在分句。
+    // 1) 拔高：换回档案原话；没有原话就删拔高的分句。
+    const louder = inflation(rest, sources);
+    if (louder) {
+      const original = profileWording(rest, sources);
+      if (original && !used.has(norm(original))) {
+        used.add(norm(original));
+        result.items.push({ line: trimmed, kind: "inflation", detail: louder, action: "reverted", text: original });
+        result.reverted.push({ from: rest.trim(), to: original, detail: louder });
+        rest = original;
+      } else {
+        rest = rest.split(CLAUSE).filter((piece) => {
+          const why = inflation(piece, sources);
+          if (!why || !CONTENT.test(piece)) return true;
+          result.items.push({ line: trimmed, kind: "inflation", detail: why, action: "removed", text: piece.trim() });
+          result.removed.push(piece.trim());
+          return false;
+        }).join("");
+      }
+    }
+
+    // 2) 无出处数字：删所在分句。
     if (unsupported(rest, sources)) {
       const pieces = rest.split(CLAUSE);
       const kept = pieces.filter((piece) => {
