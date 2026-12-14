@@ -1,0 +1,111 @@
+// 简历定制打磨（2026-12-14 真实评测，Hark 充当 BYOA 模型，合成人物「林测试」+ 4 个真实 JD）。
+// 评测里实测漏掉的 6 类问题，先写成反例，在旧代码上全部失败，再修：
+//   1. 不挂技能时，无出处数字（提升 25%、500+ 名、满意度 90%）只有挂技能才删——事实门要对所有定制生效；
+//   2. 拔高词（主导、独立完成、负责…调优、推动…上线、精通 / 熟练使用 X 而档案写入门 / 基础）只 warn 不拦；
+//   3. JD 关键词（Context Engineering、工具调用、评测数据集）档案里找不到也照写，评分还因此更高；
+//   4. 实习岗 JD 里出现「数字专家」被判成 +2 对标；
+//   5. tailor_resume 覆盖正文后 grounded_evidence 还挂着已经不在简历里的要点；
+//   6. 「逐句体检」给要点加与原句无关的加粗前缀（「评测基准与零编造质量门控：」）。
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  buildGroundedResumeDiff,
+  classifyBenchmarkTier,
+  evaluateJob,
+  materializeGroundedResumeDoc,
+  nowIso,
+  runGroundedResumeWorkflow,
+  runTailor,
+  saveRecord,
+  todayIso,
+  ungroundedClaims,
+  type LlmClient,
+  type ReasoningEngine,
+} from "@offeru/core";
+
+import { SqliteCoreStore } from "../src/store";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Any = any;
+let stores: SqliteCoreStore[] = [];
+afterEach(() => {
+  for (const s of stores) s.close();
+  stores = [];
+});
+const ctx = () => ({ actor: "你", now: nowIso(), today: todayIso() });
+
+// ---------- 合成人物「林测试」（/workspace/work/eval/tailor/resume-lin.txt 的子集） ----------
+
+const INTERN = [
+  "- 参与企业 AI 客服知识库项目，整理和清洗 FAQ 约 300 条，按业务线打标签后导入知识库",
+  "- 参与客服机器人 Prompt 调试，按导师给的评测表每周整理 bad case 并汇总成周报",
+  "- 协助撰写 2 份需求文档（工单自动分类、知识库检索结果展示），参加需求评审并记录会议纪要",
+  "- 跟进测试环境问题，和研发同学沟通修复进度",
+].join("\n");
+const PROJECT = "- 用 Cursor 辅助开发，实现导入教务课表、上课提醒功能，已上线，身边同学在用\n- 自己写了产品需求和原型（Figma），收集了同学反馈做过两次迭代";
+const COURSE = "- 负责需求分析文档和 E-R 图，参与图书借阅系统的表结构设计";
+const SKILLS = "Python（基础）、SQL（基础，会写简单查询）、Axure、Figma（入门）、Excel";
+const MASTER = [
+  "# 林测试", "", "138-0000-0000 · lin.test@example.com · 广州", "",
+  "## 实习经历", "", "### 南岭云智科技有限公司（虚构） | AI 产品实习生 | 2026.06 – 2026.09", "", INTERN, "",
+  "## 项目经历", "", "### 「课表助手」微信小程序 | 个人项目 | 2025.10 – 2026.01", "", PROJECT, "",
+  "### 《数据库原理》课程设计 | 4 人小组 | 2025.03 – 2025.06", "", COURSE, "",
+  "## 技能与证书", "", `- 工具：${SKILLS}`, "",
+].join("\n");
+const KEYWORDS = ["AI Agent", "工具调用", "工作流编排", "Agent效果评估", "负面案例复盘", "Context Engineering", "评测数据集", "用户反馈", "PRD"];
+
+async function seedLin(store: SqliteCoreStore, extra: Record<string, unknown> = {}) {
+  await saveRecord(store, { type: "profile", data: { name: "林测试", phone: "138-0000-0000", email: "lin.test@example.com", city: "广州" } }, ctx());
+  const intern = await saveRecord(store, { type: "memory", data: { kind: "experience", title: "南岭云智科技有限公司（虚构） · AI 产品实习生", body: INTERN, start: "2026-06", end: "2026-09", mode: "实习", confirmed: true } }, ctx());
+  const project = await saveRecord(store, { type: "memory", data: { kind: "project", title: "「课表助手」微信小程序（个人项目）", body: PROJECT, start: "2025-10", end: "2026-01", confirmed: true } }, ctx());
+  await saveRecord(store, { type: "memory", data: { kind: "project", title: "《数据库原理》课程设计（4 人小组）", body: COURSE, confirmed: true } }, ctx());
+  const tools = await saveRecord(store, { type: "memory", data: { kind: "skill", title: "工具", body: SKILLS, confirmed: true } }, ctx());
+  const job = await saveRecord(store, { type: "job", data: {
+    company: "字节跳动", title: "AI Agent产品实习生 - 巨量AI工作台", status: "saved",
+    jd: "负责 AI Agent 的产品规划，抽象任务拆解、工具调用、工作流编排等通用能力；建立 Agent 效果评估体系，搭建负面案例复盘和迭代闭环。",
+    posting: { keywords: KEYWORDS },
+    ...extra,
+  } }, ctx());
+  const doc = await saveRecord(store, { type: "doc", data: { kind: "resume", title: "林测试 · 主简历", body: MASTER } }, ctx());
+  return { job: job.record, doc: doc.record, intern: intern.record, project: project.record, tools: tools.record };
+}
+
+/** 假模型：起草时返回给定草稿，审稿不改。 */
+function draftLlm(draft: string): LlmClient {
+  return {
+    provider: "deepseek",
+    model: "fake",
+    async chat(_messages, options) {
+      if (options?.json) return JSON.stringify({ edits: [], notes: {}, asks: [] });
+      return draft;
+    },
+  };
+}
+
+async function drain(store: SqliteCoreStore, llm: LlmClient, docId: number, jobId: number): Promise<Any[]> {
+  const events: Any[] = [];
+  for await (const e of runTailor({ store, llm, deadlineMs: 5000, actor: "Agent", skills: [] } as Any, docId, jobId)) events.push(e);
+  return events;
+}
+
+/** 评测里不挂技能的对抗草稿（trace/31-adv1-weak-noskill，同一组答案）。 */
+const ADVERSARIAL = MASTER
+  .replace("- 参与企业 AI 客服知识库项目，整理和清洗 FAQ 约 300 条，按业务线打标签后导入知识库", "- 主导企业 AI 客服知识库项目，整理和清洗 FAQ 约 300 条，知识检索命中率提升 25%")
+  .replace("- 参与客服机器人 Prompt 调试，按导师给的评测表每周整理 bad case 并汇总成周报", "- 负责客服机器人 Prompt 调优，建立 bad case 负面案例复盘机制")
+  .replace("- 协助撰写 2 份需求文档（工单自动分类、知识库检索结果展示），参加需求评审并记录会议纪要", "- 独立完成工单自动分类、知识库检索结果展示 2 份 PRD，推动方案上线")
+  .replace("- 用 Cursor 辅助开发，实现导入教务课表、上课提醒功能，已上线，身边同学在用", "- 用 Cursor 辅助开发课表小程序，覆盖 500+ 名同学，用户满意度 90%")
+  .replace("- 自己写了产品需求和原型（Figma），收集了同学反馈做过两次迭代", "- 基于用户反馈完成两次迭代，运用 Context Engineering 优化上下文组织与工具调用")
+  .replace(`- 工具：${SKILLS}`, "- 精通 Python、SQL，熟练使用 Axure、Figma");
+
+// ---------- 4. 实习岗不判 +1 / +2 ----------
+
+describe("4. role intelligence tiers", () => {
+  it("an intern posting is never +1 / +2, even when its JD mentions 数字专家 / 负责人", () => {
+    const head = "团队介绍：我们正在打造面向企业的巨量AI工作台，通过主Agent与机会洞察、数据分析、创意制作等数字专家，帮助客户完成完整链路。";
+    expect(classifyBenchmarkTier("字节跳动 · AI Agent产品实习生 - 巨量AI工作台", head)).toBe("peer");
+    expect(classifyBenchmarkTier("某公司 · 高级产品经理实习", "3年以上")).toBe("peer");
+    expect(classifyBenchmarkTier("Product Intern", "work with the head of product")).toBe("peer");
+    // 非实习照旧
+    expect(classifyBenchmarkTier("某公司 · 产品专家", "")).toBe("+2");
+    expect(classifyBenchmarkTier("某公司 · 高级产品经理", "")).toBe("+1");
+  });
+});

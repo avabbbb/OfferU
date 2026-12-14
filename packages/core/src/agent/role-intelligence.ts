@@ -242,7 +242,12 @@ export function roleFamily(title: string): string | null {
   return ROLE_FAMILIES.find((family) => family.re.test(title))?.id ?? null;
 }
 
+/** 实习岗：职级对标只能是同级（JD 里的「数字专家」「负责人」「高级」说的是产品或团队，不是这个岗位的职级）。 */
+const INTERN_TITLE_RE = /实习|intern(?:ship)?\b/i;
+
 export function classifyBenchmarkTier(title: string, text: string, hint: RoleBenchmarkTier = "peer"): RoleBenchmarkTier {
+  // 2026-12-14 真实评测：字节「AI Agent产品实习生」的团队介绍里有「数字专家」，被判成 +2。
+  if (INTERN_TITLE_RE.test(title)) return "peer";
   // 「解决方案架构师」「方案架构师」是职能名，不是职级。
   const titleAndHead = `${title} ${text.slice(0, 220)}`.replace(/(解决方案|方案|售前)架构师|solution\s*architect/gi, "$1方案岗");
   if (PLUS2_TIER_RE.test(titleAndHead)) return "+2";
