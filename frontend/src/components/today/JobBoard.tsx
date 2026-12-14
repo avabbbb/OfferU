@@ -12,7 +12,9 @@ import {
   type BoardColumn, boardColumns, boardGroupField, canWriteGroup, cardFields, formatDay, groupPatch, toggleCollapsed,
 } from "@/lib/jobBoard";
 import { FIELDS, STATUS_TONE, applyView, defaultView, type FieldKey, type ViewConfig } from "@/lib/jobView";
-import { type Event, JOB_STATUS, type Job, useTool, when, write } from "@/lib/core";
+import { liveJobEvents } from "@offeru/core";
+import { type Event, JOB_STATUS, type Job, type JobStatus, useTool, when, write } from "@/lib/core";
+import { moveJobStatus, type StatusMove } from "@/lib/jobStatusMove";
 import { useScrollEdges } from "@/lib/scrollEdges";
 
 // 看板（照金山文档多维表格的看板，换成 Glass 的颜色）：
@@ -21,9 +23,12 @@ import { useScrollEdges } from "@/lib/scrollEdges";
 // 悬停：细边变深 + 轻微浮起（不放大、不位移）；在右侧面板里打开的那张描一圈强调色。
 // 拖到别的列 = 改分组字段（一条改动，可撤销），目标列底部出现落位占位；招聘类型来自 JD，不能拖。
 
+/** 看板新建的占位名：core 要求岗位至少有公司或岗位名（采集也把它当占位名），在右侧面板里再改。 */
+export const NEW_JOB_TITLE = "未命名岗位";
+
 /** 新建一条岗位（预填分组的值），返回新记录。 */
 export async function createJob(data: Record<string, unknown> = {}): Promise<Job> {
-  const { record } = await write<{ record: Job }>("save", { type: "job", data: { status: "saved", ...data } });
+  const { record } = await write<{ record: Job }>("save", { type: "job", data: { title: NEW_JOB_TITLE, status: "saved", ...data } });
   return record;
 }
 
@@ -64,6 +69,7 @@ export function JobBoard({ jobs: given, view: givenView, patch: givenPatch, open
   const [over, setOver] = useState<string | null>(null);
   const [dragId, setDragId] = useState<number | null>(null);
   const [error, setError] = useState("");
+  const [moved, setMoved] = useState<StatusMove | null>(null);
   const trackRef = useScrollEdges<HTMLDivElement>("x");
 
   const jobs = useMemo(() => given ?? (fetched ? applyView(fetched.items, view) : undefined), [given, fetched, view]);
@@ -72,12 +78,12 @@ export function JobBoard({ jobs: given, view: givenView, patch: givenPatch, open
   const columns = useMemo(() => (jobs ? boardColumns(jobs, field) : []), [jobs, field]);
   const upcoming = useMemo(() => {
     const map = new Map<number, Event>();
-    [...(givenEvents ?? eventData?.items ?? [])]
+    liveJobEvents([...(givenEvents ?? eventData?.items ?? [])], given ?? fetched?.items ?? [], false)
       .filter((e) => e.job_id != null && e.at && !e.done)
       .sort((a, b) => a.at!.localeCompare(b.at!))
       .forEach((e) => { if (!map.has(e.job_id!)) map.set(e.job_id!, e); });
     return map;
-  }, [givenEvents, eventData]);
+  }, [givenEvents, eventData, given, fetched]);
 
   if (!jobs) return null;
   const writable = canWriteGroup(field);
@@ -89,7 +95,21 @@ export function JobBoard({ jobs: given, view: givenView, patch: givenPatch, open
     const job = jobs.find((j) => String(j.id) === raw);
     const data = groupPatch(field, column.value);
     if (!job || !data || columns.find((c) => c.jobs.includes(job))?.key === column.key) return;
-    void write("save", { type: "job", id: job.id, data }).catch((e) => setError(e instanceof Error ? e.message : "没能移动这条记录"));
+    setError("");
+    // 拖到终态列（offer / 未通过 / 不投了）先确认，写完在顶上给「撤销」。
+    const write$ = field === "status"
+      ? moveJobStatus(job, column.value as JobStatus).then((m) => setMoved(m && m.change_id ? m : null))
+      : write("save", { type: "job", id: job.id, data });
+    void write$.catch((e) => setError(e instanceof Error ? e.message : "没能移动这条记录"));
+  };
+  const undoMove = async () => {
+    if (!moved?.change_id) return;
+    try {
+      await write("undo", { change_id: moved.change_id });
+      setMoved(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "没能撤销");
+    }
   };
   const dropZone = (column: BoardColumn) => writable ? {
     "data-over": over === column.key || undefined,
@@ -193,10 +213,15 @@ export function JobBoard({ jobs: given, view: givenView, patch: givenPatch, open
 
   return (
     <section data-testid="today-board" className="ou-board">
-      {(!embedded || error) && (
+      {(!embedded || error || moved) && (
         <div className="ou-board-top">
           {!embedded && <h2 className="ou-board-heading">投递看板</h2>}
           {error && <span className="ou-field-error" role="alert">{error}</span>}
+          {moved && (
+            <span role="status" data-testid="board-moved">
+              {moved.label} <button type="button" className="ou-today-link" onClick={() => void undoMove()}>撤销</button>
+            </span>
+          )}
         </div>
       )}
       {own && !jobs.length && <p className="ou-board-empty">还没有岗位。可以在任意一列点「添加记录」，或去岗位页贴链接添加。</p>}

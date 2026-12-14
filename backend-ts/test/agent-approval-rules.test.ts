@@ -48,7 +48,11 @@ describe("job status in edit: every status move runs directly and stays undoable
     expect(forward.status).toBe(200);
     expect(forward.body.input_request).toBeNull();
     expect(forward.body.assistant_message).toBe("状态已往前推。");
-    expect((await seam.store.get("job", job.id))?.status).toBe("offer");
+    // W1-3（2026-12-14）：终态（offer / rejected / closed）不弹卡，但也不直接写：岗位上挂待确认项，用户点头才生效。
+    const afterForward = await seam.store.get("job", job.id);
+    expect(afterForward?.status).toBe("interview");
+    expect(afterForward?.pending_confirmation).toMatchObject({ to: "offer", from: "interview" });
+    await saveRecord(seam.store, { type: "job", id: job.id, data: { status: "offer" } }, USER_CTX);
 
     const other = (await saveRecord(seam.store, { type: "job", data: { company: "阿里", title: "Java", status: "interview" } }, USER_CTX)).record;
     seam.pushTurns({
@@ -61,9 +65,11 @@ describe("job status in edit: every status move runs directly and stays undoable
     seam.pushTurns({ text: "状态已整理。" });
     const moved = await seam.call("POST", "/api/agent/runtime/runs", { message: "整理状态", initial_permission_mode: "edit" });
     expect(moved.body.input_request).toBeNull();
-    // interview → applied is refused by statusMoveError (回退只有用户能做), → closed applies directly;
+    // interview → applied is refused by statusMoveError (回退只有用户能做), → closed only waits for the user (W1-3);
     // offer is frozen for the agent, so → rejected is refused rather than carded.
-    expect((await seam.store.get("job", other.id))?.status).toBe("closed");
+    const closed = await seam.store.get("job", other.id);
+    expect(closed?.status).toBe("interview");
+    expect(closed?.pending_confirmation).toMatchObject({ to: "closed" });
     expect((await seam.store.get("job", job.id))?.status).toBe("offer");
   });
 });
@@ -83,7 +89,8 @@ describe("deletes still ask in full", () => {
       { text: "删了。" },
     );
     const res = await seam.call("POST", "/api/agent/runtime/runs", { message: "标成未通过并删笔记", initial_permission_mode: "full" });
-    expect((await seam.store.get("job", job.id))?.status).toBe("rejected");
+    // W1-3：未通过不直接写，挂待确认项（不弹审批卡）。
+    expect((await seam.store.get("job", job.id))?.pending_confirmation).toMatchObject({ to: "rejected" });
     expect(res.body.input_request.approval.map((i: { tool_call_id: string }) => i.tool_call_id)).toEqual(["f_del"]);
     expect(await seam.store.get("doc", doc.id)).not.toBeNull();
     const allowed = await answer(seam, res.body.run.id, res.body.input_request.request_id, "a_full", { f_del: "allow" });

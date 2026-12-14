@@ -13,7 +13,7 @@ import { useState } from "react";
 
 import { Button, Pill, type Tone } from "@/components/ui";
 import { careerOsApi } from "@/lib/api";
-import { type Doc, type Job, LEAD_STATUS, LEAD_VERIFICATION, LEAD_VERIFICATION_HINT, type LeadVerification, refreshAll, tool, write } from "@/lib/core";
+import { type Doc, type Job, JOB_STATUS, LEAD_STATUS, LEAD_VERIFICATION, LEAD_VERIFICATION_HINT, type LeadVerification, refreshAll, tool, write } from "@/lib/core";
 
 export const VERIFICATION_TONE: Record<LeadVerification, Tone> = { official: "green", poster_original: "brown", unverified: "gray" };
 const LEAD_TONE: Record<"stale" | "needs_review", Tone> = { stale: "red", needs_review: "yellow" };
@@ -51,6 +51,24 @@ export function PendingConfirm({ job }: { job: Job }) {
       setBusy(false);
     }
   };
+  // 终态（offer / 未通过 / 不投了）：Agent、邮箱、插件只能提议，你点头才改（W1-3）。
+  if (pending.to !== "applied") {
+    const from = pending.from ? JOB_STATUS[pending.from] : "新建";
+    return (
+      <section className="jb-confirm" role="region" aria-label="需要你确认" data-testid="job-pending-confirm">
+        <div className="jb-confirm-head">
+          <Pill tone="yellow">需你确认</Pill>
+          <span>{pending.requested_by}想把这个岗位从「{from}」改成「{JOB_STATUS[pending.to]}」。确认前状态不会变。</span>
+        </div>
+        {pending.reason && <p className="jb-hero-hint">理由：{pending.reason}</p>}
+        <div className="jb-actions">
+          <Button variant="primary" disabled={busy} onClick={() => void act({ status: pending.to })} data-testid="job-confirm-status">确认改成「{JOB_STATUS[pending.to]}」</Button>
+          <button type="button" className="jb-text" disabled={busy} onClick={() => void act({ pending_confirmation: null })}>不改</button>
+        </div>
+        {err && <p role="alert" className="jb-error">{err}</p>}
+      </section>
+    );
+  }
   return (
     <section className="jb-confirm" role="region" aria-label="需要你确认" data-testid="job-pending-confirm">
       <div className="jb-confirm-head">

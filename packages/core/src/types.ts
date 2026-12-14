@@ -57,6 +57,8 @@ export type ChangeView = {
   created: boolean;
   deleted: boolean;
   undone_at: string | null;
+  /** 批次 id（ChangeRow.op）：同一批的改动撤销时一起撤。 */
+  batch?: string | null;
 };
 
 export type CoreContext = {

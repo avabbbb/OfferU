@@ -10,10 +10,11 @@ import { careerOsApi } from "@/lib/api";
 import { useTool, write } from "@/lib/core";
 import { safeClientErrorMessage } from "@/lib/safe-error";
 
-export type TimeZoneSource = "profile" | "env" | "system" | "default";
+export type TimeZoneSource = "profile" | "browser" | "env" | "system" | "default";
 
 const SOURCE_LABEL: Record<TimeZoneSource, string> = {
   profile: "你设置的",
+  browser: "跟随这个浏览器",
   env: "来自环境变量 OFFERU_TZ / TZ",
   system: "跟随系统",
   default: "兜底 UTC",
