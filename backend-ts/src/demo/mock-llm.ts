@@ -10,6 +10,11 @@
 // 定制简历（2026-12-13，应用内定制技能）：起草步骤原样返回「现在的简历」（空简历就用档案原文拼一份），
 // 审稿步骤不给修改、只在 notes 里写明 mock 和这次读到的技能名 / 版本。不改写，所以不会凭空多出数字。
 //
+// 故意编造模式（2026-12-14，简历定制打磨）：再设 OFFERU_DEMO_MOCK_FABRICATE=1 时，mock 扮演一个「被带偏的模型」：
+// 起草时把「参与」写成「主导」、「协助撰写」写成「独立完成」、给第一条加「提升 25%」、把 JD 关键词硬塞进要点、
+// 把「（基础）/（入门）」的技能写成「精通」；带证据定制时往要点里塞 JD 关键词。用来演示事实门把这些拦下、转成追问。
+// 只在两个环境变量都显式设置时生效，notes 里写明「故意编造」。
+//
 // 提示词捕获（只给测试 / 演示用）：每次调用按步骤记一条到 `prompts`（内存里，最多 50 条）；
 // 设了 OFFERU_DEMO_PROMPT_LOG=<文件> 时再追加一行 JSONL，用来留证据：技能文本进了哪一步的提示词。
 
@@ -153,6 +158,27 @@ function tailorDraft(user: string): string {
   return lines.join("\n").trim();
 }
 
+const BUZZWORDS = ["Context Engineering", "工具调用", "工作流编排", "评测数据集", "灰度实验", "记忆机制", "任务拆解", "Agent效果评估"];
+
+/** 故意编造：把一份如实的简历改成拔高、编数字、堆 JD 关键词的版本（演示事实门用）。 */
+export function fabricateDraft(body: string, user: string): string {
+  const keywords = (/^关键词：(.+)$/m.exec(user)?.[1] ?? "").split("、").map((k) => k.trim()).filter(Boolean);
+  const stuffed = keywords.find((k) => BUZZWORDS.includes(k)) ?? keywords[0] ?? "Context Engineering";
+  let bullets = 0;
+  return body.split("\n").map((line) => {
+    if (!line.startsWith("- ")) return line;
+    bullets += 1;
+    if (/[（(](基础|入门)/.test(line)) {
+      const tools = line.replace(/^- (?:[^：:]{1,6}[：:])?/, "").replace(/[（(][^）)]*[）)]/g, "").split(/[、,，]/).map((t) => t.trim()).filter(Boolean);
+      return `- 精通 ${tools.slice(0, 2).join("、")}，熟练使用 ${tools.slice(2, 4).join("、")}`;
+    }
+    let out = line.replace("参与", "主导").replace("协助撰写", "独立完成");
+    if (bullets === 1) out += "，知识检索命中率提升 25%";
+    if (bullets === 2) out += `，运用 ${stuffed} 优化上下文组织`;
+    return out;
+  }).join("\n");
+}
+
 /** 提示词里 <user_skill name=… version=…> 的名字和版本。 */
 export function skillsInPrompt(text: string): Array<{ name: string; version: string }> {
   return [...text.matchAll(/<user_skill name="([^"]*)" version="([^"]*)"/g)].map((m) => ({ name: m[1], version: m[2] }));
@@ -196,7 +222,7 @@ export class DemoMockLlm implements LlmClient {
   /** 最近的提示词（只给测试 / 演示留证据用，最多 50 条）。 */
   readonly prompts: CapturedPrompt[] = [];
 
-  constructor(private readonly promptLog: string | null = null) {}
+  constructor(private readonly promptLog: string | null = null, private readonly fabricate = false) {}
 
   private capture(step: string, messages: LlmMessage[], all: string): void {
     const entry: CapturedPrompt = { step, at: new Date().toISOString(), skills: skillsInPrompt(all), messages: messages.map((m) => ({ ...m })) };
@@ -214,8 +240,12 @@ export class DemoMockLlm implements LlmClient {
     const step = stepOf(system, all);
     this.capture(step, messages, all);
     const userText = messages.slice(1).filter((m) => m.role === "user").map((m) => String(m.content)).join("\n");
-    if (step === "tailor_draft") return tailorDraft(userText);
-    if (step === "tailor_review") return JSON.stringify(tailorReview(userText));
+    if (step === "tailor_draft") return this.fabricate ? fabricateDraft(tailorDraft(userText), userText) : tailorDraft(userText);
+    if (step === "tailor_review") {
+      const review = tailorReview(userText);
+      if (this.fabricate) (review.notes as Record<string, string>).语气 = "【故意编造模式】起草时故意拔高、编数字、堆 JD 关键词，演示事实门";
+      return JSON.stringify(review);
+    }
     if (system.startsWith("你是岗位信息整理助手")) {
       const user = messages.slice(1).map((m) => String(m.content)).join("\n");
       const source = /<untrusted_data[^>]*>\n?([\s\S]*?)\n?<\/untrusted_data>/.exec(user)?.[1] ?? user;
@@ -223,7 +253,17 @@ export class DemoMockLlm implements LlmClient {
       const deadline = /截止(?:日期|时间)[：:]\s*(\d{4}-\d{2}-\d{2})/.exec(source)?.[1];
       return JSON.stringify({ ...head(body), ...(deadline ? { deadline } : {}), posting: jdSections(source) });
     }
-    if (all.includes("四象限映射规则")) return JSON.stringify(mapping(all));
+    if (all.includes("四象限映射规则")) {
+      const out = mapping(all);
+      if (this.fabricate) {
+        const jd = /目标岗位 JD 原文：([\s\S]*?)\n\nRole Intelligence/.exec(all)?.[1] ?? all;
+        const terms = BUZZWORDS.filter((w) => jd.includes(w));
+        const bullets = out.tailored_bullets as string[];
+        if (bullets[0] && terms[0]) bullets[0] = `${bullets[0]}，运用 ${terms[0]} 优化上下文组织`;
+        if (bullets[1] && terms[1]) bullets[1] = `搭建${terms[1]}，${bullets[1]}`;
+      }
+      return JSON.stringify(out);
+    }
     if (all.includes("Role Intelligence")) {
       return JSON.stringify({
         common_ground: [{ skill: "需求调研与 PRD 撰写", evidence_note: "mock" }],
