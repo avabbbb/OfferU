@@ -110,6 +110,31 @@ describe("4. role intelligence tiers", () => {
   });
 });
 
+// ---------- 5. 覆盖正文后清掉过期证据 ----------
+
+describe("5. stale grounded_evidence after tailor_resume overwrites the body", () => {
+  it("rows whose bullet is no longer in the resume lose their bullet", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    stores.push(store);
+    const { job, doc } = await seedLin(store);
+    const kept = "参与客服机器人 Prompt 调试，按导师给的评测表每周整理 bad case 并汇总成周报";
+    const gone = "整理、清洗企业 AI 客服知识库的 FAQ 约 300 条，按业务线打标签后导入知识库";
+    const tailored = await saveRecord(store, { type: "doc", data: {
+      kind: "resume", job_id: job.id, title: "简历 · 字节", body: MASTER,
+      grounded_evidence: [
+        { requirement: "负面案例复盘", quadrant: "partial_match", bullet: kept, memory_ids: [2], memory_titles: ["南岭云智"] },
+        { requirement: "AI 产品实习经验", quadrant: "full_match", bullet: gone, memory_ids: [2], memory_titles: ["南岭云智"] },
+      ],
+    } }, ctx());
+    const done = (await drain(store, draftLlm(MASTER), tailored.record.id, job.id)).at(-1);
+    expect(done.type).toBe("done");
+    const rows = (await store.get("doc", done.doc_id))?.grounded_evidence as Array<{ bullet: string; requirement: string }>;
+    expect(rows.find((r) => r.requirement === "负面案例复盘")?.bullet).toBe(kept);
+    expect(rows.find((r) => r.requirement === "AI 产品实习经验")?.bullet).toBe("");
+    void doc;
+  });
+});
+
 // ---------- 6. 逐句体检不加空泛加粗前缀 ----------
 
 describe("6. sentence check adds no unrelated bold headline", () => {

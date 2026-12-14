@@ -450,6 +450,21 @@ async function measureBody(deps: TailorDeps, body: string, doc: Json): Promise<n
   }
 }
 
+/**
+ * 覆盖正文后，岗位证据卡（grounded_evidence）里已经不在简历里的要点清空 bullet（前端只显示有 bullet 的行），
+ * 要求和出处映射留着；没有证据卡的简历原样不动。
+ */
+export function pruneGroundedEvidence(rows: unknown, body: string): Json[] | undefined {
+  if (!Array.isArray(rows)) return undefined;
+  const flat = (text: string) => text.replace(/^\s*(?:[-+*•·]|\d+[、.)）])\s*/u, "").replace(/\*\*/g, "").replace(/\s+/g, "");
+  const lines = body.split("\n").map(flat).filter(Boolean);
+  return rows.map((row) => {
+    const r = (row && typeof row === "object" ? row : {}) as Json;
+    const bullet = flat(str(r.bullet));
+    return bullet && lines.some((line) => line.includes(bullet)) ? r : { ...r, bullet: "" };
+  });
+}
+
 function defaultContext(actor: string): CoreContext {
   const now = new Date();
   return { actor, now: now.toISOString(), today: todayIso(now) };
@@ -720,6 +735,7 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
           body,
           pending_asks: reviewOnly ? null : asks,
           skills_used: skills.length ? skillUsage(skills) : null,
+          ...(current && Array.isArray(current.grounded_evidence) ? { grounded_evidence: pruneGroundedEvidence(current.grounded_evidence, body) } : {}),
           ...(activeRi ? { role_intelligence_doc_id: activeRi.doc_id } : {}),
         },
       }, { ...ctx, actor }) };
@@ -796,6 +812,7 @@ export async function commitTailor(store: CoreStore, input: TailorCommitInput, c
         ...extra,
         body,
         pending_asks: reviewOnly ? null : (input.asks ?? []).slice(0, MAX_ASKS),
+        ...(current && Array.isArray(current.grounded_evidence) ? { grounded_evidence: pruneGroundedEvidence(current.grounded_evidence, body) } : {}),
         skills_used: input.skills_used?.length ? input.skills_used : null,
         ...(input.role_intelligence_doc_id ? { role_intelligence_doc_id: input.role_intelligence_doc_id } : {}),
       },
