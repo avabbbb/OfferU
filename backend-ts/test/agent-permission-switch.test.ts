@@ -86,7 +86,7 @@ describe("P0-1 upgrade while a run is executing", () => {
     const job = (await saveRecord(seam.store, { type: "job", data: { company: "字节", title: "后端", status: "applied" } }, USER_CTX)).record;
     seam.pushTurns(
       { gate: gate1, calls: [{ id: "w_edit", name: "save", args: { type: "memory", data: { kind: "note", title: "切到可修改后写入", body: "ok" } } }] },
-      { gate: gate2, calls: [{ id: "w_full", name: "save", args: { type: "job", id: job.id, data: { status: "rejected" } } }] },
+      { gate: gate2, calls: [{ id: "w_full", name: "save", args: { type: "job", id: job.id, data: { status: "interview" } } }] },
       { text: "都做完了。" },
     );
     await newConversation(seam, "conv_up");
@@ -106,7 +106,7 @@ describe("P0-1 upgrade while a run is executing", () => {
     expect(res.status).toBe(200);
     expect(res.body.input_request).toBeNull();
     expect(res.body.assistant_message).toBe("都做完了。");
-    expect((await seam.store.get("job", job.id))?.status).toBe("rejected");
+    expect((await seam.store.get("job", job.id))?.status).toBe("interview"); // 终态要用户确认（W1-3），这里用非终态验证 full 直写
     expect(res.body.run.llm_runtime.permission_mode).toBe("full");
   });
 });

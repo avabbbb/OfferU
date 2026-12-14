@@ -54,6 +54,25 @@ describe("companion job ingest token", () => {
     store.close();
   });
 
+  it("job + deadline land in one batch; a bad deadline stores nothing (W2-3)", async () => {
+    const { app, store } = appWith(TOKEN);
+    const post = (deadline: string) => app.request("/api/companion/ingest/jobs", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-offeru-ingest-token": TOKEN, "x-offeru-actor": encodeURIComponent("插件") },
+      body: JSON.stringify({ type: "job", data: { company: "字节", title: "AI 产品经理" }, deadline }),
+    });
+    expect((await post("下周")).status).toBe(400);
+    expect((await store.all("job")).length).toBe(0);
+    const ok = await post("2099-01-01");
+    expect(ok.status).toBe(200);
+    const [deadline] = await store.all("event");
+    expect(deadline).toMatchObject({ kind: "deadline", at: "2099-01-01" });
+    const ops = (await store.changes(10)).map((row) => row.op);
+    expect(ops.length).toBe(2);
+    expect(new Set(ops).size).toBe(1);
+    store.close();
+  });
+
   it("only accepts job payloads", async () => {
     const { app, store } = appWith(TOKEN);
     const res = await app.request("/api/companion/ingest/jobs", {
