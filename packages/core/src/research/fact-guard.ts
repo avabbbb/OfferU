@@ -151,6 +151,34 @@ export function levelConflicts(claim: string, evidence: string): string[] {
   return [...low].filter(([key]) => new RegExp(`(?<![a-z0-9])${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`).test(lower)).map(([, name]) => name);
 }
 
+// ---------- JD 关键词无出处（2026-12-14：「运用 Context Engineering 优化…工具调用」档案里没有也照写） ----------
+
+/** Well-known equivalents only: 「需求文档（PRD）」 is the profile's own fact. Not a synonym engine. */
+const KEYWORD_ALIASES: Record<string, string[]> = { prd: ["需求文档", "产品需求"] };
+const latinWord = (hay: string, word: string) => new RegExp(`(?<![a-z0-9])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`).test(hay);
+
+/**
+ * JD keywords the claim uses that the evidence does not back. A keyword counts as backed when it is in the evidence
+ * literally, through a listed alias, or when each latin word appears and each Chinese run's last two characters (its head
+ * noun: 「用户反馈」→「反馈」) appear. 「评测数据集」「工具调用」「Context Engineering」 then need the candidate's own words.
+ */
+export function unsourcedKeywords(claim: string, keywords: readonly string[], evidence: string): string[] {
+  const hay = squash(evidence);
+  const lowerEvidence = evidence.toLowerCase();
+  const line = squash(claim);
+  const out: string[] = [];
+  for (const raw of keywords) {
+    const key = squash(String(raw ?? ""));
+    if ([...key].length < 2 || !line.includes(key) || hay.includes(key)) continue;
+    if ((KEYWORD_ALIASES[key] ?? []).some((alias) => hay.includes(squash(alias)))) continue;
+    const words = String(raw).toLowerCase().match(/[a-z][a-z0-9.+#-]*/g) ?? [];
+    const runs = key.match(/[\u4e00-\u9fff]+/g) ?? [];
+    const backed = words.every((word) => latinWord(lowerEvidence, word)) && runs.every((run) => run.length < 2 || hay.includes(run.slice(-2)));
+    if (!backed && !out.includes(String(raw))) out.push(String(raw));
+  }
+  return out;
+}
+
 /** Share of the claim's distinctive words (latin runs, CJK bigrams) that the source line also has. */
 export function claimOverlap(claim: string, source: string): number {
   const words = distinctive(claim);

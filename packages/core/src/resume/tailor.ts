@@ -30,7 +30,7 @@ import { pyStr, truthy } from "./py";
 import { resumeDocHtml, type FileSource } from "./render";
 import { REVIEW_PROMPT, REVIEW_RETRY, TAILOR_PROMPT } from "./tailor-prompts";
 import { checkResumeFacts, omittedMemories, retainedFacts, type CheckLine, type DroppedFacts } from "./verify";
-import { gateResumeClaims, type ClaimGateResult } from "./claim-gate";
+import { gateResumeClaims, jobKeywords, type ClaimGateResult } from "./claim-gate";
 import { buildJobEvidenceLedger, validateTailoredResume, type LedgerIssue } from "../research/evidence-ledger";
 import {
   jobTarget,
@@ -83,7 +83,7 @@ export type TailorChecks = {
   rubric?: TailorGroundedRubric;
   /** 有技能参与时的确定性事实门：被删掉的、没有出处的数字分句。 */
   skill_gate?: { removed: string[] };
-  /** 所有定制都过的确定性事实门（claim-gate.ts）：删掉的无出处分句。 */
+  /** 所有定制都过的确定性事实门（claim-gate.ts）：删掉的分句、换回档案原话的拔高句。 */
   fact_gate?: TailorFactGate;
 };
 export type TailorFactGate = Pick<ClaimGateResult, "removed" | "reverted" | "items">;
@@ -674,8 +674,8 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
     let mark = Date.now();
     const sources = ((await tailorFacts(store)) + "\n\n" + origin).trim();
     const memories = await store.all("memory");
-    // 事实门对所有定制都执行（有没有技能都一样）：无出处数字删分句。
-    const gated = gateResumeClaims(body, { sources, keep: str(doc.body) });
+    // 事实门对所有定制都执行（有没有技能都一样）：无出处数字 / JD 关键词删分句，拔高换回档案原话。
+    const gated = gateResumeClaims(body, { sources, keep: str(doc.body), keywords: jobKeywords(job) });
     if (gated.items.length) body = gated.text.trim() + "\n";
     const factGate: TailorFactGate | null = gated.items.length
       ? { removed: gated.removed, reverted: gated.reverted, items: gated.items }

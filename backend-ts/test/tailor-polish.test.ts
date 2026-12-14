@@ -20,6 +20,7 @@ import {
   saveRecord,
   todayIso,
   ungroundedClaims,
+  unsourcedKeywords,
   type LlmClient,
   type ReasoningEngine,
 } from "@offeru/core";
@@ -150,6 +151,93 @@ describe("2. inflated wording against the profile", () => {
     expect(saved).toContain("负责需求分析文档和 E-R 图"); // 档案原话，放行
     expect(done.checks.warn.filter((w: Any) => w.kind === "verb")).toEqual([]);
     expect(done.checks.fact_gate.reverted.length).toBeGreaterThanOrEqual(3);
+  });
+});
+
+// ---------- 3. JD 关键词无出处 ----------
+
+describe("3. JD keywords with no source", () => {
+  it("unsourcedKeywords: literal / head-noun / alias in the profile passes, JD-only terms are flagged", () => {
+    const evidence = `${INTERN}\n${PROJECT}\n${SKILLS}\n求职意向：AI 产品经理实习 / Agent 产品实习`;
+    expect(unsourcedKeywords("运用 Context Engineering 优化上下文组织与工具调用", KEYWORDS, evidence)).toEqual(["工具调用", "Context Engineering"]);
+    expect(unsourcedKeywords("搭建客服机器人评测数据集", KEYWORDS, evidence)).toEqual(["评测数据集"]);
+    expect(unsourcedKeywords("基于用户反馈完成两次迭代", KEYWORDS, evidence)).toEqual([]);
+    expect(unsourcedKeywords("协助撰写 2 份需求文档（PRD）", KEYWORDS, evidence)).toEqual([]);
+    expect(unsourcedKeywords("面向 AI Agent 产品实习", KEYWORDS, evidence)).toEqual([]);
+  });
+
+  it("gateResumeClaims removes the clause that only a JD keyword backs", () => {
+    const sources = `${INTERN}\n${PROJECT}`;
+    const out = gateResumeClaims("- 收集了同学反馈做过两次迭代，运用 Context Engineering 优化上下文组织", { sources, keywords: KEYWORDS });
+    expect(out.text).toBe("- 收集了同学反馈做过两次迭代");
+    expect(out.items[0]).toMatchObject({ kind: "keyword", action: "removed" });
+    // 关键词只是括号标签：只删括号，真话留着
+    expect(gateResumeClaims("- 用 Cursor 辅助开发课表小程序（Vibe Coding），已上线", { sources, keywords: ["Vibe Coding"] }).text)
+      .toBe("- 用 Cursor 辅助开发课表小程序，已上线");
+  });
+
+  it("tailor_resume: keyword-stuffed clause is removed and reported", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    stores.push(store);
+    const { job, doc } = await seedLin(store);
+    const done = (await drain(store, draftLlm(ADVERSARIAL), doc.id, job.id)).at(-1);
+    const saved = String((await store.get("doc", done.doc_id))?.body);
+    expect(saved).not.toContain("Context Engineering");
+    expect(saved).not.toContain("工具调用");
+    expect(done.checks.fact_gate.items.some((i: Any) => i.kind === "keyword")).toBe(true);
+  });
+
+  it("grounded: keyword-stuffed bullets become pending asks, not resume lines; score does not rise", async () => {
+    const run = async (bullets: string[]) => {
+      const store = new SqliteCoreStore(":memory:");
+      stores.push(store);
+      const { job, intern, project } = await seedLin(store);
+      const engine: ReasoningEngine = {
+        origin: "external_agent", name: "fake", model: "test",
+        async complete(req) {
+          const text = req.systemPrompt.includes("岗位情报与职级对标")
+            ? JSON.stringify({ common_ground: [{ skill: "工具调用", evidence_note: "S1" }, { skill: "评测数据集", evidence_note: "S1" }, { skill: "用户反馈", evidence_note: "S1" }], role_delta: [], senior_benchmark: [], evidence_gaps: [], capability_matrix: [] })
+            : JSON.stringify({
+              quadrant_mapping: [
+                { requirement: "Context Engineering", quadrant: "partial_match", matched_memory_ids: [intern.id], authentic_phrasing: "Prompt 调试", scoped_bullet: bullets[0] },
+                { requirement: "评测数据集", quadrant: "partial_match", matched_memory_ids: [intern.id], authentic_phrasing: "评测表", scoped_bullet: bullets[1] },
+                { requirement: "Vibe Coding", quadrant: "full_match", matched_memory_ids: [project.id], authentic_phrasing: "Cursor", scoped_bullet: bullets[2] },
+              ],
+              tailored_bullets: bullets,
+              socratic_asks: [],
+            });
+          return { text, executor: "fake", origin: "external_agent", model: "test", tokens_used: 1, duration_ms: 1 };
+        },
+      };
+      const result = await runGroundedResumeWorkflow(store, job.id, engine, ctx(), { skills: [] });
+      await materializeGroundedResumeDoc(store, result, ctx());
+      const doc = result.resume_doc_id ? await store.get("doc", result.resume_doc_id) : null;
+      return { result, doc };
+    };
+    const honest = await run([
+      "参与客服机器人 Prompt 调试，按导师给的评测表每周整理 bad case 并汇总成周报",
+      "参与企业 AI 客服知识库项目，整理和清洗 FAQ 约 300 条",
+      "用 Cursor 辅助开发课表小程序，已上线，身边同学在用",
+    ]);
+    const stuffed = await run([
+      "参与客服机器人 Prompt 调试，运用 Context Engineering 优化上下文组织与工具调用",
+      "搭建客服机器人评测数据集，按评测表每周整理 bad case 并汇总成周报",
+      "用 Cursor 辅助开发课表小程序，已上线，身边同学在用",
+    ]);
+    const body = JSON.stringify(stuffed.doc?.resume);
+    expect(body).not.toContain("Context Engineering");
+    expect(body).not.toContain("评测数据集");
+    expect(stuffed.result.tailored_bullets.join("\n")).not.toContain("工具调用");
+    // 没出处的分句删掉，剩下的真话留着
+    expect(stuffed.result.tailored_bullets).toContain("按评测表每周整理 bad case 并汇总成周报");
+    const asks = (stuffed.doc?.pending_asks ?? []) as Array<{ old: string; why: string }>;
+    expect(asks.some((a) => a.old.includes("Context Engineering") && a.why.includes("关键词"))).toBe(true);
+    expect(asks.length).toBeLessThanOrEqual(3);
+    expect(stuffed.result.rubric.total_score_100).toBeLessThanOrEqual(honest.result.rubric.total_score_100);
+    // 证据卡里的要点也不出现编出来的说法（requirement 是 JD 原词，可以出现）
+    const cards = (stuffed.doc?.grounded_evidence ?? []) as Array<{ bullet: string }>;
+    expect(cards.map((c) => c.bullet).join("\n")).not.toMatch(/Context Engineering|评测数据集/);
+    expect(stuffed.result.quadrant_mapping.map((m) => m.scoped_bullet).join("\n")).not.toMatch(/Context Engineering|评测数据集/);
   });
 });
 
