@@ -11,6 +11,7 @@
 
 import { nowIso, todayIso } from "../labels";
 import type { LlmClient } from "../llm";
+import { LlmConfigError } from "../llm-error-kind";
 import { CORE_HANDLERS, callCoreTool, type ToolDeps, type ToolHandler } from "../tools";
 import { undoChange } from "../operations";
 import { CoreError, type CoreContext, type CoreStore, type Json } from "../types";
@@ -91,7 +92,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps): AgentHost {
     conversations,
     async resolveLlm(options) {
       const picked = await deps.llm(options);
-      if (!picked) throw new CoreError("没配模型：请先在设置里填写模型 API Key", "unsupported");
+      if (!picked) throw new LlmConfigError("没配模型：请先在设置里填写模型 API Key");
       if (isResolved(picked)) return picked;
       return { client: picked, metadata: { provider: picked.provider || "custom", model: picked.model || "", source: "active_config" } };
     },

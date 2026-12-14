@@ -11,6 +11,7 @@ import {
   AGENT_ACTOR,
   BackgroundTaskLedger,
   CoreError,
+  classifyLlmError,
   checkAutonomyBudget,
   defaultAutonomyPolicy,
   detectProactiveSignals,
@@ -60,6 +61,9 @@ export interface AutonomySchedulerDeps {
   autoStart?: boolean;
 }
 
+/** 连续多少次模型失败（限流 / 服务出错 / 超时）后暂停后台任务。 */
+export const MODEL_FAILURE_BREAKER = 3;
+
 const WRITE_TASK_KINDS = new Set<BackgroundTaskKind>([
   "proactive_reasoning",
   "daily_briefing",
@@ -78,6 +82,8 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
   private ticking = false;
   private lastScheduledTickMs = 0;
   private lastCompletedFingerprint = "";
+  /** 连续几次因模型失败（429 / 5xx / 超时）结束的任务；成功一次清零。到 MODEL_FAILURE_BREAKER 次就暂停。 */
+  private modelFailureStreak = 0;
 
   constructor(private readonly deps: AutonomySchedulerDeps) {
     this.ledger = new BackgroundTaskLedger(deps.taskStore, () => nowIso());
@@ -256,6 +262,7 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
 
       const ctx = { actor: AGENT_ACTOR, now: nowIso(), today };
       const outcome = await this.executeTaskBody(prepared, engine, policy, usage, ctx, Boolean(options.manualTrigger));
+      this.modelFailureStreak = 0;
       if (outcome.counted_run !== false) {
         await this.deps.taskStore.addDailyUsage(today, 1, outcome.tokens_used);
       }
@@ -308,8 +315,21 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
       return terminal;
     } catch (cause) {
       const msg = cause instanceof Error ? cause.message : String(cause);
+      // 失败也算一次运行，计入每日上限：Key 坏了不会每 15 分钟无限重跑。
+      await this.deps.taskStore.addDailyUsage(today, 1, 0).catch(() => undefined);
       const current = await this.deps.taskStore.getTask(id);
       if (current && (current.status !== "running" || current.attempts !== claimed.attempts)) return current;
+      // 熔断：Key / 配置错了立刻暂停（重试只会一样失败）；限流、服务出错、超时连续 MODEL_FAILURE_BREAKER 次也暂停。
+      // 暂停的任务占着去重键，同类任务不会再被排进来，等用户在后台任务里恢复。
+      const { kind, detail } = classifyLlmError(cause);
+      const modelFailure = kind !== "other" && kind !== "unsupported";
+      this.modelFailureStreak = modelFailure ? this.modelFailureStreak + 1 : 0;
+      if (kind === "auth" || kind === "config" || (modelFailure && this.modelFailureStreak >= MODEL_FAILURE_BREAKER)) {
+        const reason = kind === "auth" || kind === "config"
+          ? `模型服务不可用（${detail.slice(0, 200)}），已暂停后台任务；去「设置 › 模型服务」修好后恢复`
+          : `模型连续 ${this.modelFailureStreak} 次失败（${detail.slice(0, 200)}），已暂停后台任务；稍后在后台任务里恢复`;
+        return this.ledger.transition(id, "paused", { error: reason.slice(0, 400) });
+      }
       const failed = await this.ledger.transition(id, "failed", { error: msg.slice(0, 400) });
       await this.handleTerminal(failed);
       return failed;

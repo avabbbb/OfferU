@@ -10,6 +10,7 @@ import { LruCache } from "../concurrency";
 import { CoreError, type CoreStore, type Json } from "../types";
 import type { ChatContentPart, ChatMessage, LlmClient } from "../llm";
 import { sanitizeLlmError } from "../llm";
+import { classifyLlmError } from "../llm-error-kind";
 import { runAgentLoop, type LoopEvent } from "./loop";
 import type { AgentTool, AgentToolResult } from "./tools";
 import { buildApprovalPreview, checkApprovalFreshness, classifyHighRisk, needsApproval } from "./approval";
@@ -182,6 +183,8 @@ export interface RunResult {
   pending_actions: Json[];
   input_request?: AgentInputRequest | null;
   errors?: string[];
+  /** 失败时的结构化分类（llm-error-kind）：前端按它给文案。 */
+  error_kind?: string;
   conversation_id?: string;
   conversation_title?: string;
   [key: string]: unknown;
@@ -1207,6 +1210,8 @@ export class AgentHost {
       activeRun.steerClosed = true;
       activeRun.promptActive = false;
       const message = sanitizeLlmError(cause instanceof Error ? cause.message : String(cause), 1000);
+      // 结构化分类（config / auth / rate_limit / timeout / upstream / unsupported / other），前端按 kind 给文案。
+      const errorKind = classifyLlmError(cause).kind;
       await flushDeltas().catch(() => undefined);
       await Promise.allSettled(activeRun.pendingSteerWrites);
       const latest = await state.loadRun(runId);
@@ -1222,14 +1227,14 @@ export class AgentHost {
         status: "failed",
         llm_runtime: { ...failed.llm_runtime, status: "failed" },
         failure_reason: message,
-        final_result: { ...failed.final_result, terminal_state: "failed", stop_reason: "error", turn_finished: false },
-      }, { type: "runtime.failed", payload: { error: message } });
-      await publish("run.failed", { status: "failed", error: message });
+        final_result: { ...failed.final_result, terminal_state: "failed", stop_reason: "error", turn_finished: false, error_kind: errorKind },
+      }, { type: "runtime.failed", payload: { error: message, error_kind: errorKind } });
+      await publish("run.failed", { status: "failed", error: message, error_kind: errorKind });
       await persistAndPublish("run.turn_finished", { status: "failed" });
       const reloaded = await state.loadRun(runId) || failed;
       failed = await state.saveRun({ ...reloaded, final_result: { ...reloaded.final_result, turn_finished: true } });
       this.eventBus.notify(runId);
-      return { ok: false, run: failed, assistant_message: "", pending_actions: [], errors: [message] };
+      return { ok: false, run: failed, assistant_message: "", pending_actions: [], errors: [message], error_kind: errorKind };
     };
 
     try {

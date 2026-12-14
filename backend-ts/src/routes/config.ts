@@ -62,7 +62,7 @@ export class ConfigRuntime implements ConfigService {
     return run;
   }
 
-  /** AppDeps.llm: null when nothing usable is configured (or not loaded yet). */
+  /** AppDeps.llm: null when nothing usable is configured (or not loaded yet); llmError() says why. */
   llm(choice: LlmChoice = {}): LlmClient | null {
     if (!this.cached) {
       void this.get().catch(() => undefined);
@@ -77,6 +77,17 @@ export class ConfigRuntime implements ConfigService {
       return configureLlm(client, this.cached, { fetch: this.fetchFn as never, ...options });
     } catch {
       return null;
+    }
+  }
+
+  /** 设置解析失败的原话（缺 Base URL / 缺模型名 / env: 没解析 / 被禁用 / 没配）；能用或还没加载时 null。 */
+  llmError(choice: LlmChoice = {}): string | null {
+    if (!this.cached) return null;
+    try {
+      endpointFromSettings(this.cached, "standard", { env: this.env, llmConfigId: choice.llmConfigId || undefined });
+      return null;
+    } catch (cause) {
+      return cause instanceof Error ? cause.message : String(cause);
     }
   }
 

@@ -8,6 +8,7 @@
 import type { Context, Hono } from "hono";
 import { streamSSE, type SSEStreamingApi } from "hono/streaming";
 import {
+  LlmConfigError,
   CoreError,
   MAX_UPLOAD_BYTES,
   MemoryAgentRunStore,
@@ -66,7 +67,16 @@ export function agentHost(deps: AppDeps): AgentHost {
     host = createAgentRuntime({
       store: deps.store,
       runs: deps.agentRuns ?? new MemoryAgentRunStore(),
-      llm: (options) => deps.llm?.({ llmConfigId: options.llm_config_id, model: options.model }) ?? null,
+      // 给不出模型时报设置解析的真实原因（缺 Base URL、被禁用、env: 没解析……），不一律说「没配模型」。
+      llm: async (options) => {
+        const choice = { llmConfigId: options.llm_config_id, model: options.model };
+        if (deps.config) await deps.config.get().catch(() => undefined);
+        const client = deps.llm?.(choice) ?? null;
+        if (client) return client;
+        const why = deps.config?.llmError?.(choice);
+        if (why) throw new LlmConfigError(why);
+        return null;
+      },
       // Every registry tool this runtime can run, with the same deps HTTP / CLI get (tools.ts toolDeps):
       // search / fetch / model tools, companion files, PDF export, page measuring. The call's abort signal and
       // tool-call id ride along so a long tool stops with its run and a write can be matched on resume.

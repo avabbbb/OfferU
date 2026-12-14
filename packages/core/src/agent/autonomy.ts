@@ -186,6 +186,8 @@ export function llmClientToReasoningEngine(client: LlmClient | null | undefined)
         {
           maxTokens: request.maxTokens ?? 1600,
           json: Boolean(request.expectJson),
+          // 后台推理：429 / 5xx / 超时要让任务记成失败，不能当成「空答案」记已完成。
+          throwOnError: true,
         },
       );
       const reply = String(text ?? "").trim();

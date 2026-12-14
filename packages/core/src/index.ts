@@ -10,6 +10,7 @@ export * from "./lead-policy";
 export * from "./operations";
 export * from "./llm";
 export * from "./llm-limit";
+export * from "./llm-error-kind";
 export * from "./desensitize";
 export * from "./research";
 export * from "./tools";

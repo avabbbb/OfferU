@@ -38,6 +38,11 @@ export type LlmChatOptions = {
   /** Default "standard". */
   tier?: LlmTier;
   signal?: AbortSignal;
+  /**
+   * chat() 默认把 429 / 5xx / 超时吞成 null（老调用方当「没答案」处理）。后台任务、岗位研究这类
+   * 「失败要记成失败」的调用方传 true：失败照原样抛出（带 HTTP 状态的 LlmHttpError），由调用方分类。
+   */
+  throwOnError?: boolean;
 };
 
 export interface LlmClient {
@@ -314,6 +319,11 @@ export function createOpenAiLlm(config: OpenAiLlmConfig): ToolLlmClient {
         if (auth) throw auth;
         // The caller cancelled (client disconnected): propagate, like Python's CancelledError.
         if (options.signal?.aborted) throw cause;
+        if (options.throwOnError) {
+          if (cause instanceof HttpFailure) throw new LlmHttpError(authHint(cause.status, provider, model, sanitizeLlmError(cause.body || `HTTP ${cause.status}`)), cause.status);
+          if (timer.signal.aborted) throw new LlmHttpError(`LLM 请求超时（${provider} / ${model}，${Math.round(timeoutMs / 1000)} 秒）`, 408);
+          throw cause;
+        }
         return null;
       } finally {
         timer.done();
@@ -1048,10 +1058,12 @@ export function createLlmClient(endpoint: LlmEndpoint, options: CreateLlmOptions
     async chat(messages, chatOptions = {}) {
       try {
         const result = await methods.complete(toRequest(messages, chatOptions));
+        if (chatOptions.throwOnError && result.errorStatus) throw new LlmHttpError(result.error || `HTTP ${result.errorStatus}`, result.errorStatus);
         return result.content || null;
       } catch (cause) {
         if (cause instanceof CoreError && cause.code === "forbidden") throw cause;
         if (cause instanceof CoreError && !(cause instanceof LlmHttpError)) throw cause;
+        if (chatOptions.throwOnError && !chatOptions.signal?.aborted) throw cause;
         return null;
       }
     },

@@ -127,7 +127,10 @@ export function runtimeResponseFromRun(run: AgentRun, conversationTitle = ""): J
     conversation_id: String(run.conversation_id || ""),
     conversation_title: conversationTitle,
   };
-  if (failure) response.errors = [failure];
+  if (failure) {
+    response.errors = [failure];
+    if (typeof finalResult.error_kind === "string") response.error_kind = finalResult.error_kind;
+  }
   return response;
 }
 
