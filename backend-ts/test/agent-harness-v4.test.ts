@@ -199,15 +199,16 @@ describe("Executable Workflow Skills (HTTP + Built-in Agent + Sandbox)", () => {
       status: "ready_for_review",
     });
     expect(replies[1].rubric.fact_veto_triggered).toBe(false);
-    expect(replies[2]).toMatchObject({ scanned_count: 1, updated_count: 1 });
-    expect(replies[2].items[0]).toMatchObject({ intent: "interview_invite", after_status: "interview" });
+    // Emails the Agent supplies never write on their own (W1-4): the invite waits for the user.
+    expect(replies[2]).toMatchObject({ scanned_count: 1, updated_count: 0 });
+    expect(replies[2].items[0]).toMatchObject({ intent: "interview_invite", needs_confirmation: true, confirmation_kind: "agent_supplied", proposed_status: "interview" });
 
     // Verify official resume doc and interview event were persisted in store.
     const resumeDoc = await store.get("doc", replies[1].resume_doc_id);
     expect(resumeDoc?.kind).toBe("resume");
     expect(String(resumeDoc?.body)).toContain("120 条");
     const updatedJob = await store.get("job", job.record.id);
-    expect(updatedJob?.status).toBe("interview");
+    expect(updatedJob?.status).toBe("applied");
 
     // Also verify HTTP /api/tools/triage_jobs works directly over HTTP on unapplied saved jobs.
     await saveRecord(store, {

@@ -737,7 +737,15 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
     return warning ? { ...out, warning } : out;
   },
   delete: (a, d) => deleteRecord(d.store, a, d.ctx),
-  undo: (a, d) => undoChange(d.store, a, d.ctx),
+  undo: async (a, d) => {
+    if (d.ctx.actor === USER_ACTOR) return undoChange(d.store, a, d.ctx);
+    // Anyone but the user may only undo their own changes, and leaves a receipt row.
+    const row = await d.store.getChange(Number(a.change_id));
+    if (row && row.actor !== d.ctx.actor) {
+      throw new CoreError(`改动 #${row.id} 是「${row.actor}」做的，助手只能撤销自己的改动；要撤销请让用户在「最近改动」里操作`, "forbidden");
+    }
+    return undoChange(d.store, a, d.ctx, { receipt: true });
+  },
   changes: (a, d) => changesView(d.store, num(a.limit) ?? 20),
   web_search: (a, d) => webSearch(d.search, String(a.query), num(a.limit) ?? 8),
   fetch_page: (a, d) => fetchPage(d.fetch, String(a.url)),
@@ -849,6 +857,8 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
         useModel: a.use_model !== false,
         bodyPolicy: a.body_policy === "full" || a.body_policy === "compact" ? a.body_policy : "smart",
         account: connectedAccount,
+        // Emails the Agent wrote itself never write on their own (W1-4 / I9): every change waits for the user.
+        source: d.ctx.actor === USER_ACTOR ? null : "agent_supplied",
       });
     }
     return syncConnectedMailbox(d.store, d.mail ?? null, d.ctx, {

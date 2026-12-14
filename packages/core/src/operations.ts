@@ -678,11 +678,11 @@ async function deleteRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext
 }
 
 /** All-or-nothing: the record write and its change-log row commit together. */
-export function undoChange(store: CoreStore, args: Args, ctx: CoreContext): Promise<{ undone: number; summary: string; actor: string }> {
-  return store.transaction(() => undoChangeUnsafe(store, args, ctx));
+export function undoChange(store: CoreStore, args: Args, ctx: CoreContext, options: { receipt?: boolean } = {}): Promise<{ undone: number; summary: string; actor: string; change_id?: number }> {
+  return store.transaction(() => undoChangeUnsafe(store, args, ctx, options));
 }
 
-async function undoChangeUnsafe(store: CoreStore, args: Args, ctx: CoreContext): Promise<{ undone: number; summary: string; actor: string }> {
+async function undoChangeUnsafe(store: CoreStore, args: Args, ctx: CoreContext, options: { receipt?: boolean } = {}): Promise<{ undone: number; summary: string; actor: string; change_id?: number }> {
   const changeId = numberArg(args.change_id, "change_id");
   const row = await store.getChange(changeId);
   if (!row) throw new CoreError(`改动 #${changeId} 不存在`, "not_found");
@@ -708,8 +708,13 @@ async function undoChangeUnsafe(store: CoreStore, args: Args, ctx: CoreContext):
     });
   }
   await store.updateChange(changeId, { undone_at: ctx.now });
+  // An Agent's undo leaves its own row (the reverse of the undone one) in the same transaction:
+  // a receipt in 最近改动, and itself undoable.
+  const receipt = options.receipt
+    ? await store.addChange({ at: ctx.now, actor: ctx.actor, summary: `撤销：${row.summary}`, type: row.type, record_id: row.record_id, before: row.after, after: row.before, ...(ctx.op ? { op: ctx.op } : {}) })
+    : undefined;
   bumpStoreEpoch(store);
-  return { undone: changeId, summary: row.summary, actor: ctx.actor };
+  return { undone: changeId, summary: row.summary, actor: ctx.actor, ...(receipt !== undefined ? { change_id: receipt } : {}) };
 }
 
 export async function changesView(store: CoreStore, limit = 20): Promise<{ items: ChangeView[] }> {

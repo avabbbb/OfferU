@@ -358,8 +358,9 @@ describe("v2 ownership, cycles and confirmation", () => {
       latest_mail_at: "2026-06-01T00:00:00.000Z",
     } }, ctx);
     const report = await ingestJobEmails(s, [interview()], ctx);
-    expect(report.created_jobs_count).toBe(1);
-    expect(report.items[0]?.job_id).not.toBe(old.record.id);
+    // A new cycle is a new job: it waits for the user (W1-4), then links back on confirm.
+    expect(report.items[0]).toMatchObject({ needs_confirmation: true, confirmation_kind: "new_job", proposed_status: "interview" });
+    await resolvePendingInboxItem(s, report.items[0]!.email_key!, { action: "create_job", company: "DemoCo", role_title: "产品运营实习生" }, ctx);
     const jobs = await s.all("job");
     const fresh = jobs.find((job) => job.id !== old.record.id)!;
     expect(fresh.previous_job_id).toBe(old.record.id);

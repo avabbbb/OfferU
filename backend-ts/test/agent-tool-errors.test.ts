@@ -9,6 +9,7 @@ import { classifyToolError, CoreError, preflightTool, saveRecord, toolSpec, type
 import { SqliteAgentRunStore } from "../src/agent-store";
 import { createApp } from "../src/app";
 import { SqliteCoreStore } from "../src/store";
+import { callTool } from "../src/tools";
 
 type Call = { name: string; args: Record<string, unknown> };
 
@@ -56,8 +57,6 @@ describe("structured tool errors and preflight", () => {
       { name: "save", args: { type: "event", data: { title: "笔试", kind: "test", job_id: 7 } } },
       { name: "sav", args: {} },
       { name: "save", args: { _raw: "{type: memory" } },
-      { name: "undo", args: { change_id: 2 } },
-      { name: "undo", args: { change_id: 2 } },
     ], async (seeded) => {
       await saveRecord(seeded, { type: "job", data: { company: "飞书", title: "产品经理实习" } }, USER);
       await saveRecord(seeded, { type: "memory", data: { kind: "skill", title: "SQL" } }, USER);
@@ -74,8 +73,9 @@ describe("structured tool errors and preflight", () => {
     expect(replies[4]).toMatchObject({ ok: false, error: { code: "unknown_tool" } });
     expect(replies[4].error.suggestedAction).toContain("save");
     expect(replies[5]).toMatchObject({ ok: false, error: { code: "invalid_args" } });
-    expect(replies[6]).not.toHaveProperty("ok", false);
-    expect(replies[7]).toMatchObject({ ok: false, error: { code: "conflict" } });
+    // An Agent undo now stops at a card (W1-2), so the double undo is checked on the tool itself.
+    await callTool("undo", { change_id: 2 }, store);
+    await expect(callTool("undo", { change_id: 2 }, store)).rejects.toMatchObject({ code: "conflict" });
 
     // the blocked calls wrote nothing; only the first undo ran
     expect((await store.all("event")).length).toBe(0);

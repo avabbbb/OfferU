@@ -23,6 +23,8 @@ const invite = (id: string, extra: Record<string, unknown> = {}) => ({
   date: "Sat 2026-12-05 9:00 AM (UTC+08:00)", text: "诚邀您于 2026-12-08 14:30 参加一面视频面试。", html: null,
   message_id: `<${id}@democo.com>`, ...extra,
 });
+/** Mail never creates a job on its own (W1-4): the user already tracks DemoCo · 后端开发工程师. */
+const seedDemoCo = (s: SqliteCoreStore) => saveRecord(s, { type: "job", data: { company: "DemoCo", title: "后端开发工程师", status: "applied" } }, ctx);
 /** A pending (no_match) interview invite: sender and subject name no company. */
 const anonymousInvite = (id: string) => invite(id, { from: "noreply <noreply@mail.com>", subject: "面试邀请" });
 
@@ -58,6 +60,7 @@ const summary = (id: string, company = "DemoCo"): MailSummary => ({
 describe("S1 concurrent syncs", () => {
   it("two concurrent ingests of the same Message-ID create one job", async () => {
     const s = store();
+    await seedDemoCo(s);
     await Promise.all([ingestJobEmails(s, [invite("a1")], ctx), ingestJobEmails(s, [invite("a1")], ctx)]);
     expect(await s.all("job")).toHaveLength(1);
     expect(await s.all("event")).toHaveLength(1);
@@ -65,6 +68,7 @@ describe("S1 concurrent syncs", () => {
 
   it("a Message-ID already on a job is not ingested again even after the ledger forgot it", async () => {
     const s = store();
+    await seedDemoCo(s);
     await ingestJobEmails(s, [invite("a1")], ctx);
     const r = await ingestJobEmails(s, [invite("a1")], ctx, { reset: true });
     expect(r.deduplicated_count).toBe(1);
@@ -95,6 +99,7 @@ describe("S2 company matching", () => {
 describe("S3 mail dates compare as instants", () => {
   it("a later email in 'Mon …' format is not treated as historical after a 'Sat …' one", async () => {
     const s = store();
+    await seedDemoCo(s);
     await ingestJobEmails(s, [invite("d1", { subject: "笔试通知：DemoCo-后端开发工程师", text: "诚邀您参加在线笔试，链接 https://exam.nowcoder.com/x", date: "Sat 2026-12-05 9:15 AM (UTC+08:00)" })], ctx);
     const r = await ingestJobEmails(s, [invite("d2", { date: "Mon 2026-12-07 9:15 AM (UTC+08:00)" })], ctx);
     expect(r.items[0]?.historical_guard).toBe(false);
@@ -106,6 +111,7 @@ describe("S3 mail dates compare as instants", () => {
 
   it("an older email is still historical and does not move latest_mail_at back", async () => {
     const s = store();
+    await seedDemoCo(s);
     await ingestJobEmails(s, [invite("d3", { date: "Mon 2026-12-07 9:15 AM (UTC+08:00)" })], ctx);
     const r = await ingestJobEmails(s, [invite("d4", { subject: "笔试通知：DemoCo-后端开发工程师", text: "诚邀您参加在线笔试", date: "Sat 2026-12-05 9:15 AM (UTC+08:00)" })], ctx);
     expect(r.items[0]?.historical_guard).toBe(true);
@@ -115,8 +121,9 @@ describe("S3 mail dates compare as instants", () => {
 
   it("an unparseable date skips the guard instead of freezing the job", async () => {
     const s = store();
-    await ingestJobEmails(s, [invite("d5", { date: "garbage" })], ctx);
-    const r = await ingestJobEmails(s, [invite("d6", { subject: "Offer：DemoCo-后端开发工程师", text: "恭喜您获得 offer，录用通知见附件。", date: "Mon 2026-12-07 9:15 AM (UTC+08:00)" })], ctx);
+    await seedDemoCo(s);
+    await ingestJobEmails(s, [invite("d5", { subject: "笔试通知：DemoCo-后端开发工程师", text: "诚邀您参加在线笔试", date: "garbage" })], ctx);
+    const r = await ingestJobEmails(s, [invite("d6", { date: "Mon 2026-12-07 9:15 AM (UTC+08:00)" })], ctx);
     expect(r.items[0]?.historical_guard).toBe(false);
   });
 });
@@ -233,6 +240,7 @@ describe("S8 processed_keys ledger is bounded", () => {
   it("drops entries older than 180 days but keeps pending ones and job dedupe", async () => {
     const s = store();
     const old = { ...ctx, now: "2026-01-01T12:00:00" };
+    await seedDemoCo(s);
     await ingestJobEmails(s, [invite("k1"), anonymousInvite("k2"), { id: "k3", from: "shop <a@shop.com>", subject: "双十一限时折扣", date: "Thu 2026-01-01 9:00 AM (UTC+08:00)", text: "限时折扣", html: null, message_id: "<k3@shop>" }], old);
     await ingestJobEmails(s, [], ctx);
     const keys = Object.keys((await stateOf(s)).processed_keys);
@@ -246,6 +254,7 @@ describe("S8 processed_keys ledger is bounded", () => {
 describe("S9 undo is all-or-nothing", () => {
   it("a later manual edit blocks the whole undo up front; retry after fixing works", async () => {
     const s = store();
+    await seedDemoCo(s);
     const r = await ingestJobEmails(s, [invite("u1")], ctx);
     const item = r.items[0]!;
     await saveRecord(s, { type: "job", id: item.job_id!, data: { notes: "我手动改了" } }, ctx);
@@ -257,7 +266,7 @@ describe("S9 undo is all-or-nothing", () => {
     const { undoChange } = await import("@offeru/core");
     await undoChange(s, { change_id: manual.id }, ctx);
     await undoInboxItem(s, item.email_key!, ctx);
-    expect(await s.all("job")).toHaveLength(0);
+    expect((await s.get("job", item.job_id!))?.status).toBe("applied");
     expect(await s.all("event")).toHaveLength(0);
     const twice = await undoInboxItem(s, item.email_key!, ctx);
     expect(twice.item.undone).toBe(true);
@@ -265,12 +274,13 @@ describe("S9 undo is all-or-nothing", () => {
 
   it("skips changes that were already undone one by one", async () => {
     const s = store();
+    await seedDemoCo(s);
     const r = await ingestJobEmails(s, [invite("u2")], ctx);
     const item = r.items[0]!;
     const { undoChange } = await import("@offeru/core");
     await undoChange(s, { change_id: Math.max(...item.change_ids) }, ctx);
     await undoInboxItem(s, item.email_key!, ctx);
-    expect(await s.all("job")).toHaveLength(0);
+    expect((await s.get("job", item.job_id!))?.status).toBe("applied");
     expect(await s.all("event")).toHaveLength(0);
   });
 });

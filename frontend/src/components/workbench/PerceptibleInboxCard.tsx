@@ -45,6 +45,8 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
   const [statusMsg, setStatusMsg] = useState("");
   const [error, setError] = useState("");
   const [undoneIds, setUndoneIds] = useState<Record<string, boolean>>({});
+  // 新建岗位先填好（或改好）公司和岗位名再确认：卡片上猜出来的岗位名可能是脏的。
+  const [draftJob, setDraftJob] = useState<{ key: string; company: string; role: string } | null>(null);
   const [extMailState] = useExtensionMail(!data?.connected);
   const extReady = extMailState.status === "ready";
   const [autoStatus, setAutoStatus] = useState<ReminderStatus | null>(null);
@@ -211,11 +213,12 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
         action,
         ...(jobId ? { job_id: jobId } : {}),
         ...(action === "create_job" ? {
-          company: item.company || undefined,
-          role_title: item.role_title || undefined,
+          company: draftJob?.company.trim() || undefined,
+          role_title: draftJob?.role.trim() || undefined,
           application_cycle: item.application_cycle ?? undefined,
         } : {}),
       });
+      setDraftJob(null);
       setStatusMsg(action === "ignore" ? "已忽略这封待确认邮件。" : "已按你的选择归档，可随时撤销。");
       await mutate();
       await globalMutate("agent-proactive");
@@ -301,6 +304,9 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
                 </div>
                 <p className="truncate text-xs font-semibold text-[var(--ou-text-primary)]">{item.subject}</p>
                 <p className="truncate text-xs text-[var(--ou-text-secondary)]">{item.from}</p>
+                {item.proposed_change ? (
+                  <p className="text-xs font-medium text-[var(--ou-text-primary)]" data-testid={`inbox-proposal-${item.email_id}`}>{item.proposed_change}</p>
+                ) : null}
                 <p className="line-clamp-2 text-xs text-[var(--ou-text-secondary)]">依据：{item.evidence?.quote || item.source_quote || item.ambiguity_reason}</p>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(item.candidate_jobs ?? []).slice(0, 2).map((candidate) => (
@@ -319,8 +325,8 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
                       onValueChange={(value) => void resolveItem(item, "attach_job", Number(value))}
                     />
                   ) : null}
-                  {item.company && item.role_title ? (
-                    <Button variant="secondary" size="sm" disabled={busy} onClick={() => void resolveItem(item, "create_job")}>
+                  {draftJob?.key !== item.email_key ? (
+                    <Button variant="secondary" size="sm" disabled={busy} onClick={() => setDraftJob({ key: item.email_key ?? "", company: item.company, role: item.role_title })}>
                       新建岗位
                     </Button>
                   ) : null}
@@ -328,6 +334,16 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
                     忽略
                   </Button>
                 </div>
+                {draftJob && draftJob.key === item.email_key ? (
+                  <div className="flex flex-wrap items-end gap-1.5" data-testid={`inbox-create-${item.email_id}`}>
+                    <Input aria-label="公司" value={draftJob.company} onChange={(e) => setDraftJob({ ...draftJob, company: e.target.value })} placeholder="公司" />
+                    <Input aria-label="岗位名" value={draftJob.role} onChange={(e) => setDraftJob({ ...draftJob, role: e.target.value })} placeholder="岗位名" />
+                    <Button variant="primary" size="sm" disabled={busy || !draftJob.company.trim() || !draftJob.role.trim()} onClick={() => void resolveItem(item, "create_job")}>
+                      确认新建
+                    </Button>
+                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => setDraftJob(null)}>取消</Button>
+                  </div>
+                ) : null}
               </li>
             ))}
           </ul>

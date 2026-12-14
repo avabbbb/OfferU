@@ -81,3 +81,18 @@ describe("PerceptibleInboxCard · 待你确认", () => {
     expect(within(card).queryByRole("combobox")).toBeNull();
   });
 });
+
+describe("PerceptibleInboxCard · 确认卡写明将写入什么（W1-4）", () => {
+  it("shows the proposed change, and 新建岗位 submits the company / role the user confirmed", async () => {
+    const item = { ...pending(0, 0), intent: "offer", confirmation_kind: "new_job", role_title: "的全部", proposed_status: "offer", proposed_change: "将新建岗位「DemoCo · 的全部」，状态设为「offer」" };
+    api.inboxFeed.mockResolvedValue({ connected: false, account: null, items: [], pending_confirmations: [item] });
+    api.confirmInboxItem.mockResolvedValue({});
+    renderCard();
+    const card = await screen.findByTestId("inbox-pending-m0");
+    expect(within(card).getByTestId("inbox-proposal-m0").textContent).toContain("状态设为「offer」");
+    fireEvent.click(within(card).getByRole("button", { name: "新建岗位" }));
+    fireEvent.change(within(card).getByRole("textbox", { name: "岗位名" }), { target: { value: "游戏策划" } });
+    fireEvent.click(within(card).getByRole("button", { name: "确认新建" }));
+    await waitFor(() => expect(api.confirmInboxItem).toHaveBeenCalledWith(expect.objectContaining({ action: "create_job", company: "DemoCo", role_title: "游戏策划" })));
+  });
+});
