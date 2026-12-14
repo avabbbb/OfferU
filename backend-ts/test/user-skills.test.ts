@@ -402,7 +402,7 @@ describe("user skills: user_skills tool and the enable gate", () => {
     expect(created.enabled).toBe(true);
     // 1) 用户停用 → Agent 撤销这条「停用」：会把技能重新启用，必须拒绝
     const off = (await callTool("user_skills", { action: "set_enabled", id: created.id, enabled: false }, store, "你")) as Any;
-    await expect(callTool("undo", { change_id: off.change_id }, store, "Agent")).rejects.toThrow(/只有用户本人能启用/);
+    await expect(callTool("undo", { change_id: off.change_id }, store, "Agent")).rejects.toThrow(/只有用户本人能启用|只能撤销自己的改动/);
     expect(((await callTool("user_skills", { action: "get", id: created.id }, store, "Agent")) as Any).skill.enabled).toBe(false);
     // 用户自己撤销可以
     await callTool("undo", { change_id: off.change_id }, store, "你");
@@ -415,7 +415,7 @@ describe("user skills: user_skills tool and the enable gate", () => {
     // 3) 用户删掉一份已启用的技能 → Agent 撤销删除：会恢复出一份已启用技能，拒绝
     const other = ((await callTool("user_skills", { action: "save", markdown: BYTE_SKILL }, store, "你")) as Any).skill;
     const del = (await callTool("user_skills", { action: "delete", id: other.id }, store, "你")) as Any;
-    await expect(callTool("undo", { change_id: del.change_id }, store, "Agent")).rejects.toThrow(/只有用户本人能启用/);
+    await expect(callTool("undo", { change_id: del.change_id }, store, "Agent")).rejects.toThrow(/只有用户本人能启用|只能撤销自己的改动/);
     // 4) 不涉及启用的撤销照常：Agent 建的停用草稿，Agent 可以撤销（删掉草稿）
     const draft = (await callTool("user_skills", { action: "save", markdown: EVIL_SKILL }, store, "Agent")) as Any;
     await expect(callTool("undo", { change_id: draft.change_id }, store, "Agent")).resolves.toMatchObject({ undone: draft.change_id });

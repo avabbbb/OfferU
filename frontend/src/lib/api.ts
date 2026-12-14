@@ -449,6 +449,8 @@ export interface AgentRunResponse {
     proactive_suggestions?: GuardianSuggestion[];
   };
   errors?: string[];
+  /** 失败时的结构化分类：config / auth / rate_limit / timeout / upstream / unsupported / other。 */
+  error_kind?: string;
   conversation_id?: string;
   conversation_title?: string;
   reply_to_preview?: string;
@@ -1376,7 +1378,7 @@ export const careerOsApi = {
     }),
   applyResumeDiff: (
     docId: number,
-    edits: Array<{ section_id: string; item_id: string; bullet_index: number; after_text: string }>,
+    edits: Array<{ section_id: string; item_id: string; bullet_index: number; after_text: string; before_text?: string }>,
     options?: { jobId?: number | null; preserveOriginal?: boolean },
   ) =>
     request<{
@@ -1386,6 +1388,7 @@ export const careerOsApi = {
       applied_count: number;
       change_id: number | null;
       resume: unknown;
+      skipped_count?: number;
     }>(
       "/api/agent/resume/apply-diff",
       {
@@ -1502,6 +1505,9 @@ export interface ResumeDiffPreviewView {
     cited_hunks: number;
     blocked_hallucinations: number;
     ai_fluff_cleaned: number;
+    /** 候选改写过事实核对的占比（0–100）；没有候选时为 null。老后端没有这个字段。 */
+    factuality_score?: number | null;
+    checked_hunks?: number;
   };
   role_intelligence: RoleIntelBriefCardView;
   hunks: ResumeDiffHunkView[];
@@ -1723,6 +1729,10 @@ export interface InboxAutomationItemView {
   candidate_jobs?: Array<{ id: number; label: string; status: string; application_cycle?: string | null }>;
   undone?: boolean;
   ignored?: boolean;
+  /** Pending only: what confirming writes, e.g. 「将把 X 从「面试中」改为「offer」」. */
+  proposed_status?: string | null;
+  proposed_from?: string | null;
+  proposed_change?: string | null;
 }
 
 export interface InboxFeedResponse {

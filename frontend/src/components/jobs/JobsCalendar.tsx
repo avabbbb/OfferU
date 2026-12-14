@@ -6,7 +6,7 @@ import { type CSSProperties, type DragEvent, useEffect, useMemo, useRef, useStat
 
 import { Button, DatePicker, Menu, Popover, Select } from "@/components/ui";
 import { liftDragImage } from "@/lib/dragLift";
-import { EVENT_KIND, type Event, type EventKind, write } from "@/lib/core";
+import { EVENT_KIND, type Event, type EventKind, type Overview, useTool, write } from "@/lib/core";
 import {
   DAY_END, DAY_START, VISUAL_MINUTES, WEEKDAYS, dropAt, eventTone, isoWeek, layoutDay, minuteOf, pad, type Placed, type Stack, weekDays, weekStart, ymd,
 } from "@/lib/weekCalendar";
@@ -129,7 +129,9 @@ export function JobsCalendar({ events }: { events: Event[] }) {
   const [over, setOver] = useState<string | null>(null);
   const grab = useRef<{ id: number; dy: number } | null>(null);
   const days = useMemo(() => weekDays(start), [start]);
-  const today = ymd(now);
+  // 「今天」以后端为准（档案时区 → 浏览器时区），和今天页、插件提醒同一个钟；还没取到时用本机日期。
+  const { data: ov } = useTool<Overview>("overview", {}, 60_000);
+  const today = ov?.today ?? ymd(now);
   const byDay = useMemo(() => {
     const map = new Map<string, Event[]>();
     for (const e of events) {

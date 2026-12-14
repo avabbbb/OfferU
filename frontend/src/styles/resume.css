@@ -171,6 +171,10 @@
 .tb-answer:focus-visible { box-shadow: var(--ou-ring-focus); }
 .tb-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ou-space-2); }
 .tb-stored { color: var(--ou-text-secondary); }
+.tb-preview {
+  margin: 0; max-height: 18rem; overflow: auto; white-space: pre-wrap; padding: var(--ou-space-2) var(--ou-space-3); border-radius: var(--ou-radius-control);
+  background: var(--ou-bg-surface-solid); color: var(--ou-text-primary); font: inherit; font-size: var(--ou-type-body);
+}
 
 /* ── 编辑栏：模块是一组可展开的分组行（手风琴），展开的那块是浅底卡片 ── */
 .rz-modules { padding: var(--ou-space-3) var(--ou-space-3) var(--ou-space-6); }

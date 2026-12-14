@@ -516,7 +516,8 @@ describe("Hark+ Career OS core & HTTP routes", () => {
         ],
       }),
     })).json() as { ambiguous_count: number; items: Array<{ email_id: string; needs_confirmation: boolean; event_at: string | null }> };
-    expect(ambRes.ambiguous_count).toBe(1);
+    // amb_1 is ambiguous; tz_1 is a new company, and mail never creates a job on its own (W1-4).
+    expect(ambRes.ambiguous_count).toBe(2);
     expect(ambRes.items.find((i) => i.email_id === "amb_1")?.needs_confirmation).toBe(true);
     expect(ambRes.items.find((i) => i.email_id === "tz_1")?.event_at).toBe("2026-12-07T02:00");
     expect((await store.get("job", b1.record.id))?.status).toBe("saved");

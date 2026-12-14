@@ -85,6 +85,11 @@ export interface ConfigService {
   update(patch: Record<string, unknown>): Promise<StoredConfig>;
   replace(config: StoredConfig): Promise<StoredConfig>;
   llm(choice?: LlmChoice): LlmClient | null;
+  /**
+   * 为什么 llm(choice) 给不出客户端：设置解析失败的具体原因（缺 Base URL、缺模型名、env: 变量没解析、provider 被禁用、
+   * 根本没配……）。能给出客户端或设置还没加载时是 null。调用方拿它报真实原因，不再一律说「没配模型」。
+   */
+  llmError?(choice?: LlmChoice): string | null;
   search(fetchOverride?: HttpFetch): SearchClient | null;
 }
 

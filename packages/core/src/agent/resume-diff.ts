@@ -12,6 +12,7 @@
 import { label } from "../labels";
 import { saveRecord } from "../operations";
 import { CoreError, type CoreContext, type CoreStore, type StoredRecord } from "../types";
+import { checkResumeFacts } from "../resume/verify";
 import { AI_FLUFF_PATTERNS, isConfirmedFactMemory } from "./role-intelligence";
 
 export interface ProvenanceCitation {
@@ -67,6 +68,10 @@ export interface ResumeDiffPreviewResult {
     cited_hunks: number;
     blocked_hallucinations: number;
     ai_fluff_cleaned: number;
+    /** 生成的候选改写里过了事实核对（checkResumeFacts，只拿这条原句和它引用的记忆当出处）的占比，0–100；没有候选时为 null。 */
+    factuality_score: number | null;
+    /** 参与核对的候选改写条数（含被拦下的）。 */
+    checked_hunks: number;
   };
   role_intelligence: RoleIntelBriefCard;
   hunks: ResumeDiffHunk[];
@@ -168,10 +173,9 @@ function cleanWeakPhrases(text: string): string {
     .replace(/抓手|闭环思维|深度理解/g, "落地");
 }
 
+/** JD 真正命中的能力目录项；一个都没命中就是空，不拿目录前几项充数（否则会把 JD 里没有的标签写进简历）。 */
 function extractMatchedCatalog(jdText: string) {
-  const hits = JD_SKILL_CATALOG.filter((item) => item.pattern.test(jdText));
-  if (hits.length > 0) return hits;
-  return JD_SKILL_CATALOG.slice(0, 3);
+  return JD_SKILL_CATALOG.filter((item) => item.pattern.test(jdText));
 }
 
 function overlapScore(a: string, b: string): number {
@@ -299,6 +303,8 @@ export async function buildGroundedResumeDiff(
   const usedMemoryIds = new Set<number>();
   const usedAfterTexts = new Set<string>();
   let fluffTotal = 0;
+  let checkedHunks = 0;
+  let blockedClaims = 0;
 
   for (const sec of sections) {
     if (sec.hidden) continue;
@@ -326,6 +332,9 @@ export async function buildGroundedResumeDiff(
         for (const mem of confirmedFacts) {
           if (String(mem.kind ?? "") === "preference") continue;
           const memText = `${String(mem.title ?? "")} ${String(mem.body ?? "")} ${Array.isArray(mem.tags) ? mem.tags.join(" ") : ""}`;
+          // 不跨经历挪事实：记忆有标题时，标题要和这段经历（item 标题 / 副标题）对得上，才算这段经历的出处。
+          const memTitle = String(mem.title ?? "").trim();
+          if (memTitle && overlapScore(itemContext, memTitle) === 0 && overlapScore(memTitle, itemContext) === 0) continue;
           const bulletOverlap = overlapScore(beforeText, memText);
           const itemOverlap = overlapScore(itemContext, memText);
           const jdBonus = overlapScore(jdText, memText) > 0 ? 1 : 0;
@@ -354,23 +363,18 @@ export async function buildGroundedResumeDiff(
         if (alreadyQuantifiedStructured && bestBulletOverlap === 0) {
           bestMem = null;
         }
-        if (!bestMem && !alreadyQuantifiedStructured) {
-          const fallbackUnused = confirmedFacts.find(
-            (m) => String(m.kind ?? "") !== "preference" && !usedMemoryIds.has(m.id),
-          );
-          if (fallbackUnused) bestMem = fallbackUnused;
-        }
+        // 找不到和这条要点、这段经历有重叠的记忆就不引用任何记忆：绝不拿别的经历的数字来顶。
 
         // Determine matching JD skills (prioritize bullet + matched memory terms)
         const combinedCtx = `${beforeText} ${bestMem ? `${String(bestMem.title ?? "")} ${String(bestMem.body ?? "")}` : itemContext}`;
         const matchedSkills = jdCatalog.filter((c) => c.pattern.test(combinedCtx)).map((c) => c.name);
-        const topSkill = matchedSkills[0] ?? jdCatalog[hunks.length % jdCatalog.length]?.name ?? roleTitle;
+        const topSkill = matchedSkills[0] ?? null;
 
         let afterText = beforeText;
         const citations: ProvenanceCitation[] = [];
         let quadrant: ResumeDiffHunk["quadrant"] = "partial_match";
         let quadrantLabel = "对齐 JD + 强化结果";
-        let whyChanged = `对齐「${company} · ${roleTitle}」核心诉求（${topSkill}），去除空泛描述并突出可验证成果。`;
+        let whyChanged = `对齐「${company} · ${roleTitle}」核心诉求${topSkill ? `（${topSkill}）` : ""}，去除空泛描述并突出可验证成果。`;
         let scoreGain = 5;
 
         if (bestMem) {
@@ -392,7 +396,7 @@ export async function buildGroundedResumeDiff(
 
           const cleanedMem = focusedClause.replace(/^在[^，,]+中/, "").trim();
           const hasStructuredHead = STRUCTURED_HEAD_RE.test(beforeText);
-          const candidateFull = hasStructuredHead ? cleanedMem : `**${topSkill}**：${cleanedMem}`;
+          const candidateFull = hasStructuredHead || !topSkill ? cleanedMem : `**${topSkill}**：${cleanedMem}`;
 
           if (
             !alreadyUsedMem
@@ -423,10 +427,12 @@ export async function buildGroundedResumeDiff(
             }
             const cleanedBefore = cleanWeakPhrases(beforeText);
             const distinctSkill = matchedSkills.find((s) => !usedAfterTexts.has(`__skill__:${s}`)) ?? topSkill;
-            usedAfterTexts.add(`__skill__:${distinctSkill}`);
-            afterText = cleanedBefore.startsWith("围绕")
-              ? `${cleanedBefore}（对齐 ${distinctSkill} 标准）`
-              : `**${distinctSkill}**：${cleanedBefore}`;
+            if (distinctSkill) usedAfterTexts.add(`__skill__:${distinctSkill}`);
+            afterText = !distinctSkill
+              ? cleanedBefore
+              : cleanedBefore.startsWith("围绕")
+                ? `${cleanedBefore}（对齐 ${distinctSkill} 标准）`
+                : `**${distinctSkill}**：${cleanedBefore}`;
             quadrant = "partial_match";
             quadrantLabel = "精准对齐 JD 关键词";
             scoreGain = 5;
@@ -437,17 +443,28 @@ export async function buildGroundedResumeDiff(
           if (extractMetrics(beforeText).length > 0 && STRUCTURED_HEAD_RE.test(beforeText) && uniqueFluff.length === 0) {
             continue;
           }
-          // Otherwise sharpen wording honestly WITHOUT adding any fabricated number
-          const cleanedBefore = cleanWeakPhrases(beforeText);
-          afterText = `${cleanedBefore}（建议在档案补充可量化结果，系统绝不代编数字）`;
+          // Otherwise sharpen wording honestly WITHOUT adding any fabricated number. 提示只放 why_changed，不写进简历要点。
+          afterText = cleanWeakPhrases(beforeText);
           quadrant = "gap_important";
           quadrantLabel = "待补充量化证据";
-          whyChanged = "去除了泛泛套话；因本机档案暂缺量化数据，保持事实克制绝不编造数字。";
+          whyChanged = "去除了泛泛套话；档案里暂缺这条的量化结果，建议在档案补充，系统绝不代编数字。";
           scoreGain = 3;
         }
 
         if (afterText === beforeText || usedAfterTexts.has(afterText)) continue;
         usedAfterTexts.add(afterText);
+
+        // 真的跑一遍事实核对：出处只有这条原句和它引用的记忆，别处的数字不算。没过就不出这条改写。
+        const hunkSources = [beforeText, ...citations.map((c) => {
+          const mem = confirmedFacts.find((m) => m.id === c.memory_id);
+          return mem ? `${String(mem.title ?? "")}\n${String(mem.body ?? "")}` : c.quote;
+        })].join("\n");
+        const gate = checkResumeFacts(afterText, hunkSources);
+        checkedHunks += 1;
+        if (gate.block.length) {
+          blockedClaims += 1;
+          continue;
+        }
 
         hunks.push({
           id: `hunk-${secId}-${itemId}-${bIdx}`,
@@ -492,11 +509,13 @@ export async function buildGroundedResumeDiff(
     tokens_used: 0,
     elapsed_ms: Math.max(1, Date.now() - t0),
     factuality_summary: {
-      passed: true,
+      passed: blockedClaims === 0,
       total_hunks: hunks.length,
       cited_hunks: hunks.filter((h) => h.citations.length > 0).length,
-      blocked_hallucinations: 0,
+      blocked_hallucinations: blockedClaims,
       ai_fluff_cleaned: fluffTotal,
+      factuality_score: checkedHunks ? Math.round(((checkedHunks - blockedClaims) / checkedHunks) * 100) : null,
+      checked_hunks: checkedHunks,
     },
     role_intelligence: {
       common_ground: commonGround,
@@ -507,16 +526,63 @@ export async function buildGroundedResumeDiff(
   };
 }
 
+type DiffEdit = { section_id: string; item_id: string; bullet_index: number; after_text: string; before_text?: string };
+
+/**
+ * 把一组改写落到一份 resume 上：按 (section_id, item_id) 找条目，再按 before_text 找原句（下标只用来在同一句出现多次时挑最近的）。
+ * 没给 before_text 的老调用方退回按下标，但下标处的原句和 before_text 对不上时一律跳过——绝不改到另一句上。
+ * 在 section/item id 对不上的文档里（比如按 Markdown 重新解析过的定制版），退回全局找唯一一条同样的原句。
+ */
+function applyEditsTo(raw: RawResume, edits: DiffEdit[]): { applied: number; missed: DiffEdit[] } {
+  let applied = 0;
+  const missed: DiffEdit[] = [];
+  const sections = raw.sections ?? [];
+  for (const edit of edits) {
+    const nextText = String(edit.after_text ?? "").trim();
+    if (!nextText) continue;
+    const before = typeof edit.before_text === "string" ? edit.before_text.trim() : null;
+    const item = sections.find((s) => String(s.id ?? "") === edit.section_id)?.items?.find((it) => String(it.id ?? "") === edit.item_id);
+    let bullets: string[] | null = item && Array.isArray(item.bullets) ? item.bullets : null;
+    let at = -1;
+    if (bullets && before === null) {
+      at = edit.bullet_index >= 0 && edit.bullet_index < bullets.length ? edit.bullet_index : -1;
+    } else if (bullets && before !== null) {
+      const hits = bullets.map((b, i) => (String(b ?? "").trim() === before ? i : -1)).filter((i) => i >= 0);
+      at = hits.length ? hits.reduce((best, i) => (Math.abs(i - edit.bullet_index) < Math.abs(best - edit.bullet_index) ? i : best)) : -1;
+    }
+    if (at < 0 && before !== null) {
+      const everywhere: Array<[string[], number]> = [];
+      for (const sec of sections) for (const it of sec.items ?? []) {
+        (it.bullets ?? []).forEach((b, i) => { if (String(b ?? "").trim() === before) everywhere.push([it.bullets!, i]); });
+      }
+      if (everywhere.length === 1) [bullets, at] = everywhere[0];
+    }
+    if (!bullets || at < 0) {
+      missed.push(edit);
+      continue;
+    }
+    if (String(bullets[at] ?? "").trim() !== nextText) {
+      bullets[at] = nextText;
+      applied += 1;
+    }
+  }
+  return { applied, missed };
+}
+
+const cloneResume = (value: unknown): RawResume | null =>
+  (value && typeof value === "object" ? JSON.parse(JSON.stringify(value)) : null) as RawResume | null;
+
 /**
  * Surgically apply accepted Cursor-style Diff hunks into a resume doc,
  * protecting original master resumes (`!doc.job_id`) by cloning into a job-tailored copy
  * whenever `jobId` is provided and `preserveOriginal !== false`.
+ * 这个岗位已经有定制版时，改写落在定制版自己的内容上（按原句定位），绝不拿主简历整份覆盖它。
  */
 export async function applyGroundedResumeDiff(
   store: CoreStore,
   input: {
     docId: number;
-    edits: Array<{ section_id: string; item_id: string; bullet_index: number; after_text: string }>;
+    edits: DiffEdit[];
     jobId?: number | null;
     preserveOriginal?: boolean;
   },
@@ -528,56 +594,53 @@ export async function applyGroundedResumeDiff(
   applied_count: number;
   change_id: number | null;
   resume: RawResume;
+  /** 定位不到原句、没写进去的改写条数（原句已经被改过或删掉）。 */
+  skipped_count: number;
 }> {
   const doc = await store.get("doc", input.docId);
   if (!doc || doc.kind !== "resume") {
     throw new CoreError(`找不到简历文档 #${input.docId}`, "not_found");
   }
-  const raw = (doc.resume && typeof doc.resume === "object" ? JSON.parse(JSON.stringify(doc.resume)) : null) as RawResume | null;
-  if (!raw || !Array.isArray(raw.sections)) {
+  const own = cloneResume(doc.resume);
+  if (!own || !Array.isArray(own.sections)) {
     throw new CoreError("该简历暂未结构化，请先在编辑区添加一个模块后再应用 Diff", "invalid");
-  }
-
-  let applied = 0;
-  for (const edit of input.edits) {
-    const sec = raw.sections.find((s) => String(s.id ?? "") === edit.section_id);
-    if (!sec || !Array.isArray(sec.items)) continue;
-    const item = sec.items.find((it) => String(it.id ?? "") === edit.item_id);
-    if (!item || !Array.isArray(item.bullets)) continue;
-    if (edit.bullet_index >= 0 && edit.bullet_index < item.bullets.length) {
-      const nextText = String(edit.after_text ?? "").trim();
-      if (nextText && item.bullets[edit.bullet_index] !== nextText) {
-        item.bullets[edit.bullet_index] = nextText;
-        applied += 1;
-      }
-    }
-  }
-
-  if (applied === 0) {
-    throw new CoreError("没有需要写入的新改动（可能已经应用过了）", "invalid");
   }
 
   const targetJobId = typeof input.jobId === "number" && input.jobId > 0 ? input.jobId : null;
   const shouldCloneOriginal = !doc.job_id && targetJobId !== null && input.preserveOriginal !== false;
+  const existingJobDoc = shouldCloneOriginal
+    ? (await store.all("doc")).filter((d) => d.kind === "resume" && d.job_id === targetJobId).sort((a, b) => b.id - a.id)[0] ?? null
+    : null;
+  const existingResume = existingJobDoc ? cloneResume(existingJobDoc.resume) : null;
+  // 写到哪份：已有定制版 → 定制版自己的内容；否则主简历的副本（新建定制版）或这份简历本身。
+  const raw = existingResume && Array.isArray(existingResume.sections) ? existingResume : own;
+  if (existingJobDoc && raw === own) {
+    throw new CoreError("这个岗位的定制版还没有结构化内容，没法逐句应用；打开定制版后再对照一次", "conflict");
+  }
+  const { applied, missed } = applyEditsTo(raw, input.edits);
+  if (applied === 0) {
+    throw missed.length
+      ? new CoreError(existingJobDoc
+        ? "这个岗位的定制版里已经没有这句原话（定制版改写或手改过），没有覆盖它；打开定制版再对照一次"
+        : "要改的原句已经变了（被改过或删掉），没有写入；重新对照一次再采纳", "conflict")
+      : new CoreError("没有需要写入的新改动（可能已经应用过了）", "invalid");
+  }
 
   if (shouldCloneOriginal) {
-    const [job, allDocs] = await Promise.all([store.get("job", targetJobId), store.all("doc")]);
-    const existingJobDoc = allDocs.find((d) => d.kind === "resume" && d.job_id === targetJobId);
+    const job = await store.get("job", targetJobId);
     const jobTag = job ? label(job) : `岗位 #${targetJobId}`;
     const baseTitle = String(doc.title ?? "原版简历").trim() || "原版简历";
-    const cloneData: Record<string, unknown> = {
-      kind: "resume",
-      job_id: targetJobId,
-      title: existingJobDoc?.title ? String(existingJobDoc.title) : `${baseTitle} · ${jobTag}定制版`,
-      resume: raw as unknown as Record<string, unknown>,
-      ...(doc.style !== undefined ? { style: JSON.parse(JSON.stringify(doc.style)) } : {}),
-      ...(doc.template !== undefined ? { template: doc.template } : {}),
-    };
-    const saved = await saveRecord(
-      store,
-      { type: "doc", id: existingJobDoc?.id ?? null, data: cloneData },
-      ctx,
-    );
+    const data: Record<string, unknown> = existingJobDoc
+      ? { resume: raw as unknown as Record<string, unknown> }
+      : {
+        kind: "resume",
+        job_id: targetJobId,
+        title: `${baseTitle} · ${jobTag}定制版`,
+        resume: raw as unknown as Record<string, unknown>,
+        ...(doc.style !== undefined ? { style: JSON.parse(JSON.stringify(doc.style)) } : {}),
+        ...(doc.template !== undefined ? { template: doc.template } : {}),
+      };
+    const saved = await saveRecord(store, { type: "doc", id: existingJobDoc?.id ?? null, data }, ctx);
     return {
       doc_id: saved.record.id,
       source_doc_id: doc.id,
@@ -585,6 +648,7 @@ export async function applyGroundedResumeDiff(
       applied_count: applied,
       change_id: saved.change_id,
       resume: raw,
+      skipped_count: missed.length,
     };
   }
 
@@ -600,5 +664,6 @@ export async function applyGroundedResumeDiff(
     applied_count: applied,
     change_id: saved.change_id,
     resume: raw,
+    skipped_count: missed.length,
   };
 }

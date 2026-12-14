@@ -10,7 +10,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 vi.mock("@/lib/api", () => ({ careerOsApi: api }));
-vi.mock("@/lib/core", () => ({ JOB_STATUS: {}, refreshAll: vi.fn(), write: vi.fn() }));
+vi.mock("@/lib/core", () => ({ JOB_STATUS: { rejected: "未通过", offer: "offer" }, refreshAll: vi.fn(), write: vi.fn() }));
 vi.mock("@/lib/local/extensionMail", () => ({
   getExtensionMail: () => null,
   stableEmailFingerprint: () => "fp",
@@ -79,5 +79,39 @@ describe("PerceptibleInboxCard · 待你确认", () => {
     renderCard();
     const card = await screen.findByTestId("inbox-pending-m0");
     expect(within(card).queryByRole("combobox")).toBeNull();
+  });
+});
+
+describe("PerceptibleInboxCard · 确认卡写明将写入什么（W1-4）", () => {
+  it("shows the proposed change, and 新建岗位 submits the company / role the user confirmed", async () => {
+    const item = { ...pending(0, 0), intent: "offer", confirmation_kind: "new_job", role_title: "的全部", proposed_status: "offer", proposed_change: "将新建岗位「DemoCo · 的全部」，状态设为「offer」" };
+    api.inboxFeed.mockResolvedValue({ connected: false, account: null, items: [], pending_confirmations: [item] });
+    api.confirmInboxItem.mockResolvedValue({});
+    renderCard();
+    const card = await screen.findByTestId("inbox-pending-m0");
+    expect(within(card).getByTestId("inbox-proposal-m0").textContent).toContain("状态设为「offer」");
+    fireEvent.click(within(card).getByRole("button", { name: "新建岗位" }));
+    fireEvent.change(within(card).getByRole("textbox", { name: "岗位名" }), { target: { value: "游戏策划" } });
+    fireEvent.click(within(card).getByRole("button", { name: "确认新建" }));
+    await waitFor(() => expect(api.confirmInboxItem).toHaveBeenCalledWith(expect.objectContaining({ action: "create_job", company: "DemoCo", role_title: "游戏策划" })));
+  });
+});
+
+describe("PerceptibleInboxCard · 待确认与已更新分开数（M-4）", () => {
+  it("a pasted mail that waits is not 已归档, the title counts 0 updates, and the card shows intent → target", async () => {
+    const item = { ...pending(0, 1), intent: "rejection", confirmation_kind: "terminal_status", proposed_status: "rejected" };
+    api.inboxFeed.mockResolvedValue({ connected: false, account: null, items: [item], pending_confirmations: [item] });
+    api.syncInbox.mockResolvedValue({ items: [item], updated_count: 0, summary: "" });
+    renderCard();
+    const card = await screen.findByTestId("inbox-pending-m0");
+    expect(within(card).getByText("流程结束")).toBeInTheDocument();
+    expect(within(card).getByTestId("inbox-pending-target-m0").textContent).toContain("未通过");
+    expect(screen.queryByText(/OfferU 已自动更新/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /粘贴邀约自动归档/ }));
+    fireEvent.change(await screen.findByLabelText("邮件正文"), { target: { value: "很遗憾，本次不予录用。" } });
+    fireEvent.click(screen.getByRole("button", { name: "立即识别并更新看板" }));
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("1 封待你确认");
+    expect(status.textContent).not.toContain("已归档");
   });
 });

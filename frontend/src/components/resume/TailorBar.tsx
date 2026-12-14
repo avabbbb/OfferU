@@ -1,7 +1,8 @@
 "use client";
 
 // 按岗位改写：简历没绑岗位时先选一个有 JD 的岗位。Agent 先起草（边写边报字数），再由独立的审稿调用给出修改，
-// 按原文精确替换，审一轮；随时可取消。整个流程跑完才存成一条「Agent」改动（最近改动里可撤销）；取消、超时、出错简历都不动。
+// 按原文精确替换，审一轮；随时可取消。跑完先给你看终稿和核对结果（这时简历还没动），你点「确认写入」才存成一条
+// 「Agent」改动（最近改动里可撤销）；核对出找不到出处的数字时这一版不能写入。取消、超时、出错简历都不动。
 // 审稿因为找不到出处而改掉的内容逐条列出：确实是真的就存进档案，下次改写就有出处了。
 // 追问成果：审稿挑出只写了动作、没写结果的句子（最多 3 句），先出一版之后才问；每句可以先不答。
 // 回答由模型整理成记忆草稿，一次给你看完，点一次「存进档案」全部写入；再用新成果只跑审稿改一下（不重新起草）。
@@ -12,7 +13,7 @@ import { tool, type Job } from "@/lib/core";
 import { Sparkles } from "lucide-react";
 
 import { Button, Select } from "@/components/ui";
-import { captureImpact, tailorNotes, tailorResume, type ImpactDraft, type ImpactDropped, type TailorAsk, type TailorChecks, type TailorEdit, type TailorRoleIntelligenceSummary } from "@/lib/tailor";
+import { captureImpact, commitTailor, tailorNotes, tailorResume, type ImpactDraft, type TailorPreview, type ImpactDropped, type TailorAsk, type TailorChecks, type TailorEdit, type TailorRoleIntelligenceSummary } from "@/lib/tailor";
 import { describeSkillsUsed, userSkillsApi, type SkillUsage } from "@/lib/userSkills";
 
 type Props = {
@@ -56,6 +57,9 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
   const [dropped, setDropped] = useState<ImpactDropped[]>([]);
   const [busy, setBusy] = useState(false);
   const [stored, setStored] = useState(false);
+  // 跑完、还没写入的这一版：等你确认或放弃。
+  const [pending, setPending] = useState<{ preview: TailorPreview; job: number } | null>(null);
+  const [committing, setCommitting] = useState(false);
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
   // 岗位列表晚于本组件到达时 picked 还是 null：退回第一个有 JD 的岗位（修「下拉是空的」）。
@@ -94,6 +98,7 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
     setRoleIntelligence(null);
     setSkillsUsed([]);
     setKept(new Set());
+    setPending(null);
     resetAsks([]);
     results.delete(docId);
     let outcome = null as string | null; // 在回调里赋值，别让 TS 收窄成 null
@@ -109,8 +114,21 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
         else if (event.type === "delta") { setPhase(null); setChars((n) => n + event.text.length); }
         else if (event.type === "review") {
           setPhase("审稿第 " + event.round + " 轮" + (event.pages ? "（预计 " + event.pages.toFixed(1) + " 页）" : "") + "…");
-        } else if (event.type === "error") outcome = event.message;
-        else if (event.type === "done") {
+        } else if (event.type === "error") {
+          outcome = event.message;
+          if (event.checks) { verified = event.checks; setChecks(event.checks); }
+        } else if (event.type === "preview") {
+          // 先预览：简历还没动，等你确认
+          const head = event.blocked
+            ? "这一版有找不到出处的数字，事实守卫拦下了，不能写入；简历没动。改掉这些说法或把真实数据补进档案后再改写"
+            : "改好了，简历还没动：看一眼下面的终稿和核对结果，确认后才写入" + (event.target_doc_id === docId ? "这份简历" : "这个岗位的定制简历");
+          outcome = [head, ...tailorNotes(event)].join("\n");
+          setGrounding(event.grounding ?? []);
+          setChecks(event.checks ?? null);
+          setRoleIntelligence(event.role_intelligence ?? null);
+          setSkillsUsed(event.skills_used ?? []);
+          setPending({ preview: event, job: target });
+        } else if (event.type === "done") {
           written = event.doc_id;
           const head = event.doc_id === docId ? "已按岗位改好，可在最近改动里撤销" : "已存成这个岗位的定制简历，主简历没动";
           outcome = [head, ...tailorNotes(event)].join("\n");
@@ -139,6 +157,34 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
       setPhase(null);
       onRunning?.(false);
     }
+  };
+
+  // 确认写入：后端再核一遍事实、比对预览时的原文，才写一条可撤销的改动；写完和以前一样跳到写入的那份。
+  const confirm = async () => {
+    if (!pending || pending.preview.blocked) return;
+    setCommitting(true);
+    try {
+      const { preview, job } = pending;
+      const out = await commitTailor(docId, job, preview);
+      const questions = preview.review_only ? [] : (preview.asks ?? []).slice(0, 3);
+      const head = out.doc_id === docId ? "已写入，可在最近改动里撤销" : "已存成这个岗位的定制简历，主简历没动，可在最近改动里撤销";
+      const text = [head, ...tailorNotes(preview)].join("\n");
+      setPending(null);
+      setMessage(text);
+      resetAsks(questions);
+      results.set(out.doc_id, { message: text, grounding: preview.grounding ?? [], asks: questions, job, checks: preview.checks ?? null,
+        roleIntelligence: preview.role_intelligence ?? null, skillsUsed: preview.skills_used ?? [] });
+      await onDone(out.doc_id);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "写入失败，简历没动");
+    } finally {
+      setCommitting(false);
+    }
+  };
+
+  const discard = () => {
+    setPending(null);
+    setMessage("已放弃这一版，简历没动");
   };
 
   const keep = async (index: number, edit: TailorEdit) => {
@@ -222,6 +268,18 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
         )}
       </div>
       {message && <p className="tb-message" role="status">{message}</p>}
+      {!running && pending && (
+        <div className="tb-asks" aria-label="改写预览">
+          <pre className="tb-preview" data-testid="tailor-preview-body">{pending.preview.body}</pre>
+          <div className="tb-foot">
+            <Button variant="secondary" className="tb-action" disabled={committing || disabled || pending.preview.blocked}
+              title={pending.preview.blocked ? "有找不到出处的数字，不能写入" : disabled ? "等当前修改存好再写入" : undefined} onClick={() => void confirm()}>
+              {committing ? "写入中…" : "确认写入"}
+            </Button>
+            <Button variant="ghost" className="tb-action" disabled={committing} onClick={discard}>不要这一版</Button>
+          </div>
+        </div>
+      )}
       {skillsUsed.length > 0 && <p className="tb-message tb-skills-used" role="status" data-testid="tailor-skills-used">{describeSkillsUsed(skillsUsed)}</p>}
       {roleIntelligence && (
         <p className="tb-message" role="status">
@@ -243,13 +301,15 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
       )}
       {checks && ((checks.skill_gate?.removed.length ?? 0) > 0 || checks.block.length > 0 || checks.warn.length > 0 || checks.unchecked || (checks.dropped?.length ?? 0) > 0 || (checks.rubric?.ai_fluff_hits?.length ?? 0) > 0) && (
         <ul className="tb-list tb-checks" aria-label="改写结果核对">
-          <li className="tb-lead">{(checks.skill_gate?.removed.length ?? 0) > 0 ? "程序把改好的简历逐行对了一遍档案和原简历：" : "程序把改好的简历逐行对了一遍档案和原简历，只提醒，简历没动："}</li>
+          <li className="tb-lead">{checks.block.length > 0
+            ? "程序把改好的简历逐行对了一遍档案和原简历，下面红字的数字找不到出处，这一版不能写入："
+            : "程序把改好的简历逐行对了一遍档案和原简历："}</li>
           {checks.unchecked && <li>{checks.unchecked}</li>}
           {(checks.skill_gate?.removed.length ?? 0) > 0 && (
             <li className="tb-flag" data-tone="warn" data-testid="tailor-skill-gate">技能参与时，这些没有出处的数字说法已被删掉，没写进简历：{checks.skill_gate!.removed.join("；")}</li>
           )}
           {checks.block.map((check, i) => (
-            <li key={"b" + i} className="tb-flag" data-tone="block">「{check.line}」{check.detail}，投之前请改掉或补进档案</li>
+            <li key={"b" + i} className="tb-flag" data-tone="block">「{check.line}」{check.detail}，请改掉或补进档案</li>
           ))}
           {checks.warn.map((check, i) => (
             <li key={"w" + i} className="tb-flag" data-tone="warn">留意：「{check.line}」{check.detail}</li>

@@ -358,6 +358,8 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
   const [toolStream, setToolStream] = useState(createInitialAgentStreamState);
   const [progressText, setProgressText] = useState("");
   const [error, setError] = useState("");
+  // 后端给的结构化错误分类，只对产生它的那条错误生效（换了别的错误就按原文分类）。
+  const [errorKind, setErrorKind] = useState<{ message: string; kind: string } | null>(null);
   const [backgroundPendingIds, setBackgroundPendingIds] = useState<string[]>([]);
   const [backgroundFailure, setBackgroundFailure] = useState("");
   const [backgroundFailureTaskId, setBackgroundFailureTaskId] = useState("");
@@ -1004,7 +1006,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
             setConversationPermissionMode((prev) => prev ?? modeAtStart);
           }
         }
-        throw new Error(runtimeResponse.errors?.join("；") || "内置助手执行失败");
+        throw Object.assign(new Error(runtimeResponse.errors?.join("；") || "内置助手执行失败"), { errorKind: runtimeResponse.error_kind });
       }
       deltaBatcher.flush();
       const response = toPanelResponse(runtimeResponse);
@@ -1076,7 +1078,9 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       // Run 中断 / 失败：已经流出来的文字留在对话里（本地，标明没写完），不随错误一起消失。
       const partial = partialReplyFrom(streamed.text, err);
       if (partial) setMessages((prev) => [...prev, { id: "assistant-partial-" + turnId, role: "assistant", ...partial }]);
-      setError(safeClientErrorMessage(err, "OfferU 请求失败"));
+      const shown = safeClientErrorMessage(err, "OfferU 请求失败");
+      setError(shown);
+      setErrorKind(typeof err?.errorKind === "string" ? { message: shown, kind: err.errorKind } : null);
       setInput((current) => current || draft);
       if (options.restoreQuote) setQuote((current) => current ?? options.restoreQuote!);
       composerAttachments.restore(attachments);
@@ -1472,14 +1476,15 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
     }
     const stillNeedsInput = runRequiresUserInput(runRecord ?? null, continuationInputReq);
     if (continuationFailed) {
-      setError(
-        String(
-          continuation?.error
-          || result.errors?.join("；")
-          || runRecord?.failure_reason
-          || "操作确认后继续执行失败",
-        ),
+      const shown = String(
+        continuation?.error
+        || result.errors?.join("；")
+        || runRecord?.failure_reason
+        || "操作确认后继续执行失败",
       );
+      setError(shown);
+      const kind = runRecord?.final_result?.error_kind;
+      setErrorKind(typeof kind === "string" ? { message: shown, kind } : null);
     }
     if (runRecord) {
       setActiveRun(runRecord);
@@ -1787,10 +1792,10 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
 
       {error && (
         <div role="alert" className="agent-notice agent-notice-warn space-y-2 px-3 py-3 text-[length:var(--ou-type-xs)]">
-          <p className="font-semibold text-[var(--foreground)]">{agentRecovery(error).title}</p>
+          <p className="font-semibold text-[var(--foreground)]">{agentRecovery(error, errorKind?.message === error ? errorKind.kind : null).title}</p>
           <p className="break-words text-[var(--primary-red)]">{error}</p>
-          <p className="text-[var(--foreground-muted)]">{agentRecovery(error).hint}</p>
-          {agentRecovery(error).configure && <Link href={MODEL_SETTINGS_ROUTE} className="ou-button ou-button-primary ou-button-sm no-underline">去配置模型</Link>}
+          <p className="text-[var(--foreground-muted)]">{agentRecovery(error, errorKind?.message === error ? errorKind.kind : null).hint}</p>
+          {agentRecovery(error, errorKind?.message === error ? errorKind.kind : null).configure && <Link href={MODEL_SETTINGS_ROUTE} className="ou-button ou-button-primary ou-button-sm no-underline">去配置模型</Link>}
         </div>
       )}
 

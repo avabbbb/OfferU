@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import { isCoreError, syncUserTimeZoneFromStore, USER_ACTOR, withHotCache, ModelCallLimiter, limitLlm, MemoryAgentRunStore } from "@offeru/core";
+import { isCoreError, setReportedTimeZone, syncUserTimeZoneFromStore, USER_ACTOR, withHotCache, ModelCallLimiter, limitLlm, MemoryAgentRunStore } from "@offeru/core";
 
 import { BodyTooLarge, STATUS_OF, jsonBody, type AppDeps, type AppEnv } from "./app-context";
 import { registerRoutes } from "./routes";
@@ -100,7 +100,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
         Object.assign(headers, {
           "Access-Control-Allow-Origin": origin!,
           "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-          "Access-Control-Allow-Headers": "Content-Type, X-OfferU-Actor, X-OfferU-Pairing, X-OfferU-Ingest-Token, Authorization",
+          "Access-Control-Allow-Headers": "Content-Type, X-OfferU-Actor, X-OfferU-Pairing, X-OfferU-Ingest-Token, X-OfferU-TZ, Authorization",
           "Access-Control-Max-Age": "600",
           "Access-Control-Allow-Private-Network": "true",
         });
@@ -111,6 +111,9 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     if (deps.storage !== "none" && deps.store && c.req.path.startsWith("/api/")) {
       await syncUserTimeZoneFromStore(deps.store);
     }
+    // 浏览器上报的时区（工作台每个请求带 X-OfferU-TZ）：档案没设时区时按它算「今天」，排在 OFFERU_TZ / TZ 之前。
+    const reportedTz = c.req.header("x-offeru-tz");
+    if (reportedTz) setReportedTimeZone(reportedTz); // 无效名不生效（返回 false），保持上一次的值
     await next();
     if (allowOrigin(origin)) {
       c.res.headers.set("Access-Control-Allow-Origin", origin!);
