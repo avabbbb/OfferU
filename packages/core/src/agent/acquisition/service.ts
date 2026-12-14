@@ -8,6 +8,7 @@ import {
   type Json,
   type StoredRecord,
 } from "../../types";
+import { newBatchId } from "../../job-identity";
 import { jobConflicts, jobUrlKey, mergeSavedJob, saveRecordInTx } from "../../operations";
 import type { BackgroundTask } from "../background-tasks";
 import { safeRedact } from "../safe-redact";
@@ -472,10 +473,12 @@ export class AcquisitionService {
           ? (byCanonical.get(canonical) ?? []).filter((job) => job.source !== data.source)
           : [];
         const alsoSeenOn = [...new Set(crossMatches.map((job) => job.id))];
+        // 新建岗位和它改写的对端 also_seen_on 是一次动作：同一批次，撤销新建时对端链接一起撤（W2-2）。
+        const itemCtx = writeCtx.op || !crossMatches.length ? writeCtx : { ...writeCtx, op: newBatchId("acquire") };
         const created = await saveRecordInTx(this.options.store, {
           type: "job",
           data: { ...data, ...(alsoSeenOn.length ? { also_seen_on: alsoSeenOn } : {}) } as Json,
-        }, writeCtx, { skipUrlDedup: true });
+        }, itemCtx, { skipUrlDedup: true });
         if (created.existed) {
           // A concurrent writer already stored this row; treat it as a refresh, never self-link.
           stats.updated += 1;
@@ -499,7 +502,7 @@ export class AcquisitionService {
             type: "job",
             id: match.id,
             data: { also_seen_on: [...new Set([...(Array.isArray(match.also_seen_on) ? match.also_seen_on as number[] : []), created.record.id])] },
-          }, writeCtx);
+          }, itemCtx);
           const list = byCanonical.get(canonical) ?? [];
           byCanonical.set(canonical, list.map((job) => job.id === linked.record.id ? linked.record : job));
         }
