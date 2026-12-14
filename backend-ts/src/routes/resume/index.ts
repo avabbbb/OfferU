@@ -13,6 +13,7 @@ import {
   resumeFromMarkdown,
   parseSkillOverride,
   runTailor,
+  commitTailor,
   isSchoolLogoFile,
   searchSchoolLogos,
   templateCss,
@@ -23,14 +24,15 @@ import {
   type TailorEvent,
 } from "@offeru/core";
 
-import { jsonBody, type AppEnv } from "../../app-context";
+import { agentContext, jsonBody, type AppEnv } from "../../app-context";
 import { transparentLogo } from "./image";
 
 /**
  * Resume routes that run anywhere (Node companion and Worker): everything they need comes from deps.
  *   GET  /api/resume/templates/{template}.css
  *   POST /api/resume/render
- *   POST /api/resume/{doc_id}/tailor      (SSE)
+ *   POST /api/resume/{doc_id}/tailor      (SSE；preview=true 只出预览不写库)
+ *   POST /api/resume/{doc_id}/tailor/commit  确认写入预览过的终稿（再核一遍事实）
  *   POST /api/resume/impact
  *   GET  /api/resume/assets/school-logos?q=
  *   GET  /api/resume/assets/school-logos/{file}       (needs deps.schoolLogos)
@@ -136,7 +138,8 @@ export function registerResume(app: Hono<AppEnv>): void {
     return c.html(renderResumeHtml(resume, style, figures));
   });
 
-  // 按岗位 JD 改写简历，SSE 推进度（start / delta / review / done / error）。断开连接就是取消；没跑完不写库。Body: {job_id?, review_only?}.
+  // 按岗位 JD 改写简历，SSE 推进度（start / delta / review / done / error）。断开连接就是取消；没跑完不写库。
+  // Body: {job_id?, review_only?, preview?}。preview=true：终点是 preview 事件，一个字不写，等用户确认后走 /commit。
   app.post("/api/resume/:doc_id{[0-9]+}/tailor", async (c) => {
     const payload = await jsonBody(c);
     const body = isObject(payload) ? payload : {};
@@ -157,7 +160,7 @@ export function registerResume(app: Hono<AppEnv>): void {
       context: () => ({ actor: "Agent", now: nowIso(), today: todayIso() }),
       // 本次运行的技能：不传 = 按岗位自动选；[] = 不用；[id 或名字] = 只用这几份。
       skills: parseSkillOverride(body.skills),
-    }, Number(c.req.param("doc_id")), truthy(body.job_id) ? Number(body.job_id) : null, { reviewOnly: truthy(body.review_only) });
+    }, Number(c.req.param("doc_id")), truthy(body.job_id) ? Number(body.job_id) : null, { reviewOnly: truthy(body.review_only), preview: truthy(body.preview) });
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       async pull(controller) {
@@ -179,6 +182,31 @@ export function registerResume(app: Hono<AppEnv>): void {
     return new Response(stream, {
       headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", "X-Accel-Buffering": "no" },
     });
+  });
+
+  // 用户看过预览、点「确认写入」：Body {body, base_body, job_id?, review_only?, asks?, skills_used?, role_intelligence_doc_id?}。
+  // 事实守卫命中 → 400；预览之后目标简历被改过 → 409；都过了写一条可撤销的 Agent 改动。
+  app.post("/api/resume/:doc_id{[0-9]+}/tailor/commit", async (c) => {
+    const payload = await jsonBody(c);
+    if (!isObject(payload)) throw new CoreError("请求体要是对象：{body, base_body}");
+    if (typeof payload.body !== "string") throw new CoreError("body 要是终稿文字");
+    if (payload.base_body !== null && typeof payload.base_body !== "string") throw new CoreError("base_body 要是预览时的正文或 null");
+    const asks = Array.isArray(payload.asks)
+      ? payload.asks.filter(isObject).map((a) => ({ old: String(a.old ?? ""), why: String(a.why ?? ""), question: String(a.question ?? "") })).filter((a) => a.old && a.question)
+      : [];
+    const skillsUsed = Array.isArray(payload.skills_used) ? payload.skills_used.filter(isObject) : null;
+    const riDoc = typeof payload.role_intelligence_doc_id === "number" ? payload.role_intelligence_doc_id : null;
+    const result = await commitTailor(c.get("deps").store, {
+      doc_id: Number(c.req.param("doc_id")),
+      job_id: truthy(payload.job_id) ? Number(payload.job_id) : null,
+      body: payload.body,
+      base_body: payload.base_body as string | null,
+      review_only: truthy(payload.review_only),
+      asks,
+      skills_used: skillsUsed as never,
+      role_intelligence_doc_id: riDoc,
+    }, agentContext(c));
+    return c.json(result);
   });
 
   for (const kind of ["pdf", "png"] as const) {
