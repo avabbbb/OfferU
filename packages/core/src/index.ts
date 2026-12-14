@@ -8,6 +8,7 @@ export * from "./byoa";
 export * from "./labels";
 export * from "./lead-policy";
 export * from "./operations";
+export * from "./job-identity";
 export * from "./llm";
 export * from "./llm-limit";
 export * from "./llm-error-kind";

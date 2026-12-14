@@ -59,6 +59,8 @@ export interface EmailExtractionAIOutput {
   quote: string;
   needs_more_context: boolean;
   missing_fields?: string[];
+  /** event_at is the wall clock as written; its zone (event_timezone) could not be resolved. */
+  timezone_unresolved?: boolean;
 }
 
 const INTENTS = new Set<string>(JOB_EMAIL_INTENTS);
@@ -215,11 +217,22 @@ export function cleanCompany(raw: unknown): { value: string | null; dirty: boole
   return { value, dirty: false };
 }
 
+const ROLE_TAIL = /(?:工程师|实习生|实习|经理|设计师|研究员|开发|研发|运营|分析师|分析|策划|专员|顾问|助理|算法|测试|架构师|科学家|主管|总监|培训生|管培生|编辑|销售|Intern(?:ship)?|Engineer|Manager|Developer|Scientist|Designer|Analyst|Researcher|Associate|SWE|SDE|PM)$/i;
+const ROLE_JUNK_HEAD = /^(?:的|在线|在|该|本|此|其|全部|相关|以上|如下)/;
+
+/** Ends like a job title (工程师 / 实习生 / Engineer …): the rule path keeps only such roles (I5). */
+export function isRoleShaped(value: string): boolean {
+  const text = value.trim();
+  return ROLE_TAIL.test(text) && !/^(?:的|该|本|此|其|全部|相关|以上|如下)/.test(text);
+}
+
 export function cleanRole(raw: unknown): { value: string | null; dirty: boolean } {
   const original = str(raw);
   if (!original) return { value: null, dirty: false };
   const value = original.replace(ROLE_TRIM, "");
   if (GENERIC_ROLE.test(value)) return { value: null, dirty: false };
+  // 「的全部」「在线」: a fragment cut out of running text, not a title.
+  if (ROLE_JUNK_HEAD.test(value) && !ROLE_TAIL.test(value)) return { value: null, dirty: true };
   if (!value || value.length < 2 || value.length > 50 || /[\r\n]|https?:\/\/|<[^>]+>/.test(value)
     || !BALANCED_BRACKETS(value)
     || ENGLISH_BODY.test(value) || MULTI_SENTENCE.test(value)
@@ -259,9 +272,9 @@ function numericOffset(timezone: string): number | null {
 
 // Model-written zone names. Common unambiguous abbreviations are mapped (DST variants
 // resolve through the IANA zone); ambiguous or unknown ones (IST…) are dirty rather than
-// guessed. CST ≠ US Central here: these are mostly Chinese campus-recruiting mails.
+// guessed. CST is ambiguous (China / US Central): it maps to Asia/Shanghai only when the mail is
+// written in Chinese, see resolveZone.
 const ZONE_ALIASES: Record<string, string> = {
-  cst: "Asia/Shanghai",
   "北京时间": "Asia/Shanghai",
   "中国标准时间": "Asia/Shanghai",
   "china standard time": "Asia/Shanghai",
@@ -288,17 +301,30 @@ const ZONE_ALIASES: Record<string, string> = {
   z: "UTC",
 };
 
-/** A zone the model wrote → an IANA name or a fixed offset in minutes; null = unknown. */
-function resolveZone(raw: string): { name: string; offset: number | null } | null {
-  // "PST -> UTC+8" notes mean event_at is already written in the zone after the arrow.
-  const parts = raw.split(/\s*(?:->|→|=>)\s*/);
-  const value = parts[parts.length - 1].trim();
+function resolveOneZone(value: string, cjk: boolean): { name: string; offset: number | null } | null {
+  if (/^cst$/i.test(value)) return cjk ? { name: "Asia/Shanghai", offset: null } : null;
   const alias = ZONE_ALIASES[value.toLowerCase()];
   if (alias) return { name: alias, offset: null };
   const fixed = numericOffset(value);
   if (fixed !== null) return Math.abs(fixed) <= 14 * 60 ? { name: value, offset: fixed } : null;
   if (!value.includes("/")) return null;
   return partsInZone(new Date(0), value) ? { name: value, offset: null } : null;
+}
+
+/**
+ * A zone the model or the rules wrote → an IANA name or a fixed offset in minutes; null = unknown.
+ * Brackets are read, not rejected: 「(UTC+8)」「北京时间(UTC+08:00)」. `cjk`: the mail is written in Chinese.
+ */
+function resolveZone(raw: string, cjk = false): { name: string; offset: number | null } | null {
+  // "PST -> UTC+8" notes mean event_at is already written in the zone after the arrow.
+  const parts = raw.split(/\s*(?:->|→|=>)\s*/);
+  const value = parts[parts.length - 1].trim();
+  const pieces = [value, value.replace(/[()（）]/g, " ").trim(), ...value.split(/[()（）]/).map((item) => item.trim())].filter(Boolean);
+  for (const piece of pieces) {
+    const zone = resolveOneZone(piece, cjk);
+    if (zone) return zone;
+  }
+  return null;
 }
 
 type ParsedWall = { date: string; hour: string | null; minute: string | null; offset: number | null; zone: string | null };
@@ -353,15 +379,17 @@ function shiftDate(iso: string, days: number): string {
  * Model event_at → the user's wall clock (userTimeZone(), never the process TZ).
  * `timezone` is the zone the mail wrote the time in; absent means the user's own.
  */
-export function validateEventAt(raw: unknown, emailDate: string | null, timezone?: unknown): { value: string | null; timezone: string | null; dirty: boolean } {
+export function validateEventAt(raw: unknown, emailDate: string | null, timezone?: unknown, options: { cjk?: boolean } = {}): { value: string | null; timezone: string | null; dirty: boolean; unresolved?: boolean } {
   const original = str(raw);
   if (!original) return { value: null, timezone: null, dirty: false };
   const parsed = parseWall(original);
   const wall = parsed ? (parsed.hour === null ? parsed.date : `${parsed.date}T${parsed.hour}:${parsed.minute}`) : "";
   if (!parsed || !validCalendarDate(wall)) return { value: null, timezone: null, dirty: true };
   const zoneText = str(timezone);
-  const zone = zoneText ? resolveZone(zoneText) : null;
-  if (zoneText && !zone && parsed.offset === null) return { value: null, timezone: zoneText, dirty: true };
+  const zone = zoneText ? resolveZone(zoneText, options.cjk === true) : null;
+  // A zone we cannot pin down (IST, CST in an English mail…): keep the time exactly as written and
+  // flag it, so the item waits for the user instead of losing the time or shifting it silently (I8).
+  if (zoneText && !zone && parsed.offset === null) return { value: wall, timezone: zoneText, dirty: true, unresolved: true };
   const zoneName = parsed.zone ?? zone?.name ?? null;
   let local: string | null = wall;
   if (parsed.hour !== null) {
@@ -546,6 +574,31 @@ export function offerIntentSignal(text: string): "offer" | "rejection" | null {
   return lastSignal;
 }
 
+const STRONG_REJECTION = /很?遗憾|未能通过|暂未通过|未通过(?:本轮|本次|此次)?(?:面试|笔试|筛选|评估|考核)|暂不匹配|不太匹配|暂不推进|未能进入下一|进入人才库|unfortunately|regret\s+to\s+inform|not\s+moving\s+forward|decided\s+not\s+to\s+proceed|moved?\s+forward\s+with\s+other|other\s+candidates/i;
+const SCHEDULING_REGRET = /(?:时间|时段|场次|名额|会议室)[^。；;\n]{0,8}(?:已满|约满|冲突|取消)/;
+
+/**
+ * Positive evidence of a rejection (I2): a clear rejection clause, or a regret phrase that is not a
+ * condition ("如未通过背调将不予录用") and not about scheduling; never when the text is an offer.
+ */
+export function hasRejectionEvidence(text: string): boolean {
+  const signal = offerIntentSignal(text);
+  if (signal) return signal === "rejection";
+  return splitSentences(text).some((sentence) => !SCHEDULING_REGRET.test(sentence)
+    && splitClauses(sentence).some((clause) => STRONG_REJECTION.test(clause)
+      && !EXPLICIT_CONDITION.test(clause) && !CONDITION_SETUP.test(clause) && !/^(?:如果|如|若|unless|if|否则)/i.test(clause)));
+}
+
+const OFFER_ATTACHMENT = /offer|录用|聘用/i;
+// 「本 offer 以通过背景调查为前提」: the mail is the offer itself, even when every clause is a condition.
+const OFFER_REFERENCE = /(?:本|此|该|这份|您的|你的)\s*(?:offer|录用通知)|(?:offer|录用通知)[^。；;\n]{0,8}(?:见附件|附件|attached)|\b(?:this|your)\s+offer\b/i;
+
+/** Positive evidence of an offer (I2): a clear offer clause, or the mail naming itself as the offer with no rejection. */
+export function hasOfferEvidence(text: string): boolean {
+  const signal = offerIntentSignal(text);
+  return signal === "offer" || (signal === null && OFFER_REFERENCE.test(text));
+}
+
 const grounding = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
 /** A company / role the model names must be written in the sender, subject or latest message. */
@@ -612,14 +665,14 @@ export function validateExtraction(
   const text = `${email.subject}\n${extraction.latest_message}`;
   const company = cleanCompany(raw.company);
   const role = cleanRole(raw.role_title);
-  const event = validateEventAt(raw.event_at, email.date, raw.event_timezone);
+  const event = validateEventAt(raw.event_at, email.date, raw.event_timezone, { cjk: /[\u4e00-\u9fff]/.test(`${email.from}\n${text}`) });
   const eventUrl = validateEventUrl(raw.event_url, extraction.links, extraction.calendar_invite);
   // Facts a model can invent: company / role must be written by the sender, and
   // the event date must be a date token of the mail itself.
   const grounded = `${email.from}\n${text}`;
   if (!groundedIn(company.value, grounded)) Object.assign(company, { value: null, dirty: true });
   if (!groundedIn(role.value, grounded)) Object.assign(role, { value: null, dirty: true });
-  if (event.value && !eventDateGrounded(raw.event_at, text, extraction.calendar_invite)) Object.assign(event, { value: null, dirty: true });
+  if (event.value && !eventDateGrounded(raw.event_at, text, extraction.calendar_invite)) Object.assign(event, { value: null, dirty: true, unresolved: false });
   const evidence = buildEmailEvidence(email, extraction, str(raw.quote));
   const dirty: string[] = [];
   if (company.dirty) dirty.push("company");
@@ -648,7 +701,12 @@ export function validateExtraction(
   const scheduleFields = Boolean(event.value) && /(?:^|\n)[ \t]*(?:面试|笔试)?(?:时间|地点|地址)[ \t]*[:：]/.test(extraction.latest_message);
   let finalIntent = intent;
   if (intent === "interview_invite" && FEEDBACK.test(text) && !invitationCue && !hasMeeting && !scheduleFields) finalIntent = "interview_feedback";
-  if (intent === "offer" && offerIntentSignal(text) === "rejection") finalIntent = "rejection";
+  // Offer and rejection both need positive evidence in the subject / latest text (I2), whoever proposed them.
+  const signal = offerIntentSignal(text);
+  if (intent === "offer" && !hasOfferEvidence(text) && !extraction.attachments.some((item) => OFFER_ATTACHMENT.test(item.filename))) {
+    finalIntent = signal === "rejection" ? "rejection" : "recruiter_followup";
+  }
+  if (finalIntent === "rejection" && !hasRejectionEvidence(text)) finalIntent = signal === "offer" ? "offer" : "recruiter_followup";
   if (finalIntent !== intent) dirty.push("intent_guard");
   let confidence = clampConfidence(raw.confidence);
   if (dirty.length) confidence = Math.min(confidence, 0.65);
@@ -666,6 +724,7 @@ export function validateExtraction(
     rationale: redactMailSensitive(str(raw.rationale)).slice(0, 60),
     quote: evidence.quote,
     needs_more_context: raw.needs_more_context === true,
+    ...(event.unresolved && event.value ? { timezone_unresolved: true } : {}),
     missing_fields: Array.isArray(raw.missing_fields) ? raw.missing_fields.map(String).slice(0, 8) : [],
   };
   return {

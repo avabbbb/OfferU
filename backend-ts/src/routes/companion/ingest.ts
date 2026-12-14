@@ -5,9 +5,9 @@
 import { timingSafeEqual } from "node:crypto";
 
 import type { Hono } from "hono";
-import { CoreError } from "@offeru/core";
+import { CoreError, saveRecord } from "@offeru/core";
 
-import { jsonBody, type AppEnv } from "../../app-context";
+import { jsonBody, requestContext, type AppEnv } from "../../app-context";
 import { callTool } from "../../tools";
 import { toolRuntime } from "../tools";
 
@@ -27,13 +27,19 @@ export function registerIngestCompanion(app: Hono<AppEnv>): void {
     }
     const body = await jsonBody(c);
     if (!body || typeof body !== "object") throw new CoreError("请求体必须是 JSON 对象");
-    const payload = body as { type?: unknown; data?: unknown; job?: unknown };
+    const payload = body as { type?: unknown; data?: unknown; job?: unknown; deadline?: unknown };
     if (payload.type !== undefined && payload.type !== "job") {
       throw new CoreError("这里只能写入岗位", "invalid");
     }
     const data = payload.data ?? payload.job;
     if (!data || typeof data !== "object" || Array.isArray(data)) {
       throw new CoreError("缺少岗位数据", "invalid");
+    }
+    // 带截止日期：岗位和截止事项同一个事务、同一批次写入（W2-3）；岗位已存在但还没有截止事项时补上。
+    if (typeof payload.deadline === "string" && payload.deadline.trim()) {
+      const { notes, ...saved } = await saveRecord(deps.store, { type: "job", data: data as Record<string, unknown> }, requestContext(c), { deadline: payload.deadline.trim() });
+      deps.autonomyScheduler?.notifyRecordChange("ingest:job");
+      return c.json(notes?.length ? { ...saved, warning: notes.join("\n") } : saved);
     }
     const result = await callTool(
       "save",

@@ -24,6 +24,15 @@ const INTENT_META: Record<InboxAutomationItemView["intent"], { label: string; to
   irrelevant: { label: "其他", tone: "gray" },
 };
 
+const PENDING_KIND: Record<string, string> = {
+  multi_job_ambiguous: "多岗歧义",
+  terminal_recent: "疑似新周期",
+  new_job: "新岗位",
+  terminal_status: "终态待确认",
+  agent_supplied: "助手提供",
+  timezone_unresolved: "时区待定",
+};
+
 /**
  * P0 Perceptible Automation Banner (MASTER GOAL V2 — Golden 3s / 1min):
  * Makes Agent background & mailbox automation immediately visible on TodayPage:
@@ -45,6 +54,8 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
   const [statusMsg, setStatusMsg] = useState("");
   const [error, setError] = useState("");
   const [undoneIds, setUndoneIds] = useState<Record<string, boolean>>({});
+  // 新建岗位先填好（或改好）公司和岗位名再确认：卡片上猜出来的岗位名可能是脏的。
+  const [draftJob, setDraftJob] = useState<{ key: string; company: string; role: string } | null>(null);
   const [extMailState] = useExtensionMail(!data?.connected);
   const extReady = extMailState.status === "ready";
   const [autoStatus, setAutoStatus] = useState<ReminderStatus | null>(null);
@@ -164,9 +175,12 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
       setFromText("");
       setSubjectText("");
       setBodyText("");
+      // 已更新与待确认分开数（M-4）：待确认的邮件还没进看板，不能说「已归档」。
+      const pendingNow = (res.items ?? []).filter((item) => item.needs_confirmation).length;
+      const updatedNow = res.updated_count ?? (res.items?.length ?? 0) - pendingNow;
       setStatusMsg(
         res.items?.length
-          ? `已归档 ${res.items.length} 条求职进度，随时可撤销。`
+          ? [updatedNow ? `已更新 ${updatedNow} 条求职进度，随时可撤销` : "", pendingNow ? `${pendingNow} 封待你确认，确认前不会改动看板` : ""].filter(Boolean).join("；") + "。"
           : res.summary,
       );
       await mutate();
@@ -211,11 +225,12 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
         action,
         ...(jobId ? { job_id: jobId } : {}),
         ...(action === "create_job" ? {
-          company: item.company || undefined,
-          role_title: item.role_title || undefined,
+          company: draftJob?.company.trim() || undefined,
+          role_title: draftJob?.role.trim() || undefined,
           application_cycle: item.application_cycle ?? undefined,
         } : {}),
       });
+      setDraftJob(null);
       setStatusMsg(action === "ignore" ? "已忽略这封待确认邮件。" : "已按你的选择归档，可随时撤销。");
       await mutate();
       await globalMutate("agent-proactive");
@@ -236,7 +251,7 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
         <div className="flex flex-wrap items-center gap-2">
           <Inbox size={15} aria-hidden className="text-[var(--ou-color-purple)]" />
           <h2 className="text-sm font-semibold text-[var(--ou-text-primary)]">
-            {items.length > 0 ? `OfferU 已自动更新 ${items.length} 项求职进度` : "自动追踪邮箱里的笔试与面试"}
+            {trackedItems.length > 0 ? `OfferU 已自动更新 ${trackedItems.length} 项求职进度` : "自动追踪邮箱里的笔试与面试"}
           </h2>
           {data?.connected ? (
             <Pill tone="green">已连接 · {data.account}</Pill>
@@ -290,17 +305,29 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
         <div className="space-y-2" data-testid="inbox-pending">
           <div className="flex items-center gap-2">
             <Pill tone="orange">待你确认 · {pendingCount}</Pill>
-            <span className="text-xs text-[var(--ou-text-secondary)]">这些邮件没有唯一归属，先确认再进看板。</span>
+            <span className="text-xs text-[var(--ou-text-secondary)]">确认前不会改动看板。</span>
           </div>
           <ul className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
             {pendingItems.map((item) => (
               <li key={item.email_key ?? item.email_id} className="space-y-2 rounded-[var(--ou-radius-card)] bg-[var(--ou-bg-field)] p-3" data-testid={`inbox-pending-${item.email_id}`}>
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <Pill tone="orange">{item.confirmation_kind === "multi_job_ambiguous" ? "多岗歧义" : item.confirmation_kind === "terminal_recent" ? "疑似新周期" : "待确认"}</Pill>
+                  <span className="inline-flex flex-wrap items-center gap-1.5">
+                    <Pill tone="orange">{PENDING_KIND[item.confirmation_kind ?? ""] ?? "待确认"}</Pill>
+                    <Pill tone={(INTENT_META[item.intent] ?? INTENT_META.irrelevant).tone}>{(INTENT_META[item.intent] ?? INTENT_META.irrelevant).label}</Pill>
+                    {item.proposed_status ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--ou-text-primary)]" data-testid={`inbox-pending-target-${item.email_id}`}>
+                        <ArrowRight size={11} aria-hidden />
+                        {JOB_STATUS[item.proposed_status as JobStatus] ?? item.proposed_status}
+                      </span>
+                    ) : null}
+                  </span>
                   <span className="text-xs text-[var(--ou-text-secondary)]">{item.evidence?.date_label ?? item.date?.slice(0, 16).replace("T", " ")}</span>
                 </div>
                 <p className="truncate text-xs font-semibold text-[var(--ou-text-primary)]">{item.subject}</p>
                 <p className="truncate text-xs text-[var(--ou-text-secondary)]">{item.from}</p>
+                {item.proposed_change ? (
+                  <p className="text-xs font-medium text-[var(--ou-text-primary)]" data-testid={`inbox-proposal-${item.email_id}`}>{item.proposed_change}</p>
+                ) : null}
                 <p className="line-clamp-2 text-xs text-[var(--ou-text-secondary)]">依据：{item.evidence?.quote || item.source_quote || item.ambiguity_reason}</p>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(item.candidate_jobs ?? []).slice(0, 2).map((candidate) => (
@@ -319,8 +346,8 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
                       onValueChange={(value) => void resolveItem(item, "attach_job", Number(value))}
                     />
                   ) : null}
-                  {item.company && item.role_title ? (
-                    <Button variant="secondary" size="sm" disabled={busy} onClick={() => void resolveItem(item, "create_job")}>
+                  {draftJob?.key !== item.email_key ? (
+                    <Button variant="secondary" size="sm" disabled={busy} onClick={() => setDraftJob({ key: item.email_key ?? "", company: item.company, role: item.role_title })}>
                       新建岗位
                     </Button>
                   ) : null}
@@ -328,6 +355,16 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
                     忽略
                   </Button>
                 </div>
+                {draftJob && draftJob.key === item.email_key ? (
+                  <div className="flex flex-wrap items-end gap-1.5" data-testid={`inbox-create-${item.email_id}`}>
+                    <Input aria-label="公司" value={draftJob.company} onChange={(e) => setDraftJob({ ...draftJob, company: e.target.value })} placeholder="公司" />
+                    <Input aria-label="岗位名" value={draftJob.role} onChange={(e) => setDraftJob({ ...draftJob, role: e.target.value })} placeholder="岗位名" />
+                    <Button variant="primary" size="sm" disabled={busy || !draftJob.company.trim() || !draftJob.role.trim()} onClick={() => void resolveItem(item, "create_job")}>
+                      确认新建
+                    </Button>
+                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => setDraftJob(null)}>取消</Button>
+                  </div>
+                ) : null}
               </li>
             ))}
           </ul>

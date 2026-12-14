@@ -106,10 +106,12 @@ describe("validateEventAt", () => {
     expect(validateEventAt("2026-12-10T14:00", DATE, null).value).toBe("2026-12-10T14:00");
   });
 
-  it("maps CST / 北京时间 / China Standard Time / GMT+8 to Asia/Shanghai", () => {
-    for (const zone of ["CST", "北京时间", "China Standard Time", "UTC+8", "GMT+08:00", "Asia/Shanghai"]) {
+  it("maps 北京时间 / China Standard Time / GMT+8 / bracketed offsets to Asia/Shanghai; CST only in a Chinese mail", () => {
+    for (const zone of ["北京时间", "China Standard Time", "UTC+8", "GMT+08:00", "Asia/Shanghai", "(UTC+8)", "北京时间(UTC+08:00)"]) {
       expect(validateEventAt("2026-12-10T14:00", DATE, zone)).toMatchObject({ value: "2026-12-10T14:00", dirty: false });
     }
+    expect(validateEventAt("2026-12-10T14:00", DATE, "CST", { cjk: true })).toMatchObject({ value: "2026-12-10T14:00", dirty: false });
+    expect(validateEventAt("2026-12-10T14:00", DATE, "CST")).toMatchObject({ value: "2026-12-10T14:00", dirty: true, unresolved: true });
   });
 
   it("maps common unambiguous abbreviations (PST 10:00 → next day 02:00 Shanghai)", () => {
@@ -117,9 +119,9 @@ describe("validateEventAt", () => {
     expect(validateEventAt("2026-12-10T09:00", DATE, "JST")).toMatchObject({ value: "2026-12-10T08:00", dirty: false });
   });
 
-  it("marks ambiguous or unknown abbreviations dirty instead of guessing", () => {
+  it("keeps the written time but flags ambiguous or unknown abbreviations instead of guessing", () => {
     for (const zone of ["IST", "BST", "XYZ"]) {
-      expect(validateEventAt("2026-12-10T14:00", DATE, zone)).toMatchObject({ value: null, dirty: true });
+      expect(validateEventAt("2026-12-10T14:00", DATE, zone)).toMatchObject({ value: "2026-12-10T14:00", timezone: zone, dirty: true, unresolved: true });
     }
   });
 });

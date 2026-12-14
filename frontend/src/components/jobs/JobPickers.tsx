@@ -7,6 +7,7 @@ import { LabelPicker, type LabelOption, Pill, Tag, type Tone, toneOf } from "@/c
 import { JOB_STATUS, type Job, type JobStatus } from "@/lib/core";
 import { STATUS_ORDER, STATUS_TONE, tagPatch } from "@/lib/jobView";
 import { write } from "@/lib/core";
+import { moveJobStatus } from "@/lib/jobStatusMove";
 
 // 岗位上的两个选择器都走 components/ui 的 LabelPicker（色点 + 名字、悬停才出勾选框、搜不到就创建）：
 // 状态是单选、不能新建；标签是多选，可以就地新建（新建 = 给这个岗位加上这个标签，写完才显示「已创建」）。
@@ -30,7 +31,7 @@ export function StatusPicker({ job, trigger, onPick, align, tones }: {
       onChange={([s]) => {
         if (!s || s === job.status) return;
         if (onPick) onPick(s as JobStatus);
-        else void write("save", { type: "job", id: job.id, data: { status: s } });
+        else void moveJobStatus(job, s as JobStatus); // 终态先确认（lib/jobStatusMove）
       }} />
   );
 }

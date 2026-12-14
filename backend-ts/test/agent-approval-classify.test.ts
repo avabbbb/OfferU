@@ -179,7 +179,6 @@ describe("Part 2: classifyHighRisk 规则表", () => {
       ["tailor_resume", { job_id: 1 }],
       ["tailor_resume_grounded", { job_id: 1 }],
       ["draft_email", { job_id: 1 }],
-      ["undo", { change_id: 1 }],
       ["mail", { action: "send", doc_id: 1 }],
       ["mail", { action: "draft", to: "a@b.com" }],
       ["get", { type: "job", id: 1 }],

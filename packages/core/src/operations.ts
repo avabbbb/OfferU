@@ -22,6 +22,7 @@ import {
   stable,
 } from "./labels";
 import type {
+  ChangeRow,
   ChangeView,
   CoreContext,
   CoreStore,
@@ -36,6 +37,7 @@ import { CoreError } from "./types";
 import { checkAsks, normalizeResumeDoc } from "./resume/doc";
 import { checkStyle, LEGACY_TEMPLATE } from "./resume/style";
 import { userSkillUndoGate, userSkillWriteGate } from "./agent/user-skills";
+import { JOB_CONFIRM_STATUSES, activeEvents, isEndedStatus, newBatchId, sameJobIdentity } from "./job-identity";
 
 type Args = Record<string, unknown>;
 
@@ -359,6 +361,10 @@ export function mergeSavedJob(existing: Json, data: Json): Json {
   return out;
 }
 
+/**
+ * 非用户来源（Agent、邮箱、插件）改岗位状态的规则：冻结态（offer / rejected / closed）只有用户能改；不能回退。
+ * 改成终态不在这里放行或拒绝：saveRecord 会把它变成待确认项（statusNeedsConfirm）。
+ */
 export function statusMoveError(current: JobStatus | undefined, next: JobStatus): string | null {
   if (next === current) return null;
   if (current && JOB_FROZEN.includes(current)) {
@@ -371,6 +377,11 @@ export function statusMoveError(current: JobStatus | undefined, next: JobStatus)
     return `岗位状态不能从 ${current} 回退到 ${next}；回退只有用户能做`;
   }
   return null;
+}
+
+/** 非用户来源把岗位改成终态（offer / rejected / closed，含 saved 直跳 offer）：只挂待确认项，用户点头才生效。 */
+export function statusNeedsConfirm(current: JobStatus | undefined | null, next: JobStatus, actor: string): boolean {
+  return actor !== USER_ACTOR && next !== current && (JOB_CONFIRM_STATUSES as readonly string[]).includes(next);
 }
 
 const ISO_OFFSET_RE = /([Zz]|[+-]\d{2}:?\d{2})$/;
@@ -458,6 +469,11 @@ export type SaveResult = {
   change_id: number | null;
   existed: boolean;
   open_events?: number;
+  /** 非用户来源要把岗位改成终态：状态没动，岗位上挂了 pending_confirmation，等用户确认。 */
+  needs_confirmation?: boolean;
+  pending_confirmation?: Json;
+  /** SaveOptions.deadline 这次新建的截止事项（同一事务、同一批次）。 */
+  deadline_event?: StoredRecord;
   /** 写入时被规范化的提示（如 official 没证据降为 unverified、演示种子一律 unverified）。 */
   notes?: string[];
 };
@@ -469,6 +485,11 @@ export type SaveOptions = {
   createdAt?: string;
   /** Acquisition already deduped: keep a distinct cross-source record even when URLs match. */
   skipUrlDedup?: boolean;
+  /**
+   * 岗位的截止日期（YYYY-MM-DD 或 ISO 时间）：和岗位在同一个事务、同一批次里写一条 kind=deadline 的事项；
+   * 岗位已存在且还没有截止事项时补上。格式不对整个写入失败。只对 type=job 有效。
+   */
+  deadline?: string | null;
 };
 
 /** All-or-nothing: the record write and its change-log row commit together. */
@@ -489,6 +510,12 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
   const type = recordType(args.type);
   let data = objectArg(args.data ?? {}, "data");
   let id = args.id === undefined || args.id === null ? undefined : numberArg(args.id, "id");
+  const deadline = type === "job" && options.deadline ? options.deadline : null;
+  if (deadline && !(typeof deadline === "string" && isIsoDateTime(deadline))) {
+    throw new CoreError("截止日期要是 YYYY-MM-DD 或 YYYY-MM-DDTHH:MM");
+  }
+  // 岗位 + 截止是一次动作：两条改动同一个批次（ChangeRow.op），撤销一起撤。
+  if (deadline && !ctx.op) ctx = { ...ctx, op: newBatchId() };
 
   if (type === "profile" && id === undefined) {
     const existing = await store.first("profile");
@@ -496,13 +523,22 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
   }
 
   let existed = false;
+  let previous: StoredRecord | null = null;
   if (type === "job" && id === undefined && data.url && !options.skipUrlDedup) {
-    const previous = await findJobByUrl(store, data.url, data);
-    if (previous) {
-      existed = true;
-      id = previous.id;
-      data = mergeSavedJob(previous, data);
-      if (!Object.keys(data).length) return { record: previous, change_id: null, existed: true };
+    previous = await findJobByUrl(store, data.url, data);
+  }
+  // 没有链接（手动加岗、贴 JD）：同公司 + 同岗位名的在投岗位就是同一条（公司名归一化见 job-identity.companyKey）。
+  // 采集（skipUrlDedup）、导入（createdAt）、邮件新一轮投递（previous_job_id）各有自己的归并规则，不走这里。
+  if (type === "job" && id === undefined && !previous && !options.skipUrlDedup && !options.createdAt && !data.previous_job_id) {
+    previous = await findSameJob(store, data);
+  }
+  if (previous) {
+    existed = true;
+    id = previous.id;
+    data = mergeSavedJob(previous, data);
+    if (!Object.keys(data).length) {
+      const added = deadline ? await addDeadlineEvent(store, previous, deadline, ctx) : null;
+      return { record: previous, change_id: null, existed: true, ...(added ? { deadline_event: added } : {}) };
     }
   }
 
@@ -546,9 +582,6 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
   // Resume docs keep doc.resume as the source of truth and derive body from it (Python _with_resume).
   if (type === "doc") data = normalizeResumeDoc(data, typeof existing?.kind === "string" ? existing.kind : undefined);
   const verb = type === "event" && data.done === true && id !== undefined ? "完成" : id === undefined ? "新建" : "更新";
-  const statusNote = type === "job" && id !== undefined && typeof data.status === "string"
-    ? `：${JOB_STATUS[data.status as JobStatus]}`
-    : "";
   if (
     type === "job"
     && data.status === "applied"
@@ -561,11 +594,37 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
     const error = statusMoveError(existing?.status as JobStatus | undefined, data.status as JobStatus);
     if (error) throw new CoreError(error, "forbidden");
   }
+  // 终态闸门（W1-3）：Agent、邮箱、插件把岗位改成 offer / 未通过 / 不投了（含新建时就带终态）只挂待确认项，状态不动。
+  let pending: Json | null = null;
+  if (type === "job" && typeof data.status === "string"
+    && statusNeedsConfirm(existing?.status as JobStatus | undefined, data.status as JobStatus, ctx.actor)) {
+    const { status: wanted, ...rest } = data;
+    pending = {
+      kind: "job_status",
+      to: wanted,
+      from: typeof existing?.status === "string" ? existing.status : null,
+      requested_by: ctx.actor,
+      requested_at: ctx.now,
+      ...(typeof args.reason === "string" && args.reason.trim() ? { reason: args.reason.trim() } : {}),
+    };
+    data = { ...rest, pending_confirmation: pending };
+    notes = [...notes, `需用户确认：${ctx.actor}不能直接把岗位改成「${JOB_STATUS[wanted as JobStatus]}」，状态没动，已在岗位上挂了一条待确认项；用户在岗位页或今天页点确认后才生效。`];
+  }
+  const statusNote = type === "job" && id !== undefined && typeof data.status === "string"
+    ? `：${JOB_STATUS[data.status as JobStatus]}`
+    : pending ? `：待你确认改成「${JOB_STATUS[pending.to as JobStatus]}」` : "";
   if (type === "job" && id === undefined) data = { status: "saved", ...data };
   // 待确认项（lead-policy 决策 1）：用户本人改了状态（确认已投递或改成别的），或 Agent 按用户原话「我已经投了」记了已投递，待确认项就收掉。
   if (type === "job" && existing?.pending_confirmation && typeof data.status === "string" && data.status !== existing.status
     && (ctx.actor === USER_ACTOR || data.status === "applied")) {
     data.pending_confirmation = null;
+  }
+
+  if (id !== undefined && !existing) throw new CoreError(`${type} #${id} 不存在`, "not_found");
+  // 岗位上什么都没变（邮件把状态再写成原样、重复存同一个值）：不写、不记改动行，回执也不会说没发生的事。
+  if (type === "job" && existing && !jobChanges(existing, data)) {
+    const added = deadline ? await addDeadlineEvent(store, existing, deadline, ctx) : null;
+    return { record: existing, change_id: null, existed, ...(added ? { deadline_event: added } : {}), ...(notes.length ? { notes } : {}) };
   }
 
   const preview = {
@@ -580,7 +639,6 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
   }
   const note = openEvents ? `，还有 ${openEvents} 件未完成事项` : "";
   const summary = `${verb}${TYPE_LABEL[type]}「${label(preview)}」${statusNote}${note}`;
-  if (id !== undefined && !existing) throw new CoreError(`${type} #${id} 不存在`, "not_found");
   const before = plain(existing);
   const jobId = typeof data.job_id === "number" || data.job_id === null
     ? (data.job_id as number | null)
@@ -599,7 +657,43 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
   });
   bumpStoreEpoch(store);
   if (type === "profile" && "timezone" in data) setUserTimeZone(normalizeTimeZone(record.timezone)); // 改了立即生效
-  return { record, change_id: changeId, existed, ...(openEvents ? { open_events: openEvents } : {}), ...(notes.length ? { notes } : {}) };
+  const added = deadline ? await addDeadlineEvent(store, record, deadline, ctx) : null;
+  return {
+    record,
+    change_id: changeId,
+    existed,
+    ...(openEvents ? { open_events: openEvents } : {}),
+    ...(pending ? { needs_confirmation: true, pending_confirmation: pending } : {}),
+    ...(added ? { deadline_event: added } : {}),
+    ...(notes.length ? { notes } : {}),
+  };
+}
+
+/** data 写到 existing 上会不会改动什么（null 表示删字段）。 */
+function jobChanges(existing: StoredRecord, data: Json): boolean {
+  return Object.entries(data).some(([key, value]) => {
+    if (key === "job_id") return (value ?? null) !== (existing.job_id ?? null);
+    if (value === null) return existing[key] !== undefined && existing[key] !== null;
+    return stable(existing[key] ?? null) !== stable(value);
+  });
+}
+
+/** 库里和 data 是同一个岗位的在投记录（没结束的），没有返回 null。 */
+async function findSameJob(store: CoreStore, data: Json): Promise<StoredRecord | null> {
+  if (!stringValue(data.company) || !stringValue(data.title)) return null;
+  const jobs = await store.all("job");
+  return jobs.find((job) => !isEndedStatus(job.status) && sameJobIdentity(job, data, jobUrlKey)) ?? null;
+}
+
+/** 岗位还没有截止事项就补一条（和岗位同一事务、同一批次）；已有就不动，返回 null。 */
+async function addDeadlineEvent(store: CoreStore, job: StoredRecord, at: string, ctx: CoreContext): Promise<StoredRecord | null> {
+  const events = await store.all("event", job.id);
+  if (events.some((event) => event.kind === "deadline")) return null;
+  const saved = await saveRecordUnsafe(store, {
+    type: "event",
+    data: { title: `截止：${label(job)}`, kind: "deadline", at, job_id: job.id },
+  }, ctx, {});
+  return saved.record;
 }
 
 export async function getRecord(store: CoreStore, args: Args): Promise<{ record: StoredRecord | null; events?: StoredRecord[]; docs?: StoredRecord[] }> {
@@ -648,49 +742,144 @@ export async function listRecords(store: CoreStore, args: Args): Promise<{ total
 }
 
 /** All-or-nothing: the record write and its change-log row commit together. */
-export function deleteRecord(store: CoreStore, args: Args, ctx: CoreContext): Promise<{ change_id: number }> {
+export function deleteRecord(store: CoreStore, args: Args, ctx: CoreContext): Promise<{ change_id: number; cascaded?: { events: number; docs: number } }> {
   return store.transaction(() => deleteRecordUnsafe(store, args, ctx));
 }
 
 /** deleteRecord for code already inside store.transaction() (see saveRecordInTx). */
-export function deleteRecordInTx(store: CoreStore, args: Args, ctx: CoreContext): Promise<{ change_id: number }> {
+export function deleteRecordInTx(store: CoreStore, args: Args, ctx: CoreContext): Promise<{ change_id: number; cascaded?: { events: number; docs: number } }> {
   return deleteRecordUnsafe(store, args, ctx);
 }
 
-async function deleteRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext): Promise<{ change_id: number }> {
+async function deleteRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext): Promise<{ change_id: number; cascaded?: { events: number; docs: number } }> {
   const type = recordType(args.type);
   const id = numberArg(args.id, "id");
   const record = await store.get(type, id);
   if (!record) throw new CoreError(`${type} #${id} 不存在`, "not_found");
+  // 删岗位级联（W2-1）：它的事项一起删、文档解除挂靠（定制简历、复盘留着），和岗位本身记成同一批改动，
+  // 撤销删除时一起回来。先记子记录、最后记岗位，整批撤销按倒序先把岗位恢复。
+  const events = type === "job" ? await store.all("event", id) : [];
+  const docs = type === "job" ? await store.all("doc", id) : [];
+  const op = events.length || docs.length ? ctx.op ?? newBatchId("delete") : ctx.op;
+  for (const event of events) {
+    await store.remove("event", event.id);
+    await logChange(store, {
+      actor: ctx.actor, summary: `删除事项「${label(event)}」（随岗位「${label(record)}」）`, type: "event",
+      record_id: event.id, before: plain(event), after: null, now: ctx.now, op,
+    });
+  }
+  for (const doc of docs) {
+    const moved = await store.put("doc", {}, { id: doc.id, jobId: null, now: monotonicUpdatedAt(doc.updated_at, ctx.now) });
+    await logChange(store, {
+      actor: ctx.actor, summary: `文档「${label(doc)}」不再挂在岗位「${label(record)}」下（岗位已删除）`, type: "doc",
+      record_id: doc.id, before: plain(doc), after: plain(moved), now: ctx.now, op,
+    });
+  }
+  // 别的岗位「也出现在」里指向它的链接一起摘掉（同一批，撤销删除时恢复）。
+  const peers = type === "job"
+    ? (await store.all("job")).filter((job) => job.id !== id && Array.isArray(job.also_seen_on) && job.also_seen_on.includes(id))
+    : [];
+  const linkOp = peers.length ? op ?? newBatchId("delete") : op;
+  for (const peer of peers) {
+    const rest = (peer.also_seen_on as unknown[]).filter((item) => item !== id);
+    const unlinked = await store.put("job", { also_seen_on: rest.length ? rest : null }, { id: peer.id, now: monotonicUpdatedAt(peer.updated_at, ctx.now) });
+    await logChange(store, {
+      actor: ctx.actor, summary: `岗位「${label(peer)}」去掉指向已删除岗位的「也出现在」链接`, type: "job",
+      record_id: peer.id, before: plain(peer), after: plain(unlinked), now: ctx.now, op: linkOp,
+    });
+  }
   await store.remove(type, id);
+  const extra = [events.length ? `${events.length} 件事项` : "", docs.length ? `${docs.length} 份文档解除挂靠` : ""].filter(Boolean).join("、");
   const changeId = await logChange(store, {
     actor: ctx.actor,
-    summary: `删除${TYPE_LABEL[type]}「${label(record)}」`,
+    summary: `删除${TYPE_LABEL[type]}「${label(record)}」${extra ? `（连同 ${extra}）` : ""}`,
     type,
     record_id: id,
     before: plain(record),
     after: null,
     now: ctx.now,
-    op: ctx.op,
+    op: linkOp,
   });
   bumpStoreEpoch(store);
-  return { change_id: changeId };
+  return { change_id: changeId, ...(extra ? { cascaded: { events: events.length, docs: docs.length } } : {}) };
 }
 
-/** All-or-nothing: the record write and its change-log row commit together. */
-export function undoChange(store: CoreStore, args: Args, ctx: CoreContext): Promise<{ undone: number; summary: string; actor: string }> {
-  return store.transaction(() => undoChangeUnsafe(store, args, ctx));
+export type UndoResult = { undone: number; summary: string; actor: string; undone_ids: number[]; change_id?: number };
+
+/**
+ * All-or-nothing: the record write and its change-log row commit together.
+ * 撤销按批次（W2-2）：这条改动带批次 id（ChangeRow.op：一次 Agent 工具调用、一次邮件同步、一次删除连带的子记录）时，
+ * 整批一起撤（状态、元数据、事项、也出现在…），任何一条之后被别处改过就整批不动、返回 conflict。
+ * batch:false 只撤这一条（老调用方自己逐条撤时用）。撤销「新建岗位」会连同它下面的事项一起撤；岗位下已有文档就返回 conflict。
+ * receipt（W1-2）：Agent 的撤销在同一事务里给每条被撤的改动留一条反向改动作回执，回执同属一个批次，本身可撤销；
+ * change_id 是被点名那条改动的回执。
+ */
+export function undoChange(store: CoreStore, args: Args, ctx: CoreContext, options: { receipt?: boolean } = {}): Promise<UndoResult> {
+  return store.transaction(() => undoChangeUnsafe(store, args, ctx, options));
 }
 
-async function undoChangeUnsafe(store: CoreStore, args: Args, ctx: CoreContext): Promise<{ undone: number; summary: string; actor: string }> {
+/** 改动日志里往回找多少条来凑一个批次 / 一条记录的改动链。 */
+const UNDO_SCAN = 5000;
+
+async function undoChangeUnsafe(store: CoreStore, args: Args, ctx: CoreContext, options: { receipt?: boolean } = {}): Promise<UndoResult> {
   const changeId = numberArg(args.change_id, "change_id");
   const row = await store.getChange(changeId);
   if (!row) throw new CoreError(`改动 #${changeId} 不存在`, "not_found");
   if (row.undone_at) throw new CoreError("这条改动已经撤销过了", "conflict");
-  const current = await store.get(row.type, row.record_id);
-  if (stable(plain(current)) !== stable(row.after)) {
-    throw new CoreError("这条记录在这次改动之后又被改过，撤销会盖掉后面的改动；请先撤销更新的那条", "conflict");
+  let rows: ChangeRow[] = [row];
+  let recent: ChangeRow[] | null = null;
+  const scan = async () => (recent ??= (await store.changes(UNDO_SCAN)).filter((item) => !item.undone_at));
+  if (row.op && args.batch !== false) {
+    rows = (await scan()).filter((item) => item.op === row.op);
+    if (!rows.some((item) => item.id === row.id)) rows.push(row);
   }
+  // 撤销「新建岗位」：岗位下的事项（同批或后来加的）一起撤到不存在；有文档就不撤，免得留下挂空的文档。
+  if (row.type === "job" && row.before === null && row.after !== null) {
+    const removed = new Set(rows.filter((item) => item.before === null).map((item) => `${item.type}:${item.record_id}`));
+    const docs = (await store.all("doc", row.record_id)).filter((doc) => !removed.has(`doc:${doc.id}`));
+    if (docs.length) {
+      throw new CoreError(`岗位下还有 ${docs.length} 份文档（定制简历 / 复盘等），撤销新建会让它们挂空；请改用「删除这个岗位」（可撤销，文档会保留）`, "conflict");
+    }
+    for (const event of await store.all("event", row.record_id)) {
+      if (removed.has(`event:${event.id}`)) continue;
+      const chain = (await scan()).filter((item) => item.type === "event" && item.record_id === event.id).sort((a, b) => b.id - a.id);
+      if (!chain.length || chain[chain.length - 1].before !== null) {
+        throw new CoreError(`岗位下的事项「${label(event)}」找不到完整的改动记录，撤销新建会留下孤儿事项；请改用「删除这个岗位」`, "conflict");
+      }
+      rows.push(...chain);
+    }
+  }
+  rows = [...new Map(rows.map((item) => [item.id, item])).values()].sort((a, b) => b.id - a.id);
+  // 先整批核对再动手：倒序回放时，每条改动看到的当前值都要等于它当时写下的 after。
+  const expected = new Map<string, string>();
+  for (const item of rows) {
+    const key = `${item.type}:${item.record_id}`;
+    const current = expected.get(key) ?? stable(plain(await store.get(item.type, item.record_id)));
+    if (current !== stable(item.after)) {
+      throw new CoreError(rows.length > 1
+        ? "这次操作带来的记录之后又被改过，整批撤销会盖掉后面的改动；请先撤销更新的那条"
+        : "这条记录在这次改动之后又被改过，撤销会盖掉后面的改动；请先撤销更新的那条", "conflict");
+    }
+    expected.set(key, stable(item.before));
+  }
+  for (const item of rows) await revertChange(store, item, ctx);
+  // An Agent's undo leaves its own rows (the reverse of each undone one) in the same transaction:
+  // a receipt in 最近改动, and itself undoable (as one batch).
+  let receipt: number | undefined;
+  if (options.receipt) {
+    const receiptOp = ctx.op ?? (rows.length > 1 ? newBatchId("undo") : undefined);
+    for (const item of rows) {
+      const id = await store.addChange({ at: ctx.now, actor: ctx.actor, summary: `撤销：${item.summary}`, type: item.type, record_id: item.record_id, before: item.after, after: item.before, ...(receiptOp ? { op: receiptOp } : {}) });
+      if (item.id === row.id) receipt = id;
+    }
+  }
+  bumpStoreEpoch(store);
+  return { undone: changeId, summary: row.summary, actor: ctx.actor, undone_ids: rows.map((item) => item.id), ...(receipt !== undefined ? { change_id: receipt } : {}) };
+}
+
+/** 把一条改动的记录恢复成 before，并标记已撤销（调用方已核对过当前值）。 */
+async function revertChange(store: CoreStore, row: ChangeRow, ctx: CoreContext): Promise<void> {
+  const current = await store.get(row.type, row.record_id);
   // 定制技能：撤销不能成为 Agent 绕过「只有用户能启用」的后门。
   if (row.type === "doc") userSkillUndoGate(row.before, current, ctx.actor);
   if (row.before === null) {
@@ -707,9 +896,7 @@ async function undoChangeUnsafe(store: CoreStore, args: Args, ctx: CoreContext):
       restore: true,
     });
   }
-  await store.updateChange(changeId, { undone_at: ctx.now });
-  bumpStoreEpoch(store);
-  return { undone: changeId, summary: row.summary, actor: ctx.actor };
+  await store.updateChange(row.id, { undone_at: ctx.now });
 }
 
 export async function changesView(store: CoreStore, limit = 20): Promise<{ items: ChangeView[] }> {
@@ -724,6 +911,7 @@ export async function changesView(store: CoreStore, limit = 20): Promise<{ items
       created: row.before === null,
       deleted: row.after === null,
       undone_at: row.undone_at,
+      ...(row.op ? { batch: row.op } : {}), // 只有带批次的改动才有，老输出（Python parity）不变
     })),
   };
 }
@@ -770,8 +958,8 @@ export async function overview(store: CoreStore, ctx: CoreContext): Promise<Over
       store.all("memory"),
     ]);
     const jobsById = new Map(jobs.map((job) => [job.id, job]));
-    const events = rawEvents
-      .filter((event) => !event.done && !["rejected", "closed"].includes(String(jobsById.get(event.job_id ?? -1)?.status)))
+    // 有效事项（job-identity.activeEvents）：岗位已结束或已不存在的事项不进今天 / 本周，和日历、插件提醒同一个谓词。
+    const events = activeEvents(rawEvents, jobs)
       .map((event) => {
         const job = event.job_id !== null ? jobsById.get(event.job_id) : undefined;
         return job ? { ...event, job_label: label(job) } : event;

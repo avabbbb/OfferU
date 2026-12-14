@@ -486,7 +486,8 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
       const client = this.deps.mail?.() ?? null;
       if (!client) return { result: { skipped: true, reason: "未连接邮箱" }, tokens_used: 0 };
       const report = await syncConnectedMailbox(this.deps.store, client, ctx, { engine });
-      return { result: report as unknown as Json, tokens_used: 0 };
+      // The real model spend of this scan (two-stage triage + extraction), not 0.
+      return { result: report as unknown as Json, tokens_used: report.progress?.tokens_used ?? 0 };
     }
 
     return { result: { kind, note: "已完成检查" }, tokens_used: 0 };

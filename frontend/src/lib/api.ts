@@ -1729,6 +1729,10 @@ export interface InboxAutomationItemView {
   candidate_jobs?: Array<{ id: number; label: string; status: string; application_cycle?: string | null }>;
   undone?: boolean;
   ignored?: boolean;
+  /** Pending only: what confirming writes, e.g. 「将把 X 从「面试中」改为「offer」」. */
+  proposed_status?: string | null;
+  proposed_from?: string | null;
+  proposed_change?: string | null;
 }
 
 export interface InboxFeedResponse {

@@ -42,7 +42,9 @@ export type Profile = Partial<Record<"name" | "school" | "major" | "degree" | "g
 // source / confirmed 和后端 tools._provenance 一致；老记录没有 confirmed 算确认过
 export type Memory = Base & { kind: MemoryKind; title?: string; body?: string; start?: string; end?: string; mode?: string; source?: "user" | "resume" | "agent"; confirmed?: boolean };
 export type Doc = Base & { kind: string; title?: string; body?: string; resume?: unknown; template?: string; style?: import("@/lib/resumeStyle").StyleInput };
-export type Change = { id: number; at: string; actor: string; summary: string; undone_at: string | null };
+export type Change = { id: number; at: string; actor: string; summary: string; undone_at: string | null; type?: string; record_id?: number; created?: boolean; deleted?: boolean;
+  /** 批次 id：同一次自动动作（一次邮件同步、一次 Agent 工具调用、删岗连带的事项）的改动，撤销时一起撤。 */
+  batch?: string };
 export type Overview = {
   today: string;
   stage: string;
@@ -72,7 +74,17 @@ export function tool<T = unknown>(name: string, args: Record<string, unknown> = 
   if (SHOWCASE && !bridgeActive() && DEMO_TOOL_NAMES.has(name)) {
     return demoTool<T>(name, args);
   }
-  return request<T>(`/api/tools/${name}`, { method: "POST", body: JSON.stringify(args) });
+  return request<T>(`/api/tools/${name}`, { method: "POST", body: JSON.stringify(args), headers: timeZoneHeader() });
+}
+
+/** 浏览器时区（X-OfferU-TZ）：档案没设时区时，后端按它算「今天」，今天页、日历、提醒和改动时间用同一个钟。 */
+export function timeZoneHeader(): Record<string, string> {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return tz ? { "X-OfferU-TZ": tz } : {};
+  } catch {
+    return {};
+  }
 }
 
 export function useTool<T>(name: string, args: Record<string, unknown> = {}, refreshInterval = 0) {

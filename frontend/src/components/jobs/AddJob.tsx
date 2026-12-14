@@ -70,8 +70,10 @@ export function AddJob() {
   const add = async () => {
     setError("");
     try {
-      await write("save", { type: "job", data: { company: company.trim() || null, title: title.trim() || null, url: url.trim() || null } });
+      const { existed } = await write<{ existed?: boolean }>("save", { type: "job", data: { company: company.trim() || null, title: title.trim() || null, url: url.trim() || null } });
       setCompany(""); setTitle(""); setUrl("");
+      // 同公司同岗位（或同一链接）已经存过：合并到原记录，告诉用户没有重复新建。
+      if (existed) setError("这个岗位之前存过，已合并到原记录，没有重复新建");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }

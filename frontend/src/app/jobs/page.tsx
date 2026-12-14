@@ -12,6 +12,7 @@ import { ViewBar } from "@/components/jobs/ViewBar";
 import { DisclosurePanel } from "@/components/settings/SettingsLayout";
 import { JobBoard, createJob } from "@/components/today/JobBoard";
 import { Plus } from "lucide-react";
+import { liveJobEvents } from "@offeru/core";
 import { type Event, type Job, refreshAll, useTool, write } from "@/lib/core";
 import { AddJob } from "@/components/jobs/AddJob";
 import { careerOsApi, type JobAcquisitionTaskView } from "@/lib/api";
@@ -26,11 +27,14 @@ const MODES = JOBS_MODES;
 // 岗位：默认是「列表」（搜索 + 阶段 chip + 排序，宽屏列表 + 详情双栏，窄屏推入详情）；
 // 表格 / 看板 / 甘特 / 日历是多维表视图，各自记住筛选、分组、排序、字段（存在本机浏览器），收在同一条视图分段里。
 export default function JobsPage() {
-  const { data } = useTool<{ items: Job[] }>("list", { type: "job", limit: 500 }, 5000);
+  const { data } = useTool<{ total: number; items: Job[] }>("list", { type: "job", limit: 500 }, 5000);
   const jobs = useMemo(() => data?.items ?? [], [data]);
-  // 甘特的节点：所有带日期的事项，含已完成（画淡）。
+  // 甘特 / 日历的节点：所有带日期的事项，含已完成（画淡）；岗位已结束或已删的不画，和今天页、插件提醒同一个谓词（liveJobEvents）。
   const { data: eventData } = useTool<{ items: Event[] }>("list", { type: "event", limit: 500 }, 5000);
-  const events = useMemo(() => eventData?.items ?? [], [eventData]);
+  const events = useMemo(
+    () => liveJobEvents(eventData?.items ?? [], jobs, Boolean(data) && (data?.total ?? 0) <= jobs.length),
+    [eventData, jobs, data],
+  );
   const [state, setState] = useState<ViewState>(defaultState);
   const [mode, setMode] = useState<Mode>("list");
   const [loaded, setLoaded] = useState(false);
