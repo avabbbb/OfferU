@@ -28,7 +28,7 @@ npm --prefix frontend install
 
 非网页版构建的前端固定连 `127.0.0.1:8766`（`frontend/src/lib/apiBase.ts`，刻意不允许指向别的地址），所以本机开发时让 TS 伴侣监听 8766；它默认 8767，避免和已装的桌面版抢端口。网页版开发模式下没有 Worker，所以模型服务商不允许浏览器跨域时，「测试连接」会失败；要完整验证转发，用 `npm run worker:dev`。
 
-伴侣的数据目录：`OFFERU_DATA_DIR`（默认 `backend-ts/.data`），数据库 `OFFERU_DB_PATH`。开发和测试不要指向真实数据。
+伴侣的数据目录：`OFFERU_DATA_DIR`（默认：源码运行是仓库里的 `backend-ts/.data`，与启动目录无关；Lite / 打包运行是系统应用数据目录下的 `com.offeru.app`，与桌面版相同），数据库 `OFFERU_DB_PATH`。开发和测试不要指向真实数据。
 
 ## 测试
 
