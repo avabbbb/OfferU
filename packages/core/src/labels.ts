@@ -165,10 +165,28 @@ export function setUserTimeZone(timeZone: string | null): boolean {
   return true;
 }
 
-export type UserTimeZoneSource = "profile" | "env" | "system" | "default";
+/**
+ * 浏览器上报的时区（前端每个请求带 X-OfferU-TZ）。排在档案之后、环境变量之前：
+ * 档案没设时区时，服务端跑在 UTC（容器、云端）也按用户浏览器所在时区算「今天」。传 null 清除。
+ */
+let reportedTimeZone: string | null = null;
+
+export function setReportedTimeZone(timeZone: string | null): boolean {
+  if (timeZone === null) {
+    reportedTimeZone = null;
+    return true;
+  }
+  const valid = validTimeZone(timeZone);
+  if (!valid) return false;
+  reportedTimeZone = valid;
+  return true;
+}
+
+export type UserTimeZoneSource = "profile" | "browser" | "env" | "system" | "default";
 
 function resolveUserTimeZone(): { timeZone: string; source: UserTimeZoneSource } {
   if (explicitTimeZone) return { timeZone: explicitTimeZone, source: "profile" };
+  if (reportedTimeZone) return { timeZone: reportedTimeZone, source: "browser" };
   const env = typeof process !== "undefined" && process?.env ? process.env : {};
   const fromEnv = validTimeZone(env.OFFERU_TZ) ?? validTimeZone(env.TZ);
   if (fromEnv) return { timeZone: fromEnv, source: "env" };
@@ -187,7 +205,7 @@ export function userTimeZone(): string {
   return resolveUserTimeZone().timeZone;
 }
 
-/** 当前用户时区来自哪一级：profile（档案设置）| env（OFFERU_TZ / TZ）| system（系统默认）| default（兜底 UTC）。 */
+/** 当前用户时区来自哪一级：profile（档案设置）| browser（浏览器上报）| env（OFFERU_TZ / TZ）| system（系统默认）| default（兜底 UTC）。 */
 export function userTimeZoneSource(): UserTimeZoneSource {
   return resolveUserTimeZone().source;
 }

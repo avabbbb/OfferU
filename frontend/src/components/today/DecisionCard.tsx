@@ -1,7 +1,7 @@
 "use client";
 
 // 「等你决定」：只在真有待你点头的事时出现——Agent 写下但你还没确认的经历、排队等确认的操作、Run 里等你回答的问题、
-// 浏览器插件请求的写操作（插件自己批不了，只能你在这里点）。
+// 浏览器插件请求的写操作（插件自己批不了，只能你在这里点）、Agent / 邮箱 / 插件想改的岗位终态（offer、未通过、不投了要你点头）。
 import { useState } from "react";
 import Link from "next/link";
 import useSWR from "swr";
@@ -9,7 +9,7 @@ import useSWR from "swr";
 import { Button, Pill } from "@/components/ui";
 import { useAgentStatus } from "@/lib/agentStatus";
 import { openAgentRail } from "@/lib/agentCompose";
-import { MEMORY_KIND, useTool, write, type Memory } from "@/lib/core";
+import { JOB_STATUS, MEMORY_KIND, useTool, write, type Job, type Memory } from "@/lib/core";
 import { extensionApprovalsApi, type ExtensionApproval } from "@/lib/api";
 
 export function DecisionCard() {
@@ -18,10 +18,14 @@ export function DecisionCard() {
   const [busy, setBusy] = useState(false);
   const unconfirmed = (data?.items ?? []).filter((m) => m.confirmed === false);
   const memory = unconfirmed[0];
+  const { data: jobData } = useTool<{ items: Job[] }>("list", { type: "job", limit: 500 }, 5000);
+  const proposals = (jobData?.items ?? []).filter((j) => j.pending_confirmation && j.pending_confirmation.to !== "applied");
+  const proposal = proposals[0];
+  const [jobError, setJobError] = useState<string | null>(null);
   const ext = useSWR<{ items: ExtensionApproval[] }>("extension-approvals", () => extensionApprovalsApi.list(), { refreshInterval: 5000, shouldRetryOnError: false, revalidateOnFocus: true });
   const requests = ext.error ? [] : (ext.data?.items ?? []);
   const [extError, setExtError] = useState<string | null>(null);
-  const total = unconfirmed.length + (pending.length ? 1 : 0) + (asking ? 1 : 0) + requests.length;
+  const total = unconfirmed.length + (pending.length ? 1 : 0) + (asking ? 1 : 0) + requests.length + proposals.length;
   if (!total) return null;
 
   const decide = async (keep: boolean) => {
@@ -30,6 +34,18 @@ export function DecisionCard() {
     try {
       if (keep) await write("save", { type: "memory", id: memory.id, data: { confirmed: true } });
       else await write("delete", { type: "memory", id: memory.id });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const decideJob = async (job: Job, yes: boolean) => {
+    setBusy(true);
+    setJobError(null);
+    try {
+      await write("save", { type: "job", id: job.id, data: yes ? { status: job.pending_confirmation!.to } : { pending_confirmation: null } });
+    } catch (error) {
+      setJobError(error instanceof Error ? error.message : "没处理成功");
     } finally {
       setBusy(false);
     }
@@ -74,6 +90,24 @@ export function DecisionCard() {
             <div className="ou-decide-actions">
               <Button variant={memory ? "secondary" : "primary"} size="sm" onClick={() => window.dispatchEvent(new Event("offeru-open-agent-actions"))}>去确认</Button>
             </div>
+          </div>
+        )}
+        {proposal?.pending_confirmation && (
+          <div className="ou-decide-item" data-testid="job-status-proposal">
+            <p className="ou-decide-q">
+              <Pill tone="yellow">{proposal.pending_confirmation.requested_by}</Pill>
+              <b>把「{[proposal.company, proposal.title].filter(Boolean).join(" · ")}」改成「{JOB_STATUS[proposal.pending_confirmation.to]}」？</b>
+            </p>
+            <p className="ou-decide-why">
+              现在是「{proposal.pending_confirmation.from ? JOB_STATUS[proposal.pending_confirmation.from] : JOB_STATUS[proposal.status]}」。{proposal.pending_confirmation.reason ? `理由：${proposal.pending_confirmation.reason}。` : ""}
+              终态要你本人确认；确认后它的事项会从今天和日历里隐藏，可以撤销。
+            </p>
+            <div className="ou-decide-actions">
+              <Button variant="primary" size="sm" disabled={busy} onClick={() => void decideJob(proposal, true)}>确认</Button>
+              <Button variant="secondary" size="sm" disabled={busy} onClick={() => void decideJob(proposal, false)}>不改</Button>
+              {proposals.length > 1 && <Link className="ou-today-link" href="/jobs">还有 {proposals.length - 1} 个</Link>}
+            </div>
+            {jobError && <p className="ou-decide-why" role="alert">{jobError}</p>}
           </div>
         )}
         {requests.map((item) => (
