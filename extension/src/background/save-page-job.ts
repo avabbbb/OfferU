@@ -133,7 +133,9 @@ export async function savePageAsJob(
   if (!page) return { ok: false, message: "这个页面读不了" };
   const jobData = toJobData(page);
   const deadlineRaw = findPosting(page.ldjson)?.validThrough;
-  const deadline = deadlineRaw ? String(deadlineRaw).slice(0, 10) : null;
+  // 只认 YYYY-MM-DD：格式不对的截止会让整次写入失败（岗位也存不上），宁可不带。
+  const deadlineDay = deadlineRaw ? String(deadlineRaw).slice(0, 10) : "";
+  const deadline = /^\d{4}-\d{2}-\d{2}$/.test(deadlineDay) ? deadlineDay : null;
   const headers: Record<string, string> = { "content-type": "application/json", "x-offeru-actor": encodeURIComponent(ACTOR) };
   if (ingestToken) headers["x-offeru-ingest-token"] = ingestToken;
   let resp: Response;
@@ -141,7 +143,8 @@ export async function savePageAsJob(
     resp = await fetch(serverUrl + "/api/companion/ingest/jobs", {
       method: "POST",
       headers,
-      body: JSON.stringify({ type: "job", data: jobData }),
+      // 截止日期随岗位一起交给 ingest：岗位和截止事项同一事务、同一批次写入（W2-3）。
+      body: JSON.stringify({ type: "job", data: jobData, ...(deadline ? { deadline } : {}) }),
     });
   } catch {
     if (webFallback) {
@@ -162,14 +165,6 @@ export async function savePageAsJob(
   // 403 = 采集 Token 空或已变化（首次使用 / 换了数据目录）：给出恢复办法，而不是只说「被拒绝」。
   if (resp.status === 403 && (body?.reason === "needs_pairing" || !ingestToken)) return { ok: false, message: "没存上：" + NEEDS_PAIRING_MESSAGE, needsPairing: true };
   if (!resp.ok) return { ok: false, message: "没存上：" + (body.detail ?? resp.status) };
-  // 截止日期按设计存成 event（kind=deadline），挂在刚建的岗位下；没存上不影响岗位本身。
-  if (deadline && !body.existed) {
-    await fetch(serverUrl + "/api/tools/save", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ type: "event", data: { title: "截止：" + body.record.title, kind: "deadline", at: deadline, job_id: body.record.id } }),
-    }).catch(() => undefined);
-  }
   return { ok: true, message: (body.existed ? "这个岗位之前存过，已更新：" : "已存为岗位：") + body.record.title, id: body.record.id };
 }
 

@@ -41,15 +41,15 @@ describe("savePageAsJob", () => {
     expect(JSON.parse(init.body).type).toBe("job");
   });
 
-  it("saves a JSON-LD deadline event through the token-protected save route", async () => {
+  it("sends the JSON-LD deadline with the job in one ingest request (job + deadline written atomically)", async () => {
     const fetchMock = stubSaveResponse();
     const dated: PageSnapshot = { ...snapshot, ldjson: [{ "@type": "JobPosting", validThrough: "2026-12-31" }] };
     await savePageAsJob(undefined, SERVER, dated, undefined, "ingest-secret");
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    const [url, init] = fetchMock.mock.calls[1];
-    expect(url).toBe(SERVER + "/api/tools/save");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(SERVER + "/api/companion/ingest/jobs");
     expect(init.headers["x-offeru-ingest-token"]).toBe("ingest-secret");
-    expect(JSON.parse(init.body)).toMatchObject({ type: "event", data: { kind: "deadline", at: "2026-12-31", job_id: 7 } });
+    expect(JSON.parse(init.body)).toMatchObject({ type: "job", deadline: "2026-12-31" });
   });
 
   it("sends the ingest token when configured", async () => {
