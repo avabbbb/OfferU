@@ -43,9 +43,9 @@ export async function applyAnswer(deps: ToolDeps, jobId: number, rawQuestion: st
   const user = skillPromptBlock(skills, "apply_answer") + context + (history ? "\n\n之前答过的题：\n" + history.slice(-4000) : "") + "\n\n现在要回答：\n" + question;
   let reply = String(await deps.llm.chat([{ role: "system", content: withSkillRule(APPLY_PROMPT, skills) }, { role: "user", content: user }], { temperature: 0.4, maxTokens: 1500 }) ?? "").trim();
   if (!reply) throw new CoreError("模型没返回回答，什么都没存");
-  // 有技能参与：没有出处的数字所在分句直接删（技能不能让事实门变弱）。
-  const gated = skills.length ? enforceSkillFactGate(reply, `${facts}\n\n${resumeText}`) : null;
-  if (gated?.removed.length) reply = gated.text.trim();
+  // 事实门对所有网申回答都执行（有没有技能都一样）：没有出处的数字所在分句直接删。
+  const gated = enforceSkillFactGate(reply, `${facts}\n\n${resumeText}`);
+  if (gated.removed.length) reply = gated.text.trim();
   if (!reply) throw new CoreError("回答里的数字在档案里都找不到出处，已全部拦下，什么都没存；补充档案后再试", "invalid");
   const entry = `### 问：${question}\n\n${reply}\n`;
   const body = history.trim() ? `${history.trimEnd()}\n\n${entry}` : entry;
@@ -59,7 +59,8 @@ export async function applyAnswer(deps: ToolDeps, jobId: number, rawQuestion: st
   return {
     answer: reply, doc_id: saved.record.id, change_id: saved.change_id, used_resume: resume ? resume.id : null,
     skills_used: skillUsage(skills),
-    ...(gated?.removed.length ? { skill_gate: { removed: gated.removed } } : {}),
+    ...(gated.removed.length ? { fact_gate: { removed: gated.removed } } : {}),
+    ...(skills.length && gated.removed.length ? { skill_gate: { removed: gated.removed } } : {}),
     ...(block.length || warn.length ? { checks: { block, warn } } : {}),
   };
 }

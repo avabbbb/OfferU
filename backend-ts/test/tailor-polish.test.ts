@@ -26,6 +26,7 @@ import {
 } from "@offeru/core";
 
 import { SqliteCoreStore } from "../src/store";
+import { callTool } from "../src/tools";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -329,5 +330,47 @@ describe("7. evaluation verdict vs score", () => {
       if (verdict.startsWith("可以投但")) expect(out?.markdown).toMatch(/分数与结论不一致/);
       else expect(out?.markdown, verdict).not.toMatch(/分数与结论不一致/);
     }
+  });
+});
+
+// ---------- 8. 逐句体检不升级程度；网申回答的事实门不挂技能也生效 ----------
+
+describe("8. small inflation leftovers", () => {
+  it("sentence check: 参与了部分 / 做了部分 never becomes 负责推进", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    stores.push(store);
+    const { job } = await seedLin(store, { jd: "Prompt 工程；数据分析；用户研究；需求文档；产品规划；跨团队协作。" });
+    const resume = {
+      version: 1,
+      basics: { name: "林测试" },
+      sections: [{ id: "s1", type: "internship", title: "实习经历", items: [{ id: "i1", title: "南岭云智科技有限公司（虚构）", subtitle: "AI 产品实习生", bullets: [
+        "参与了部分客服机器人 Prompt 调试",
+        "做了部分需求文档的撰写",
+        "参与了部分产品规划的跨团队协作",
+      ] }] }],
+    };
+    const doc = await saveRecord(store, { type: "doc", data: { kind: "resume", title: "林测试", resume } }, ctx());
+    const preview = await buildGroundedResumeDiff(store, { docId: doc.record.id, jobId: job.id });
+    for (const hunk of preview.hunks) {
+      expect(hunk.after_text).not.toMatch(/负责推进|负责/);
+    }
+  });
+
+  it("apply_answer without skills: unsourced numbers are removed and reported", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    stores.push(store);
+    const { job } = await seedLin(store);
+    const llm: LlmClient = {
+      provider: "deepseek", model: "fake",
+      async chat() {
+        return "我做过课表助手小程序，用 Cursor 辅助开发了导入课表和上课提醒。上线后覆盖 500+ 名同学，用户满意度 90%。我还收集同学反馈做过两次迭代。";
+      },
+    };
+    const out = (await callTool("apply_answer", { job_id: job.id, question: "介绍一个你的项目" }, { store, llm: () => llm }, "Agent")) as Any;
+    expect(out.answer).not.toMatch(/500|90%/);
+    expect(out.answer).toContain("两次迭代");
+    expect(out.fact_gate?.removed?.length).toBeGreaterThan(0);
+    const chat = (await store.all("doc", job.id)).find((d) => d.kind === "apply_chat");
+    expect(String(chat?.body)).not.toMatch(/500|90%/);
   });
 });
