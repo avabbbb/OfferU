@@ -260,6 +260,14 @@
       "watchers": 0,
       "releases": 5,
       "downloads": 39
+    },
+    {
+      "date": "2026-12-14",
+      "stars": 1,
+      "forks": 0,
+      "watchers": 0,
+      "releases": 5,
+      "downloads": 39
     }
   ],
   "releaseAssets": [
@@ -394,5 +402,5 @@
       "uniques": 336
     }
   },
-  "updatedAt": "2026-12-13T13:38:45.244Z"
+  "updatedAt": "2026-12-14T14:34:06.229Z"
 }
