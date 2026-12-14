@@ -344,6 +344,7 @@ describe("SSE", () => {
       "email-writing",
       "role-intelligence",
       "resume-tailoring-grounded",
+      "experience-mining",
     ]);
     const interview = response.body.skills[0];
     expect(interview).toMatchObject({ title: "模拟面试与面试准备", example: expect.stringContaining("模拟面试") });

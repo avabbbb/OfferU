@@ -105,6 +105,14 @@ describe("career skill triggers", () => {
     ["下周有个HR面，离职原因怎么说", "role-research"],
     ["这个岗位是新增还是替补", "role-research"],
     ["我同时有三家公司在约面试，时间都还没定，应该先面哪家？", "interview-practice"],
+    ["我不知道简历写什么，感觉自己没什么经历", "experience-mining"],
+    ["帮我梳理一下我的经历", "experience-mining"],
+    ["我的实习写得像流水账", "experience-mining"],
+    ["我是应届生，没有实习经历", "experience-mining"],
+    ["我不知道自己适合什么岗位", "experience-mining"],
+    ["我不知道自己适合什么岗位", "job-evaluation"],
+    ["面试官会不会按简历深挖，我怕讲不清", "interview-practice"],
+    ["简历上这句其实是同事做的，面试会被问到吗", "interview-practice"],
   ])("「%s」加载 %s", (text, id) => {
     expect(ids(text)).toContain(id);
   });
@@ -112,6 +120,10 @@ describe("career skill triggers", () => {
     ["我在找工作室的地址", "job-evaluation"],
     ["帮我改一下简历", "job-evaluation"],
     ["帮我写封邮件回复HR", "role-research"],
+    ["帮我改一下简历", "experience-mining"],
+    ["针对这个岗位帮我改一版简历", "experience-mining"],
+    ["这个岗位值不值得投", "experience-mining"],
+    ["给我来一场模拟面试", "experience-mining"],
   ])("「%s」不加载 %s", (text, id) => {
     expect(ids(text)).not.toContain(id);
   });
@@ -122,5 +134,16 @@ describe("career skill triggers", () => {
     expect(body("job-evaluation")).toMatch(/书面/);
     expect(body("job-evaluation")).toMatch(/写明必须/);
     expect(body("interview-practice")).toMatch(/热身/);
+  });
+  it("改简历 SOP 的做法写进了对应技能", () => {
+    const body = (id: string) => AGENT_SKILLS.find((skill) => skill.id === id)?.body ?? "";
+    expect(body("experience-mining")).toMatch(/一次只问一个问题/);
+    expect(body("experience-mining")).toMatch(/推断/);
+    expect(body("experience-mining")).toMatch(/不编、不估数字/);
+    expect(body("resume-tailoring")).toMatch(/满意的原样保留/);
+    expect(body("resume-tailoring")).toMatch(/比别人强在哪/);
+    expect(body("interview-practice")).toMatch(/学习任务/);
+    expect(body("interview-practice")).toMatch(/不自己删/);
+    expect(body("job-evaluation")).toMatch(/1–3 个初步方向/);
   });
 });
