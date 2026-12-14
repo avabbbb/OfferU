@@ -18,7 +18,9 @@ import {
   distillPersonalSkill,
   draftEmail,
   label,
+  listCareerSchedules,
   nowIso,
+  runCareerScheduleNow,
   runProactiveReasoningLoop,
   saveRecord,
   syncConnectedMailbox,
@@ -67,6 +69,7 @@ const WRITE_TASK_KINDS = new Set<BackgroundTaskKind>([
   "skill_distillation",
   "mail_scan",
   "job_acquisition",
+  "career_schedule",
 ]);
 
 export class CompanionAutonomyScheduler implements AutonomySchedulerController {
@@ -78,6 +81,8 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
   private ticking = false;
   private lastScheduledTickMs = 0;
   private lastCompletedFingerprint = "";
+  /** schedule:<id>:<next_run_at> already handed to the ledger by this process (a failed run is not retried every minute). */
+  private firedScheduleKeys = new Set<string>();
 
   constructor(private readonly deps: AutonomySchedulerDeps) {
     this.ledger = new BackgroundTaskLedger(deps.taskStore, () => nowIso());
@@ -165,24 +170,52 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
     }
   }
 
+  /**
+   * The user's career schedules whose next_run_at (user-zone wall clock, YYYY-MM-DDTHH:mm) has come:
+   * one ledger task per due time (dedup schedule:<id>:<next_run_at>), so a missed time runs once, not N times.
+   */
+  private async enqueueDueSchedules(): Promise<BackgroundTask[]> {
+    const now = nowIso().slice(0, 16);
+    const enqueued: BackgroundTask[] = [];
+    for (const schedule of await listCareerSchedules(this.deps.store)) {
+      const due = schedule.spec.next_run_at;
+      if (!schedule.spec.enabled || !due || due > now) continue;
+      const dedupKey = `schedule:${schedule.id}:${due}`;
+      if (this.firedScheduleKeys.has(dedupKey)) continue;
+      this.firedScheduleKeys.add(dedupKey);
+      const { task, deduplicated } = await this.ledger.enqueue({
+        kind: "career_schedule",
+        title: `定时任务：${schedule.title}`,
+        trigger: "schedule",
+        dedup_key: dedupKey,
+        payload: { schedule_id: schedule.id, due_at: due },
+      });
+      if (!deduplicated) enqueued.push(task);
+    }
+    return enqueued;
+  }
+
   private async tickInternal(options: { manualTrigger?: boolean; forceReasoning?: boolean } = {}): Promise<{ processed: BackgroundTask[]; enqueued: BackgroundTask[]; skipped_reason?: string }> {
     const policy = await this.deps.getPolicy().catch(() => defaultAutonomyPolicy());
+    await syncUserTimeZoneFromStore(this.deps.store); // 后台巡检不经 HTTP，也按档案时区算「今天」和定时任务的到点时间
+    // Schedules are checked on every heartbeat (60s), not only every tick_minutes: 9:00 means 9:00.
+    const dueSchedules = policy.enabled && policy.level !== "L0" ? await this.enqueueDueSchedules() : [];
     if (!options.manualTrigger) {
       const intervalMs = Math.max(1, policy.tick_minutes) * 60_000;
       if (this.lastScheduledTickMs > 0 && Date.now() - this.lastScheduledTickMs < intervalMs) {
-        return { processed: [], enqueued: [], skipped_reason: `未到下次定时巡检间隔（${policy.tick_minutes} 分钟）` };
+        const processed = await this.drainQueued(policy, todayIso(), options, (task) => task.kind === "career_schedule");
+        return { processed, enqueued: dueSchedules, skipped_reason: `未到下次定时巡检间隔（${policy.tick_minutes} 分钟）` };
       }
       this.lastScheduledTickMs = Date.now();
     }
-    await syncUserTimeZoneFromStore(this.deps.store); // 后台巡检不经 HTTP，也按档案时区算「今天」
     const today = todayIso();
     const usage = await this.deps.taskStore.getDailyUsage(today);
     const budget = checkAutonomyBudget(policy, usage, { manualTrigger: options.manualTrigger, requiresWrite: true });
     if (!budget.allowed) {
-      return { processed: [], enqueued: [], skipped_reason: budget.reason };
+      return { processed: [], enqueued: dueSchedules, skipped_reason: budget.reason };
     }
 
-    const enqueued: BackgroundTask[] = [];
+    const enqueued: BackgroundTask[] = [...dueSchedules];
     const ctx = { actor: AGENT_ACTOR, now: nowIso(), today };
 
     // On scheduled / manual tick, check whether signals changed before enqueueing proactive reasoning (avoids idle no-op churn).
@@ -214,8 +247,18 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
       if (!disc.deduplicated) enqueued.push(disc.task);
     }
 
-    // Drain queued tasks up to max_concurrent_background (not only the newest page).
-    const queued = (await this.deps.taskStore.listTasksByStatus(["queued"], 1000)).reverse();
+    const processed = await this.drainQueued(policy, today, options);
+    return { processed, enqueued };
+  }
+
+  /** Drain queued tasks up to max_concurrent_background (not only the newest page). */
+  private async drainQueued(
+    policy: AutonomyPolicy,
+    today: string,
+    options: { manualTrigger?: boolean },
+    only: (task: BackgroundTask) => boolean = () => true,
+  ): Promise<BackgroundTask[]> {
+    const queued = (await this.deps.taskStore.listTasksByStatus(["queued"], 1000)).reverse().filter(only);
     const processed: BackgroundTask[] = [];
     for (const task of queued) {
       if (this.activeIds.size >= policy.max_concurrent_background) break;
@@ -227,8 +270,7 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
       if (!check.allowed) break;
       processed.push(await this.runTaskById(task.id, { manualTrigger: options.manualTrigger }));
     }
-
-    return { processed, enqueued };
+    return processed;
   }
 
   async runTaskById(id: string, options: { manualTrigger?: boolean } = {}): Promise<BackgroundTask> {
@@ -369,6 +411,23 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
         },
         tokens_used: loop.tokens_used,
         counted_run: loop.ran_reasoning,
+      };
+    }
+
+    if (kind === "career_schedule") {
+      // Same execution as 「立即运行」: writes the schedule doc (run_count, last_run_at, next_run_at,
+      // last_summary) as a change row; the task result is the receipt.
+      const ran = await runCareerScheduleNow(this.deps.store, Number(payload.schedule_id), ctx, { engine });
+      return {
+        result: {
+          schedule_id: ran.schedule.id,
+          title: ran.schedule.title,
+          due_at: typeof payload.due_at === "string" ? payload.due_at : null,
+          summary: ran.summary,
+          next_run_at: ran.schedule.spec.next_run_at,
+          change_id: ran.change_id,
+        },
+        tokens_used: Number(ran.details.tokens_used) || 0,
       };
     }
 
