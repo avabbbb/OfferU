@@ -30,9 +30,9 @@ import { pyStr, truthy } from "./py";
 import { resumeDocHtml, type FileSource } from "./render";
 import { REVIEW_PROMPT, REVIEW_RETRY, TAILOR_PROMPT } from "./tailor-prompts";
 import { checkResumeFacts, omittedMemories, retainedFacts, type CheckLine, type DroppedFacts } from "./verify";
+import { gateResumeClaims, type ClaimGateResult } from "./claim-gate";
 import { buildJobEvidenceLedger, validateTailoredResume, type LedgerIssue } from "../research/evidence-ledger";
 import {
-  enforceSkillFactGate,
   jobTarget,
   resolveStepSkills,
   skillPromptBlock,
@@ -83,7 +83,10 @@ export type TailorChecks = {
   rubric?: TailorGroundedRubric;
   /** 有技能参与时的确定性事实门：被删掉的、没有出处的数字分句。 */
   skill_gate?: { removed: string[] };
+  /** 所有定制都过的确定性事实门（claim-gate.ts）：删掉的无出处分句。 */
+  fact_gate?: TailorFactGate;
 };
+export type TailorFactGate = Pick<ClaimGateResult, "removed" | "reverted" | "items">;
 export type TailorEvent =
   | { type: "start"; job: string }
   | { type: "research"; message: string }
@@ -671,19 +674,21 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
     let mark = Date.now();
     const sources = ((await tailorFacts(store)) + "\n\n" + origin).trim();
     const memories = await store.all("memory");
-    // 有技能参与：没有出处的数字所在分句直接删，不只是提示（技能不能让事实门变弱）。
-    let skillGate: { removed: string[] } | null = null;
-    if (skills.length) {
-      const gated = enforceSkillFactGate(body, sources, str(doc.body));
-      skillGate = { removed: gated.removed };
-      if (gated.removed.length) body = gated.text.replace(/\n{3,}/g, "\n\n").trim() + "\n";
-    }
+    // 事实门对所有定制都执行（有没有技能都一样）：无出处数字删分句。
+    const gated = gateResumeClaims(body, { sources, keep: str(doc.body) });
+    if (gated.items.length) body = gated.text.trim() + "\n";
+    const factGate: TailorFactGate | null = gated.items.length
+      ? { removed: gated.removed, reverted: gated.reverted, items: gated.items }
+      : null;
+    // 技能参与时照旧给 skill_gate（删掉的分句），前端和 Agent 已经在读它。
+    const skillGate: { removed: string[] } | null = skills.length ? { removed: gated.removed } : null;
     const factChecks = checkResumeFacts(body, sources);
     const aiFluffHits = AI_FLUFF_PATTERNS.filter((phrase) => body.includes(phrase));
     const includeRubric = Boolean(activeRi || aiFluffHits.length > 0 || factChecks.block.length > 0);
     const checks: TailorChecks = {
       ...factChecks,
       ...(skillGate ? { skill_gate: skillGate } : {}),
+      ...(factGate ? { fact_gate: factGate } : {}),
       dropped: retainedFacts(body, memories),
       omitted: omittedMemories(body, memories),
       ...(includeRubric ? {

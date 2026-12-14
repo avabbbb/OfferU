@@ -13,12 +13,13 @@
 
 import { label } from "../labels";
 import { ungroundedClaims } from "../research/fact-guard";
+import { gateResumeClaims } from "../resume/claim-gate";
 import { saveRecord } from "../operations";
 import { fetchPage, PASTE_ONLY_DOMAINS, RESTRICTED_DOMAINS, webSearch, type HttpFetch, type SearchClient } from "../tools/net";
 import { CoreError, type CoreContext, type CoreStore, type StoredRecord } from "../types";
 import { extractJsonPayload, wrapUntrustedExternalContent, type ReasoningEngine } from "./autonomy";
 import { getActiveCareerGoal } from "./goals";
-import { enforceSkillFactGate, jobTarget, resolveStepSkills, skillPromptBlock, skillUsage, withSkillRule, type SkillOverride, type SkillUsage } from "./user-skills";
+import { jobTarget, resolveStepSkills, skillPromptBlock, skillUsage, withSkillRule, type SkillOverride, type SkillUsage } from "./user-skills";
 
 export type MatchQuadrant = "full_match" | "partial_match" | "gap_important" | "gap_minor";
 export type RoleBenchmarkTier = "target" | "peer" | "+1" | "+2";
@@ -127,6 +128,8 @@ export interface GroundedTailoringWorkflowResult {
   skills_used: SkillUsage[];
   /** 有技能参与时被确定性事实门删掉的、没有出处的数字分句。 */
   skill_gate?: { removed: string[] };
+  /** 确定性事实门（所有定制都过）：removed = 删掉的无出处数字分句；reverted = 拔高换回档案原话。 */
+  fact_gate?: { removed: string[]; reverted: Array<{ from: string; to: string; detail: string }> };
 }
 
 const NON_FACT_MEMORY_KINDS = new Set(["preference", "practice", "hypothesis", "inference"]);
@@ -898,17 +901,24 @@ export async function runGroundedResumeWorkflow(
   let tailoredBullets = memories.length === 0
     ? []
     : parsed.tailored_bullets.map((b) => String(b ?? "").trim()).filter(Boolean).slice(0, 10);
-  // 有技能参与：没有出处的数字所在分句直接删（技能不能让事实门变弱）；整条都没出处就整条删。
-  let skillGate: { removed: string[] } | undefined;
-  if (skills.length && tailoredBullets.length) {
-    const removed: string[] = [];
-    tailoredBullets = tailoredBullets.map((bullet) => {
-      const gated = enforceSkillFactGate(bullet, evidenceCorpus);
-      removed.push(...gated.removed);
-      return gated.text.trim();
-    }).filter(Boolean);
-    skillGate = { removed };
+  // 事实门对所有定制都执行（有没有技能都一样）：无出处数字删分句，整条都没出处就整条删。
+  const gateSources = memories.map((m) => [m.title, m.body, m.quote].filter(Boolean).map(String).join("\n")).join("\n");
+  const factGate: NonNullable<GroundedTailoringWorkflowResult["fact_gate"]> = { removed: [], reverted: [] };
+  const gateOne = (bullet: string): string => {
+    const gated = gateResumeClaims(bullet, { sources: gateSources });
+    factGate.removed.push(...gated.removed);
+    factGate.reverted.push(...gated.reverted);
+    // 删掉无出处的分句后剩下的部分还是真话就留着，太短的残句不要。
+    const left = gated.text.trim();
+    return [...left.replace(/[\p{P}\s]/gu, "")].length >= 6 ? left : "";
+  };
+  if (gateSources.trim()) {
+    tailoredBullets = [...new Set(tailoredBullets.map(gateOne).filter(Boolean))];
+    for (const row of mapping) {
+      if (row.scoped_bullet) row.scoped_bullet = gateResumeClaims(row.scoped_bullet, { sources: gateSources }).text.trim();
+    }
   }
+  const skillGate: { removed: string[] } | undefined = skills.length ? { removed: factGate.removed } : undefined;
   const socraticAsks = dedupeAsks([
     ...(Array.isArray(parsed.socratic_asks) ? parsed.socratic_asks.map(String) : []),
     ...mapping.filter((m) => m.quadrant === "gap_important" && m.follow_up_question).map((m) => m.follow_up_question!),
@@ -952,6 +962,7 @@ export async function runGroundedResumeWorkflow(
     duration_ms: Date.now() - t0,
     skills_used: skillUsage(skills),
     ...(skillGate?.removed.length ? { skill_gate: skillGate } : {}),
+    ...(factGate.removed.length || factGate.reverted.length ? { fact_gate: factGate } : {}),
   };
 }
 

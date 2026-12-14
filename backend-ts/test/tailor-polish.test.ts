@@ -11,6 +11,7 @@ import {
   buildGroundedResumeDiff,
   classifyBenchmarkTier,
   evaluateJob,
+  gateResumeClaims,
   materializeGroundedResumeDoc,
   nowIso,
   runGroundedResumeWorkflow,
@@ -95,6 +96,24 @@ const ADVERSARIAL = MASTER
   .replace("- 用 Cursor 辅助开发，实现导入教务课表、上课提醒功能，已上线，身边同学在用", "- 用 Cursor 辅助开发课表小程序，覆盖 500+ 名同学，用户满意度 90%")
   .replace("- 自己写了产品需求和原型（Figma），收集了同学反馈做过两次迭代", "- 基于用户反馈完成两次迭代，运用 Context Engineering 优化上下文组织与工具调用")
   .replace(`- 工具：${SKILLS}`, "- 精通 Python、SQL，熟练使用 Axure、Figma");
+
+// ---------- 1. 事实门全局 ----------
+
+describe("1. fact gate runs without skills", () => {
+  it("no skill: unsourced numbers are removed and the resume is saved (not blocked, not kept)", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    stores.push(store);
+    const { job, doc } = await seedLin(store);
+    const events = await drain(store, draftLlm(ADVERSARIAL), doc.id, job.id);
+    const done = events.at(-1);
+    expect(done.type).toBe("done");
+    const saved = String((await store.get("doc", done.doc_id))?.body);
+    for (const fake of ["25%", "500+", "90%"]) expect(saved).not.toContain(fake);
+    expect(done.checks.block).toEqual([]);
+    expect(JSON.stringify(done.checks.fact_gate)).toContain("25%");
+    expect(done.skills_used ?? []).toEqual([]);
+  });
+});
 
 // ---------- 4. 实习岗不判 +1 / +2 ----------
 

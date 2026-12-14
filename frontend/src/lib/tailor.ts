@@ -37,6 +37,12 @@ export type TailorChecks = {
   rubric?: TailorGroundedRubric;
   /** 用了技能时的事实门：没有出处的数字所在分句被删掉了。 */
   skill_gate?: { removed: string[] };
+  /** 所有定制都过的事实门：删掉的无出处分句（数字 / 岗位关键词）、换回档案原话的拔高句。 */
+  fact_gate?: {
+    removed: string[];
+    reverted: Array<{ from: string; to: string; detail: string }>;
+    items: Array<{ line: string; kind: "number" | "keyword" | "inflation"; detail: string; action: "removed" | "reverted"; text: string }>;
+  };
 };
 
 export type TailorEvent =

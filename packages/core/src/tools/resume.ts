@@ -69,10 +69,13 @@ export async function tailorResume(deps: ToolDeps, args: Args): Promise<Json> {
     ...(done.role_intelligence ? { role_intelligence: done.role_intelligence } : {}),
     skills_used: done.skills_used ?? [],
     ...(done.checks.skill_gate?.removed.length ? { skill_gate: done.checks.skill_gate } : {}),
+    ...(done.checks.fact_gate ? { fact_gate: done.checks.fact_gate } : {}),
     rounds: done.rounds.map((round) => ({ round: round.round, applied: round.applied.length, skipped: round.skipped.length, error: round.error ?? null })),
     chars: done.body.length,
     next: done.checks.block.length
       ? "checks.block 里有和档案对不上的句子，先给用户看再导出"
+      : done.checks.fact_gate
+        ? "fact_gate 里是被删掉（档案找不到出处的数字）的句子：告诉用户，真有其事就让用户补进档案（save type=memory）再改写一次；之后再 export_resume_pdf(id=doc_id)"
       : "export_resume_pdf(id=doc_id) 导出，或 draft_email(job_id, resume_id=doc_id) 直接带附件写投递邮件；全文用 get(type=doc, id=doc_id)",
   };
 }
