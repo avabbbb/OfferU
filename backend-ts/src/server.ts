@@ -6,8 +6,9 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { ingestToken, pairingToken } from "./pairing";
-import { dbPath } from "./paths";
+import { dbPath, defaultDataRoot } from "./paths";
 import { createApp, type AppDeps } from "./app";
+import type { StartupRecovery } from "./app-context";
 import { SqliteAgentRunStore } from "./agent-store";
 import { mailAccountPath, nodeConfigRuntime, nodeToolRuntime } from "./node-runtime";
 import { agentHost } from "./routes/agent";
@@ -82,6 +83,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
     runtimeInfo: nodeRuntimeInfo(process.env, () => process.env.OFFERU_APPROVAL_TOKEN || pairingToken()),
     approvalToken: process.env.OFFERU_APPROVAL_TOKEN ? () => process.env.OFFERU_APPROVAL_TOKEN! : null,
     superAgent: "superAgent" in overrides ? overrides.superAgent : new NodeSuperAgentRuntime(),
+    startupRecovery: { status: "ok", checks: {}, failed_checks: [] },
     ...overrides,
   };
   if (!("autonomyScheduler" in overrides)) {
@@ -238,7 +240,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
         };
       },
     };
-    void scheduler.recoverOnStartup().catch((cause) => console.error("background task recovery failed", cause));
+    void trackStartupRecovery(deps.startupRecovery!, "career_tasks", scheduler.recoverOnStartup());
   }
   const app = createApp(deps);
   registerCompanionRoutes(app);
@@ -249,7 +251,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
     app.get("*", async (c, next) => (c.req.path.startsWith("/api/") ? next() : serveStatic({ root, path: "index.html" })(c, next)));
   }
   // Runs that were executing when the last process died become resumable.
-  void agentHost(deps).state.recoverInterrupted().catch((cause) => console.error("agent recovery failed", cause));
+  void trackStartupRecovery(deps.startupRecovery!, "agent_runs", agentHost(deps).state.recoverInterrupted());
   const mcp = createMcpHttpHandler(toolRuntime(deps));
   const server = createAdaptorServer({ fetch: app.fetch }) as Server & { offeruRuntime?: AppDeps["runtimeInfo"] };
   const honoListeners = server.listeners("request").slice();
@@ -275,8 +277,47 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
   return server;
 }
 
-export function startHttpServer(store: SqliteCoreStore, port = Number(process.env.OFFERU_TS_PORT || process.env.OFFERU_PORT || 8767), options: ServerOptions = {}): Server {
+/**
+ * Records one startup recovery in what /api/health reports, instead of only a console line:
+ * a failure turns the status degraded (the workbench shows 「部分后台恢复未完成」). No error text leaves
+ * the process, only the error's class name.
+ */
+export async function trackStartupRecovery(record: StartupRecovery | null | undefined, name: string, work: Promise<unknown>): Promise<void> {
+  const view = record ?? { status: "ok", checks: {}, failed_checks: [] };
+  const refresh = () => {
+    view.failed_checks = Object.entries(view.checks).filter(([, check]) => check.status === "failed").map(([key]) => key);
+    view.status = view.failed_checks.length ? "degraded" : Object.values(view.checks).some((check) => check.status === "running") ? "running" : "ok";
+  };
+  view.checks[name] = { status: "running" };
+  refresh();
+  try {
+    await work;
+    view.checks[name] = { status: "ok" };
+  } catch (cause) {
+    console.error(`${name} recovery failed`, cause);
+    view.checks[name] = { status: "failed", error_id: cause instanceof Error ? cause.name : "Error" };
+  }
+  refresh();
+}
+
+/** Exit code when the port is taken (EADDRINUSE on Linux); the desktop shell also matches the stderr marker. */
+export const EXIT_PORT_IN_USE = 98;
+
+/**
+ * Default port 8766: the only one the workbench talks to (frontend/src/lib/apiBase.ts). A second
+ * companion on the same port fails with a clear reason instead of a bare crash.
+ */
+export function startHttpServer(store: SqliteCoreStore, port = Number(process.env.OFFERU_TS_PORT || process.env.OFFERU_PORT || 8766), options: ServerOptions = {}): Server {
   const server = createAppServer(store, {}, options);
+  server.on("error", (cause: NodeJS.ErrnoException) => {
+    if (cause.code === "EADDRINUSE") {
+      // "Address already in use" is the marker frontend/src-tauri/src/process_lifecycle.rs looks for.
+      process.stderr.write(`Address already in use: 127.0.0.1:${port} 已被占用（桌面版、offeru start 或另一个本机后端正在运行）。先关掉占用它的进程，或用 OFFERU_TS_PORT 换一个端口。\n`);
+      process.exit(EXIT_PORT_IN_USE);
+    }
+    process.stderr.write(`OfferU 本机后端无法监听 127.0.0.1:${port}：${cause.code ?? cause.message}\n`);
+    process.exit(1);
+  });
   server.listen(port, "127.0.0.1", () => {
     console.log(`OfferU TS backend on http://127.0.0.1:${port} (${dbPath()})`);
   });
@@ -284,6 +325,8 @@ export function startHttpServer(store: SqliteCoreStore, port = Number(process.en
 }
 
 export function main(): void {
+  // Same default as the CLI (paths.ts): never the cwd; the desktop shell always sets it.
+  if (!process.env.OFFERU_DATA_DIR && !process.env.OFFERU_DB_PATH) process.env.OFFERU_DATA_DIR = defaultDataRoot();
   const store = openStore(dbPath());
   const server = startHttpServer(store);
   const shutdown = () => {

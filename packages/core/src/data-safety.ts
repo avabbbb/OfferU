@@ -122,6 +122,8 @@ export type DiagnosticsInput = {
   platform: string;
   storage: string;
   backups: BackupFiles | null | undefined;
+  /** The companion's startup recoveries (/api/health startup_recovery); absent = nothing to recover (web). */
+  startupRecovery?: { status: string; checks: Record<string, unknown>; failed_checks: string[] } | null;
   /** Recent failed Agent runs (id, error, time) — no message content. */
   failedRuns?: Array<{ run_id: string; status: string; error: string; updated_at: string }>;
 };
@@ -143,7 +145,7 @@ export async function diagnosticBundle(store: CoreStore, input: DiagnosticsInput
       storage_mode: input.storage,
       foreign_key_violation_count: integrity.foreign_key_violations.length,
     },
-    startup_recovery: { status: "ok", checks: {}, failed_checks: [] },
+    startup_recovery: input.startupRecovery ?? { status: "ok", checks: {}, failed_checks: [] },
     agent_providers: [],
     durable_failures: {
       status: "ok",

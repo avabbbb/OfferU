@@ -4,7 +4,7 @@ OfferU 的主线后端。一个运行时无关的 Hono 应用（`src/app.ts` 的
 
 | 入口 | 文件 | 存储 | 用途 |
 | --- | --- | --- | --- |
-| Node 伴侣 | `src/server.ts`（127.0.0.1:8767，`OFFERU_TS_PORT`） | SQLite（`records / changes`，沿用 Python 版表结构） | 桌面版 / 本机开发，带本机能力 |
+| Node 伴侣 | `src/server.ts`（127.0.0.1:8766，`OFFERU_TS_PORT`） | SQLite（`records / changes`，沿用 Python 版表结构） | 桌面版 / 本机开发，带本机能力 |
 | 浏览器页面内 | `frontend/src/lib/local/backend.ts` 导入本目录源码 | IndexedDB | 网页版（`VITE_OFFERU_MODE=local-web`） |
 | Cloudflare Worker | `src/worker.ts` + `wrangler.toml` | 无 | 发静态前端 + 无状态模型转发 `/llm-proxy`，其余 `/api/*` 回 501 |
 

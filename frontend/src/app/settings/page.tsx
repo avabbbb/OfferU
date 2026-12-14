@@ -1,5 +1,6 @@
 "use client";
 
+import { keyStorageNote } from "@/lib/keyStorage";
 import "@/styles/settings.css";
 
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -187,7 +188,8 @@ interface SettingsConfigPayload {
 
   vault_status?: {
     available: boolean;
-    error: string;
+    error?: string;
+    backend?: string;
   };
 }
 
@@ -1312,7 +1314,7 @@ export default function SettingsPage() {
         testId="embedded-model-settings"
         note={
           <>
-            {apiDirty ? "配置有未保存的修改。" : "密钥只保存在系统钥匙串。"}
+            {apiDirty ? "配置有未保存的修改。" : keyStorageNote(config?.vault_status?.backend)}
             {LOCAL_WEB && (
               <span data-testid="llm-transport-mode" title={llmTransport === "extension" ? "不支持跨域的模型服务由 OfferU 浏览器扩展直接请求" : "不支持跨域的模型服务经 OfferU 服务器转发（不保存内容）；安装 OfferU 浏览器扩展可直连"}>
                 {" "}跨域通道：{llmTransport === "extension" ? "直连（扩展）" : "代理"}
@@ -1322,7 +1324,7 @@ export default function SettingsPage() {
         }
       >
         {providerPresetError && <p role="alert" className="ou-settings-callout mx-4 my-3" data-tone="red">{providerPresetError}</p>}
-        {config?.vault_status && !config.vault_status.available && <p role="alert" className="ou-settings-callout mx-4 my-3" data-tone="red">系统钥匙串不可用，密钥无法保存：{config.vault_status.error}</p>}
+        {config?.vault_status && !config.vault_status.available && <p role="alert" className="ou-settings-callout mx-4 my-3" data-tone="red">密钥存储不可用，密钥无法保存：{config.vault_status.error}</p>}
         {apiConfigs.length === 0 ? (
           <SettingsItem icon={<Cpu size={16} />} label="还没有连接模型服务" description="添加接口地址和密钥后，会自动获取模型列表。" />
         ) : apiConfigs.map((item) => (

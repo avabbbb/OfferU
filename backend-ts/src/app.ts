@@ -239,6 +239,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
         build_identity: identity,
       });
     }
+    if (deps.startupRecovery) body.startup_recovery = deps.startupRecovery;
     return c.json(body);
   });
 

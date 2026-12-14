@@ -151,6 +151,7 @@ export function registerAgentExtras(app: Hono<AppEnv>): void {
       platform,
       storage: deps.storage,
       backups: deps.backups,
+      startupRecovery: deps.startupRecovery,
     }));
   });
 

@@ -19,14 +19,14 @@ npm --prefix frontend install
 | 目的 | 命令 |
 | --- | --- |
 | 网页版开发（页面内后端，数据在浏览器） | `cd frontend && npx vite --mode local-web --port 7410` |
-| 连本机后端开发 | `cd backend-ts && OFFERU_TS_PORT=8766 npm run dev`，另开 `cd frontend && npm run dev` |
+| 连本机后端开发 | `cd backend-ts && npm run dev`（默认 8766），另开 `cd frontend && npm run dev` |
 | 网页版构建 | `cd frontend && npm run build:web`（产物 `frontend/dist`，自带 Node 内置模块检查） |
 | 桌面 / 普通构建 | `cd frontend && npm run build`；桌面壳 `npm run tauri -- dev` |
 | 本地跑 Worker | `cd backend-ts && npm run build:web && npm run worker:dev` |
 | 部署检查 | `cd backend-ts && npm run worker:dry-run` |
 | CLI | `cd backend-ts && npm run cli -- doctor --byoa`、`npm run cli -- context`、`npm run cli -- batch '[{\"tool\":\"overview\"}]'`、`npm run cli -- tool`、`npm run cli -- tool get --help`、`npm run cli -- recipe resume.tailor` |
 
-非网页版构建的前端固定连 `127.0.0.1:8766`（`frontend/src/lib/apiBase.ts`，刻意不允许指向别的地址），所以本机开发时让 TS 伴侣监听 8766；它默认 8767，避免和已装的桌面版抢端口。网页版开发模式下没有 Worker，所以模型服务商不允许浏览器跨域时，「测试连接」会失败；要完整验证转发，用 `npm run worker:dev`。
+非网页版构建的前端固定连 `127.0.0.1:8766`（`frontend/src/lib/apiBase.ts`，刻意不允许指向别的地址），TS 伴侣默认也监听 8766。桌面版或 `offeru start` 已经占着 8766 时，开发后端会以退出码 98 退出并提示「Address already in use：127.0.0.1:8766 已被占用」，关掉占用的进程即可。网页版开发模式下没有 Worker，所以模型服务商不允许浏览器跨域时，「测试连接」会失败；要完整验证转发，用 `npm run worker:dev`。
 
 伴侣的数据目录：`OFFERU_DATA_DIR`（默认：源码运行是仓库里的 `backend-ts/.data`，与启动目录无关；Lite / 打包运行是系统应用数据目录下的 `com.offeru.app`，与桌面版相同），数据库 `OFFERU_DB_PATH`。开发和测试不要指向真实数据。
 

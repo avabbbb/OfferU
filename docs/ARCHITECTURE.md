@@ -23,7 +23,7 @@ backend-ts/src/routes/    运行时无关的路由模块，每个领域一个文
 backend-ts/src/routes/companion/
                           只在 Node 伴侣上有的适配器和路由（磁盘文件、Playwright、poppler、BOSS CLI、Agent 看板与 Specialties 双向同步、配置文件、邮箱 IMAP/SMTP、7 宿主自愈故障转移 BYOA Super Agent 执行器、SQLite 后台任务账本与常驻调度器）
 backend-ts/src/mcpHttp.ts 零依赖纯 TS 的 Streamable HTTP MCP（2025-03-26 JSON-RPC 2.0）处理器，挂载在 Node 伴侣 `/mcp`，直连 core 工具表与 `offeru://overview` 资源
-backend-ts/src/server.ts  Node 伴侣入口（@hono/node-server，127.0.0.1:8767），组装 SQLite（预处理语句 + 每次读都探测 `PRAGMA data_version`（约 1.5µs）：同进程另一个连接或 `offeru tool` 等别的进程提交的写，下一次读之前就让上层缓存失效，没有时间窗口；`changes(record_id)`、`changes(actor, at)` 两个索引让新 id 与「今天邮箱写了几条」走索引，不再有进程内结果缓存）+ companion 适配器 + `/mcp`
+backend-ts/src/server.ts  Node 伴侣入口（@hono/node-server，127.0.0.1:8766），组装 SQLite（预处理语句 + 每次读都探测 `PRAGMA data_version`（约 1.5µs）：同进程另一个连接或 `offeru tool` 等别的进程提交的写，下一次读之前就让上层缓存失效，没有时间窗口；`changes(record_id)`、`changes(actor, at)` 两个索引让新 id 与「今天邮箱写了几条」走索引，不再有进程内结果缓存）+ companion 适配器 + `/mcp`
 backend-ts/src/cli.ts     offeru-ts CLI（doctor [--byoa] / context / batch / tool / recipe / sync status|now|configure|pair / data export|import / serve / start），外置 Agent 主入口
 backend-ts/src/data-bundle.ts 「导出全部数据」装什么、怎么恢复（运行时无关：网页版、伴侣、CLI 共用）；密钥文件加密在 packages/sync/src/secrets-box.ts
 backend-ts/src/data-folder.ts 数据文件夹和旁边 zip 的磁盘读写（CLI 和伴侣共用）

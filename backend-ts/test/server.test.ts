@@ -1,9 +1,15 @@
+import { spawn } from "node:child_process";
+import { mkdtempSync } from "node:fs";
 import type { Server } from "node:http";
+import { createServer, type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { AppDeps } from "../src/app";
-import { createAppServer } from "../src/server";
+import { createApp, type AppDeps } from "../src/app";
+import type { StartupRecovery } from "../src/app-context";
+import { createAppServer, EXIT_PORT_IN_USE, trackStartupRecovery } from "../src/server";
 import { SqliteCoreStore } from "../src/store";
 
 let store: SqliteCoreStore | null = null;
@@ -146,4 +152,32 @@ describe("TS backend HTTP", () => {
     });
     expect(board.status).toBe(200);
   });
+});
+
+// G1 #14 / #15：端口被占时给出明确原因并以固定退出码退出；/api/health 如实返回启动恢复结果。
+describe("startup recovery and port conflicts", () => {
+  it("/api/health：恢复失败时报 degraded，并列出失败项（不带错误原文）", async () => {
+    const record: StartupRecovery = { status: "ok", checks: {}, failed_checks: [] };
+    await trackStartupRecovery(record, "career_tasks", Promise.resolve([]));
+    await trackStartupRecovery(record, "agent_runs", Promise.reject(new TypeError("secret path /Users/x")));
+    store = new SqliteCoreStore(":memory:");
+    const body = await (await createApp({ store, runtime: "node", storage: "sqlite", startupRecovery: record }).request("/api/health")).json() as { startup_recovery?: StartupRecovery };
+    // 旧代码：Node 的 /api/health 不返回 startup_recovery，「部分后台恢复未完成」横幅永远不会出现。
+    expect(body.startup_recovery).toEqual({ status: "degraded", checks: { career_tasks: { status: "ok" }, agent_runs: { status: "failed", error_id: "TypeError" } }, failed_checks: ["agent_runs"] });
+    expect(JSON.stringify(body)).not.toContain("secret path");
+  });
+  it("端口被占：以退出码 98 退出，stderr 带 Address already in use 标记和原因", async () => {
+    const blocker = createServer();
+    await new Promise<void>((done) => blocker.listen(0, "127.0.0.1", done));
+    const dir = mkdtempSync(join(tmpdir(), "offeru-port-"));
+    const env = { ...process.env, OFFERU_DATA_DIR: dir, OFFERU_DB_PATH: join(dir, "offeru.db"), OFFERU_TS_PORT: String((blocker.address() as AddressInfo).port), NODE_NO_WARNINGS: "1" };
+    const child = spawn(process.execPath, ["--import", "tsx", "src/server.ts"], { cwd: resolve(__dirname, ".."), env, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+    const code = await new Promise<number | null>((done) => child.on("exit", done)).finally(() => blocker.close());
+    // 旧代码：未处理的 EADDRINUSE 直接崩溃（退出码 1，栈里只有小写的 address already in use）。
+    expect(code).toBe(EXIT_PORT_IN_USE);
+    expect(stderr).toContain("Address already in use");
+    expect(stderr).toContain("已被占用");
+  }, 60_000);
 });
