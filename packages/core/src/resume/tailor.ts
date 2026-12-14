@@ -459,7 +459,14 @@ async function measureBody(deps: TailorDeps, body: string, doc: Json): Promise<n
  */
 export function pruneGroundedEvidence(rows: unknown, body: string): Json[] | undefined {
   if (!Array.isArray(rows)) return undefined;
-  const flat = (text: string) => text.replace(/^\s*(?:[-+*•·]|\d+[、.)）])\s*/u, "").replace(/\*\*/g, "").replace(/\s+/g, "");
+  // 比对前去掉列表符号、加粗、空白和全部标点；要点末尾「；身份：团队成员」这类注记正文里本来就不写，也去掉
+  // （2026-12-14 录屏：校级三等奖那条还在简历里，只因带身份后缀被清掉，证据卡 3 → 2）。
+  const flat = (text: string) => text
+    .replace(/^\s*(?:[-+*•·]|\d+[、.)）])\s*/u, "")
+    .replace(/\*\*/g, "")
+    .replace(/[；;，,。]\s*(?:身份|角色|职务|担任)\s*[:：][^；;。\n]*[。]?\s*$/u, "")
+    .replace(/[\s\p{P}\p{S}]+/gu, "")
+    .toLowerCase();
   const lines = body.split("\n").map(flat).filter(Boolean);
   return rows.map((row) => {
     const r = (row && typeof row === "object" ? row : {}) as Json;

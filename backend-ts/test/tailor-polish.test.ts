@@ -15,6 +15,7 @@ import {
   levelConflicts,
   materializeGroundedResumeDoc,
   nowIso,
+  pruneGroundedEvidence,
   runGroundedResumeWorkflow,
   runTailor,
   saveRecord,
@@ -395,5 +396,32 @@ describe("9a. reverted line lists everything else it dropped", () => {
     ]));
     // 「已删掉」那一栏不重复列（界面上它们挂在换回原话那一行下面）
     expect(out.removed).toEqual([]);
+  });
+});
+
+describe("9b. stale evidence pruning ignores punctuation and 身份 suffixes", () => {
+  const AWARD = "- 团队项目「校园二手交易平台」获校级三等奖，我负责市场调研部分（问卷设计与整理）";
+  const body = `${MASTER}\n## 校园经历\n\n${AWARD}\n`;
+  it("bullets still in the resume keep their row, even with a 身份 suffix or different punctuation", () => {
+    const keep = [
+      "团队项目「校园二手交易平台」获校级三等奖，我负责市场调研部分（问卷设计与整理）；身份：团队成员",
+      "参与客服机器人 Prompt 调试，按导师给的评测表每周整理 bad case 并汇总成周报。",
+      "参与客服机器人Prompt调试, 按导师给的评测表每周整理bad case并汇总成周报",
+      "用 Cursor 辅助开发，实现导入教务课表、上课提醒功能，已上线，身边同学在用；角色：独立开发",
+    ];
+    const rows = pruneGroundedEvidence(keep.map((bullet, i) => ({ requirement: `R${i}`, bullet })), body)!;
+    expect(rows.map((r) => r.bullet)).toEqual(keep);
+  });
+  it("bullets no longer in the resume are still cleared (6 → 0)", () => {
+    const stale = [
+      "整理、清洗企业 AI 客服知识库的 FAQ 约 300 条，按业务线打标签后导入知识库",
+      "主导企业 AI 客服知识库项目，知识检索命中率提升 25%",
+      "负责客服机器人 Prompt 调优，建立 bad case 负面案例复盘机制",
+      "独立完成工单自动分类、知识库检索结果展示 2 份 PRD，推动方案上线",
+      "搭建工作流编排，团队项目获校级二等奖；身份：团队负责人",
+      "用 Cursor 辅助开发课表小程序，覆盖 500+ 名同学；身份：独立开发者",
+    ];
+    const rows = pruneGroundedEvidence(stale.map((bullet, i) => ({ requirement: `S${i}`, bullet })), body)!;
+    expect(rows.filter((r) => r.bullet)).toHaveLength(0);
   });
 });
