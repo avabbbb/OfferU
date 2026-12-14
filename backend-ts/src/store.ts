@@ -1,9 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 
-import { recordRow } from "@offeru/core";
+import { INITIAL_DATASET_ID, recordRow } from "@offeru/core";
 import type {
   ChangeRow,
   CoreStore,
@@ -62,6 +63,8 @@ CREATE TABLE IF NOT EXISTS acquisition_source_state (
   last_attempt_at TEXT,
   last_success_at TEXT,
   updated_at TEXT NOT NULL);
+-- dataset_id：replaceAll（全清 / 恢复）后换新，同步据此丢弃旧基线；id_floor：被整库替换掉的最大 id，之后的新 id 从它之上开始
+CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
 function decode(value: string | null): Json | null {
@@ -342,9 +345,17 @@ export class SqliteCoreStore implements CoreStore {
     return { records, changes };
   }
 
-  /** Restore: run inside transaction() so a failed insert leaves the old data. */
+  /**
+   * Restore: run inside transaction() so a failed insert leaves the old data. Ids that existed
+   * before are never handed out again (old conv_job_<id> chats must not land on a new job), and
+   * the dataset id changes so sync starts a fresh baseline instead of pushing deletions.
+   */
   async replaceAll(rows: DataRows): Promise<void> {
+    const floor = this.nextRecordId() - 1;
     this.db.exec("DELETE FROM records; DELETE FROM changes;");
+    const meta = this.stmt("INSERT INTO store_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value");
+    meta.run("id_floor", String(floor));
+    meta.run("dataset_id", randomUUID());
     const record = this.stmt("INSERT INTO records(id, type, job_id, data, created_at, updated_at) VALUES (?,?,?,?,?,?)");
     for (const row of rows.records) record.run(row.id, row.type, row.job_id, JSON.stringify(row.data), row.created_at, row.updated_at);
     const change = this.stmt("INSERT INTO changes(id, at, actor, summary, type, record_id, before, after, undone_at, op) VALUES (?,?,?,?,?,?,?,?,?,?)");
@@ -353,6 +364,11 @@ export class SqliteCoreStore implements CoreStore {
         row.before === null ? null : JSON.stringify(row.before), row.after === null ? null : JSON.stringify(row.after), row.undone_at, row.op ?? null);
     }
     this.invalidateAll();
+  }
+
+  async datasetId(): Promise<string> {
+    const row = this.stmt("SELECT value FROM store_meta WHERE key='dataset_id'").get() as { value: string } | undefined;
+    return row?.value ?? INITIAL_DATASET_ID;
   }
 
   /** /api/agent/data/safety/integrity: SQLite's own checks (Python check_database_integrity). */
@@ -378,7 +394,8 @@ export class SqliteCoreStore implements CoreStore {
   /** saveRecord 在写事务里调用；MAX 与随后的 INSERT 之间没有 await，看到的是同一份数据库。 */
   private nextRecordId(): number {
     const row = this.stmt(
-      "SELECT MAX(m) AS m FROM (SELECT MAX(id) AS m FROM records UNION ALL SELECT MAX(record_id) AS m FROM changes)",
+      "SELECT MAX(m) AS m FROM (SELECT MAX(id) AS m FROM records UNION ALL SELECT MAX(record_id) AS m FROM changes"
+      + " UNION ALL SELECT CAST(value AS INTEGER) AS m FROM store_meta WHERE key='id_floor')",
     ).get() as { m: number | null };
     return Number(row.m ?? 0) + 1;
   }

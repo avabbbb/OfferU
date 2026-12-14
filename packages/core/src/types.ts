@@ -94,6 +94,9 @@ export type PutOptions = {
 export type RecordRow = { id: number; type: RecordType; job_id: number | null; data: Json; created_at: string; updated_at: string };
 export type DataRows = { records: RecordRow[]; changes: ChangeRow[] };
 
+/** datasetId() of a store whose data was never replaced as a whole (and of sync state saved before datasets existed). */
+export const INITIAL_DATASET_ID = "initial";
+
 export interface CoreStore {
   all(type: RecordType, jobId?: number | null): Promise<StoredRecord[]>;
   get(type: RecordType, id: number): Promise<StoredRecord | null>;
@@ -116,6 +119,12 @@ export interface CoreStore {
   dumpAll?(): Promise<DataRows>;
   /** Optional: delete every record and change, then insert these rows as-is (ids kept). Called inside transaction(). Needed for restore. */
   replaceAll?(rows: DataRows): Promise<void>;
+  /**
+   * Optional: which dataset the store holds. replaceAll (full reset, restore) switches to a new one,
+   * so a sync baseline taken over the old data is never reused (see @offeru/sync loadState).
+   * INITIAL_DATASET_ID until the first replaceAll. Stores with replaceAll should implement it.
+   */
+  datasetId?(): Promise<string>;
   /** Optional: engine-level check (SQLite PRAGMA integrity_check / foreign_key_check / user_version). */
   checkIntegrity?(): Promise<{ integrity_check: string[]; foreign_key_violations: unknown[][]; user_version: number }>;
   /**

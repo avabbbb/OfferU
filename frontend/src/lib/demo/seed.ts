@@ -7,6 +7,8 @@ export type DemoState = {
   nextChangeId: number;
   records: StoredRecord[];
   changes: ChangeRow[];
+  /** CoreStore.datasetId(): set by replaceAll (full reset / restore) so sync drops its old baseline. */
+  dataset?: string;
 };
 
 const day = (offset: number): string => {

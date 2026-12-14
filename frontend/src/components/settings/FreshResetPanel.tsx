@@ -87,14 +87,15 @@ function FreshResetPanelContent() {
   const canReset = !!identity?.data_root && !status?.pending_restore && confirmationText === CONFIRMATION_TEXT;
 
   const scope: Array<[string, string]> = [
-    ["清理范围", "Profile、岗位、简历、投递、面试、待确认的职业建议和后台任务；OfferU 内的对话 / Agent 执行记录、运行文件、导出物及旧岗位 / 简历搜索索引。"],
-    ["保留对象", "本地配置、系统钥匙串与模型密钥、连接账号元数据、已安装 Skill、OfferU 数据目录外的源简历和外部 Agent Memory、审计及全部备份。"],
-    ["恢复方式", "执行前自动创建 SQLite 一致性备份，并把受管文件与 Agent session 一并归档；之后可在上方「备份与恢复」选择备份恢复。"],
+    ["清理范围", "Profile、岗位、简历、投递、面试、记忆、事项与全部改动记录。"],
+    ["保留对象", "OfferU 内的对话 / Agent 执行记录、后台任务、上传附件和导出物（新建的岗位不会复用旧编号，旧对话不会挂到新岗位上）；本地配置与模型密钥、连接账号、已安装 Skill 和全部备份。"],
+    ["开了同步时", "云端数据不会被删：下次同步会按内容重新对齐，把云端的记录取回本机。要连云端一起清空，先在「同步」里断开或换一个存储桶。"],
+    ["恢复方式", "执行前自动备份全部记录和改动记录；之后可在上方「备份与恢复」选择这份备份恢复。"],
   ];
 
   return (
     <div className="ou-settings-item-body px-4 pb-4" data-testid="fresh-reset-panel">
-      <p className="ou-settings-item-desc">创建可恢复备份后，清空当前 OfferU 职业工作区和本机运行上下文，再回到空白首次建档。</p>
+      <p className="ou-settings-item-desc">创建可恢复备份后，清空当前 OfferU 的职业数据，再回到空白首次建档。</p>
       <dl className="ou-settings-kv ou-settings-kv--flush">
         <div>
           <dt>当前数据位置</dt>

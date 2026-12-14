@@ -12,7 +12,7 @@
 //      write the index, CAS refs/latest (If-Match). Lost the race -> back to 2
 //   5. release the lock, save state (new base = merged snapshot)
 
-import { type CoreStore, type Json, type RecordType, type StoredRecord, TYPE_LABEL, label, plain } from "../../core/src/index";
+import { type CoreStore, INITIAL_DATASET_ID, type Json, type RecordType, type StoredRecord, TYPE_LABEL, label, plain } from "../../core/src/index";
 
 import { canonicalJson, fromUtf8, randomId, utf8 } from "./bytes";
 import type { BlobStore } from "./blobstore";
@@ -271,12 +271,20 @@ export class SyncEngine {
 
   private async loadState(repo: RemoteRepo | null): Promise<SyncState> {
     const saved = await this.options.state.load();
-    let state = saved ?? emptyState(randomId(8));
+    const dataset = this.options.store.datasetId ? await this.options.store.datasetId() : INITIAL_DATASET_ID;
+    let state: SyncState = saved ?? { ...emptyState(randomId(8)), dataset };
+    let changed = !saved;
+    if ((state.dataset ?? INITIAL_DATASET_ID) !== dataset) {
+      // The local data was reset or restored from a backup: what the base remembers is not a
+      // local deletion. Keep the device and repo, drop base + id map, match by content again.
+      state = { ...emptyState(state.device), repo_id: state.repo_id, location: state.location, dataset };
+      changed = true;
+    }
     if (repo && (state.repo_id !== repo.repoId || state.location !== this.options.blobs.location)) {
       // New or re-created bucket: start over (records are matched by content on first sync).
-      state = { ...emptyState(state.device), repo_id: repo.repoId, location: this.options.blobs.location };
+      state = { ...emptyState(state.device), repo_id: repo.repoId, location: this.options.blobs.location, dataset };
     }
-    if (!saved) await this.options.state.save(state);
+    if (changed) await this.options.state.save(state);
     return state;
   }
 

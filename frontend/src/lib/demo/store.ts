@@ -1,7 +1,7 @@
 import localforage from "localforage";
 
 import { buildDemoState, type DemoState } from "./seed";
-import { CoreError, recordRow } from "@offeru/core";
+import { CoreError, INITIAL_DATASET_ID, recordRow } from "@offeru/core";
 import type { ChangeRow, CoreStore, DataRows, Json, PutOptions, RecordType, StoredRecord } from "@offeru/core";
 
 const STATE_KEY = "offeru-demo-state:v1";
@@ -292,9 +292,15 @@ export class BrowserDemoStore implements CoreStore {
     state.records = rows.records.map((row) => ({ ...clone(row.data), id: row.id, type: row.type, job_id: row.job_id, created_at: row.created_at, updated_at: row.updated_at }));
     state.changes = clone(rows.changes);
     const top = Math.max(0, ...rows.records.map((row) => row.id), ...rows.changes.map((row) => row.record_id));
-    state.nextRecordId = top + 1;
+    // Ids handed out before the reset / restore are never reused (old chats keyed by a job id).
+    state.nextRecordId = Math.max(state.nextRecordId, top + 1);
     state.nextChangeId = Math.max(0, ...rows.changes.map((row) => row.id)) + 1;
+    state.dataset = crypto.randomUUID();
     this.bump();
+  }
+
+  async datasetId(): Promise<string> {
+    return this.current().dataset ?? INITIAL_DATASET_ID;
   }
 
   /** Replace the entire demo state, e.g. after importing a portable data package. */

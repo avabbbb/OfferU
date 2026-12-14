@@ -13,7 +13,7 @@
 
 import { LruCache, Singleflight, bumpStoreEpoch, epochCached, getStoreEpoch } from "./concurrency";
 import { RECORD_TYPES, label } from "./labels";
-import type { ChangeRow, CoreStore, DataRows, Json, PutOptions, RecordType, StoredRecord } from "./types";
+import { INITIAL_DATASET_ID, type ChangeRow, type CoreStore, type DataRows, type Json, type PutOptions, type RecordType, type StoredRecord } from "./types";
 import { recordRow } from "./data";
 
 export interface HotCacheMetrics {
@@ -345,6 +345,10 @@ export class HotCachedCoreStore implements CoreStore {
     bumpStoreEpoch(this.inner);
     this.syncedInnerEpoch = getStoreEpoch(this.inner);
     this.syncedExternalVersion = this.inner.externalVersion?.() ?? 0;
+  }
+
+  datasetId(): Promise<string> {
+    return this.inner.datasetId ? this.inner.datasetId() : Promise.resolve(INITIAL_DATASET_ID);
   }
 
   checkIntegrity() {

@@ -100,7 +100,14 @@ export async function freshLocalReset(store: CoreStore, files: BackupFiles | nul
     deleted,
     deleted_total_rows: before.records.length + before.changes.length,
     workspace_reinitialized: true,
-    file_cleanup_complete: true,
+    // Only records and changes are removed: Agent conversations, background tasks, uploads and
+    // exports stay (FreshResetPanel says so). Ids are never reused, so old chats keyed by a job id
+    // do not attach to a new job.
+    file_cleanup_complete: false,
+    kept: ["agent_conversations", "background_tasks", "files", "exports", "settings", "backups"],
+    // replaceAll switched the store's dataset: the next sync re-matches by content and does not
+    // delete anything in the bucket (cloud records come back on the next sync).
+    sync_baseline_reset: Boolean(store.datasetId),
     backup: { backup_id: backup.backup_id, created_at: backup.created_at, size_bytes: backup.size_bytes },
   };
 }
