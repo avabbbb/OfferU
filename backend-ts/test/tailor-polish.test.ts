@@ -304,3 +304,30 @@ describe("6. sentence check adds no unrelated bold headline", () => {
     }
   });
 });
+
+// ---------- 7. 评估结论与分数矛盾 ----------
+
+describe("7. evaluation verdict vs score", () => {
+  const llmWith = (breakdown: Record<string, number>, verdict: string): LlmClient => ({
+    provider: "deepseek", model: "fake",
+    async chat() {
+      return JSON.stringify({ breakdown, reasons: ["a", "b", "c"], greeting: "", markdown: `# 结论\n这是 AI Agent 产品日常实习，${verdict}：有一段 AI 客服实习。[inference S2]\n> 风险：缺工具调用经历。[gap]\n## 岗位摘要\n- x [official S1]` });
+    },
+  });
+  const job = { id: 1, company: "字节跳动", title: "AI Agent产品实习生", jd: "负责 AI Agent 产品", url: "https://jobs.bytedance.com/x" };
+  it("a low score whose conclusion says 可以投 gets a visible note; consistent ones do not", async () => {
+    const low = await evaluateJob(llmWith({ hard: 18, core: 14, evidence: 8, industry: 8, expression: 8 }, "可以投"), "林测试", job);
+    expect(low?.score).toBe(56);
+    expect(low?.markdown).toMatch(/分数与结论不一致：总分 56/);
+    for (const [breakdown, verdict] of [
+      [{ hard: 22, core: 26, evidence: 16, industry: 12, expression: 9 }, "建议优先投"],
+      [{ hard: 20, core: 20, evidence: 12, industry: 10, expression: 8 }, "可以投"],
+      [{ hard: 10, core: 10, evidence: 6, industry: 6, expression: 4 }, "不建议投"],
+      [{ hard: 18, core: 14, evidence: 8, industry: 8, expression: 8 }, "可以投但不优先，先补经历再看是否值得"],
+    ] as Array<[Record<string, number>, string]>) {
+      const out = await evaluateJob(llmWith(breakdown, verdict), "林测试", job);
+      if (verdict.startsWith("可以投但")) expect(out?.markdown).toMatch(/分数与结论不一致/);
+      else expect(out?.markdown, verdict).not.toMatch(/分数与结论不一致/);
+    }
+  });
+});

@@ -305,6 +305,32 @@ export function applyYearsGate(result: JobEvaluation, parts: RubricParts | null,
   return { ...result, score: 85, markdown: `${note}\n\n${result.markdown}` };
 }
 
+/** 「# 结论」那句话里的建议档位；读不出来返回 null。「不优先」不算「优先投」。 */
+export function conclusionVerdict(markdown: string): "优先投" | "可以投" | "不建议投" | null {
+  const head = markdown.split(/^#\s*结论\s*$/m)[1] ?? "";
+  const line = head.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+  if (/不建议|不推荐|暂不投|先别投/.test(line)) return "不建议投";
+  if (/优先投/.test(line) && !/不优先/.test(line)) return "优先投";
+  if (/可以投|值得投|建议投/.test(line)) return "可以投";
+  return null;
+}
+
+/** 总分按口径对应的档位（JOB_EVAL_PROMPT：80 以上优先投，60–79 可以投，60 以下不建议）。 */
+export const scoreVerdict = (score: number): "优先投" | "可以投" | "不建议投" => (score >= 80 ? "优先投" : score >= 60 ? "可以投" : "不建议投");
+
+/**
+ * 结论和分数对不上（2026-12-14 真实评测：56 分写「可以投」）就在报告最前面写明，不改模型原话：
+ * 分数是系统按分项相加的，结论是模型的一句话，用户投前看「逐条匹配」自己判断。
+ */
+export function flagVerdictMismatch(result: JobEvaluation): JobEvaluation {
+  const said = conclusionVerdict(result.markdown);
+  const band = scoreVerdict(result.score);
+  if (!said || said === band) return result;
+  const note = `> 分数与结论不一致：总分 ${result.score}（按评分口径是「${band}」），结论写的是「${said}」。分数由系统按分项相加，结论是模型的判断；投前对照「逐条匹配」再决定。`;
+  // 紧挨「# 结论」放（硬门槛封顶说明这类系统注记留在最前面）。
+  return { ...result, markdown: result.markdown.replace(/^#\s*结论\s*$/m, (heading) => `${note}\n\n${heading}`) };
+}
+
 /** One LLM call → normalized evaluation, or null when the model gave nothing usable. */
 export async function evaluateJob(llm: LlmClient, profileText: string, job: Rec, signal?: AbortSignal, gate?: YearsGate | null, skills: readonly SelectedSkill[] = []): Promise<JobEvaluation | null> {
   const [, where] = sourceFact(job);
@@ -314,6 +340,6 @@ export async function evaluateJob(llm: LlmClient, profileText: string, job: Rec,
   );
   const parsed = extractJson(raw ?? "");
   const result = normalizeEvaluation(parsed, job, where);
-  if (!result || !gate) return result;
-  return applyYearsGate(result, rubricBreakdown(isObject(parsed) ? parsed.breakdown : null), gate);
+  if (!result) return result;
+  return flagVerdictMismatch(gate ? applyYearsGate(result, rubricBreakdown(isObject(parsed) ? parsed.breakdown : null), gate) : result);
 }
