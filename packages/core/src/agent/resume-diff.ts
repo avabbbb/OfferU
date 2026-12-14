@@ -396,7 +396,8 @@ export async function buildGroundedResumeDiff(
 
           const cleanedMem = focusedClause.replace(/^在[^，,]+中/, "").trim();
           const hasStructuredHead = STRUCTURED_HEAD_RE.test(beforeText);
-          const candidateFull = hasStructuredHead || !topSkill ? cleanedMem : `**${topSkill}**：${cleanedMem}`;
+          // 不给要点加「**JD 能力名**：」前缀：那是 JD 目录里的词，不是用户做过的事（2026-12-14 评测：「评测基准与零编造质量门控：」）。
+          const candidateFull = cleanedMem;
 
           if (
             !alreadyUsedMem
@@ -425,14 +426,8 @@ export async function buildGroundedResumeDiff(
               usedMemoryIds.add(bestMem.id);
               continue;
             }
-            const cleanedBefore = cleanWeakPhrases(beforeText);
-            const distinctSkill = matchedSkills.find((s) => !usedAfterTexts.has(`__skill__:${s}`)) ?? topSkill;
-            if (distinctSkill) usedAfterTexts.add(`__skill__:${distinctSkill}`);
-            afterText = !distinctSkill
-              ? cleanedBefore
-              : cleanedBefore.startsWith("围绕")
-                ? `${cleanedBefore}（对齐 ${distinctSkill} 标准）`
-                : `**${distinctSkill}**：${cleanedBefore}`;
+            // 原句已经干净：只去空泛词，不再贴「**能力名**：」前缀或「（对齐 X 标准）」后缀；没东西可改就不出这条。
+            afterText = cleanWeakPhrases(beforeText);
             quadrant = "partial_match";
             quadrantLabel = "精准对齐 JD 关键词";
             scoreGain = 5;

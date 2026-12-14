@@ -109,3 +109,28 @@ describe("4. role intelligence tiers", () => {
     expect(classifyBenchmarkTier("某公司 · 高级产品经理", "")).toBe("+1");
   });
 });
+
+// ---------- 6. 逐句体检不加空泛加粗前缀 ----------
+
+describe("6. sentence check adds no unrelated bold headline", () => {
+  it("no hunk gains a **…**： prefix the original bullet did not have", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    stores.push(store);
+    const { job } = await seedLin(store, { jd: "负责 Agent 评测基准与零编造质量门控，搭建评测数据集；Prompt 工程；数据分析；用户研究。" });
+    const resume = {
+      version: 1,
+      basics: { name: "林测试" },
+      sections: [{ id: "s1", type: "internship", title: "实习经历", items: [{ id: "i1", title: "南岭云智科技有限公司（虚构）", subtitle: "AI 产品实习生", bullets: [
+        "参与客服机器人 Prompt 调试，每周整理 bad case",
+        "协助撰写需求文档",
+        "跟进测试环境问题",
+      ] }] }],
+    };
+    const doc = await saveRecord(store, { type: "doc", data: { kind: "resume", title: "林测试", resume } }, ctx());
+    const preview = await buildGroundedResumeDiff(store, { docId: doc.record.id, jobId: job.id });
+    for (const hunk of preview.hunks) {
+      expect(hunk.after_text).not.toMatch(/^\*\*[^*]+\*\*[：:]/);
+      expect(hunk.after_text).not.toMatch(/（对齐 .+ 标准）$/);
+    }
+  });
+});
