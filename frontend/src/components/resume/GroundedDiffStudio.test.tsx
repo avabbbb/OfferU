@@ -47,8 +47,10 @@ describe("GroundedDiffStudio original-resume preservation confirmation", () => {
         passed: true,
         total_hunks: 1,
         cited_hunks: 1,
-        blocked_hallucinations: 0,
+        blocked_hallucinations: 1,
         ai_fluff_cleaned: 1,
+        factuality_score: 50,
+        checked_hunks: 2,
       },
       role_intelligence: {
         common_ground: [],
@@ -89,11 +91,14 @@ describe("GroundedDiffStudio original-resume preservation confirmation", () => {
 
     fireEvent.click(screen.getByTestId("open-diff-studio-btn"));
     await screen.findByTestId("diff-accept-all-btn");
+    // 忠实度来自真实核对：2 条候选拦下 1 条，不再写死 100%
+    expect(screen.getByText(/事实核对通过 50%（拦下 1 条/)).toBeInTheDocument();
+    expect(screen.queryByText(/事实忠实度 100%/)).toBeNull();
 
     // Clicking apply MUST NOT mutate immediately — confirmation dialog must appear first!
     fireEvent.click(screen.getByTestId("diff-accept-all-btn"));
     expect(applyMock).not.toHaveBeenCalled();
-    expect(await screen.findByText(/先保护原版：另存岗位定制副本再写入/)).toBeInTheDocument();
+    expect(await screen.findByText(/写进岗位定制版，原版不动/)).toBeInTheDocument();
 
     // Confirming calls applyResumeDiff with preserveOriginal: true and forwards the cloned doc_id
     fireEvent.click(screen.getByTestId("diff-confirm-apply"));
@@ -106,6 +111,7 @@ describe("GroundedDiffStudio original-resume preservation confirmation", () => {
           item_id: "w1",
           bullet_index: 0,
           after_text: "主导玩家社区反馈聚类与防 OOC 策略运营。",
+          before_text: "参与了部分社区运营工作。",
         },
       ],
       { jobId: 9, preserveOriginal: true },

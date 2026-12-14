@@ -23,6 +23,7 @@ import { type Doc, type Job, type Memory, type Profile, tool, useTool, write } f
 import { resumeFromProfile } from "@/lib/resumeDraft";
 import { emptyResume, locatePath, normalizeResume, type Resume } from "@/lib/resumeModel";
 import { resumeToText } from "@/lib/resumeText";
+import { saveErrorText, useBeforeUnload } from "@/lib/saveGuard";
 import { PageError, PageLoading } from "@/components/layout/PageState";
 import { type FitOutcome, fitOnePage, resolveStyle, type ResumeStyle } from "@/lib/resumeStyle";
 import "@/styles/resume-editor.css";
@@ -89,6 +90,9 @@ function Editor({ doc, docs, jobs, photo, onCopy, onCreate }: {
   const [fitting, setFitting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [tailoring, setTailoring] = useState(false);
+  // 自动保存失败：停在「没存上 · 重试」，不再永远「保存中…」；改动留在本地，重试或继续编辑都会再存。
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
   const outerResume = JSON.stringify(doc.resume ?? null);
   const outerStyle = JSON.stringify([doc.style ?? null, doc.template ?? null]);
 
@@ -99,18 +103,36 @@ function Editor({ doc, docs, jobs, photo, onCopy, onCreate }: {
   useEffect(() => {
     if (saved) return;
     const t = setTimeout(async () => {
-      await tool("save", { type: "doc", id: doc.id, data: { resume } });
+      try {
+        await tool("save", { type: "doc", id: doc.id, data: { resume } });
+      } catch (error) {
+        setSaveError(saveErrorText(error));
+        return;
+      }
+      setSaveError(null);
       if (latest.current === resume) setSaved(true);
       refreshOverview();
     }, 800);
     return () => clearTimeout(t);
-  }, [resume, saved]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [resume, saved, retryTick]); // eslint-disable-line react-hooks/exhaustive-deps
   // 排版停顿 500ms 后整份 style 存一次（更新要传完整对象）。
   useEffect(() => {
     if (styleSaved) return;
-    const t = setTimeout(async () => { await tool("save", { type: "doc", id: doc.id, data: { style } }); setStyleSaved(true); refreshOverview(); }, 500);
+    const t = setTimeout(async () => {
+      try {
+        await tool("save", { type: "doc", id: doc.id, data: { style } });
+      } catch (error) {
+        setSaveError(saveErrorText(error));
+        return;
+      }
+      setSaveError(null);
+      setStyleSaved(true);
+      refreshOverview();
+    }, 500);
     return () => clearTimeout(t);
-  }, [style, styleSaved]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [style, styleSaved, retryTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 有没存上的改动时关页面 / 刷新先提醒。
+  useBeforeUnload(!saved || !styleSaved);
 
   // 顶栏「保存」、导出、分享之前：把还在等停顿的改动立刻存下（存完对应的定时器在 effect 清理里取消）。
   const latestStyle = useRef(style);
@@ -126,7 +148,13 @@ function Editor({ doc, docs, jobs, photo, onCopy, onCreate }: {
       pending.push(tool("save", { type: "doc", id: doc.id, data: { style: snap } }).then(() => { if (latestStyle.current === snap) setStyleSaved(true); }));
     }
     if (!pending.length) return;
-    await Promise.all(pending);
+    try {
+      await Promise.all(pending);
+      setSaveError(null);
+    } catch (error) {
+      setSaveError(saveErrorText(error));
+      throw error;
+    }
     refreshOverview();
   };
 
@@ -213,7 +241,14 @@ function Editor({ doc, docs, jobs, photo, onCopy, onCreate }: {
             )}
           </div>
           <p className="rz-meta">
-            <span className="rs-saved" data-pending={allSaved ? undefined : ""} aria-live="polite">{allSaved ? "已保存" : "保存中…"}</span>
+            {saveError && !allSaved ? (
+              <span className="rs-saved" data-failed="" role="alert">
+                {saveError}
+                <button type="button" className="rz-lock-link" onClick={() => setRetryTick((n) => n + 1)}>重试</button>
+              </span>
+            ) : (
+              <span className="rs-saved" data-pending={allSaved ? undefined : ""} aria-live="polite">{allSaved ? "已保存" : "保存中…"}</span>
+            )}
             {isOriginalMaster ? (
               <>
                 <span className="rz-lock-badge" data-locked={originalLocked ? "true" : "false"} data-testid="original-lock-badge">

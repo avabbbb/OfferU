@@ -1038,6 +1038,8 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
         item_id: String(e.item_id ?? ""),
         bullet_index: Math.trunc(Number(e.bullet_index ?? -1)),
         after_text: String(e.after_text ?? ""),
+        // 按原句定位（不只看下标）：预览之后插删过要点也不会改到另一句上。
+        ...(typeof e.before_text === "string" ? { before_text: e.before_text } : {}),
       }));
     if (!edits.length) throw new CoreError("请至少勾选 1 条改动再写入简历", "invalid");
     const jobId = body.job_id != null && body.job_id !== "" ? positiveIdParam(String(body.job_id), "job_id") : null;

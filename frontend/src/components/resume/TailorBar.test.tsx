@@ -8,10 +8,11 @@ vi.mock("@/lib/core", async (importOriginal) => ({
 vi.mock("@/lib/tailor", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/tailor")>()),
   tailorResume: vi.fn(),
+  commitTailor: vi.fn(),
 }));
 
 import { tool, type Job } from "@/lib/core";
-import { tailorResume, type TailorEdit, type TailorEvent } from "@/lib/tailor";
+import { commitTailor, tailorResume, type TailorEdit, type TailorEvent } from "@/lib/tailor";
 import { TailorBar } from "./TailorBar";
 
 const save = vi.mocked(tool);
@@ -68,19 +69,37 @@ describe("TailorBar", () => {
     expect(screen.getByRole("button", { name: "是真的，存进档案" })).toBeInTheDocument();
   });
 
-  it("改完显示核对结果：数字找不到出处红字，拔高说法「留意」", async () => {
+  it("改完先预览不写库：数字找不到出处时拦下、不能确认；没问题的版本点「确认写入」才写", async () => {
+    const commit = vi.mocked(commitTailor);
     const checks = {
       block: [{ line: "- 日活 5 万", kind: "number", detail: "档案和原简历里找不到：5 万" }],
       warn: [{ line: "- 全网首个", kind: "claim", detail: "来源里没有这个说法：全网、首个" }],
       unchecked: "",
     };
-    run.mockImplementation(async (_doc, _job, _signal, onEvent) => { onEvent({ ...done(41), checks } as TailorEvent); });
+    const preview = (blocked: boolean): TailorEvent => ({
+      type: "preview", target_doc_id: 41, base_body: "# 张三\n", body: "# 张三\n\n## 经历\n\n- 日活 5 万\n", pages: 1,
+      rounds: [], notes: {}, grounding: [], asks: [], checks: blocked ? checks : { ...checks, block: [] }, blocked, review_only: false,
+    });
+    run.mockImplementationOnce(async (_doc, _job, _signal, onEvent) => { onEvent(preview(true)); });
     const onDone = vi.fn(async () => undefined);
     render(<TailorBar docId={41} jobId={3} jobs={jobs} disabled={false} onDone={onDone} />);
 
     fireEvent.click(screen.getByRole("button", { name: "按岗位改写" }));
-    expect(await screen.findByText(/「- 日活 5 万」档案和原简历里找不到：5 万，投之前请改掉或补进档案/)).toBeInTheDocument();
+    expect(await screen.findByText(/「- 日活 5 万」档案和原简历里找不到：5 万，请改掉或补进档案/)).toBeInTheDocument();
     expect(screen.getByText(/留意：「- 全网首个」来源里没有这个说法/)).toBeInTheDocument();
-    expect(screen.getByText(/只提醒，简历没动/)).toBeInTheDocument();
+    expect(screen.getByText(/事实守卫拦下了，不能写入；简历没动/)).toBeInTheDocument();
+    expect(screen.queryByText(/只提醒，简历没动/)).toBeNull();
+    expect(screen.getByRole("button", { name: "确认写入" })).toBeDisabled();
+    expect(onDone).not.toHaveBeenCalled();
+
+    run.mockImplementationOnce(async (_doc, _job, _signal, onEvent) => { onEvent(preview(false)); });
+    commit.mockResolvedValue({ doc_id: 41, change_id: 9 });
+    fireEvent.click(screen.getByRole("button", { name: "按岗位改写" }));
+    await screen.findByText(/简历还没动：看一眼下面的终稿/);
+    expect(commit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "确认写入" }));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith(41));
+    expect(commit).toHaveBeenCalledWith(41, 3, expect.objectContaining({ type: "preview", base_body: "# 张三\n" }));
+    expect(await screen.findByText(/已写入，可在最近改动里撤销/)).toBeInTheDocument();
   });
 });

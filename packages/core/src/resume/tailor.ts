@@ -2,6 +2,8 @@
 //
 // 起草是一次流式调用，边写边推给前端；审稿是另一次独立的模型调用，输出 {old, new, reason, category} 修改清单，
 // 修订按 old 精确替换。只有跑完才写库（一条可撤销的「Agent」改动）；超时、取消、起草出错、格式不对都不动简历。
+// 事实守卫（checkResumeFacts 的 block：档案和原简历里找不到的数字）命中就不写库，只把草稿交回去。
+// preview 模式（简历页用）：跑完只出 preview 事件，不写库；用户看过、点确认后由 commitTailor 再核一遍事实才写。
 // 主简历（没关联岗位）不被覆盖：结果写进这个岗位的定制简历，没有就新建一份。同一份简历同时只跑一个改写。
 //
 // Everything runtime-specific is injected (TailorDeps): the store, the LLM, an optional streaming draft,
@@ -21,6 +23,8 @@ import {
   type RoleIntelligenceSpec,
 } from "../agent/role-intelligence";
 import { NO_MODEL_HINT } from "../llm-runtime";
+import { classifyLlmError, isFatalLlmError } from "../llm-error-kind";
+import { CoreError } from "../types";
 import { resumeFromMarkdown, type Resume } from "./model";
 import { pyStr, truthy } from "./py";
 import { resumeDocHtml, type FileSource } from "./render";
@@ -93,8 +97,22 @@ export type TailorEvent =
     /** 这次用到的用户技能（名字、版本、为什么选中）；没用技能时没有这个字段。 */
     skills_used?: SkillUsage[];
   }
-  /** `draft`: a finished body that was not saved (the inputs changed meanwhile), so the page can offer it. */
-  | { type: "error"; message: string; draft?: string; conflict?: boolean };
+  /**
+   * preview 模式的终点：终稿和核对结果，没写库。target_doc_id 是确认后会写进的那份（null = 新建岗位定制版），
+   * base_body 是它此刻的正文（确认时原样带回，用来发现期间被改过）。blocked = 事实守卫命中，不能确认写入。
+   */
+  | {
+    type: "preview"; target_doc_id: number | null; base_body: string | null; body: string; pages: number | null;
+    rounds: TailorRound[]; notes: Record<string, string>; asks: TailorAsk[]; checks: TailorChecks;
+    timings: Record<string, number>; grounding: TailorEdit[]; blocked: boolean; review_only: boolean;
+    role_intelligence?: TailorRoleIntelligenceSummary | null; role_intelligence_doc_id?: number | null;
+    skills_used?: SkillUsage[];
+  }
+  /**
+   * `draft`: a finished body that was not saved (the inputs changed meanwhile, or the fact guard blocked it), so the
+   * page can offer it. `blocked` + `checks`: the fact guard found numbers with no source; nothing was written.
+   */
+  | { type: "error"; message: string; draft?: string; conflict?: boolean; blocked?: boolean; checks?: TailorChecks };
 
 export type DraftStream = (messages: LlmMessage[], signal?: AbortSignal) => AsyncIterable<string>;
 
@@ -216,7 +234,7 @@ function llmAsEngine(llm: LlmClient): ReasoningEngine {
       const t0 = Date.now();
       const text = await llm.chat(
         [{ role: "system", content: req.systemPrompt }, { role: "user", content: req.userPrompt }],
-        { maxTokens: req.maxTokens ?? 1800, json: Boolean(req.expectJson) },
+        { maxTokens: req.maxTokens ?? 1800, json: Boolean(req.expectJson), throwOnError: true },
       );
       return {
         text: String(text ?? "").trim(),
@@ -383,6 +401,25 @@ function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 const running = new WeakMap<CoreStore, Set<number>>();
+// Role Intelligence 失败的岗位（store → job id → 时间）：10 分钟内不再整套重跑（5 次搜索 + 抓页 + 一次模型）。
+const RI_RETRY_MS = 10 * 60_000;
+const riFailed = new WeakMap<CoreStore, Map<number, number>>();
+const riFailedRecently = (store: CoreStore, jobId: number): boolean => {
+  const at = riFailed.get(store)?.get(jobId);
+  return at !== undefined && Date.now() - at < RI_RETRY_MS;
+};
+const markRiFailed = (store: CoreStore, jobId: number): void => {
+  let map = riFailed.get(store);
+  if (!map) riFailed.set(store, (map = new Map()));
+  map.set(jobId, Date.now());
+};
+
+/** 事实守卫拦下时给人看的一句话。 */
+export function blockedMessage(block: CheckLine[]): string {
+  const first = block[0];
+  const more = block.length > 1 ? `等 ${block.length} 处` : "";
+  return `事实守卫拦下了：「${first?.line ?? ""}」${first?.detail ?? ""}${more}。没有写进简历——改掉这些数字，或先把真实数据补进档案再改写`;
+}
 const busy = (store: CoreStore): Set<number> => {
   let set = running.get(store);
   if (!set) running.set(store, (set = new Set()));
@@ -423,9 +460,10 @@ function defaultContext(actor: string): CoreContext {
  * 审稿某一轮出错或超时只停在那一轮，写进 done 的 rounds，初稿和已修订的部分照常保存。
  * reviewOnly：不重新起草，拿这个岗位已有的定制简历直接审稿，没有 delta 事件。
  */
-export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number | null, options: { reviewOnly?: boolean } = {}): AsyncGenerator<TailorEvent> {
+export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number | null, options: { reviewOnly?: boolean; preview?: boolean } = {}): AsyncGenerator<TailorEvent> {
   const { store } = deps;
   const reviewOnly = Boolean(options.reviewOnly);
+  const preview = Boolean(options.preview);
   const actor = deps.actor ?? "Agent";
   const doc = await store.get("doc", Number(docId));
   if (!doc || doc.kind !== "resume") {
@@ -499,7 +537,7 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
     // Unified Official Pipeline Step 0: Ensure Role Intelligence exists before drafting (14d cache).
     let activeRi = await latestRoleIntelligence(store, job.id, ctxNow.now);
     let riReused = Boolean(activeRi);
-    if (!activeRi && !reviewOnly && deps.ensureRoleIntelligence) {
+    if (!activeRi && !reviewOnly && deps.ensureRoleIntelligence && !riFailedRecently(store, job.id)) {
       const riEngine = deps.engine ?? (llm ? llmAsEngine(llm) : null);
       if (riEngine) {
         yield { type: "research", message: "正在执行 Role Intelligence 岗位对标研究（同级 / +1 / +2）…" };
@@ -511,8 +549,15 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
           });
           activeRi = { doc_id: generated.doc_id, spec: generated.spec };
           riReused = false;
-        } catch {
-          // Graceful fallback: proceed with target JD + evaluation notes if RI fails or mock model lacks RI JSON
+        } catch (cause) {
+          if (aborted()) return;
+          // Key 无效 / 没配好：起草也一样会失败，立刻停，不再发起草请求。
+          if (isFatalLlmError(cause)) {
+            yield { type: "error", message: `${classifyLlmError(cause).detail}。简历没动` };
+            return;
+          }
+          // 其他失败（限流、搜索没结果、模型没给 JSON）：照常按 JD 和评估起草；10 分钟内不再整套重跑。
+          markRiFailed(store, job.id);
         }
         timings.role_intelligence = since(riStart);
         if (aborted()) return;
@@ -640,6 +685,23 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
     if (ledger) checks.ledger = await validateTailoredResume({ ledger, job, before: str(doc.body), after: body, memories });
     timings.verify = since(mark);
     if (aborted()) return; // 客户端断开 = 取消，不写库
+    const grounding = rounds.flatMap((entry) => entry.applied.filter((edit) => edit.category === "grounding"));
+    if (preview) {
+      // 先预览后确认：这里一个字都不写，确认时 commitTailor 再核一遍事实、比对 base_body。
+      const pages = await measureBody(deps, body, doc);
+      timings.total = since(started);
+      yield {
+        type: "preview", target_doc_id: targetAtStartId ?? null, base_body: targetBodyAtStart, body, pages,
+        rounds, notes, asks: reviewOnly ? [] : asks, checks, timings, grounding, blocked: checks.block.length > 0, review_only: reviewOnly,
+        ...(activeRi ? { role_intelligence: summarizeRi(activeRi.doc_id, activeRi.spec, riReused), role_intelligence_doc_id: activeRi.doc_id } : {}),
+        ...(skills.length ? { skills_used: skillUsage(skills) } : {}),
+      };
+      return;
+    }
+    if (checks.block.length) {
+      yield { type: "error", message: blockedMessage(checks.block), draft: body, blocked: true, checks };
+      return;
+    }
     mark = Date.now();
     const ctx = deps.context ? deps.context() : defaultContext(actor);
     const saved = await store.transaction(async () => {
@@ -676,11 +738,68 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
     yield {
       type: "done", doc_id: record.id, body: str(record.body), resume: record.resume as Resume, change_id: result.change_id, pages,
       rounds, notes, asks, checks, timings,
-      grounding: rounds.flatMap((entry) => entry.applied.filter((edit) => edit.category === "grounding")),
+      grounding,
       ...(activeRi ? { role_intelligence: summarizeRi(activeRi.doc_id, activeRi.spec, riReused) } : {}),
       ...(skills.length ? { skills_used: skillUsage(skills) } : {}),
     };
   } finally {
     locks.delete(job.id);
   }
+}
+
+export type TailorCommitInput = {
+  doc_id: number;
+  job_id?: number | null;
+  /** preview 事件里的终稿（用户确认的就是这一份）。 */
+  body: string;
+  /** preview 事件里的 base_body：目标简历在预览那一刻的正文，null = 当时还没有定制版。 */
+  base_body: string | null;
+  review_only?: boolean;
+  asks?: TailorAsk[];
+  skills_used?: SkillUsage[] | null;
+  role_intelligence_doc_id?: number | null;
+};
+
+/**
+ * 用户在预览上点「确认写入」：再核一遍事实（守卫命中照样拒绝），目标简历在预览之后被改过就拒绝（不覆盖手工改动），
+ * 都过了才写一条可撤销的改动。写到哪份和 runTailor 一样：岗位简历原地改，主简历写进这个岗位的定制版。
+ */
+export async function commitTailor(store: CoreStore, input: TailorCommitInput, ctx: CoreContext): Promise<{
+  doc_id: number; change_id: number | null; body: string; resume: Resume;
+}> {
+  const doc = await store.get("doc", Number(input.doc_id));
+  if (!doc || doc.kind !== "resume") throw new CoreError(`简历 #${input.doc_id} 不存在`, "not_found");
+  const wanted = Number(input.job_id || doc.job_id || 0);
+  const job = wanted ? await store.get("job", wanted) : null;
+  if (!job) throw new CoreError("先给这份简历选一个岗位", "invalid");
+  let body: string;
+  try {
+    body = cleanDraft(String(input.body ?? ""));
+  } catch (cause) {
+    throw new CoreError((cause as Error).message, "invalid");
+  }
+  const reviewOnly = Boolean(input.review_only);
+  return store.transaction(async () => {
+    const [targetId, extra] = await target(store, doc, job);
+    const current = targetId !== undefined ? await store.get("doc", targetId) : null;
+    if ((input.base_body ?? null) !== (current ? str(current.body) : null)) {
+      throw new CoreError("预览之后这份定制简历又被改过了，没有覆盖它；重新改写一次再确认", "conflict");
+    }
+    const origin = reviewOnly && targetId === doc.id ? "" : str(doc.body);
+    const sources = ((await tailorFacts(store)) + "\n\n" + origin).trim();
+    const facts = checkResumeFacts(body, sources);
+    if (facts.block.length) throw new CoreError(blockedMessage(facts.block), "invalid");
+    const result = await saveRecordInTx(store, {
+      type: "doc",
+      id: targetId ?? null,
+      data: {
+        ...extra,
+        body,
+        pending_asks: reviewOnly ? null : (input.asks ?? []).slice(0, MAX_ASKS),
+        skills_used: input.skills_used?.length ? input.skills_used : null,
+        ...(input.role_intelligence_doc_id ? { role_intelligence_doc_id: input.role_intelligence_doc_id } : {}),
+      },
+    }, ctx);
+    return { doc_id: result.record.id, change_id: result.change_id, body: str(result.record.body), resume: result.record.resume as Resume };
+  });
 }

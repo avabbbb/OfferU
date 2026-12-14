@@ -2122,6 +2122,8 @@ body {
   transition: background var(--ou-motion-base) var(--ou-ease-standard);
 }
 .resume-shell .rs-saved[data-pending]::before { background: var(--ou-neutral-8); animation: rs-pulse 1.2s var(--ou-ease-standard) infinite; }
+.resume-shell .rs-saved[data-failed] { color: var(--ou-tone-red-text); }
+.resume-shell .rs-saved[data-failed]::before { background: var(--ou-tone-red-text); }
 @keyframes rs-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .resume-shell .rs-saved[data-pending]::before { animation: none; } }
 .resume-shell .rs-joblink { flex: none; color: var(--ou-text-secondary); font-size: var(--ou-type-xs); }

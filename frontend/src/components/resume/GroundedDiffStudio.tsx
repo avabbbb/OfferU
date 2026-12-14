@@ -28,6 +28,18 @@ interface Props {
 
 type HunkDecision = "pending" | "accepted" | "rejected";
 
+/** 事实核对的真实结果：候选改写里过了 checkResumeFacts 的占比；被拦下的条数照实写，不写死 100%。 */
+function factPill(summary: ResumeDiffPreviewView["factuality_summary"]) {
+  const score = summary.factuality_score;
+  if (score === undefined || score === null) return <Pill tone="gray">事实核对：没有可核对的改写</Pill>;
+  const blocked = summary.blocked_hallucinations;
+  return (
+    <Pill tone={blocked > 0 ? "yellow" : "green"}>
+      事实核对通过 {score}%{blocked > 0 ? `（拦下 ${blocked} 条找不到出处的改写）` : ""}
+    </Pill>
+  );
+}
+
 /**
  * Cursor-Style Grounded Resume Diff & Peer/+1/+2 Role Intelligence Studio:
  * - Zero API Key required for deterministic 0-Token provenance-cited Diff preview
@@ -103,6 +115,8 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
           item_id: h.item_id,
           bullet_index: h.bullet_index,
           after_text: h.after_text,
+          // 后端按原句定位：预览之后插删过要点也不会改到另一句上
+          before_text: h.before_text,
         })),
         { jobId: targetJobId, preserveOriginal: jobId == null },
       );
@@ -116,10 +130,11 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
       }
       await onApplied(res.resume, res.doc_id);
       void refreshAll();
+      const skipped = res.skipped_count ? `；另有 ${res.skipped_count} 处原句已经变了，没有写` : "";
       setStatus(
-        res.cloned
-          ? `原版主简历已原样保留！已另存为「${preview?.company ?? "目标岗位"}」定制副本并写入 ${res.applied_count} 处改写。`
-          : `已将 ${res.applied_count} 处原汤改写实时写入下方 A4 简历！不满意可随时点「一键撤销」。`,
+        (res.cloned
+          ? `原版主简历没动，已把 ${res.applied_count} 处改写写进「${preview?.company ?? "目标岗位"}」定制版`
+          : `已将 ${res.applied_count} 处改写写入下方 A4 简历，不满意可点「一键撤销」`) + skipped + "。",
       );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "写入失败，简历未改动。");
@@ -224,7 +239,7 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <strong className="text-[var(--ou-text-primary)]">{preview.company} · {preview.role_title}</strong>
-                <Pill tone="green">事实忠实度 100%</Pill>
+                {factPill(preview.factuality_summary)}
                 {preview.factuality_summary.ai_fluff_cleaned > 0 && (
                   <Pill tone="yellow">清理 {preview.factuality_summary.ai_fluff_cleaned} 处空泛套话</Pill>
                 )}
@@ -249,7 +264,8 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
                   <Button
                     variant="primary"
                     size="sm"
-                    disabled={applyingId !== null}
+                    disabled={applyingId !== null || disabled}
+                    title={disabled ? "等当前修改存好再采纳" : undefined}
                     onClick={() => requestApplyHunks(pendingHunks, "all")}
                     data-testid="diff-accept-all-btn"
                   >
@@ -419,7 +435,8 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
                           <Button
                             variant="secondary"
                             size="sm"
-                            disabled={isBusy}
+                            disabled={isBusy || disabled}
+                            title={disabled ? "等当前修改存好再采纳" : undefined}
                             onClick={() => requestApplyHunks([hunk], hunk.id)}
                             data-testid={`diff-accept-${idx}`}
                           >
@@ -480,10 +497,10 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
       <Dialog
         open={pendingConfirm !== null}
         onOpenChange={(next) => { if (!next) setPendingConfirm(null); }}
-        title={jobId == null ? "先保护原版：另存岗位定制副本再写入" : `确认写入 ${pendingConfirm?.hunks.length ?? 0} 处逐句改写`}
+        title={jobId == null ? "写进岗位定制版，原版不动" : `确认写入 ${pendingConfirm?.hunks.length ?? 0} 处逐句改写`}
         description={
           jobId == null
-            ? `当前打开的是你的「原版主简历」。OfferU 默认绝不原地修改原版，将为你另存一份「${preview?.company ?? "目标岗位"} · ${preview?.role_title ?? ""}定制版」再应用以下 ${pendingConfirm?.hunks.length ?? 0} 处改写，原版 100% 保持原样。`
+            ? `当前打开的是你的「原版主简历」，原版不会被改。以下 ${pendingConfirm?.hunks.length ?? 0} 处改写会写进「${preview?.company ?? "目标岗位"} · ${preview?.role_title ?? ""}」的定制版：已有定制版就只替换这几句原话（定制版里你手改过的内容不动，找不到原话的不写），还没有就另存一份新的。`
             : `即将把已选的 ${pendingConfirm?.hunks.length ?? 0} 处原汤改写写入这份岗位定制简历（原版主简历不受影响，写入后随时可一键撤销）。`
         }
         footer={
@@ -498,7 +515,7 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
               }}
               data-testid="diff-confirm-apply"
             >
-              {jobId == null ? "确认另存岗位副本并应用" : "确认写入"}
+              {jobId == null ? "确认写进定制版" : "确认写入"}
             </Button>
           </>
         }
