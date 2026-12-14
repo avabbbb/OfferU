@@ -804,22 +804,24 @@ async function deleteRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext
   return { change_id: changeId, ...(extra ? { cascaded: { events: events.length, docs: docs.length } } : {}) };
 }
 
-export type UndoResult = { undone: number; summary: string; actor: string; undone_ids: number[] };
+export type UndoResult = { undone: number; summary: string; actor: string; undone_ids: number[]; change_id?: number };
 
 /**
  * All-or-nothing: the record write and its change-log row commit together.
  * 撤销按批次（W2-2）：这条改动带批次 id（ChangeRow.op：一次 Agent 工具调用、一次邮件同步、一次删除连带的子记录）时，
  * 整批一起撤（状态、元数据、事项、也出现在…），任何一条之后被别处改过就整批不动、返回 conflict。
  * batch:false 只撤这一条（老调用方自己逐条撤时用）。撤销「新建岗位」会连同它下面的事项一起撤；岗位下已有文档就返回 conflict。
+ * receipt（W1-2）：Agent 的撤销在同一事务里给每条被撤的改动留一条反向改动作回执，回执同属一个批次，本身可撤销；
+ * change_id 是被点名那条改动的回执。
  */
-export function undoChange(store: CoreStore, args: Args, ctx: CoreContext): Promise<UndoResult> {
-  return store.transaction(() => undoChangeUnsafe(store, args, ctx));
+export function undoChange(store: CoreStore, args: Args, ctx: CoreContext, options: { receipt?: boolean } = {}): Promise<UndoResult> {
+  return store.transaction(() => undoChangeUnsafe(store, args, ctx, options));
 }
 
 /** 改动日志里往回找多少条来凑一个批次 / 一条记录的改动链。 */
 const UNDO_SCAN = 5000;
 
-async function undoChangeUnsafe(store: CoreStore, args: Args, ctx: CoreContext): Promise<UndoResult> {
+async function undoChangeUnsafe(store: CoreStore, args: Args, ctx: CoreContext, options: { receipt?: boolean } = {}): Promise<UndoResult> {
   const changeId = numberArg(args.change_id, "change_id");
   const row = await store.getChange(changeId);
   if (!row) throw new CoreError(`改动 #${changeId} 不存在`, "not_found");
@@ -861,8 +863,18 @@ async function undoChangeUnsafe(store: CoreStore, args: Args, ctx: CoreContext):
     expected.set(key, stable(item.before));
   }
   for (const item of rows) await revertChange(store, item, ctx);
+  // An Agent's undo leaves its own rows (the reverse of each undone one) in the same transaction:
+  // a receipt in 最近改动, and itself undoable (as one batch).
+  let receipt: number | undefined;
+  if (options.receipt) {
+    const receiptOp = ctx.op ?? (rows.length > 1 ? newBatchId("undo") : undefined);
+    for (const item of rows) {
+      const id = await store.addChange({ at: ctx.now, actor: ctx.actor, summary: `撤销：${item.summary}`, type: item.type, record_id: item.record_id, before: item.after, after: item.before, ...(receiptOp ? { op: receiptOp } : {}) });
+      if (item.id === row.id) receipt = id;
+    }
+  }
   bumpStoreEpoch(store);
-  return { undone: changeId, summary: row.summary, actor: ctx.actor, undone_ids: rows.map((item) => item.id) };
+  return { undone: changeId, summary: row.summary, actor: ctx.actor, undone_ids: rows.map((item) => item.id), ...(receipt !== undefined ? { change_id: receipt } : {}) };
 }
 
 /** 把一条改动的记录恢复成 before，并标记已撤销（调用方已核对过当前值）。 */

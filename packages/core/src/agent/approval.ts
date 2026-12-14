@@ -4,8 +4,10 @@
 import { DOC_KIND, EVENT_KIND, JOB_ORDER, JOB_STATUS, MEMORY_KIND, TYPE_LABEL, isRecordType, label } from "../labels";
 import type { CoreStore, DocKind, EventKind, JobStatus, MemoryKind, RecordType, StoredRecord } from "../types";
 import type { PermissionMode } from "./permission-mode";
+import { normalizeArgs, type JsonSchema } from "../tools/schema";
+import { TOOL_SPECS } from "../tools/specs";
 
-export type HighRiskRule = "delete" | "job_status" | "main_resume";
+export type HighRiskRule = "delete" | "job_status" | "main_resume" | "undo";
 
 export interface HighRiskClassification {
   highRisk: boolean;
@@ -84,6 +86,36 @@ async function lookupTarget(store: CoreStore, type: unknown, id: unknown): Promi
   return null;
 }
 
+// The id fields of the gated TS-side tools (their full schemas live in tools/index, which imports half of core).
+const nullableInt: JsonSchema = { anyOf: [{ type: "integer" }, { type: "null" }] };
+const TS_GATED_SCHEMA: JsonSchema = { type: "object", properties: { id: nullableInt, doc_id: nullableInt } };
+
+/** Classifier, preview, freshness and executor all read the schema-normalized args ("12" / " 12 " → 12). */
+function gateArgs(toolName: string, rawArgs: unknown): Record<string, unknown> {
+  const spec = TOOL_SPECS.find((item) => item.name === toolName);
+  return normalizeArgs(spec?.inputSchema ?? TS_GATED_SCHEMA, isPlainObject(rawArgs) ? rawArgs : {});
+}
+
+const MEDIA_TOOLS = new Set(["set_resume_media", "import_media_asset"]);
+
+/** The same lock set_resume_media honours: an untailored master resume. */
+function isLockedOriginalResume(record: StoredRecord | null): record is StoredRecord {
+  return isMasterResume(record)
+    && !(typeof record.source_resume_id === "number" && record.source_resume_id > 0)
+    && record.origin !== "tailored_copy";
+}
+
+/** The record a gated call acts on, read from the store (never from the model's words). */
+async function gatedTarget(store: CoreStore, toolName: string, args: Record<string, unknown>): Promise<StoredRecord | null> {
+  if (toolName === "career_schedule") return hasNumericId(args.id) ? store.get("doc", args.id) : null;
+  if (MEDIA_TOOLS.has(toolName)) return hasNumericId(args.doc_id) ? store.get("doc", args.doc_id) : null;
+  if (toolName === "undo") {
+    const row = hasNumericId(args.change_id) ? await store.getChange(args.change_id) : null;
+    return row ? store.get(row.type, row.record_id) : null;
+  }
+  return lookupTarget(store, args.type, args.id);
+}
+
 /** saved → applied → test → interview → offer, strictly forward; a job with no status counts as before saved. */
 export function isForwardJobStatus(current: unknown, next: unknown): boolean {
   const nextIdx = JOB_ORDER.indexOf(next as JobStatus);
@@ -104,7 +136,8 @@ export function needsApproval(mode: PermissionMode, classified: HighRiskClassifi
   if (!classified.highRisk) return false;
   if (classified.rule === "job_status") return false;
   if (mode === "edit") return true;
-  if (mode === "full") return classified.rule === "delete";
+  // undo can delete a record (undoing a create) or roll one back, so it asks like a delete.
+  if (mode === "full") return classified.rule === "delete" || classified.rule === "undo";
   return false;
 }
 
@@ -116,17 +149,29 @@ export function needsApproval(mode: PermissionMode, classified: HighRiskClassifi
  *    saved → applied → test → interview → offer (the same direction inbox sync applies without a card).
  *    Moving to rejected / closed, moving backwards, or leaving offer / rejected / closed still asks.
  * 3. `save` overwriting an existing master resume (`doc` with `kind === "resume"` and no `job_id`, `id` provided).
+ * The same effects reached through other tools ask too: `career_schedule action=delete` (delete),
+ * `set_resume_media` / `import_media_asset` with `allow_original_edit` on the locked master resume
+ * (main_resume), and every Agent `undo` (undo). Args are schema-normalized first ("12" → 12).
  */
 export async function classifyHighRisk(
   store: CoreStore,
   toolName: string,
   rawArgs: Record<string, unknown>,
 ): Promise<HighRiskClassification> {
-  const args = isPlainObject(rawArgs) ? rawArgs : {};
+  const args = gateArgs(toolName, rawArgs);
 
-  if (toolName === "delete") {
-    const target = await lookupTarget(store, args.type, args.id);
+  if (toolName === "delete" || (toolName === "career_schedule" && args.action === "delete")) {
+    const target = await gatedTarget(store, toolName, args);
     return { highRisk: true, rule: "delete", target };
+  }
+
+  if (toolName === "undo") {
+    return { highRisk: true, rule: "undo", target: await gatedTarget(store, toolName, args) };
+  }
+
+  if (MEDIA_TOOLS.has(toolName) && args.allow_original_edit === true) {
+    const target = await gatedTarget(store, toolName, args);
+    return isLockedOriginalResume(target) ? { highRisk: true, rule: "main_resume", target } : { highRisk: false };
   }
 
   if (toolName !== "save") {
@@ -278,6 +323,20 @@ function buildMainResumePreview(target: StoredRecord, data: Record<string, unkno
   return { action_label: actionLabel, preview_lines: lines };
 }
 
+async function buildUndoPreview(store: CoreStore, args: Record<string, unknown>): Promise<{ action_label: string; preview_lines: string[] }> {
+  const id = hasNumericId(args.change_id) ? args.change_id : null;
+  const row = id !== null ? await store.getChange(id) : null;
+  if (!row) return { action_label: `撤销改动${id !== null ? ` #${id}` : ""}`, preview_lines: ["这条改动不存在"] };
+  const what = `${TYPE_LABEL[row.type]} #${row.record_id}`;
+  const effect = row.before === null ? `将删除${what}（撤销它的新建）`
+    : row.after === null ? `将恢复已删除的${what}`
+      : `将把${what}恢复到这次改动之前`;
+  const lines = [`改动：${compactText(row.summary, 80)}（${row.actor}，${row.at}）`, effect];
+  lines.push("助手只能撤销它自己做的改动；不是它做的，允许后也不会执行");
+  if (row.undone_at) lines.push("这条改动已经撤销过了");
+  return { action_label: `撤销改动 #${row.id}：${compactText(row.summary, 60)}`, preview_lines: lines };
+}
+
 function buildFallbackPreview(toolName: string, args: Record<string, unknown>): { action_label: string; preview_lines: string[] } {
   const safeName = toolName.trim() || "unknown";
   const entries = Object.entries(args).filter(([key, value]) => key !== "reason" && value !== undefined);
@@ -300,8 +359,10 @@ export async function buildApprovalPreview(
   toolName: string,
   rawArgs: Record<string, unknown>,
 ): Promise<ApprovalPreview> {
-  const args = isPlainObject(rawArgs) ? rawArgs : {};
-  const data = isPlainObject(args.data) ? args.data : {};
+  const args = gateArgs(toolName, rawArgs);
+  const data = MEDIA_TOOLS.has(toolName)
+    ? Object.fromEntries(Object.entries(args).filter(([key, value]) => !["doc_id", "allow_original_edit", "clone_title", "data_base64"].includes(key) && value !== null && value !== undefined))
+    : isPlainObject(args.data) ? args.data : {};
   const reason = trimReason(args);
   const classified = await classifyHighRisk(store, toolName, args);
 
@@ -309,7 +370,9 @@ export async function buildApprovalPreview(
   let content: { action_label: string; preview_lines: string[] };
 
   if (classified.rule === "delete") {
-    content = buildDeletePreview(target, args);
+    content = buildDeletePreview(target, toolName === "career_schedule" ? { type: "doc", id: args.id } : args);
+  } else if (classified.rule === "undo") {
+    content = await buildUndoPreview(store, args);
   } else if (classified.rule === "job_status" && target) {
     content = buildJobStatusPreview(target, data);
   } else if (classified.rule === "main_resume" && target) {
@@ -337,12 +400,11 @@ export async function buildApprovalPreview(
  */
 export async function checkApprovalFreshness(
   store: CoreStore,
-  _toolName: string,
+  toolName: string,
   rawArgs: Record<string, unknown>,
   expectedUpdatedAt: string | null,
 ): Promise<{ fresh: true } | { fresh: false; currentUpdatedAt: string | null; reason: string }> {
-  const args = isPlainObject(rawArgs) ? rawArgs : {};
-  const current = await lookupTarget(store, args.type, args.id);
+  const current = await gatedTarget(store, toolName, gateArgs(toolName, rawArgs));
 
   if (expectedUpdatedAt !== null) {
     if (!current) {

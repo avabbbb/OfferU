@@ -146,6 +146,16 @@ function check(value: unknown, schema: JsonSchema, path: string, root: JsonSchem
   }
 }
 
+/**
+ * The same numeric coercion validateArgs applies, without the check: the approval gate
+ * classifies, previews and freshness-checks exactly the args the tool will run with
+ * ("12" / " 12 " → 12), and still never throws on malformed input.
+ */
+export function normalizeArgs(schema: JsonSchema, args: unknown): Record<string, unknown> {
+  const normalized = prepare(args ?? {}, schema, schema);
+  return typeof normalized === "object" && normalized !== null && !Array.isArray(normalized) ? { ...(normalized as Record<string, unknown>) } : {};
+}
+
 /** Throws CoreError("invalid") when args do not match the tool's input schema. */
 export function validateArgs(schema: JsonSchema, args: unknown): Record<string, unknown> {
   const normalized = prepare(args ?? {}, schema, schema);

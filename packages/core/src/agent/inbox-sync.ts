@@ -22,7 +22,7 @@ import {
   type MailAiUsage,
   type Stage1Verdict,
 } from "../mail/classifier";
-import { mailEmailKey, validateExtraction, type MailEvidenceSource } from "../mail/validator";
+import { cleanCompany, cleanRole, mailEmailKey, validateExtraction, type MailEvidenceSource } from "../mail/validator";
 import { CoreError, type CoreContext, type CoreStore, type JobStatus, type StoredRecord } from "../types";
 import { extractJsonPayload, wrapUntrustedExternalContent, type ReasoningEngine } from "./autonomy";
 
@@ -96,6 +96,10 @@ export interface InboxAutomationItem {
   ignored?: boolean;
   historical_guard?: boolean;
   email_key?: string;
+  /** Pending items: the status a confirmation writes (and from what), shown on the card before the user agrees. */
+  proposed_status?: JobStatus | null;
+  proposed_from?: JobStatus | null;
+  proposed_change?: string | null;
 }
 
 export type InboxEvidenceItem = InboxAutomationItem;
@@ -837,6 +841,20 @@ function daysBetween(a: string | null, b: string | null): number | null {
 }
 
 const ACTIVE_JOB_STATUSES = new Set(["saved", "applied", "test", "interview"]);
+/** Intents whose status change only a person confirms (W1-4): mail never writes offer / rejected on its own. */
+const TERMINAL_INTENTS = new Set(["offer", "rejection"]);
+
+function statusText(status: unknown): string {
+  return typeof status === "string" && status ? JOB_STATUS[status as JobStatus] ?? status : "未设置";
+}
+
+/** 「将把 X 从 A 改为 B」: what confirming a pending mail item writes, in the user's words. */
+function proposedChange(company: string | null, role: string | null, job: StoredRecord | null, creating: boolean, to: JobStatus | null): string {
+  if (creating) return `将新建岗位「${company || "未知公司"} · ${role || "待填写岗位名"}」，状态设为「${statusText(to ?? "applied")}」`;
+  if (!job) return to ? `确认归属后，将把所选岗位改为「${statusText(to)}」` : "确认归属后，岗位状态不变";
+  if (to && shouldAdvanceStatus(job.status as JobStatus, to)) return `将把「${label(job)}」从「${statusText(job.status)}」改为「${statusText(to)}」`;
+  return `将把这封邮件归到「${label(job)}」，状态保持「${statusText(job.status)}」`;
+}
 const TERMINAL_JOB_STATUSES = new Set(["rejected", "closed", "offer"]);
 const OPENING_INTENTS = new Set(["interview_invite", "test_invite", "offer"]);
 
@@ -1022,6 +1040,8 @@ type IngestOptions = {
     bodyPolicy?: MailBodyPolicy;
     budget?: Partial<MailAiBudget> | null;
     usage?: MailAiUsage;
+    /** agent_supplied: emails an Agent wrote into sync_inbox_emails; every write they would cause waits for the user. */
+    source?: "agent_supplied" | null;
     prepared?: Map<string, { output: EmailExtractionAIOutput; evidence: EmailEvidence; extraction: MailBodyExtraction }>;
 };
 
@@ -1163,8 +1183,23 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
       continue;
     }
 
-    if (resolution.needsConfirmation || (!resolution.job && ["rejection", "cancellation", "reschedule", "deadline", "recruiter_followup", "application_receipt"].includes(output.intent))) {
+    const ambiguous = resolution.needsConfirmation || (!resolution.job && ["rejection", "cancellation", "reschedule", "deadline", "recruiter_followup", "application_receipt"].includes(output.intent));
+    // Write gate on intent, not only ownership (W1-4): a new job, a terminal status, and anything an
+    // Agent-supplied email would write all stop at a card that says what confirming will write.
+    const proposedStatus = targetStatus(output.intent);
+    const ownJob = ambiguous ? null : resolution.job;
+    const opensJob = !ambiguous && (!ownJob || resolution.newCycle);
+    const ownLatestMs = ownJob ? mailMs(ownJob.latest_mail_at) : null;
+    const ownHistorical = mailMs(email.date) !== null && ownLatestMs !== null && mailMs(email.date)! < ownLatestMs;
+    const terminalMove = Boolean(ownJob && !opensJob && TERMINAL_INTENTS.has(output.intent) && !ownHistorical
+      && shouldAdvanceStatus(ownJob.status as JobStatus, proposedStatus));
+    const agentSupplied = options.source === "agent_supplied";
+    if (ambiguous || opensJob || terminalMove || agentSupplied) {
       ambiguousCount += 1;
+      const single = ambiguous ? (resolution.candidates.length === 1 ? resolution.candidates[0] : null) : ownJob;
+      const proposal = proposedChange(output.company, output.role_title, opensJob ? null : single, opensJob, proposedStatus);
+      const candidates = ambiguous ? resolution.candidates : ownJob && !opensJob ? [ownJob] : resolution.candidates;
+      const viaAgent = agentSupplied ? "这封邮件由助手提供，" : "";
       const item: InboxAutomationItem = {
         email_id: email.id,
         subject: email.subject,
@@ -1187,16 +1222,19 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
         created_job: false,
         deduplicated: false,
         needs_confirmation: true,
-        ambiguity_reason: resolution.reason ?? "需要确认归属。",
-        candidate_job_ids: resolution.candidates.map((job) => job.id),
+        ambiguity_reason: ambiguous ? `${viaAgent}${resolution.reason ?? "需要确认归属。"}` : `${viaAgent}${proposal}，需你确认。`,
+        candidate_job_ids: candidates.map((job) => job.id),
         evidence,
         department: output.department,
         round: output.round,
         application_cycle: output.application_cycle ?? cycle,
         confidence: output.confidence,
-        confirmation_kind: resolution.confirmationKind ?? "no_match",
-        candidate_jobs: candidateItems,
+        confirmation_kind: ambiguous ? resolution.confirmationKind ?? "no_match" : agentSupplied ? "agent_supplied" : opensJob ? "new_job" : "terminal_status",
+        candidate_jobs: ambiguous ? candidateItems : candidates.map((job) => ({ id: job.id, label: label(job), status: String(job.status), application_cycle: typeof job.application_cycle === "string" ? job.application_cycle : null })),
         email_key: key,
+        proposed_status: proposedStatus ?? (opensJob ? "applied" : null),
+        proposed_from: single && !opensJob ? (single.status as JobStatus) ?? null : null,
+        proposed_change: proposal,
       };
       newItems.push(item);
       pending.push(item);
@@ -1707,13 +1745,15 @@ async function resolvePendingInboxItemLocked(store: CoreStore, emailKey: string,
   let job = input.action === "attach_job" && input.job_id ? await store.get("job", input.job_id) : null;
   const changeIds: number[] = [];
   if (input.action === "create_job") {
-    const company = input.company ?? item.company;
-    const role = input.role_title ?? item.role_title;
-    if (!company || !role) throw new CoreError("新建岗位需要公司和岗位名", "invalid");
+    // The card's own company / role, as the user confirmed (and could edit) them; never the parsed guess.
+    const company = cleanCompany(input.company).value;
+    const role = cleanRole(input.role_title).value;
+    if (!company || !role) throw new CoreError("新建岗位需要你确认过的公司和岗位名", "invalid");
     const created = await saveRecord(store, { type: "job", data: {
       company, title: role, status: "applied", source: "mail",
       application_cycle: input.application_cycle ?? item.application_cycle ?? null,
       series_key: seriesKey(company, role),
+      previous_job_id: item.confirmation_kind === "new_job" ? item.candidate_job_ids[0] ?? null : null,
       latest_mail_at: item.date,
     } }, ctx);
     job = created.record;
