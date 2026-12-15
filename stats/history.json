@@ -268,20 +268,28 @@
       "watchers": 0,
       "releases": 5,
       "downloads": 39
+    },
+    {
+      "date": "2026-12-15",
+      "stars": 1,
+      "forks": 0,
+      "watchers": 0,
+      "releases": 5,
+      "downloads": 40
     }
   ],
   "releaseAssets": [
+    {
+      "release": "v0.2.0-lite",
+      "name": "offeru-0.2.0-py3-none-any.whl",
+      "downloads": 4,
+      "updatedAt": "2026-10-26T12:25:12Z"
+    },
     {
       "release": "dogfood-0.4.0-338",
       "name": "version-windows-x64.json",
       "downloads": 4,
       "updatedAt": "2026-10-11T16:26:46Z"
-    },
-    {
-      "release": "v0.2.0-lite",
-      "name": "offeru-0.2.0-py3-none-any.whl",
-      "downloads": 3,
-      "updatedAt": "2026-10-26T12:25:12Z"
     },
     {
       "release": "dogfood-0.4.0-338",
@@ -402,5 +410,5 @@
       "uniques": 336
     }
   },
-  "updatedAt": "2026-12-14T14:34:06.229Z"
+  "updatedAt": "2026-12-15T19:40:58.463Z"
 }
