@@ -19,7 +19,7 @@ export const VAULT_VERSION = 1;
 
 const TYPES: RecordType[] = ["profile", "memory", "job", "event", "doc"];
 /** Frontmatter keys the vault owns; never record fields. */
-const LINK_KEYS = new Set(["uid", "type", "job", "job_uid", "resume_uid", "attachments", "created_at", "updated_at"]);
+const LINK_KEYS = new Set(["uid", "type", "job", "job_uid", "resume_uid", "applied_resume_uid", "attachments", "created_at", "updated_at"]);
 const KEY_ORDER: Record<RecordType, string[]> = {
   profile: ["name", "school", "major", "degree", "grad_year", "phone", "email", "city", "target", "stage"],
   memory: ["kind", "title", "start", "end", "mode", "tags", "source", "confirmed", "quote", "said_at"],
@@ -186,10 +186,15 @@ export function exportVault(records: StoredRecord[], options: VaultExportOptions
     if (record.type === "doc" && typeof record.resume_id === "number" && uidOf.has(record.resume_id)) {
       links.resume_uid = uidOf.get(record.resume_id)!;
     }
+    // 岗位投递用的简历：库里 id 换一个库就变，存成简历的 uid。
+    if (record.type === "job" && typeof record.applied_resume_id === "number" && uidOf.has(record.applied_resume_id)) {
+      links.applied_resume_uid = uidOf.get(record.applied_resume_id)!;
+    }
     const named = options.attachments ? filesNamedBy(withoutMeta(record), options.attachments) : [];
     if (named.length) links.attachments = named.map((path) => `[[${path}]]`);
     const fm = frontmatterOf(record, uid, links);
     if (links.resume_uid) delete fm.resume_id;
+    if (links.applied_resume_uid) delete fm.applied_resume_id;
     files.push({ path, content: joinFrontmatter(fm, bodyOf(record)) });
     counts[record.type] += 1;
   }
@@ -221,6 +226,8 @@ export type ParsedVaultFile = {
   /** `job: [[...]]` target path (with .md) when the file links its job by wikilink only. */
   jobLink: string | null;
   resumeUid: string | null;
+  /** job: the resume the user applied with (applied_resume_id), by uid. */
+  appliedResumeUid: string | null;
   createdAt: string | null;
   frontmatter: Json | null;
   /** Fields taken from the path / file name, written into the frontmatter on uid write-back. */
@@ -302,6 +309,7 @@ export function parseVaultFile(path: string, content: string): ParsedVaultFile {
     jobUid: asString(fm?.job_uid),
     jobLink: wikiTarget(fm?.job),
     resumeUid: asString(fm?.resume_uid),
+    appliedResumeUid: asString(fm?.applied_resume_uid),
     createdAt: createdAt && !Number.isNaN(Date.parse(createdAt)) ? createdAt : null,
     frontmatter: fm,
     inferred,
@@ -396,6 +404,7 @@ export async function importVault(
       .filter((file) => file.type !== "profile" || file === profiles[0])
       .sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type) || Number(Boolean(a.resumeUid)) - Number(Boolean(b.resumeUid)) || (a.path < b.path ? -1 : 1));
 
+    const deferredAppliedResume: ParsedVaultFile[] = [];
     const jobUidOf = (file: ParsedVaultFile): string | null => {
       if (file.jobUid) return file.jobUid;
       const linked = file.jobLink ? fileOfPath.get(file.jobLink.normalize("NFC")) : undefined;
@@ -425,6 +434,12 @@ export async function importVault(
           const resumeId = idOfUid.get(file.resumeUid);
           if (resumeId === undefined) report.warnings.push({ path: file.path, warning: `找不到 resume_uid ${file.resumeUid} 对应的简历` });
           else desired.resume_id = resumeId;
+        }
+        // 岗位先于简历导入：简历还没建的，等全部导完再补上。
+        if (file.appliedResumeUid) {
+          const resumeId = idOfUid.get(file.appliedResumeUid);
+          if (resumeId === undefined) deferredAppliedResume.push(file);
+          else desired.applied_resume_id = resumeId;
         }
 
         if (!current) {
@@ -461,6 +476,20 @@ export async function importVault(
         const saved = await saveRecordInTx(store, { type: file.type, id: current.id, data: patch }, ctx);
         recordOfUid.set(uid, saved.record);
         report.updated.push({ path: file.path, uid, type: file.type, id: current.id });
+      } catch (cause) {
+        report.errors.push({ path: file.path, error: cause instanceof Error ? cause.message : String(cause), code: isCoreError(cause) ? cause.code : "invalid" });
+      }
+    }
+    for (const file of deferredAppliedResume) {
+      const jobId = idOfUid.get(file.uid!);
+      const resumeId = idOfUid.get(file.appliedResumeUid!);
+      if (jobId === undefined) continue;
+      if (resumeId === undefined) {
+        report.warnings.push({ path: file.path, warning: `找不到 applied_resume_uid ${file.appliedResumeUid} 对应的简历` });
+        continue;
+      }
+      try {
+        await saveRecordInTx(store, { type: "job", id: jobId, data: { applied_resume_id: resumeId } }, ctx);
       } catch (cause) {
         report.errors.push({ path: file.path, error: cause instanceof Error ? cause.message : String(cause), code: isCoreError(cause) ? cause.code : "invalid" });
       }

@@ -301,7 +301,7 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
   },
   {
     name: "prepare_interview",
-    description: "读目标岗位的 JD 要求和评估报告（面试准备、反问两节），出 likely_questions、focus_areas、自我介绍素材和反问；只读不写库，整理成文档后自己 save(doc kind=note, job_id)。原说明：生成岗位专属面试准备方案（只读可执行工作流）：自动复用该岗位已沉淀的 Role Intelligence、全部已确认档案证据（memory）以及既往面试复盘中的薄弱卡壳点，零重复调研，输出聚焦演练主题、苏格拉底缺口追问、带证据引用的自我介绍要点与反问面试官清单。",
+    description: "读目标岗位的 JD 要求和评估报告（面试准备、反问两节），出 likely_questions、focus_areas、自我介绍素材和反问，resume_questions 是从投递用的简历里挑的最容易被追问的说法；只读不写库，整理成文档后自己 save(doc kind=note, job_id)。原说明：生成岗位专属面试准备方案（只读可执行工作流）：自动复用该岗位已沉淀的 Role Intelligence、全部已确认档案证据（memory）以及既往面试复盘中的薄弱卡壳点，零重复调研，输出聚焦演练主题、苏格拉底缺口追问、带证据引用的自我介绍要点与反问面试官清单。",
     inputSchema: {
       additionalProperties: false,
       properties: {

@@ -37,6 +37,12 @@ export interface InterviewPrepPlan {
    */
   likely_questions_detail: InterviewQuestionDetail[];
   candidate_questions: string[];
+  /**
+   * 简历深挖题（面试可辩护性）：从这个岗位会被看到的那份简历里挑数字、「主导 / 负责」、专业术语这类最容易被追问的说法，
+   * 每条配一道追问。简历：投递时记下的 applied_resume_id，没有就这个岗位的定制版，再没有就最新主简历；都没有为 []。
+   */
+  resume_questions: ResumeQuestion[];
+  resume_doc_id: number | null;
   evaluation_doc_id: number | null;
   /** 挂到「面试准备」的定制技能（按公司 / 岗位选中）；没有就是 []。 */
   skills_used: SkillUsage[];
@@ -60,6 +66,55 @@ export interface InterviewQuestionDetail {
   memory_ids: number[];
   /** 这些经历的标题，方便界面直接显示 */
   memory_titles: string[];
+}
+
+export interface ResumeQuestion {
+  /** 简历原句（逐字） */
+  claim: string;
+  kind: "number" | "ownership" | "term";
+  question: string;
+}
+
+const CLAIM_NUMBER = /\d+(?:\.\d+)?\s*[+余多]?\s*(?:%|％|倍|万|千|亿|个百分点|人|名|家|个|次|篇|场|条|份|元|小时|天|ms|[kKwW]\b)/;
+const CLAIM_OWNERSHIP = /主导|负责|牵头|独立|搭建|构建|从\s*0\s*到\s*1|带领|统筹/;
+const CLAIM_TERM = /[A-Za-z][A-Za-z0-9+#.-]*(?:[- ][A-Za-z][A-Za-z0-9+#.-]*)*/g;
+const COMMON_TERMS = new Set(["AI", "APP", "App", "PPT", "Word", "Excel", "PDF", "HR", "KPI", "CEO", "GPA", "CET", "B", "C"]);
+
+/**
+ * 简历里最可能被面试官追问的说法：带数字的、写了「主导 / 负责」的、用了英文术语的，各配一道追问。
+ * 纯规则、不调模型；教育 / 联系方式 / 日期这类行不挑。最多 limit 条，数字优先。
+ */
+export function resumeProbeQuestions(body: string, limit = 5): ResumeQuestion[] {
+  const out: Array<ResumeQuestion & { rank: number; order: number }> = [];
+  const lines = body.replace(/\r\n/g, "\n").split("\n");
+  lines.forEach((raw, order) => {
+    const line = raw.replace(/^\s*(?:[-*•·]|\d+[.、)])\s*/, "").trim();
+    if (!line || /^#/.test(raw.trim()) || line.length < 8 || line.length > 160) return;
+    if (/@|\b1[3-9]\d{9}\b|电话|邮箱|GPA|绩点|排名|学历|本科|硕士|博士/.test(line)) return;
+    const quoted = line.length > 60 ? `${line.slice(0, 60)}…` : line;
+    if (CLAIM_NUMBER.test(line)) {
+      out.push({ claim: line, kind: "number", rank: 0, order, question: `简历写「${quoted}」：这个数字怎么来的——统计口径、时间段、对比基准各是什么，你本人贡献了哪部分？` });
+      return;
+    }
+    if (CLAIM_OWNERSHIP.test(line)) {
+      out.push({ claim: line, kind: "ownership", rank: 1, order, question: `简历写「${quoted}」：你本人具体负责哪一块，团队里还有谁，关键决定是谁拍板的？` });
+      return;
+    }
+    const term = (line.match(CLAIM_TERM) ?? []).map((t) => t.trim()).find((t) => t.length >= 3 && !COMMON_TERMS.has(t));
+    if (term) out.push({ claim: line, kind: "term", rank: 2, order, question: `简历提到「${term}」：用你自己的话讲讲它是什么、你为什么用它、用的时候遇到过什么问题？` });
+  });
+  return out
+    .sort((a, b) => a.rank - b.rank || a.order - b.order)
+    .slice(0, limit)
+    .sort((a, b) => a.order - b.order)
+    .map(({ claim, kind, question }) => ({ claim, kind, question }));
+}
+
+/** 这个岗位会被看到的简历：投递时记下的那份，没有就岗位定制版，再没有就最新主简历。 */
+function resumeForJob(job: StoredRecord, allDocs: StoredRecord[]): StoredRecord | null {
+  const resumes = allDocs.filter((doc) => doc.kind === "resume").sort((a, b) => b.id - a.id);
+  const applied = typeof job.applied_resume_id === "number" ? resumes.find((doc) => doc.id === job.applied_resume_id) : undefined;
+  return applied ?? resumes.find((doc) => doc.job_id === job.id) ?? resumes.find((doc) => !doc.job_id) ?? null;
 }
 
 /** Bullet lines of one `## 标题` section of a Markdown report, tags like [inference S2] stripped. */
@@ -286,6 +341,9 @@ export async function buildInterviewPrepPlan(store: CoreStore, jobId: number, op
   // JD 逐条出的题，题目本身就是从那条要求来的：证据就是那条要求。
   if (!fromReport.length) likelyDetail.forEach((item, index) => { item.evidence_jd = item.evidence_jd ?? requirements[index] ?? null; });
 
+  const resumeDoc = resumeForJob(job, allDocs);
+  const resumeQuestions = resumeDoc ? resumeProbeQuestions(String(resumeDoc.body ?? "")) : [];
+
   const askBack = reportSection(evaluationBody, "反问");
   const candidateQuestions = askBack.length ? askBack.slice(0, 5) : [
     `围绕「${String(job.title ?? "该岗位")}」前 90 天最重要的交付指标是什么？`,
@@ -305,10 +363,13 @@ export async function buildInterviewPrepPlan(store: CoreStore, jobId: number, op
     likely_questions: likelyQuestions,
     likely_questions_detail: likelyDetail,
     candidate_questions: candidateQuestions,
+    resume_questions: resumeQuestions,
+    resume_doc_id: resumeDoc?.id ?? null,
     evaluation_doc_id: evaluationDoc?.id ?? null,
     skills_used: skillUsage(skills),
     ...(skills.length ? { skill_guidance: `${SKILL_SYSTEM_RULE}\n${skillPromptBlock(skills, "prepare_interview").trim()}` } : {}),
     next: "这是只读方案，库里什么都没写：按它整理成面试题文档后 save(type=doc, data={kind:\"note\", job_id, title:\"面试准备 · …\", body})；只用已确认的经历，缺的标【待补：…】。"
+      + (resumeQuestions.length ? " resume_questions 是从这份简历里挑的、最容易被追问的说法：一次一道让用户讲；讲不清的按 interview-practice 的简历深挖分五种处理，改简历要用户点头。" : "")
       + (ri ? "" : " 还没有岗位情报：需要同级对标时先跑 run_role_intelligence。")
       + (evaluationDoc ? "" : " 还没有评估报告：先 evaluate_jobs，题目会更贴这个岗位。")
       + (skills.length ? ` 整理时按 skill_guidance 里用户挂的技能（${skills.map(({ skill }) => `${skill.name} v${skill.version}`).join("、")}）安排侧重点，并在文档末尾注明用了哪个技能；事实仍只用已确认经历。` : ""),

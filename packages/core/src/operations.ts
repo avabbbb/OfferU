@@ -592,6 +592,20 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
   ) {
     data.applied_at = ctx.today;
   }
+  // 投递用的哪版简历（改简历 SOP Step 08）：已有岗位第一次改成「已投递」时记下当时会用的简历——这个岗位的定制版，
+  // 没有就最新的主简历；调用方传了 applied_resume_id 就用它。新建时就是已投递的（邮件、导入）不猜。
+  if (type === "job" && data.applied_resume_id !== undefined && data.applied_resume_id !== null) {
+    const picked = typeof data.applied_resume_id === "number" ? await store.get("doc", data.applied_resume_id) : null;
+    if (!picked || picked.kind !== "resume") throw new CoreError(`applied_resume_id 要是一份简历（doc kind=resume）的 id`, "invalid");
+  } else if (
+    type === "job" && id !== undefined && existing
+    && data.status === "applied" && existing.status !== "applied"
+    && data.applied_resume_id === undefined && existing.applied_resume_id === undefined
+  ) {
+    const resumes = (await store.all("doc")).filter((doc) => doc.kind === "resume").sort((a, b) => b.id - a.id);
+    const used = resumes.find((doc) => doc.job_id === id) ?? resumes.find((doc) => !doc.job_id);
+    if (used) data.applied_resume_id = used.id;
+  }
   if (type === "job" && id !== undefined && typeof data.status === "string" && ctx.actor !== USER_ACTOR) {
     const error = statusMoveError(existing?.status as JobStatus | undefined, data.status as JobStatus);
     if (error) throw new CoreError(error, "forbidden");

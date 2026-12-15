@@ -43,7 +43,7 @@ export const TOOL_BRIEFS: Record<string, string> = {
   tailor_resume_grounded: "按岗位从已确认档案生成一份定制简历（不需要主简历；先做岗位情报，再逐条核对事实），写成岗位简历，返回待追问要点。",
   sync_inbox_emails: "求职邮件归档工作流：解析粘贴或已连邮箱，去重换时区、遇歧义停待确认，可撤销。",
   discover_opportunities: "按目标搜公开招聘官网候选机会（只读），自动去重并跳过风控平台。",
-  prepare_interview: "生成岗位面试准备方案（只读，不写库）：读这个岗位的 JD 要求、评估报告里的面试题和反问、岗位情报、已确认证据与历史复盘；整理成文档后自己 save(doc kind=note, job_id)。",
+  prepare_interview: "生成岗位面试准备方案（只读，不写库）：读这个岗位的 JD 要求、评估报告里的面试题和反问、岗位情报、已确认证据与历史复盘，并从投递用的简历里挑最容易被追问的说法（resume_questions）；整理成文档后自己 save(doc kind=note, job_id)。",
   debrief_interview: "结构化面试复盘工作流：四维归因、同步学习任务，新经历仅存待确认草案。",
   career_vault: "Obsidian 风格 Career Vault 只读检索与阅读（list/search/read），带双链引用。",
   career_specialty: "管理个人求职专长（Specialties）：list 查看、draft 建改草案、export 导出 Markdown。",
@@ -133,6 +133,7 @@ export const CAPABILITIES: Capability[] = [
       "不加原话里没有的数字，不把参与写成主导",
       "attachment 为 null 时不说附件已带上",
       "回复里点名用了哪几条新证据、写进了哪里",
+      "逐段改不一次生成整份；最相关的经历在前，删掉的内容档案和原版里还在",
     ],
   },
   {
@@ -159,11 +160,13 @@ export const CAPABILITIES: Capability[] = [
       "get(type=job, id) 读 JD、evaluation 和 research",
       "没有 research 先走 role.research",
       "search / get(type=memory) 找能支撑回答的经历",
+      "prepare_interview(job_id) 的 resume_questions 是投递用的简历里最容易被追问的说法，逐条让用户讲一遍",
       "出题 / 模拟：一次一问；复盘存 save(type=doc, data={kind:\"review\", job_id, …})",
     ],
     rules: [
       "模拟时回答含糊只追问一个问题；每题最多一次追问加一次重答",
       "模拟面试里的回答是练习，用户明确说是真实经历才 save",
+      "简历上讲不清的说法：做过讲不清→整理答法；不懂原理→学习任务；没做过→建议删或改回真实说法；团队成果→写清本人参与；改简历要用户点头",
     ],
   },
 ];

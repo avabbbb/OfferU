@@ -113,6 +113,9 @@ describe("career skill triggers", () => {
     ["我不知道自己适合什么岗位", "job-evaluation"],
     ["面试官会不会按简历深挖，我怕讲不清", "interview-practice"],
     ["简历上这句其实是同事做的，面试会被问到吗", "interview-practice"],
+    ["投了二十家都没回音，怎么办", "resume-tailoring"],
+    ["我想先整理一份简历母稿，很多事记不清了", "experience-mining"],
+    ["帮我看看投递结果，哪版效果好", "resume-tailoring"],
   ])("「%s」加载 %s", (text, id) => {
     expect(ids(text)).toContain(id);
   });
@@ -145,5 +148,11 @@ describe("career skill triggers", () => {
     expect(body("interview-practice")).toMatch(/学习任务/);
     expect(body("interview-practice")).toMatch(/不自己删/);
     expect(body("job-evaluation")).toMatch(/1–3 个初步方向/);
+    expect(body("experience-mining")).toMatch(/【待补】/);
+    expect(body("experience-mining")).toMatch(/保密信息/);
+    expect(body("resume-tailoring")).toMatch(/逐段改，不一次生成整份/);
+    expect(body("resume-tailoring")).toMatch(/applied_resume_id/);
+    expect(body("resume-tailoring")).toMatch(/少于 5 个只描述不下结论/);
+    expect(body("interview-practice")).toMatch(/resume_questions/);
   });
 });

@@ -81,7 +81,7 @@ updated_at: 2026-11-25T13:40:03.000Z
 ### 3.1 frontmatter
 
 - **键用英文**，与记录的 data 字段同名（status、url、tags、kind、at、done…），值可以是中文。core 的校验和工具 schema 不用改，Agent 不会认错。
-- 文件夹自己的键：`uid`、`type`、`job`、`job_uid`、`resume_uid`、`attachments`、`created_at`、`updated_at`。它们不进记录的字段。`attachments` 是导出时生成的双链列表（`[[附件/a1b2.png]]`）：记录的任何字段（`photo`、`style.logo`…）写着某个上传文件的名字，就链过去；导入时忽略。
+- 文件夹自己的键：`uid`、`type`、`job`、`job_uid`、`resume_uid`、`applied_resume_uid`、`attachments`、`created_at`、`updated_at`。它们不进记录的字段。`attachments` 是导出时生成的双链列表（`[[附件/a1b2.png]]`）：记录的任何字段（`photo`、`style.logo`…）写着某个上传文件的名字，就链过去；导入时忽略。
 - 键的顺序：`uid`、`type`、该 type 的常用字段（见下表）、其余字段按字母序、关联、`created_at`、`updated_at`。值为空的字段不写。
 - 未知字段原样保留（Agent 会写新字段）。
 - 写出的 YAML：字符串能不加引号就不加；会被读成别的类型的（`"123"`、`"true"`、`"12:30"`、含 `: ` 或 ` #`、以符号开头、首尾空格、多行）用 JSON 双引号。字符串列表用块列表（Obsidian 自己的写法），对象和对象列表用一行 JSON（JSON 是合法的 YAML flow）。
@@ -93,14 +93,14 @@ updated_at: 2026-11-25T13:40:03.000Z
 | --- | --- | --- |
 | profile | name, school, major, degree, grad_year, phone, email, city, target, stage | `about` |
 | memory | kind, title, start, end, mode, tags, source, confirmed, quote, said_at | `body` |
-| job | company, title, status, url, city, source, tags, auto_tags, tags_muted, applied_at, score, images | `## JD` 下是 `jd`，`## 备注` 下是 `notes`（两个固定标题；标题之外的文字归 notes） |
+| job | company, title, status, url, city, source, tags, auto_tags, tags_muted, applied_at, score, images + `applied_resume_uid` | `## JD` 下是 `jd`，`## 备注` 下是 `notes`（两个固定标题；标题之外的文字归 notes） |
 | event | title, kind, at, done, url, mail_stage + `job` / `job_uid` | `notes` |
 | doc | kind, title, template + `job` / `job_uid`、`resume_uid` | `body` |
 
 - 正文读入时去掉 frontmatter 后的一个空行和末尾空白。
 - **简历 doc（kind=resume）**：`body` 由 `resume`（结构化简历，frontmatter 里一行 JSON）生成。导入时：`resume` 变了以 `resume` 为准；只改了正文则以正文为准（重新解析成结构化简历）；都没变不动。
 - **面试复盘（kind=review）** 的 `questions` 目前是 frontmatter 里一行 JSON（P0 不拆成 `## Q1` 结构，见 §6）。
-- 记录里指向别的记录的数字 id 换成 uid：`job_id` → `job_uid`（同时写 `job: "[[岗位/<文件夹>/岗位]]"` 给编辑器看的双链），doc 的 `resume_id` → `resume_uid`。
+- 记录里指向别的记录的数字 id 换成 uid：`job_id` → `job_uid`（同时写 `job: "[[岗位/<文件夹>/岗位]]"` 给编辑器看的双链），doc 的 `resume_id` → `resume_uid`，job 的 `applied_resume_id`（投递用的简历）→ `applied_resume_uid`（岗位先于简历导入，导完简历再补上）。
 
 ### 3.3 uid
 
