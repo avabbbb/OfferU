@@ -2,7 +2,7 @@
 
 /* ── 浮层基座 L3 ── */
 .ou-floating {
-  z-index: var(--ou-layer-popover);
+  z-index: var(--ou-layer-floating);
   min-width: 12rem;
   max-height: var(--radix-popper-available-height, 24rem);
   overflow: auto;
@@ -26,7 +26,7 @@
   backdrop-filter: saturate(var(--ou-glass-saturate)) blur(var(--ou-glass-blur-heavy));
   box-shadow: var(--ou-glass-highlight), var(--ou-elev-menu);
 }
-.ou-caret-floating { z-index: calc(var(--ou-layer-modal) + 1); min-width: 0; }
+.ou-caret-floating { min-width: 0; }
 @keyframes ou-pop-in { from { opacity: 0; transform: scale(0.97) translateY(-2px); } to { opacity: 1; transform: none; } }
 
 /* ── 菜单项（Menu、Select 共用）── */
@@ -248,7 +248,7 @@ button.ou-tag:hover { background: var(--ou-bg-selected); color: var(--ou-text-pr
 .ou-input:hover { box-shadow: var(--ou-shadow-field-hover); }
 .ou-input:focus-visible, .ou-input[data-state="open"] { outline: none; box-shadow: var(--ou-ring-focus); }
 .ou-textarea { display: block; min-height: 5.5rem; padding: var(--ou-space-2) var(--ou-space-3); line-height: 1.55; resize: vertical; }
-.ou-select-content { min-width: var(--radix-select-trigger-width); z-index: calc(var(--ou-layer-popover) + 1); }
+.ou-select-content { min-width: var(--radix-select-trigger-width); }
 .ou-select-wrap { display: flex; min-width: 0; }
 .ou-select-sm { min-height: 1.75rem; padding: 0 var(--ou-space-2) 0 var(--ou-space-3); border-radius: var(--ou-radius-pill); font-size: var(--ou-type-sm); }
 .ou-select-trigger > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

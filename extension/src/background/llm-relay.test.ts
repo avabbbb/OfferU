@@ -87,12 +87,12 @@ describe("relay allowlist", () => {
     expect(big).toMatchObject({ ok: false });
     const ok = validateRelayRequest({
       type: "start",
-      url: "https://api.openai.com/v1/chat/completions",
+      url: "https://opencode.ai/inference/go/openai/v1/chat/completions",
       method: "post",
-      headers: [["Authorization", "Bearer k"], ["Cookie", "a=b"], ["X-Forwarded-For", "1.2.3.4"], ["Content-Type", "application/json"]],
+      headers: [["Authorization", "Bearer k"], ["X-Opencode-Session", "sess-1"], ["Cookie", "a=b"], ["X-Forwarded-For", "1.2.3.4"], ["Content-Type", "application/json"]],
       body: "{}",
     });
-    expect(ok).toEqual({ ok: true, request: { url: "https://api.openai.com/v1/chat/completions", method: "POST", headers: { authorization: "Bearer k", "content-type": "application/json" }, body: "{}" } });
+    expect(ok).toEqual({ ok: true, request: { url: "https://opencode.ai/inference/go/openai/v1/chat/completions", method: "POST", headers: { authorization: "Bearer k", "x-opencode-session": "sess-1", "content-type": "application/json" }, body: "{}" } });
   });
 });
 

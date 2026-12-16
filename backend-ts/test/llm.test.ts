@@ -93,6 +93,23 @@ describe("LlmClient (OpenAI-compatible)", () => {
     expect(done.result.usage).toEqual({ input_tokens: 10, output_tokens: 5, total_tokens: 15, estimated: false });
   });
 
+  it("sends the OpenCode Go session header automatically, without leaking it to plain OpenCode paths", async () => {
+    const opencodeGo = { ...endpoint, provider: "custom", baseUrl: "https://opencode.ai/inference/go/openai/v1", apiKey: "oc_key", model: "mimo-v2.6-flash" };
+    const goFetch = fakeFetch([{ chunks: [{ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }] }]);
+    await collect(createLlmClient(opencodeGo, { fetch: goFetch.fetch }).completeStream({ messages: [{ role: "user", content: "hi" }] }));
+    expect(goFetch.calls[0].url).toBe("https://opencode.ai/inference/go/openai/v1/chat/completions");
+    expect(goFetch.calls[0].headers["x-opencode-session"]).toMatch(/^offeru-/);
+    expect(goFetch.calls[0].headers.Authorization).toBe("Bearer oc_key");
+
+    const configured = fakeFetch([{ chunks: [{ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }] }]);
+    await collect(createLlmClient({ ...opencodeGo, headers: { "x-opencode-session": "my-session" } }, { fetch: configured.fetch }).completeStream({ messages: [{ role: "user", content: "hi" }] }));
+    expect(configured.calls[0].headers["x-opencode-session"]).toBe("my-session");
+
+    const plain = fakeFetch([{ chunks: [{ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }] }]);
+    await collect(createLlmClient({ ...opencodeGo, baseUrl: "https://opencode.ai/inference/openai/v1" }, { fetch: plain.fetch }).completeStream({ messages: [{ role: "user", content: "hi" }] }));
+    expect(plain.calls[0].headers["x-opencode-session"]).toBeUndefined();
+  });
+
   it("retries once without stream_options / reasoning_effort on 400", async () => {
     const { fetch, calls } = fakeFetch([
       { status: 400, json: { error: { message: "unknown field stream_options" } } },

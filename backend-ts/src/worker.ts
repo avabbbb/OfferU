@@ -29,7 +29,7 @@ export interface Env {
   LLM_PROXY?: string;
 }
 
-const FORWARD_REQUEST_HEADERS = ["authorization", "x-api-key", "anthropic-version", "anthropic-beta", "content-type", "accept"];
+const FORWARD_REQUEST_HEADERS = ["authorization", "x-api-key", "x-opencode-session", "anthropic-version", "anthropic-beta", "content-type", "accept"];
 const FORWARD_RESPONSE_HEADERS = ["content-type", "cache-control", "retry-after", "x-request-id", "request-id"];
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 

@@ -164,7 +164,7 @@ v1 里「橙色主按钮」改为「墨黑主按钮」：Apple HIG 要求强调�
 - **加强的卡片阴影**（2026-11-30，全站，同上「多加一点阴影」）：卡片、纸面、面板、看板卡、设置卡、面试卡、岗位卡、配对卡静止时用 `--ou-shadow-card-raised` = 0.5px 环 7% + 0 1 3 / 10% + 0 8 20 / 10% + 0 24 56 / 18%（深色：白 8% 环 + 黑 35% / 30% / 42%），比原来的 `--ou-elev-1/2` 更实、层次更多；悬停仍升到 `--ou-elev-2-hover`（已加强到 0.5px 环 + 0 2 4 / 10% + 0 12 28 / 12% + 0 32 72 / 22%，保证高过静止态）。输入框、文本框、搜索框、富文本框、「按岗位定制」静止时用 `--ou-shadow-field-raised` = 0.5px 环 7% + 0 1 2 / 10% + 0 4 12 / 10%（深色：白 8% 环 + 0 1 2 黑 35%），悬停 `--ou-shadow-field-hover`，聚焦仍是 `--ou-ring-focus`。圆角变方之后边缘靠这圈 0.5px 环保持清楚。`--ou-elev-1/2` 还留给按钮悬停、浮动胶囊等小东西。
 
 - v3 去掉了 v2「描边 + 阴影必须成对」的规定：L1–L2 只用阴影和透明度分层（Bleep）；L3–L4 留 0.5px 的极淡环，是为了半透明浮层压在复杂内容上时边缘仍然清楚。
-- z-index 只用 `--ou-layer-*`：sticky 10、popover 20、overlay 30、modal 40、toast 50、command 90（⌘K 必须盖住尚未迁移的旧层）；`xl` 以下 Agent 抽屉和它的遮罩用 `--ou-layer-drawer`（= toast）/ `--ou-layer-drawer-scrim`（= modal），写在 CSS 里，不在 className 写 `z-40 / z-50`。
+- z-index 只用 `--ou-layer-*`：sticky 10、popover 20、overlay 30、modal 40、toast 50、floating 60、command 90（⌘K 必须盖住尚未迁移的旧层）；`xl` 以下 Agent 抽屉和它的遮罩用 `--ou-layer-drawer`（= toast）/ `--ou-layer-drawer-scrim`（= modal），写在 CSS 里，不在 className 写 `z-40 / z-50`。所有下拉、菜单、Popover 都 portal 到 body，统一用 `--ou-layer-floating`（高于弹窗与抽屉、低于 ⌘K），否则弹窗 / 抽屉里的选项会被遮罩和面板盖住。
 - 毛玻璃（`--ou-glass-*`）用于外壳和浮层：侧栏、Agent 栏、编辑器顶栏、菜单、弹窗、⌘K、运行胶囊。内容纸面是半透明白（不加模糊也可读）；A4 纸、表格单元格、输入框用实白。`prefers-reduced-transparency` 下自动变实底。
 - 组件类：`.ou-glass`（磨砂窗格）、`.ou-sheet`（白纸面）、`.ou-tile`（磨砂图标方块）、`.ou-capsule-row`（玻璃上的白胶囊行）、`.ou-segment`（分段胶囊）、`.ou-button-group`（一串圆形 ghost 钮）、`.ou-chip` + `.ou-chip-check`（圆形勾选筛选）、`.ou-fade-bottom`（底部渐隐），规格见 [components.md](components.md)。
 
