@@ -36,6 +36,7 @@ import {
   Wand2,
 } from "lucide-react";
 import { isLocalLlm, maskKey, normalizeProviderId } from "@offeru/core";
+import { displayNameForModel, initialDisplayName, providerIdForNewConfig } from "@/components/settings/modelConfigIdentity";
 import {
   dataSafetyApi,
   diagnosticsApi,
@@ -1026,9 +1027,8 @@ export default function SettingsPage() {
     try { return new URL(formBaseUrl).hostname; } catch { return ""; }
   }, [formCustomServiceName, resolvedFormModel, formBaseUrl]);
 
-  const resolvedFormProviderId = useMemo(() => {
-    return normalizeProviderId(resolvedFormServiceName || "custom");
-  }, [resolvedFormServiceName]);
+  // 服务标识取接口域名，不跟显示名称（= 模型名）走，见 modelConfigIdentity。
+  const resolvedFormProviderId = useMemo(() => providerIdForNewConfig(formBaseUrl), [formBaseUrl]);
 
   const resolvedFormBaseUrl = useMemo(() => formBaseUrl.trim(), [formBaseUrl]);
 
@@ -1151,11 +1151,7 @@ export default function SettingsPage() {
           ? "openai-compatible"
           : configItem.api_format || ""
     );
-    const compact = (value: string) => value.replace(/[\s._-]+/g, "").toLowerCase();
-    const existingModel = configItem.model.trim();
-    setFormCustomServiceName(
-      existingModel && compact(configItem.service_name) !== compact(existingModel) ? existingModel : configItem.service_name
-    );
+    setFormCustomServiceName(initialDisplayName(configItem));
     setFormCustomModel(configItem.model);
     setFormBaseUrl(configItem.base_url);
     setFormApiKey(configItem.api_key);
@@ -1584,7 +1580,7 @@ export default function SettingsPage() {
           <ModelPicker key={editingConfigId || "new"} baseUrl={formBaseUrl} apiKey={formApiKey} apiFormat={currentFormPreset?.api_format || ""} configId={editingConfigId || ""} value={formCustomModel}
             onChange={(nextModel, nextName) => {
               setFormCustomModel(nextModel);
-              setFormCustomServiceName(nextModel ? (nextName || nextModel) : "");
+              setFormCustomServiceName(displayNameForModel(nextModel, nextName));
             }}
             onModelNameChange={setFormCustomServiceName}
             error={formErrors.model} />
