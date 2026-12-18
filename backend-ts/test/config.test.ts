@@ -102,6 +102,28 @@ describe("/api/config", () => {
     expect(seen.at(-1)).toEqual({ url: "https://api.example.com/v1/chat/completions", auth: `Bearer ${KEY}` });
   });
 
+  it("adds the OpenCode Go session header to probes, model lists and custom headers win", async () => {
+    const seen: Array<{ headers: Headers; url: string }> = [];
+    const { call } = setup(async (url, init) => {
+      seen.push({ headers: new Headers(init?.headers), url });
+      return new Response(JSON.stringify({ data: [{ id: "mimo-v2.6-flash" }] }), { status: 200 });
+    });
+    const base = "https://opencode.ai/inference/go/openai/v1";
+    await call("PUT", "/api/config/", { llm_api_configs: [{ id: "oc", base_url: base, model: "mimo-v2.6-flash", api_key: KEY }] });
+    await call("POST", "/api/config/fetch-models", { base_url: base, api_key: maskKey(KEY), config_id: "oc" });
+    expect(seen.at(-1)?.url).toBe(`${base}/models`);
+    expect(seen.at(-1)?.headers.get("x-opencode-session")).toMatch(/^offeru-/);
+
+    await call("POST", "/api/config/test-llm");
+    expect(seen.at(-1)?.url).toBe(`${base}/chat/completions`);
+    expect(seen.at(-1)?.headers.get("x-opencode-session")).toMatch(/^offeru-/);
+    expect(seen.at(-1)?.headers.get("authorization")).toBe(`Bearer ${KEY}`);
+
+    await call("PUT", "/api/config/", { llm_api_configs: [{ id: "oc", base_url: base, model: "mimo-v2.6-flash", api_key: KEY, default_headers: { "x-opencode-session": "my-session" } }] });
+    await call("POST", "/api/config/test-llm");
+    expect(seen.at(-1)?.headers.get("x-opencode-session")).toBe("my-session");
+  });
+
   it("fetch-models uses the stored key for a masked one, sorted by id", async () => {
     const { call } = setup(async (url, init) => {
       expect(url).toBe("https://api.example.com/v1/models");

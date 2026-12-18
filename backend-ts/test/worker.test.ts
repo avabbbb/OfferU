@@ -25,14 +25,15 @@ describe("worker", () => {
   it("relays to a known provider with the user's key and nothing else", async () => {
     const upstream = vi.fn(async (_url: string, _init?: RequestInit) => new Response("data: {}\n\n", { headers: { "content-type": "text/event-stream", "set-cookie": "x=1" } }));
     vi.stubGlobal("fetch", upstream);
-    const res = await relay("https://api.deepseek.com/chat/completions", { body: "{}", headers: { Cookie: "session=1", "Content-Type": "application/json" } });
+    const res = await relay("https://opencode.ai/inference/go/openai/v1/chat/completions", { body: "{}", headers: { Cookie: "session=1", "Content-Type": "application/json", "X-Opencode-Session": "sess-1" } });
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("text/event-stream");
     expect(res.headers.get("set-cookie")).toBeNull();
     const [url, init] = upstream.mock.calls[0];
-    expect(url).toBe("https://api.deepseek.com/chat/completions");
+    expect(url).toBe("https://opencode.ai/inference/go/openai/v1/chat/completions");
     const sent = new Headers(init?.headers);
     expect(sent.get("authorization")).toBe("Bearer sk-user");
+    expect(sent.get("x-opencode-session")).toBe("sess-1");
     expect(sent.get("cookie")).toBeNull();
   });
 

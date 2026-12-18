@@ -72,7 +72,7 @@ export function isRelayTargetAllowed(target: URL): boolean {
   return !!prefixes && prefixes.some((prefix) => target.pathname.startsWith(prefix));
 }
 
-export const FORWARD_REQUEST_HEADERS = ["authorization", "x-api-key", "x-subscription-token", "anthropic-version", "anthropic-beta", "content-type", "accept"];
+export const FORWARD_REQUEST_HEADERS = ["authorization", "x-api-key", "x-opencode-session", "x-subscription-token", "anthropic-version", "anthropic-beta", "content-type", "accept"];
 export const FORWARD_RESPONSE_HEADERS = ["content-type", "cache-control", "retry-after", "x-request-id", "request-id"];
 export const MAX_RELAY_BODY_CHARS = 8 * 1024 * 1024;
 

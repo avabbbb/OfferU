@@ -93,6 +93,31 @@ describe("LlmClient (OpenAI-compatible)", () => {
     expect(done.result.usage).toEqual({ input_tokens: 10, output_tokens: 5, total_tokens: 15, estimated: false });
   });
 
+  it("sends the OpenCode session header to opencode.ai inference paths only, configured header wins", async () => {
+    const opencodeGo = { ...endpoint, provider: "custom", baseUrl: "https://opencode.ai/inference/go/openai/v1", apiKey: "oc_key", model: "mimo-v2.6-flash" };
+    const goFetch = fakeFetch([{ chunks: [{ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }] }]);
+    await collect(createLlmClient(opencodeGo, { fetch: goFetch.fetch }).completeStream({ messages: [{ role: "user", content: "hi" }] }));
+    expect(goFetch.calls[0].url).toBe("https://opencode.ai/inference/go/openai/v1/chat/completions");
+    expect(goFetch.calls[0].headers["x-opencode-session"]).toMatch(/^offeru-/);
+    expect(goFetch.calls[0].headers.Authorization).toBe("Bearer oc_key");
+
+    const configured = fakeFetch([{ chunks: [{ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }] }]);
+    await collect(createLlmClient({ ...opencodeGo, headers: { "x-opencode-session": "my-session" } }, { fetch: configured.fetch }).completeStream({ messages: [{ role: "user", content: "hi" }] }));
+    expect(configured.calls[0].headers["x-opencode-session"]).toBe("my-session");
+
+    // 与 Iris 一致：opencode.ai 的 Zen / inference 推理路径都带同一个会话头（Zen 按量付费同样按会话路由）。
+    const zen = fakeFetch([{ chunks: [{ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }] }]);
+    await collect(createLlmClient({ ...opencodeGo, baseUrl: "https://opencode.ai/zen/v1" }, { fetch: zen.fetch }).completeStream({ messages: [{ role: "user", content: "hi" }] }));
+    expect(zen.calls[0].headers["x-opencode-session"]).toBe(goFetch.calls[0].headers["x-opencode-session"]);
+
+    // 其他服务商、以及 opencode.ai 上的非推理路径都不带。
+    for (const baseUrl of ["https://api.deepseek.com/v1", "https://opencode.ai/docs/v1", "http://opencode.ai/zen/v1", "https://evil.example/opencode.ai/zen/v1"]) {
+      const other = fakeFetch([{ chunks: [{ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }] }]);
+      await collect(createLlmClient({ ...opencodeGo, baseUrl }, { fetch: other.fetch }).completeStream({ messages: [{ role: "user", content: "hi" }] }));
+      expect(other.calls[0].headers["x-opencode-session"]).toBeUndefined();
+    }
+  });
+
   it("retries once without stream_options / reasoning_effort on 400", async () => {
     const { fetch, calls } = fakeFetch([
       { status: 400, json: { error: { message: "unknown field stream_options" } } },

@@ -6,6 +6,7 @@
 // browser cannot resolve; the companion rejects private hosts by literal).
 
 import { CoreError } from "./types";
+import { llmProtocolHeaders } from "./llm-headers";
 import type { LlmApiConfig, LlmSettings } from "./llm-config";
 import { ENDPOINT_PROTOCOL_TEMPLATES, providerDefaultModel, providerDefaultUrl, providerName, providerTierModels } from "./llm-presets";
 import type { HttpFetch } from "./tools/net";
@@ -392,8 +393,8 @@ export async function probeLlmEndpoint(
     const response = await fetchFn(anthropic ? `${base}/v1/messages`.replace(/\/v1\/v1\//, "/v1/") : `${base}/chat/completions`, {
       method: "POST",
       headers: anthropic
-        ? { "Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01", ...(endpoint.headers ?? {}) }
-        : { "Content-Type": "application/json", Authorization: `Bearer ${key}`, ...(endpoint.headers ?? {}) },
+        ? { "Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01", ...llmProtocolHeaders(base, endpoint.headers), ...(endpoint.headers ?? {}) }
+        : { "Content-Type": "application/json", Authorization: `Bearer ${key}`, ...llmProtocolHeaders(base, endpoint.headers), ...(endpoint.headers ?? {}) },
       body: JSON.stringify({ model, messages: [{ role: "user", content: "Hi" }], max_tokens: 5 }),
     });
     if (!response.ok) return { success: false, provider, model, message: `连接失败 (${response.status}): ${await errorText(response)}` };
@@ -423,9 +424,12 @@ export async function fetchModelList(
     }
   }
   if (!key) throw new CoreError("请填写 API Key 后获取模型。", "invalid");
-  const headers: Record<string, string> = str(body.api_format) === "anthropic"
-    ? { "x-api-key": key, "anthropic-version": "2023-06-01" }
-    : { Authorization: `Bearer ${key}` };
+  const headers: Record<string, string> = {
+    ...llmProtocolHeaders(base),
+    ...(str(body.api_format) === "anthropic"
+      ? { "x-api-key": key, "anthropic-version": "2023-06-01" }
+      : { Authorization: `Bearer ${key}` }),
+  };
   try {
     const response = await fetchFn(`${base}/models`, { method: "GET", headers });
     if (response.status !== 200) return { success: false, models: [], message: `获取模型列表失败 (${response.status}): ${await errorText(response)}` };

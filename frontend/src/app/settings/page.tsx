@@ -36,6 +36,7 @@ import {
   Wand2,
 } from "lucide-react";
 import { isLocalLlm, maskKey, normalizeProviderId } from "@offeru/core";
+import { displayNameForModel, initialDisplayName, providerIdForNewConfig } from "@/components/settings/modelConfigIdentity";
 import {
   dataSafetyApi,
   diagnosticsApi,
@@ -998,6 +999,7 @@ export default function SettingsPage() {
 
   const [editingConfigId, setEditingConfigId] = useState<string | null>(null);
   const [formProviderChoice, setFormProviderChoice] = useState<string>("");
+  // 显示名称锁定为当前模型（有服务商返回的显示名就用显示名，否则用模型 ID），不单独编辑。
   const [formCustomServiceName, setFormCustomServiceName] = useState("");
   const [formCustomModel, setFormCustomModel] = useState("");
   const [formBaseUrl, setFormBaseUrl] = useState("");
@@ -1017,16 +1019,16 @@ export default function SettingsPage() {
     [providerPresets, formProviderChoice]
   );
 
-  const resolvedFormServiceName = useMemo(() => {
-    if (formCustomServiceName.trim()) return formCustomServiceName.trim();
-    try { return new URL(formBaseUrl).hostname; } catch { return ""; }
-  }, [formCustomServiceName, formBaseUrl]);
-
-  const resolvedFormProviderId = useMemo(() => {
-    return normalizeProviderId(resolvedFormServiceName || "custom");
-  }, [resolvedFormServiceName]);
-
   const resolvedFormModel = useMemo(() => formCustomModel.trim(), [formCustomModel]);
+
+  const resolvedFormServiceName = useMemo(() => {
+    if (resolvedFormModel && formCustomServiceName.trim()) return formCustomServiceName.trim();
+    if (resolvedFormModel) return resolvedFormModel;
+    try { return new URL(formBaseUrl).hostname; } catch { return ""; }
+  }, [formCustomServiceName, resolvedFormModel, formBaseUrl]);
+
+  // 服务标识取接口域名，不跟显示名称（= 模型名）走，见 modelConfigIdentity。
+  const resolvedFormProviderId = useMemo(() => providerIdForNewConfig(formBaseUrl), [formBaseUrl]);
 
   const resolvedFormBaseUrl = useMemo(() => formBaseUrl.trim(), [formBaseUrl]);
 
@@ -1035,10 +1037,6 @@ export default function SettingsPage() {
     if (!currentFormPreset || !["openai", "anthropic"].includes(currentFormPreset.api_format || "")) {
       errors.api_format = "请选择有效的接口协议";
     }
-    if (!resolvedFormServiceName) {
-      errors.service_name = "服务名称不能为空";
-    }
-
     if (!resolvedFormModel) {
       errors.model = "模型名称不能为空";
     }
@@ -1153,8 +1151,7 @@ export default function SettingsPage() {
           ? "openai-compatible"
           : configItem.api_format || ""
     );
-    setFormCustomServiceName(configItem.service_name);
-
+    setFormCustomServiceName(initialDisplayName(configItem));
     setFormCustomModel(configItem.model);
     setFormBaseUrl(configItem.base_url);
     setFormApiKey(configItem.api_key);
@@ -1580,26 +1577,32 @@ export default function SettingsPage() {
             )}
           </Field>
 
-          <ModelPicker key={editingConfigId || "new"} baseUrl={formBaseUrl} apiKey={formApiKey} apiFormat={currentFormPreset?.api_format || ""} configId={editingConfigId || ""} value={formCustomModel} onChange={setFormCustomModel} error={formErrors.model} />
+          <ModelPicker key={editingConfigId || "new"} baseUrl={formBaseUrl} apiKey={formApiKey} apiFormat={currentFormPreset?.api_format || ""} configId={editingConfigId || ""} value={formCustomModel}
+            onChange={(nextModel, nextName) => {
+              setFormCustomModel(nextModel);
+              setFormCustomServiceName(displayNameForModel(nextModel, nextName));
+            }}
+            onModelNameChange={setFormCustomServiceName}
+            error={formErrors.model} />
 
           <div>
             <button
               type="button"
               className="ou-text-button ou-disclosure-trigger -ml-2"
-              aria-expanded={editorAdvanced || Boolean(formErrors.api_format || formErrors.service_name)}
+              aria-expanded={editorAdvanced || Boolean(formErrors.api_format)}
               onClick={() => setEditorAdvanced((value) => !value)}
             >
               接口协议与显示名称
               <ChevronRight size={14} aria-hidden="true" className="ou-disclosure-chevron" />
             </button>
-            <DisclosurePanel open={editorAdvanced || Boolean(formErrors.api_format || formErrors.service_name)}>
+            <DisclosurePanel open={editorAdvanced || Boolean(formErrors.api_format)}>
               <div className="ou-sync-advanced mt-2">
                 <Field label="接口协议" error={formErrors.api_format}>
                   {(id) => <UiSelect id={id} value={formProviderChoice} onValueChange={setFormProviderChoice}
                     options={providerPresets.map((preset) => ({ value: preset.id, label: preset.name }))} />}
                 </Field>
-                <Field label="显示名称（可选）" hint="默认使用接口的域名" error={formErrors.service_name}>
-                  {(id) => <Input id={id} value={formCustomServiceName} onChange={(event) => setFormCustomServiceName(event.target.value)} />}
+                <Field label="显示名称" hint="跟随当前模型">
+                  {(id) => <Input id={id} value={resolvedFormServiceName} readOnly placeholder="选择模型后自动填入" />}
                 </Field>
               </div>
             </DisclosurePanel>

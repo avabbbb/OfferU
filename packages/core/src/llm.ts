@@ -19,6 +19,7 @@
 // backend/app/agent/provider.py LlmStreamProvider). `createLlmClient` builds a
 // client with every method from one resolved endpoint (llm-config.ts).
 
+import { llmProtocolHeaders } from "./llm-headers";
 import type { LlmApiFormat } from "./llm-presets";
 import { buildReasoningParams, type ReasoningEffort } from "./llm-reasoning";
 import { CoreError } from "./types";
@@ -225,6 +226,7 @@ export function createOpenAiLlm(config: OpenAiLlmConfig): ToolLlmClient {
           headers: {
             "Content-Type": "application/json",
             ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
+            ...llmProtocolHeaders(config.baseUrl, config.extraHeaders),
             ...config.extraHeaders,
           },
           body: JSON.stringify(body),
@@ -716,7 +718,11 @@ function openAiBody(endpoint: LlmEndpoint, request: ChatRequest, stream: boolean
 }
 
 function headersFor(endpoint: LlmEndpoint): Record<string, string> {
-  const headers: Record<string, string> = { "Content-Type": "application/json", ...(endpoint.headers || {}) };
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...llmProtocolHeaders(endpoint.baseUrl, endpoint.headers),
+    ...(endpoint.headers || {}),
+  };
   const key = endpoint.apiKey || (isLocalLlmUrl(endpoint.baseUrl) ? "local" : "");
   if ((endpoint.apiFormat || "openai") === "anthropic") {
     headers["x-api-key"] = key;

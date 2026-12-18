@@ -5,6 +5,7 @@
 // `configureLlm`; the key never leaves the host except to the provider.
 
 import { CoreError } from "./types";
+import { llmProtocolHeaders } from "./llm-headers";
 import type { LlmClient, LlmTier } from "./llm";
 import { activeProviderConfig, resolveLlmClientConfig, resolveModelForTier, type LlmSettings, type ResolveOptions } from "./llm-config";
 
@@ -85,7 +86,7 @@ export function configureLlm<T extends LlmClient>(
       try {
         response = await options.fetch(`${base}/audio/transcriptions`, {
           method: "POST",
-          headers: { Authorization: `Bearer ${resolved.api_key}`, ...resolved.default_headers },
+          headers: { Authorization: `Bearer ${resolved.api_key}`, ...llmProtocolHeaders(base, resolved.default_headers), ...resolved.default_headers },
           body: form,
         });
       } catch {
