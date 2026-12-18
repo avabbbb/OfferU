@@ -103,7 +103,7 @@ describe("POST /api/agent/runtime/runs", () => {
       "export_data", "career_goal", "dynamic_panel", "promote_memory", "triage_jobs", "run_role_intelligence", "tailor_resume_grounded", "sync_inbox_emails",
       "discover_opportunities", "prepare_interview", "debrief_interview", "career_vault", "career_specialty", "career_schedule", "user_skills",
       "import_media_asset", "set_resume_media", "search_school_logos", "measure_resume_page", "share_byoa_turn", "run_canvas_batch", "job_acquisition_status", "run_job_acquisition", "control_acquisition_task",
-      "tool_manual", "skill_read", "delegate_research", "request_user_input",
+      "tool_manual", "skill_read", "delegate_research", "request_user_input", "compact_context",
     ]);
 
     // user-only guard: the Agent may not confirm a memory; the error goes back to the model
@@ -325,7 +325,8 @@ describe("SSE", () => {
     const done = await running;
     expect(done.body).toMatchObject({ ok: true, assistant_message: "按你说的只看上海" });
     const second = seen[1].messages.map((message) => `${message.role}:${typeof message.content === "string" ? message.content : ""}`);
-    expect(second.some((line) => line === "user:只看上海")).toBe(true);
+    // 插话原文送到模型；末尾可能带一行上下文用量提示（2026-12-18 compact_context）。
+    expect(second.some((line) => line === "user:只看上海" || line.startsWith("user:只看上海\n\n[上下文用量："))).toBe(true);
     const conversation = await request("GET", `/api/agent/conversations/${done.body.conversation_id}`);
     expect(conversation.body.messages.map((m: any) => m.content)).toEqual(["帮我找岗位", "只看上海", "按你说的只看上海"]);
     // 结束后再插话：not_running（前端据此放回队列）

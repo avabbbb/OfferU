@@ -19,7 +19,7 @@
 // 设了 OFFERU_DEMO_PROMPT_LOG=<文件> 时再追加一行 JSONL，用来留证据：技能文本进了哪一步的提示词。
 
 import { appendFileSync } from "node:fs";
-import type { LlmChatOptions, LlmClient, LlmMessage } from "@offeru/core";
+import { COMPACT_CONTEXT_TOOL, type ChatMessage, type ChatRequest, type ChatResult, type LlmChatOptions, type LlmClient, type LlmMessage } from "@offeru/core";
 
 export const DEMO_MOCK_PROVIDER = "demo-mock";
 export const DEMO_MOCK_BANNER = "【演示 mock 模型生成，非真实评估】";
@@ -231,6 +231,42 @@ export class DemoMockLlm implements LlmClient {
     if (this.promptLog) {
       try { appendFileSync(this.promptLog, JSON.stringify(entry) + "\n"); } catch { /* 证据日志写不了不影响演示 */ }
     }
+  }
+
+  /**
+   * Agent 对话（带工具的请求，2026-12-18）：以前 mock 只有 chat()，聊天框一发消息就报「当前模型客户端不支持工具调用」。
+   * 这里给一个最小的脚本：用户说「压缩」→ 先调一次 compact_context，拿到结果后用一句话收尾；其他消息回一句标明 mock 的文字。
+   * 不带工具的请求（评估 / 定制等）照旧走 chat()，演示闭环的产出不变。
+   */
+  async complete(request: ChatRequest): Promise<ChatResult> {
+    const base = { provider: DEMO_MOCK_PROVIDER, model: this.model, reasoning: "", usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0, estimated: true } };
+    if (!request.tools?.length) {
+      const content = (await this.chat(request.messages as LlmMessage[])) ?? "";
+      return { ...base, content, toolCalls: [], finishReason: "stop" };
+    }
+    this.calls += 1;
+    const messages = request.messages as ChatMessage[];
+    const text = (m: ChatMessage) => (typeof m.content === "string" ? m.content : "");
+    let lastUser = -1;
+    for (let i = messages.length - 1; i >= 0; i -= 1) if (messages[i].role === "user" && !text(messages[i]).startsWith("[OfferU 工作记忆台账")) { lastUser = i; break; }
+    const userText = lastUser >= 0 ? text(messages[lastUser]).replace(/\n\n\[上下文用量：[^\]]*\]$/, "") : "";
+    const after = messages.slice(lastUser + 1);
+    const compacted = after.find((m) => m.role === "tool" && m.name === COMPACT_CONTEXT_TOOL);
+    const canCompact = request.tools.some((tool) => tool.name === COMPACT_CONTEXT_TOOL);
+    if (canCompact && /压缩/.test(userText) && !compacted) {
+      const args = { keep_recent_turns: 2, focus: "演示：保留最近两轮和已确认的证据" };
+      return { ...base, content: "", toolCalls: [{ id: `mock_compact_${this.calls}`, name: COMPACT_CONTEXT_TOOL, arguments: JSON.stringify(args), args }], finishReason: "tool_calls" };
+    }
+    if (compacted) {
+      let detail = "";
+      try {
+        const parsed = JSON.parse(text(compacted).replace(/\n\n\[上下文用量：[^\]]*\]$/, "")) as { compacted?: boolean; before_tokens?: number; after_tokens?: number };
+        detail = parsed.compacted ? `约 ${parsed.before_tokens} → ${parsed.after_tokens} tokens` : "这次没有可压缩的内容";
+      } catch { /* 结果不是 JSON：只说做过 */ }
+      return { ...base, content: `（演示 mock 模型）已压缩上下文${detail ? `：${detail}` : ""}。`, toolCalls: [], finishReason: "stop" };
+    }
+    const preview = userText.trim().slice(0, 40);
+    return { ...base, content: `（演示 mock 模型）收到：「${preview}」。这是脚本回复，不是真实模型，不会改你的数据。`, toolCalls: [], finishReason: "stop" };
   }
 
   async chat(messages: LlmMessage[], _options: LlmChatOptions = {}): Promise<string | null> {

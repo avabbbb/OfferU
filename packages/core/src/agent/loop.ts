@@ -16,6 +16,8 @@ import { classifyToolError, toolFailure, unknownToolFailure, type ToolFailure } 
 import {
   attachLedgerWithoutMutatingSystem,
   compactSessionCacheAware,
+  compactSessionForced,
+  estimateMessages,
   estimateTokens,
   isContextOverflow,
   type CacheCompactionMode,
@@ -45,7 +47,16 @@ export type LoopEvent =
   | { type: "thinking_delta"; text: string }
   | { type: "tool_execution_start"; tool_call_id: string; tool_name: string; args: Record<string, unknown> }
   | { type: "tool_execution_end"; tool_call_id: string; tool_name: string; args: Record<string, unknown>; result: ToolResultView; is_error: boolean }
-  | { type: "turn_end"; usage: LlmUsage; messages: ChatMessage[] }
+  | {
+    type: "turn_end";
+    usage: LlmUsage;
+    messages: ChatMessage[];
+    /** 系统提示词 + 工具说明的估算 token（估算用量时要加上）。 */
+    fixedTokens?: number;
+    /** 这次 Run 的上下文窗口与自动压缩线（compaction 关闭时没有）。 */
+    windowTokens?: number;
+    compactAt?: number;
+  }
   | { type: "agent_end" }
   | { type: "stream_retry"; attempt: number; reason: StreamRetryReason; error: string }
   | {
@@ -57,7 +68,44 @@ export type LoopEvent =
     mode?: CacheCompactionMode;
     prefixPreserved?: boolean;
     estimatedNetCostDeltaTokens?: number;
+    /** 谁触发的：agent（模型调 compact_context）/ user（用户点用量环）/ system（接近上限的兜底）。 */
+    trigger: CompactionTrigger;
+    /** 主动压缩压不动时为 false（兜底压缩只在真压了时才发事件）。 */
+    compacted?: boolean;
+    focus?: string;
+    keepRecentTurns?: number;
   };
+
+export type CompactionTrigger = "agent" | "user" | "system";
+
+/** 用户点用量环 / 「/compact」排进来的压缩请求，下一步之前执行。 */
+export interface CompactionRequest {
+  focus?: string;
+  keepRecentTurns?: number;
+}
+
+/** Agent 可调用的上下文压缩工具名。 */
+export const COMPACT_CONTEXT_TOOL = "compact_context";
+
+/**
+ * compact_context：由 Agent 自己决定要不要压。执行在循环里（要改本次 Run 的会话），这里只是模型看到的说明；
+ * 循环外被直接调用时（不该发生）回一个结构化错误。
+ */
+export const COMPACT_CONTEXT_TOOL_SPEC: AgentTool = {
+  name: COMPACT_CONTEXT_TOOL,
+  description: "压缩本次对话的模型上下文，返回压缩前后的 token 数。什么时候用：每轮末尾的「上下文用量」超过约 60%，或已经接近自动压缩线；"
+    + "用户切换到一个新话题、前面的细节基本用不上了；刚读完很长的工具输出（网页正文、长 JD、搜索结果），后面只需要其中的结论。"
+    + "压缩只去掉较早工具结果里能重新读到的原文（网页正文、长 JD / 简历原文）和较早的长段回复；用户说过的每句话、已确认的证据、待回答的追问、"
+    + "最近几轮原文都原样保留，较早的记录 id 会写进台账。用量还低、对话还很短时不要调。压完不用向用户汇报细节，继续手上的任务。",
+  parameters: {
+    type: "object",
+    properties: {
+      keep_recent_turns: { type: "integer", minimum: 1, maximum: 6, description: "最近几轮原样保留（默认 2）" },
+      focus: { type: "string", description: "这次压缩要特别保留的重点（可选，一句话）" },
+    },
+  },
+  execute: async () => failureResult(toolFailure("unsupported", "compact_context 只能在 Agent 循环里调用")),
+};
 
 export interface LoopOptions {
   client: LlmClient;
@@ -109,6 +157,10 @@ export interface LoopOptions {
   streamGuard?: StreamGuardPolicy | false;
   /** Context compaction (default DEFAULT_COMPACTION; false = off). */
   compaction?: CompactionPolicy | false;
+  /** 用户排进来的压缩请求（点用量环 / /compact）；每轮采样前取一次，取到就先压缩（trigger=user）。 */
+  takeCompactionRequest?: () => CompactionRequest | null;
+  /** 给模型 compact_context 工具（默认 true；compaction 关闭时也不给）。 */
+  compactTool?: boolean;
 }
 
 export type LoopStopReason = "stop" | "tool_calls" | "length" | "hard_loop_limit" | "error" | "aborted" | string;
@@ -187,7 +239,44 @@ function sharedSpecsAndTokens(tools: readonly AgentTool[]): { specs: LlmToolSpec
 }
 
 function isParallelSafeCall(call: ParsedToolCall): boolean {
-  return call.name !== "request_user_input" && isReadOnlyCall(call.name, call.args);
+  // compact_context 改本次会话，必须单独串行执行。
+  return call.name !== "request_user_input" && call.name !== COMPACT_CONTEXT_TOOL && isReadOnlyCall(call.name, call.args);
+}
+
+const fmt = (value: number) => Math.round(value).toLocaleString("en-US");
+
+/** 本轮请求末尾的一行用量提示（只在发出去的副本上加）。 */
+export function usageNote(used: number, policy: CompactionPolicy): string {
+  const compactAt = policy.windowTokens - policy.reserveTokens;
+  const percent = Math.round((used / Math.max(1, policy.windowTokens)) * 100);
+  return `[上下文用量：约 ${fmt(used)} / ${fmt(policy.windowTokens)} tokens（${percent}%），到 ${fmt(compactAt)} 会自动压缩；需要时可先调 ${COMPACT_CONTEXT_TOOL}]`;
+}
+
+/** 工具结果里提醒用量的门槛：用量 ≥ 窗口的 60% 才在工具结果里补一句（平时不动工具结果）。 */
+export const USAGE_NOTE_TOOL_RATIO = 0.6;
+
+/**
+ * 每轮把用量告诉模型，只改这次请求的副本：
+ * - 最后一条是用户消息（新一轮 / 插话）→ 末尾补一行用量；
+ * - 最后一条是工具结果、且用量已到窗口 60% → 在 JSON 结果里补一个 _context_usage 字段（不是 JSON 就补一行）。
+ */
+function withUsageNote(messages: readonly ChatMessage[], used: number, policy: CompactionPolicy): ChatMessage[] {
+  const out = [...messages];
+  const lastIndex = out.length - 1;
+  const last = out[lastIndex];
+  if (!last || typeof last.content !== "string") return out;
+  const note = usageNote(used, policy);
+  if (last.role === "user") {
+    out[lastIndex] = { ...last, content: `${last.content}\n\n${note}` };
+  } else if (last.role === "tool" && used >= policy.windowTokens * USAGE_NOTE_TOOL_RATIO) {
+    let content = `${last.content}\n\n${note}`;
+    try {
+      const parsed = JSON.parse(last.content) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) content = JSON.stringify({ ...(parsed as Record<string, unknown>), _context_usage: note });
+    } catch { /* 不是 JSON：补一行 */ }
+    out[lastIndex] = { ...last, content };
+  }
+  return out;
 }
 
 function callLabel(call: ParsedToolCall): string {
@@ -217,10 +306,55 @@ function heldResult(call: ParsedToolCall, awaiting: ParsedToolCall[], ran: Parse
 export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
   const emit = async (event: LoopEvent) => { await options.emit?.(event); };
   const session: ChatMessage[] = [...options.messages];
-  const liveTools = () => options.currentTools?.() ?? options.tools;
+  const baseTools = () => options.currentTools?.() ?? options.tools;
+  const liveTools = () => {
+    const tools = baseTools();
+    return compactTool && !tools.some((tool) => tool.name === COMPACT_CONTEXT_TOOL) ? [...tools, compactTool] : tools;
+  };
+  const fixedTokensNow = () => cachedPromptTokens(options.systemPrompt) + sharedSpecsAndTokens(liveTools().filter((tool) => !tool.hiddenFromModel)).tokens;
+
+  /** 主动压缩（agent / user）：改本次 Run 的会话，返回给模型 / trace 的数字。 */
+  const forceCompaction = async (trigger: CompactionTrigger, request: CompactionRequest): Promise<Record<string, unknown>> => {
+    if (!compaction) return { ok: false, error: { code: "unsupported", message: "这次运行关闭了上下文压缩" } };
+    const result = compactSessionForced(session, fixedTokensNow(), { policy: compaction, keepRecentTurns: request.keepRecentTurns, focus: request.focus });
+    const focus = String(request.focus || "").trim().slice(0, 300);
+    if (result.compacted) {
+      session.splice(0, session.length, ...result.messages);
+      ledger = result.ledger;
+    }
+    // 主动压缩每次都记一条（压不动也记：trace 里能看到谁在什么时候要求过）。
+    {
+      await emit({
+        type: "compaction",
+        before: result.before,
+        after: result.after,
+        shrunk: result.shrunk,
+        aggressive: false,
+        mode: result.compacted ? "window_compaction" : "none",
+        compacted: result.compacted,
+        trigger,
+        ...(focus ? { focus } : {}),
+        ...(request.keepRecentTurns ? { keepRecentTurns: request.keepRecentTurns } : {}),
+      });
+    }
+    return {
+      ok: true,
+      trigger,
+      compacted: result.compacted,
+      before_tokens: result.before,
+      after_tokens: result.after,
+      window_tokens: compaction.windowTokens,
+      compact_at_tokens: compaction.windowTokens - compaction.reserveTokens,
+      shrunk_results: result.shrunk,
+      message: result.compacted
+        ? "已压缩较早的工具原文；用户原话、已确认证据、待回答追问和最近几轮原文都保留。继续手上的任务。"
+        : "没有可压缩的内容（对话还短，或较早内容都要原样保留）；不用再调。",
+    };
+  };
   const mask = options.maskPii !== false;
   const piiVault = mask ? new PiiSessionVault() : null;
   const compaction = options.compaction === false ? null : options.compaction ?? DEFAULT_COMPACTION;
+  const compactTool = compaction && options.compactTool !== false ? COMPACT_CONTEXT_TOOL_SPEC : null;
   let ledger = "";
   let turns = 0;
   let softInjected = false;
@@ -243,6 +377,15 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
   };
 
   const executeOneCall = async (call: ParsedToolCall): Promise<AgentToolResult> => {
+    if (compactTool && call.name === COMPACT_CONTEXT_TOOL) {
+      if (options.signal?.aborted) return failureResult(toolFailure("aborted", "已中止"));
+      const args = call.args as { keep_recent_turns?: unknown; focus?: unknown };
+      const outcome = await forceCompaction("agent", {
+        keepRecentTurns: args.keep_recent_turns === undefined ? undefined : Number(args.keep_recent_turns),
+        focus: typeof args.focus === "string" ? args.focus : undefined,
+      });
+      return { text: JSON.stringify(outcome), isError: outcome.ok !== true, details: outcome };
+    }
     const tools = liveTools();
     const tool = tools.find((item) => item.name === call.name);
     if (!tool) return failureResult(unknownToolFailure(call.name, tools.map((item) => item.name)));
@@ -261,6 +404,11 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
       return failureResult(classifyToolError(cause, call.name));
     }
   };
+
+  const turnWindow = () => ({
+    fixedTokens: fixedTokensNow(),
+    ...(compaction ? { windowTokens: compaction.windowTokens, compactAt: compaction.windowTokens - compaction.reserveTokens } : {}),
+  });
 
   await emit({ type: "agent_start" });
   let pending: ChatMessage[] = options.takeSteering?.() ?? [];
@@ -289,6 +437,8 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
     let content = "";
     let toolCalls: ParsedToolCall[] = [];
     let error: string | undefined;
+    const userRequest = options.takeCompactionRequest?.() ?? null;
+    if (userRequest) await forceCompaction("user", userRequest);
     for (let overflowRetry = 0; ; overflowRetry += 1) {
       if (compaction) {
         const compacted = compactSessionCacheAware(session, fixedTokens, {
@@ -307,6 +457,7 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
             after: compacted.after,
             shrunk: compacted.shrunk,
             aggressive: overflowRetry > 0,
+            trigger: "system",
             mode: compacted.mode,
             prefixPreserved: compacted.prefixPreserved,
             estimatedNetCostDeltaTokens: compacted.estimatedNetCostDeltaTokens,
@@ -316,7 +467,9 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
       // O(1) per-message incremental PII masking with stable per-run nonce (preserves KV cache prefix!)
       // Keep systemPrompt 100% byte-for-byte immutable so provider KV prefix cache NEVER breaks on compaction.
       const withLedger = ledger ? attachLedgerWithoutMutatingSystem(session, ledger) : session;
-      const outgoingMessages = piiVault ? piiVault.maskMessages(withLedger) : withLedger;
+      // 每轮把当前用量 / 上限告诉模型（只加在这次请求的最后一条上，不进会话、不动前缀缓存），让它自己判断要不要 compact_context。
+      const withUsage = compaction ? withUsageNote(withLedger, fixedTokens + estimateMessages(withLedger), compaction) : withLedger;
+      const outgoingMessages = piiVault ? piiVault.maskMessages(withUsage) : withUsage;
       const promptCacheKey = options.cacheHints?.promptCacheKey ?? splitPromptForCache(options.systemPrompt).cacheKey;
       const request = {
         messages: [{ role: "system" as const, content: options.systemPrompt }, ...outgoingMessages],
@@ -366,7 +519,7 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
     }
 
     if (lastFinish === "error" || lastFinish === "aborted") {
-      await emit({ type: "turn_end", usage: lastUsage ?? { input_tokens: 0, output_tokens: 0, total_tokens: 0, estimated: true }, messages: session });
+      await emit({ type: "turn_end", usage: lastUsage ?? { input_tokens: 0, output_tokens: 0, total_tokens: 0, estimated: true }, messages: session, ...turnWindow() });
       return finish(lastFinish, error);
     }
 
@@ -462,7 +615,7 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
       }
       moreToolCalls = !terminate;
     }
-    await emit({ type: "turn_end", usage: lastUsage ?? { input_tokens: 0, output_tokens: 0, total_tokens: 0, estimated: true }, messages: session });
+    await emit({ type: "turn_end", usage: lastUsage ?? { input_tokens: 0, output_tokens: 0, total_tokens: 0, estimated: true }, messages: session, ...turnWindow() });
     await options.onSavePoint?.(session);
     if (options.signal?.aborted) return finish("aborted");
     if (terminated) return finish(lastFinish);

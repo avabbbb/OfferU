@@ -25,9 +25,13 @@ type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export type ComposerKeyIntent = "send" | "steer" | "queue" | "interrupt_send" | null;
 
-/** 输入框按键的意图。busy = 有 Run 在跑。 */
-export function composerKeyIntent(event: { key: string; shiftKey?: boolean; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; isComposing?: boolean }, state: { busy: boolean; hasText: boolean }): ComposerKeyIntent {
-  if (event.isComposing) return null;
+/**
+ * 输入框按键的意图。busy = 有 Run 在跑。
+ * 输入法组字中不接管任何键：除了 isComposing，Safari 在确认候选词的那次 Enter 上 isComposing 已是 false、
+ * 但 keyCode 仍是 229（和「/」菜单的 isComposingEvent 同一规则），不判这个就会把半截中文直接发出去。
+ */
+export function composerKeyIntent(event: { key: string; shiftKey?: boolean; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; isComposing?: boolean; keyCode?: number }, state: { busy: boolean; hasText: boolean }): ComposerKeyIntent {
+  if (event.isComposing || event.keyCode === 229) return null;
   if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key === "Enter") {
     if (!state.hasText) return null;
     return state.busy ? "interrupt_send" : "send";

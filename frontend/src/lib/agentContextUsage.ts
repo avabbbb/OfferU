@@ -22,3 +22,12 @@ export function contextUsageFromEvent(data: unknown): AgentContextUsage | null {
     estimated: raw.estimated !== false,
   };
 }
+
+/** 一串历史事件里最后一条带用量的（读历史对话时恢复用量环）。 */
+export function latestContextUsage(events: readonly unknown[]): AgentContextUsage | null {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const usage = contextUsageFromEvent(events[index]);
+    if (usage) return usage;
+  }
+  return null;
+}

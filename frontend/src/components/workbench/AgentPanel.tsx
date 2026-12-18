@@ -29,6 +29,7 @@ import {
   ListTodo,
   Loader2,
   Mail,
+  Minimize2,
   MoreHorizontal,
   PanelRight,
   Paperclip,
@@ -75,8 +76,9 @@ import { quotePreview, splitQuote, withQuote } from "@/lib/agentQuote";
 import { branchUpto, canBranchFrom, isWelcomeMessage } from "@/lib/agentMessageBranch";
 import { isAwayFromBottom, nextStickToBottom, splitConversationTurns, turnIndexByMessage } from "@/lib/agentConversationNav";
 import { AgentSlashMenu, useAgentSlash, type SlashAction } from "./AgentSlashMenu";
+import { isComposingEvent } from "@/lib/useListboxKeyboard";
 import { MailConfirm, type EmailDoc } from "@/components/mail/MailConfirm";
-import { contextUsageFromEvent, type AgentContextUsage } from "@/lib/agentContextUsage";
+import { contextUsageFromEvent, latestContextUsage, type AgentContextUsage } from "@/lib/agentContextUsage";
 import { ContextUsageRing } from "@/components/ui/agent/ContextUsageRing";
 import Link from "next/link";
 import { agentRecovery, MODEL_SETTINGS_ROUTE } from "@/lib/agentRecovery";
@@ -301,6 +303,27 @@ function toPanelResponse(response: AgentRunResponse): AgentResponse {
   };
 }
 
+/** 流里的事件名是归一后的（runtime.* 多半变成 reasoning.status），原始名在 payload.provider_event：两个都看。 */
+function progressForRuntimeEvent(event: string, data: any): string | null {
+  const provider = typeof data?.payload?.provider_event === "string" ? data.payload.provider_event : "";
+  return (provider && provider !== event ? progressForEvent(provider, data?.payload?.operation) : null)
+    ?? progressForEvent(event, data?.payload?.operation);
+}
+
+const COMPACTION_WHO: Record<string, string> = { agent: "助手", user: "按你的要求", system: "接近上限，系统自动" };
+const kTokens = (value: number) => `${Math.max(1, Math.round(value / 1000))}K`;
+
+/** 压缩完成事件 → 一句提示（谁压的、压了多少）；压不动或不是这个事件时 null。 */
+export function compactionNoticeFromEvent(data: any): { text: string; after: number; window: number } | null {
+  const payload = data?.payload;
+  if (payload?.provider_event !== "runtime.compaction_completed" || payload.compacted === false) return null;
+  const before = Number(payload.before_tokens);
+  const after = Number(payload.after_tokens);
+  if (!Number.isFinite(before) || !Number.isFinite(after)) return null;
+  const who = COMPACTION_WHO[String(payload.trigger || "system")] || "系统";
+  return { text: `${who}压缩了上下文：约 ${kTokens(before)} → ${kTokens(after)} tokens。你说过的话、已确认的证据和最近几轮原文都还在。`, after, window: Number(payload.window_tokens) || 0 };
+}
+
 function progressForEvent(event: string, operation: unknown): string | null {
   switch (event) {
     case "run.started":
@@ -322,6 +345,10 @@ function progressForEvent(event: string, operation: unknown): string | null {
       return "模型调用正在安全重试...";
     case "runtime.compaction_started":
       return "正在压缩本 Run 的模型上下文...";
+    case "runtime.compaction_requested":
+      return "下一步之前会先压缩上下文...";
+    case "runtime.compaction_completed":
+      return "上下文已压缩，继续处理...";
     case "stream.reconnecting":
       return "连接中断，正在按事件游标恢复同一个 Run...";
     default:
@@ -365,8 +392,11 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
   const [backgroundFailureTaskId, setBackgroundFailureTaskId] = useState("");
   const backgroundHadPendingRef = useRef(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
+  // 上下文用量环：只在「换到别的对话 / 新对话」时清空（startNewConversation / loadConversation），
+  // 不能跟着 conversationId 变：新对话第一轮结束时 id 从 null 变成真实 id，跟着清就把刚拿到的用量抹掉了。
   const [contextUsage, setContextUsage] = useState<AgentContextUsage | null>(null);
-  useEffect(() => setContextUsage(null), [conversationId]);
+  // 压缩相关的一行提示：已安排 / 谁压了多少。
+  const [compactNotice, setCompactNotice] = useState("");
   const [conversationTitle, setConversationTitle] = useState("新对话");
   const [resumeCandidate, setResumeCandidate] = useState<ResumeCandidate | null>(null);
   const [otherPendingRuns, setOtherPendingRuns] = useState<OtherConversationNotice[]>([]);
@@ -521,8 +551,33 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
     }
   }, []);
 
+  /** 点用量环 / 「/compact」：请后端用和 compact_context 同一套压缩（下一步之前 / 下一轮开始前）。 */
+  const requestCompact = async () => {
+    const targetConvId = currentConvRef.current ?? conversationId;
+    if (!targetConvId) {
+      setError("压缩上下文失败：这个对话还没保存，先发一条消息。");
+      return;
+    }
+    try {
+      const result = await agentRuntimeApi.compactConversation(targetConvId, {});
+      if (currentConvRef.current !== targetConvId) return;
+      setCompactNotice(result.status === "active_run"
+        ? "已请求压缩：这一轮的下一步之前会先压缩上下文。"
+        : "已安排：下一次发送时先压缩上下文（你说过的话、已确认的证据和最近两轮原文都保留）。");
+    } catch (err: any) {
+      setError("压缩上下文失败：" + safeClientErrorMessage(err, "请稍后再试"));
+    }
+  };
+  const userTurnCount = messages.filter((message) => message.role === "user").length;
+  const compactDisabledReason = !conversationId
+    ? "对话还没保存，先发一条消息。"
+    : userTurnCount <= 2
+      ? "对话还短（不超过两轮），最近两轮本来就原样保留，压缩不会变小。"
+      : undefined;
+
   const slashCommands: SlashAction[] = [
     { id: "new", label: "新对话", description: "清空当前窗格，开一个新对话", group: "对话", hint: "/new", keywords: ["new", "clear", "清空"], icon: <Plus size={15} />, run: () => startNewConversation() },
+    { id: "compact", label: "压缩上下文", description: "去掉较早工具结果里的原文；你说过的话、证据和最近两轮都保留", group: "对话", hint: "/compact", keywords: ["compact", "压缩", "上下文", "token"], icon: <Minimize2 size={15} />, run: () => { void requestCompact(); } },
     { id: "history", label: "历史对话", description: "↑↓ 选择，Enter 打开", group: "对话", hint: "/history", keywords: ["history", "切换", "对话"], icon: <History size={15} />, run: () => { void refreshConversations(); setHistoryOpen(true); } },
     { id: "model", label: "切换模型", description: "服务 › 模型 › 思考强度", group: "输入", hint: "/model", keywords: ["model", "模型", "思考", "强度", "effort"], icon: <Sparkles size={15} />, run: () => setModelMenuOpen(true) },
     { id: "readonly", label: "权限 · 只读", description: "只查、只给建议，任何修改数据的操作都会被拦下", group: "输入", hint: "/readonly", keywords: ["permission", "权限", "sandbox", "沙箱", "只读", "read"], icon: <Lock size={15} />, run: () => { void applyPermissionModeChange("read_only"); } },
@@ -587,6 +642,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       currentConvRef.current = null;
       setMessages([]);
       setInput("");
+      setContextUsage(null);
       setRunActionPending(false);
       setInFlightTurns([]);
       setToolStream(createInitialAgentStreamState());
@@ -929,6 +985,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
     ]);
     setError("");
     setPermissionNotice("");
+    setCompactNotice("");
 
     const modeAtStart = effectivePermissionModeRef.current;
     const choice = resolveComposerChoice(modelCatalog, composerOptions);
@@ -972,9 +1029,14 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
             if (pendingRunId) setProvisionalPendingRunId(pendingRunId);
             window.dispatchEvent(new Event("offeru-ask-refresh"));
           }
-          const progress = progressForEvent(event, data?.payload?.operation);
+          const progress = progressForRuntimeEvent(event, data);
           const usage = contextUsageFromEvent(data);
           if (usage) setContextUsage(usage);
+          const compacted = compactionNoticeFromEvent(data);
+          if (compacted) {
+            setCompactNotice(compacted.text);
+            setContextUsage((prev) => (prev ? { ...prev, used: compacted.after, window: compacted.window || prev.window } : prev));
+          }
           // 照 Tapnow：第一步工具开始，这一段思考就算结束（「已思考 1s」），不必等到正文出来。
           if ((event === "tool.started" || event === "runtime.tool_started") && streamed.reasoningStartedAt && !streamed.reasoningEndedAt) {
             streamed.reasoningEndedAt = Date.now();
@@ -1141,6 +1203,8 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
     setNewConversationPermissionMode(globalDefaultPermissionMode);
     setPermissionNotice("");
     setToolStream(createInitialAgentStreamState());
+    setContextUsage(null);
+    setCompactNotice("");
     setConversationId(null);
     setConversationTitle("新对话");
     activeRunIdRef.current = null;
@@ -1173,6 +1237,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
     setConversationPermissionMode(null);
     setHistoryOpen(false);
     setToolStream(createInitialAgentStreamState());
+    if (id !== conversationId) { setContextUsage(null); setCompactNotice(""); }
     void agentRuntimeApi
       .getConversationPermissionMode(id)
       .then((perm) => {
@@ -1214,9 +1279,14 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       if (latestRun) {
         try {
           const history = await agentRuntimeApi.events(latestRun.id, 0, AbortSignal.timeout(5000));
-          if (currentConvRef.current === id) setToolStream(history.events.reduce(
-            (state, event) => applyRuntimeToolEvent(state, event.type, event), createInitialAgentStreamState(),
-          ));
+          if (currentConvRef.current === id) {
+            setToolStream(history.events.reduce(
+              (state, event) => applyRuntimeToolEvent(state, event.type, event), createInitialAgentStreamState(),
+            ));
+            // 用量环只在跑的时候从事件里拿；读历史对话时用最近一次 Run 的最后一条用量补上。
+            const usage = latestContextUsage(history.events);
+            if (usage) setContextUsage(usage);
+          }
         } catch { /* Keep the saved conversation visible if event history is unavailable. */ }
       }
       if (currentConvRef.current !== id) return;
@@ -1755,6 +1825,12 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
         );
       })()}
 
+      {compactNotice && (
+        <div role="status" data-testid="agent-compact-notice" className="agent-notice px-3 py-2 text-[length:var(--agent-fs-xs)] text-[var(--foreground-soft)]">
+          {compactNotice}
+        </div>
+      )}
+
       {permissionNotice && (
         <div role="status" className="agent-notice px-3 py-2 text-[length:var(--agent-fs-xs)] text-[var(--foreground-soft)]">
           {permissionNotice}
@@ -1900,13 +1976,13 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
             onInput={slash.syncCaret}
             onKeyDown={(event) => {
               if (slash.onKeyDown(event)) return;
-              if (event.key === "Escape" && quote && !input && !event.nativeEvent.isComposing) {
+              if (event.key === "Escape" && quote && !input && !isComposingEvent(event)) {
                 event.preventDefault();
                 setQuote(null);
                 return;
               }
               const intent = composerKeyIntent(
-                { key: event.key, shiftKey: event.shiftKey, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing },
+                { key: event.key, shiftKey: event.shiftKey, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing, keyCode: event.nativeEvent.keyCode },
                 { busy: loading, hasText: Boolean(input.trim()) },
               );
               if (intent === "send" || intent === "steer") {
@@ -1963,7 +2039,9 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
             />
             {contextUsage && (
               <ContextUsageRing used={contextUsage.used} limit={contextUsage.window}
-                nearAt={Math.round((contextUsage.compactAt / contextUsage.window) * 100)} />
+                nearAt={Math.round((contextUsage.compactAt / contextUsage.window) * 100)}
+                onCompact={() => { void requestCompact(); }}
+                compactDisabledReason={compactDisabledReason} />
             )}
             <button
               type="button"

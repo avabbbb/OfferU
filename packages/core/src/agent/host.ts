@@ -11,12 +11,12 @@ import { CoreError, type CoreStore, type Json } from "../types";
 import type { ChatContentPart, ChatMessage, LlmClient } from "../llm";
 import { sanitizeLlmError } from "../llm";
 import { classifyLlmError } from "../llm-error-kind";
-import { runAgentLoop, type LoopEvent } from "./loop";
+import { runAgentLoop, type CompactionRequest, type LoopEvent } from "./loop";
 import type { AgentTool, AgentToolResult } from "./tools";
 import { buildApprovalPreview, checkApprovalFreshness, classifyHighRisk, needsApproval } from "./approval";
 import { reconcileApprovalExecEntries, reconcileToolBatch } from "./reconcile";
 import { delegateTool } from "./subagent";
-import { compactionPolicyFor, type CompactionPolicy } from "./compaction";
+import { compactionPolicyFor, estimateMessages, type CompactionPolicy } from "./compaction";
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, resolveContextWindow } from "../llm-context";
 import type { StreamGuardPolicy } from "./stream-guard";
 import { MAX_STEPS, permissionRules } from "./prompt";
@@ -201,6 +201,8 @@ interface ActiveRun {
   pendingSteerWrites: Set<Promise<unknown>>;
   /** The conversation's permission mode right now; a user switch mid-run updates it, the loop reads it per tool call. */
   permissionMode: PermissionMode;
+  /** 用户点用量环排进来的压缩请求：循环在下一步采样前取走（trigger=user）。 */
+  compactionRequest: CompactionRequest | null;
 }
 
 const PERMISSION_LABEL: Record<PermissionMode, string> = { read_only: "只读", edit: "可修改", full: "完全权限" };
@@ -256,13 +258,19 @@ export function promptWithContext(goal: string, contextMessages: Array<{ role: s
     + `of truth):\n${rows.join("\n").slice(0, 10_000)}\n\nCurrent user request:\n${goal}`;
 }
 
-function contextUsage(event: Extract<LoopEvent, { type: "turn_end" }>): Json {
+/**
+ * 每轮结束时的上下文用量（前端用量环读它）。窗口和压缩线用这次 Run 真实的（按模型 / 设置算出的）窗口，
+ * 不是固定 256K；没有服务端 usage 时按和压缩同一口径估算：系统提示词 + 工具说明 + 消息（中文按 0.7 token / 字）。
+ */
+function contextUsage(event: Extract<LoopEvent, { type: "turn_end" }>, contextWindow = CONTEXT_WINDOW_TOKENS): Json {
+  const window = event.windowTokens ?? contextWindow;
+  const compactAt = event.compactAt ?? window - compactionPolicyFor(window).reserveTokens;
   const usage = event.usage;
   if (usage && usage.input_tokens > 0 && !usage.estimated) {
-    return { used: usage.input_tokens + usage.output_tokens, window: CONTEXT_WINDOW_TOKENS, compact_at: CONTEXT_WINDOW_TOKENS - CONTEXT_RESERVE_TOKENS, estimated: false };
+    return { used: usage.input_tokens + usage.output_tokens, window, compact_at: compactAt, estimated: false };
   }
-  const used = Math.max(1, Math.floor(JSON.stringify(event.messages).length / 4));
-  return { used, window: CONTEXT_WINDOW_TOKENS, compact_at: CONTEXT_WINDOW_TOKENS - CONTEXT_RESERVE_TOKENS, estimated: true };
+  const used = Math.max(1, (event.fixedTokens ?? 0) + estimateMessages(event.messages));
+  return { used, window, compact_at: compactAt, estimated: true };
 }
 
 async function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -1087,6 +1095,7 @@ export class AgentHost {
       steerClosed: false,
       pendingSteerWrites: new Set(),
       permissionMode,
+      compactionRequest: convId ? this.takePendingCompaction(convId) : null,
     };
     if (input.abortSignal) {
       if (input.abortSignal.aborted) activeRun.controller.abort();
@@ -1409,6 +1418,11 @@ export class AgentHost {
           : undefined,
         streamGuard: this.deps.streamGuard,
         compaction: this.deps.compaction ?? compactionPolicyFor(contextWindow),
+        takeCompactionRequest: () => {
+          const request = activeRun.compactionRequest;
+          activeRun.compactionRequest = null;
+          return request;
+        },
         onSavePoint: (messages) => state.store.putSession(runId, messages),
         emit: async (event) => {
           switch (event.type) {
@@ -1431,13 +1445,24 @@ export class AgentHost {
             case "turn_start":
               return persistWorkerEvent("runtime.turn_started", {}, "kernel.turn_start");
             case "turn_end":
-              return persistWorkerEvent("runtime.turn_completed", { context_usage: contextUsage(event) }, "kernel.turn_end");
+              return persistWorkerEvent("runtime.turn_completed", { context_usage: contextUsage(event, contextWindow) }, "kernel.turn_end");
             case "agent_end":
               return persistWorkerEvent("runtime.agent_settled", {}, "kernel.agent_end");
             case "stream_retry":
               return persistWorkerEvent("runtime.retry_started", { attempt: event.attempt, reason: event.reason, error: sanitizeLlmError(event.error, 300) }, "kernel.stream_retry");
             case "compaction":
-              return persistWorkerEvent("runtime.compaction_completed", { before_tokens: event.before, after_tokens: event.after, shrunk_results: event.shrunk, aggressive: event.aggressive, estimated: true }, "kernel.compaction");
+              return persistWorkerEvent("runtime.compaction_completed", {
+                trigger: event.trigger,
+                compacted: event.compacted !== false,
+                before_tokens: event.before,
+                after_tokens: event.after,
+                shrunk_results: event.shrunk,
+                aggressive: event.aggressive,
+                estimated: true,
+                window_tokens: contextWindow,
+                ...(event.focus ? { focus: event.focus } : {}),
+                ...(event.keepRecentTurns ? { keep_recent_turns: event.keepRecentTurns } : {}),
+              }, "kernel.compaction");
             case "tool_execution_start":
             case "tool_execution_end": {
               const started = event.type === "tool_execution_start";
@@ -1611,6 +1636,38 @@ export class AgentHost {
     run = await state.loadRun(runId) || run;
     run = await state.saveRun({ ...run, final_result: { ...run.final_result, turn_finished: true } });
     return { ok: true, run };
+  }
+
+  /** 空闲时用户点了「压缩」：这个对话的下一轮开始前压缩一次（只在内存里，不改会话存储）。 */
+  private readonly pendingCompactionByConversation = new Map<string, CompactionRequest>();
+
+  private takePendingCompaction(conversationId: string): CompactionRequest | null {
+    const request = this.pendingCompactionByConversation.get(conversationId) ?? null;
+    this.pendingCompactionByConversation.delete(conversationId);
+    return request;
+  }
+
+  /**
+   * 用户点用量环 / 「/compact」：和 Agent 调 compact_context 是同一套压缩（trigger=user）。
+   * 这个对话有 Run 在跑 → 下一步采样前压缩（status=active_run）；空闲 → 下一轮开始前压缩（status=next_turn）。
+   */
+  async requestCompaction(conversationId: string, request: CompactionRequest = {}): Promise<Json> {
+    const id = String(conversationId || "").trim();
+    if (!id) throw new CoreError("conversation_id 不能为空", "invalid");
+    const clean: CompactionRequest = {
+      ...(request.focus && String(request.focus).trim() ? { focus: String(request.focus).trim().slice(0, 300) } : {}),
+      ...(request.keepRecentTurns ? { keepRecentTurns: Math.min(6, Math.max(1, Math.trunc(Number(request.keepRecentTurns)) || 2)) } : {}),
+    };
+    const activeRunId = this.activeRunByConversation.get(id);
+    const active = activeRunId ? this.active.get(activeRunId) : undefined;
+    if (active && !active.loopEnded && !active.steerClosed) {
+      active.compactionRequest = clean;
+      await this.deps.state.appendEvent(activeRunId!, "runtime.compaction_requested", { trigger: "user", ...(clean.focus ? { focus: clean.focus } : {}) });
+      return { ok: true, status: "active_run", run_id: activeRunId! };
+    }
+    await this.requireExistingConversation(id);
+    this.pendingCompactionByConversation.set(id, clean);
+    return { ok: true, status: "next_turn" };
   }
 
   async steerRun(runId: string, message: string): Promise<Json> {

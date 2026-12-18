@@ -753,6 +753,15 @@ export const agentRuntimeApi = {
       limiter: Record<string, unknown>;
       runtime: Record<string, unknown>;
     }>("/api/agent/runtime/perf"),
+  /**
+   * 压缩上下文（点用量环 / /compact）：和 Agent 自己调的 compact_context 是同一套。
+   * 有 Run 在跑 → active_run（下一步之前压）；空闲 → next_turn（这个对话下一轮开始前压）。
+   */
+  compactConversation: (conversationId: string, body: { focus?: string; keep_recent_turns?: number } = {}) =>
+    request<{ ok: boolean; status: "active_run" | "next_turn" | string; run_id?: string }>(
+      `/api/agent/runtime/conversations/${encodeURIComponent(conversationId)}/compact`,
+      { method: "POST", body: JSON.stringify(body) }
+    ),
   abort: (runId: string) =>
     request<{ ok: boolean; run: AgentRunRecord }>(
       `/api/agent/runtime/runs/${encodeURIComponent(runId)}/abort`,

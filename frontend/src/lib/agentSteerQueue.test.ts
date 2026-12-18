@@ -30,6 +30,13 @@ describe("composerKeyIntent", () => {
     expect(composerKeyIntent({ key: "Tab", shiftKey: true }, busy)).toBeNull();
     expect(composerKeyIntent({ key: "Tab", ctrlKey: true }, busy)).toBeNull();
   });
+  it("输入法确认候选词的那次 Enter（Safari 上 isComposing=false 但 keyCode=229）不发送、不插话、不打断", () => {
+    expect(composerKeyIntent({ key: "Enter", keyCode: 229 }, idle)).toBeNull();
+    expect(composerKeyIntent({ key: "Enter", keyCode: 229 }, busy)).toBeNull();
+    expect(composerKeyIntent({ key: "Enter", ctrlKey: true, keyCode: 229 }, busy)).toBeNull();
+    expect(composerKeyIntent({ key: "Tab", keyCode: 229 }, busy)).toBeNull();
+    expect(composerKeyIntent({ key: "Enter", keyCode: 13 }, idle)).toBe("send");
+  });
 });
 
 describe("queue operations", () => {
