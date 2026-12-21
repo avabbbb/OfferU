@@ -319,3 +319,17 @@
 .jb-flags-lead { color: var(--ou-text-secondary); }
 .jb-flags [data-tone="block"] { color: var(--ou-tone-red-text); }
 .jb-flags [data-tone="warn"] { color: var(--ou-tone-yellow-text); }
+
+/* 简历规则对照（ResumeJobCheck，2026-12-22）：四个可复算的小数字，和模型匹配分分开。状态不靠颜色，「高」只加粗。 */
+.jb-check { margin-top: var(--ou-space-3); padding-top: var(--ou-space-3); border-top: 1px solid var(--ou-border-soft); }
+.jb-check-for { margin: var(--ou-space-1) 0 0; font-size: var(--ou-type-xs); color: var(--ou-text-tertiary); }
+.jb-check-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: var(--ou-space-2); margin: var(--ou-space-2) 0 0; }
+.jb-check-grid > div { min-width: 0; }
+.jb-check-grid dt { font-size: var(--ou-type-xs); color: var(--ou-text-tertiary); }
+.jb-check-grid dd { margin: 0; display: flex; flex-direction: column; gap: 0.125rem; }
+.jb-check-grid b { font-size: var(--ou-type-section); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ou-text-primary); }
+.jb-check-grid b[data-risk="高"] { font-weight: 750; }
+.jb-check-grid dd span { font-size: var(--ou-type-xs); color: var(--ou-text-secondary); }
+.jb-check-missing { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ou-space-1); margin: var(--ou-space-2) 0 0; }
+.jb-check-missing .jb-subhead { margin-right: var(--ou-space-1); }
+.jb-check-kw { padding: 0.0625rem var(--ou-space-2); border-radius: 999px; background: var(--ou-capsule-hover); font-size: var(--ou-type-xs); color: var(--ou-text-primary); }

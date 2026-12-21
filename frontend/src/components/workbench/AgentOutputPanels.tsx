@@ -9,6 +9,7 @@ import { careerOsApi } from "@/lib/api";
 import { EVENT_KIND, JOB_STATUS, write, type EventKind, type JobStatus } from "@/lib/core";
 import type { ToolExecutionState } from "@/lib/embeddedAgentStream";
 import { extractOutputPanels } from "@/lib/agentToolPresentation";
+import { docNextSteps, jobNextSteps } from "@/lib/agentNextSteps";
 
 const DOC_KIND_LABEL: Record<string, string> = {
   resume: "简历",
@@ -134,15 +135,11 @@ export function AgentOutputPanels({
             <Link href={`/jobs/${job.id}`} className="ou-button ou-button-secondary ou-button-sm">
               查看岗位
             </Link>
-            {onPrompt && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => onPrompt(`请按岗位「${[job.company, job.title].filter(Boolean).join(" · ")}」（#${job.id}）的 JD 帮我定制一份简历。`, job.id)}
-              >
-                定制简历
+            {onPrompt && jobNextSteps(job).map((step) => (
+              <Button key={step.label} variant="ghost" size="sm" onClick={() => onPrompt(step.prompt, step.jobId)} data-testid="agent-next-step">
+                {step.label}
               </Button>
-            )}
+            ))}
           </div>
         </div>
       ))}
@@ -194,15 +191,26 @@ export function AgentOutputPanels({
       {model.docs.map((doc) => {
         const target = doc.kind === "resume" ? `/resume/${doc.id}` : doc.jobId ? `/jobs/${doc.jobId}` : "/resume";
         return (
-          <div key={`doc-${doc.id}`} className="ou-sheet flex flex-wrap items-center justify-between gap-2 p-3">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <FileText size={14} aria-hidden className="shrink-0 text-[var(--ou-text-secondary)]" />
-              <span className="truncate text-xs font-semibold text-[var(--ou-text-primary)]">{doc.title}</span>
-              <Pill tone="purple">{DOC_KIND_LABEL[doc.kind] ?? doc.kind}</Pill>
+          <div key={`doc-${doc.id}`} className="ou-sheet space-y-2 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <FileText size={14} aria-hidden className="shrink-0 text-[var(--ou-text-secondary)]" />
+                <span className="truncate text-xs font-semibold text-[var(--ou-text-primary)]">{doc.title}</span>
+                <Pill tone="purple">{DOC_KIND_LABEL[doc.kind] ?? doc.kind}</Pill>
+              </div>
+              <Link href={target} className="ou-button ou-button-secondary ou-button-sm">
+                打开文档
+              </Link>
             </div>
-            <Link href={target} className="ou-button ou-button-secondary ou-button-sm">
-              打开文档
-            </Link>
+            {onPrompt && docNextSteps(doc).length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                {docNextSteps(doc).map((step) => (
+                  <Button key={step.label} variant="ghost" size="sm" onClick={() => onPrompt(step.prompt, step.jobId)} data-testid="agent-next-step">
+                    {step.label}
+                  </Button>
+                ))}
+              </div>
+            )}
           </div>
         );
       })}
