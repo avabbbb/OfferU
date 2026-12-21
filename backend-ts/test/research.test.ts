@@ -140,6 +140,26 @@ describe("evaluate stream (Python test_evaluate_stream)", () => {
     await expect(evaluateJobs(store, scripted([GOOD]), { ids: [999] }, { context: ctx() })).rejects.toMatchObject({ code: "not_found" });
     await expect(evaluateJobs(store, scripted([GOOD]), { ids: [bare.id] }, { context: ctx() })).rejects.toThrow("还没有 JD");
   });
+
+  it("rolls back enrich writes when every evaluation fails", async () => {
+    store = new SqliteCoreStore(":memory:");
+    const job = (await saveRecord(store, { type: "job", data: { company: "甲", title: "后端", jd: "Go" } }, ctx()())).record;
+    const before = await store.get("job", job.id);
+    const beforeChanges = await store.changes(100);
+    const enrich = async (ids: number[]) => {
+      const out: number[] = [];
+      for (const id of ids) {
+        const saved = await saveRecord(store!, { type: "job", id, data: { posting: { hard_reqs: ["Go"] }, tags: ["后端"], auto_tags: ["后端"] } }, ctx()());
+        out.push(saved.change_id!);
+      }
+      return out;
+    };
+    await expect(evaluateJobs(store, scripted([null]), { ids: [job.id] }, { context: ctx(), enrich })).rejects.toThrow("岗位没动");
+    expect(await store.get("job", job.id)).toEqual(before);
+    expect(await store.all("doc", job.id)).toHaveLength(0);
+    const activeChanges = (await store.changes(100)).filter((change) => !change.undone_at);
+    expect(activeChanges).toHaveLength(beforeChanges.length);
+  });
 });
 
 function readSse(text: string): Array<Record<string, unknown>> {

@@ -173,7 +173,7 @@ export async function addJob(deps: ToolDeps, rawText: string, sourceUrl?: string
         change_ids: [],
         existed: true,
         guard: guardInfo,
-        warning: [warn, `这个链接和 JD 已经存过：#${same.id}「${label(same)}」，没有新建也没有改动；直接用这个岗位（评估、定制简历都传 ${same.id}）。`].filter(Boolean).join("\n"),
+        warning: [warn, `这个链接和 JD 已经存过：#${same.id}「${label(same)}」，没有新建也没有改动；直接用这个岗位（评估、定制简历都传 ${same.id}），不要重复评估已有岗位。`].filter(Boolean).join("\n"),
       };
       return out;
     }
@@ -208,6 +208,18 @@ export async function addJob(deps: ToolDeps, rawText: string, sourceUrl?: string
     data.verification_evidence = compact({ url, fetched_at: fetchedAt, excerpt: String(page.title ?? "").slice(0, 120), source: "add_job 抓取" });
   }
   if (!data.company && !data.title) data.title = guessIntake(source).title;
+  // Duplicate link: keep the existing job byte-for-byte. Re-fetching a longer page or generating
+  // new auto tags must not overwrite user-owned fields or turn a re-add into a re-evaluation.
+  const duplicate = url ? await findJobByUrl(store, url, data) : null;
+  if (duplicate) {
+    return {
+      record: duplicate,
+      change_ids: [],
+      existed: true,
+      guard: guardInfo,
+      warning: [warn, `这个链接已经存过：#${duplicate.id}「${label(duplicate)}」，保留原岗位信息与 JD，没有新建也没有改动；不要重复评估已有岗位（除非用户明确要求重评）。`].filter(Boolean).join("\n"),
+    };
+  }
   Object.assign(data, mergeAutoTags(url ? await findJobByUrl(store, url, data) : null, auto));
   // 岗位和截止事项同一事务、同一批次写入（W2-3）：撤销一起撤，不会只剩一半。
   const saved = await saveRecord(store, { type: "job", data: compact(data) }, ctx, deadline ? { deadline } : {});
