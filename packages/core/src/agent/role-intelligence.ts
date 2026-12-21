@@ -145,6 +145,15 @@ export function isConfirmedFactMemory(m: StoredRecord): boolean {
   return true;
 }
 
+/** A memory record the user may explicitly promote to a confirmed career fact (user-only). */
+export function isConfirmableFactMemory(m: Record<string, unknown> | null | undefined): boolean {
+  if (!m) return false;
+  if (NON_FACT_MEMORY_KINDS.has(String(m.kind ?? ""))) return false;
+  if (String(m.source ?? "") === "mock_interview") return false;
+  if (Array.isArray(m.tags) && m.tags.some((t) => String(t).toLowerCase() === "practice")) return false;
+  return true;
+}
+
 function detectMemoryConflicts(memories: readonly StoredRecord[]): string[] {
   const conflicts: string[] = [];
   const metricRe = /(\d+(?:\.\d+)?(?:%|[kKwW万亿]+))/g;

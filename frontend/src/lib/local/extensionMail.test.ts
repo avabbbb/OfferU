@@ -46,7 +46,7 @@ describe("extension mail contract", () => {
       emit({ type: "mail-compose-ack", id: msg.id, ...(compose.to.includes("@") ? { ok: true, provider: "gmail" } : { ok: false, error: "收件人邮箱不对" }) });
     });
     const mail = createExtensionMail(win, { requestTimeoutMs: 50 });
-    const request = { provider: "gmail" as const, to: "hr@example.com", cc: [], subject: "应聘", body: "您好", attachment: { name: "a.pdf", type: "application/pdf", base64: "JVBERg==" } };
+    const request = { provider: "gmail" as const, to: "hr@example.com", cc: [], bcc: [], subject: "应聘", body: "您好", attachment: { name: "a.pdf", type: "application/pdf", base64: "JVBERg==" } };
     await mail.compose(request);
     expect(sent[0]).toMatchObject({ source: "offeru-page", type: "mail-compose", compose: request });
     await expect(mail.compose({ ...request, to: "bad" })).rejects.toThrow("收件人邮箱不对");

@@ -36,7 +36,8 @@ describe("run_job_acquisition tool contract", () => {
     const deps = toolDeps({
       store,
       jobAcquisition: {
-        sources: () => listAcquisitionSources(),
+        sources: () => listAcquisitionSources().map((source) => source.id === "boss" ? { ...source, enabled: true, ready: true } : source),
+        consent: async () => true,
         enqueue,
         status: async () => ({}),
       },
@@ -102,6 +103,48 @@ describe("run_job_acquisition tool contract", () => {
       source_ids: ["shixiseng", "nope"],
       query: "算法",
     }, deps)).rejects.toThrow(/source_ids|未知来源|nope/);
+    expect(enqueue).not.toHaveBeenCalled();
+    store.close();
+  });
+
+  it("rejects a login source without the risk-term consent", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    const enqueue = vi.fn(async (_input: unknown) => task());
+    const deps = toolDeps({
+      store,
+      jobAcquisition: {
+        sources: () => listAcquisitionSources().map((source) => source.id === "boss" ? { ...source, enabled: true, ready: true } : source),
+        consent: async () => false,
+        enqueue,
+        status: async () => ({}),
+      },
+    }, "agent", undefined, undefined, "conv_45");
+
+    await expect(callCoreTool("run_job_acquisition", {
+      source_ids: ["boss"],
+      query: "算法",
+    }, deps)).rejects.toThrow(/风险说明|同意|登录态/);
+    expect(enqueue).not.toHaveBeenCalled();
+    store.close();
+  });
+
+  it("rejects a disabled login source before enqueueing", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    const enqueue = vi.fn(async (_input: unknown) => task());
+    const deps = toolDeps({
+      store,
+      jobAcquisition: {
+        sources: () => listAcquisitionSources(),
+        consent: async () => true,
+        enqueue,
+        status: async () => ({}),
+      },
+    }, "agent", undefined, undefined, "conv_46");
+
+    await expect(callCoreTool("run_job_acquisition", {
+      source_ids: ["boss"],
+      query: "算法",
+    }, deps)).rejects.toThrow(/未开启|岗位来源/);
     expect(enqueue).not.toHaveBeenCalled();
     store.close();
   });

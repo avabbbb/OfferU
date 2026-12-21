@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { cx } from "./cx";
 
 // 状态岛：一颗墨色小胶囊，说明「正在做 / 做完了 / 出错了」。见 components.css 的 .ou-island。
-export type IslandState = "busy" | "done" | "error";
+export type IslandState = "busy" | "done" | "error" | "idle";
 
 export function StatusIsland({ state, children, className }: { state: IslandState; children: ReactNode; className?: string }) {
   return (

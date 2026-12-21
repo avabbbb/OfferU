@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "../styles/design-tokens.css";
 @import "../styles/components.css";
+@import "../styles/confirm-cards.css";
 @config "../../tailwind.config.js";
 
 :root {

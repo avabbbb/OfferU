@@ -58,6 +58,22 @@ describe("in-page backend", () => {
     expect(await json(tool)).toMatchObject({ code: "unsupported" });
   });
 
+  it("local-web drafts an email doc, cancels it through save, and keeps mail 501", async () => {
+    const backend = createLocalBackend(vi.fn() as never);
+    const post = (path: string, body: unknown) => backend.fetch(new Request(`http://localhost/api/tools/${path}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    }));
+    const job = await json(await post("save", { type: "job", data: { company: "DemoCo", title: "产品经理实习生", jd: "投递至 hr@democo.com，抄送 lead@democo.com" } }));
+    const draft = await json(await post("draft_email", { job_id: job.record.id }));
+    expect(draft.doc_id).toBeGreaterThan(0);
+    const doc = await json(await post("get", { type: "doc", id: draft.doc_id }));
+    expect(doc.record).toMatchObject({ kind: "email", job_id: job.record.id, cc: ["lead@democo.com"] });
+    const cancelled = await json(await post("save", { type: "doc", id: draft.doc_id, data: { cancelled_at: "2026-12-13T09:00:00+08:00" } }));
+    expect(cancelled.record.cancelled_at).toBe("2026-12-13T09:00:00+08:00");
+    const mail = await post("mail", { action: "send", doc_id: draft.doc_id });
+    expect(await json(mail)).toMatchObject({ code: "unsupported" });
+  });
+
   it("model settings: saved in the browser, key masked on the way out", async () => {
     const backend = createLocalBackend(vi.fn() as never);
     const put = await backend.fetch(new Request("http://localhost/api/config/", {

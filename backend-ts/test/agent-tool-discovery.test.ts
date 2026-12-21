@@ -9,6 +9,7 @@ import {
   TOOL_BRIEFS,
   TOOL_GROUPS,
   slimSchema,
+  toolManual,
   validateArgs,
   type ChatRequest,
   type LlmClient,
@@ -117,3 +118,21 @@ describe("built-in Agent: brief tools each turn, full manual on demand", () => {
   });
 });
 
+
+describe("host-only tool arguments", () => {
+  it("keeps force_clone / skip_profile_photo out of the model-facing schemas", () => {
+    for (const name of ["set_resume_media", "import_media_asset"]) {
+      const spec = AGENT_TOOL_SPECS.find((item) => item.name === name)!;
+      const fullProps = spec.inputSchema.properties ?? {};
+      expect(fullProps.force_clone).toBeTruthy();
+      expect(fullProps.skip_profile_photo).toBeTruthy();
+      const slim = slimSchema(spec.inputSchema);
+      const slimProps = slim.properties ?? {};
+      expect(slimProps.force_clone).toBeUndefined();
+      expect(slimProps.skip_profile_photo).toBeUndefined();
+      const manual = toolManual(AGENT_TOOL_SPECS, { names: [name] });
+      expect(JSON.stringify(manual)).not.toContain("force_clone");
+      expect(JSON.stringify(manual)).not.toContain("skip_profile_photo");
+    }
+  });
+});

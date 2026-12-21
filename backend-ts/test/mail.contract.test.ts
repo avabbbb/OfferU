@@ -12,6 +12,7 @@ import {
   applySandbox,
   setUserTimeZone,
   type AgentTool,
+  type LlmClient,
   type MailAccount,
   type MailClient,
   type MailDraftRef,
@@ -194,7 +195,7 @@ describe("mail tool (fake mailbox)", () => {
     const first = await mailCall(rt, { action: "draft", job_id: record.id, to: "hr@democo.com", subject: "王小明-产品经理实习生", body: "您好", resume_id: resume.record.id }, AGENT_ACTOR);
     expect(first).toMatchObject({ job_id: record.id, draft: { folder: "Drafts", message_id: "<draft-1@offeru>" }, to: ["hr@democo.com"], attachments: [`简历-${resume.record.id}.pdf`] });
     expect(box.drafts[0]).toEqual({
-      mail: { to: ["hr@democo.com"], cc: [], subject: "王小明-产品经理实习生", text: "您好", attachments: [{ path: `/tmp/exports/简历-${resume.record.id}.pdf` }] },
+      mail: { to: ["hr@democo.com"], cc: [], bcc: [], subject: "王小明-产品经理实习生", text: "您好", attachments: [{ path: `/tmp/exports/简历-${resume.record.id}.pdf` }] },
       replace: null,
     });
     expect(exported).toEqual([resume.record.id]);
@@ -205,6 +206,25 @@ describe("mail tool (fake mailbox)", () => {
     await mailCall(rt, { action: "draft", doc_id: first.doc_id, subject: "王小明-北大-产品经理实习生" }, AGENT_ACTOR);
     expect(box.drafts[1].replace).toEqual({ folder: "Drafts", message_id: "<draft-1@offeru>" });
     expect(box.drafts[1].mail.subject).toBe("王小明-北大-产品经理实习生");
+  });
+
+  it("draft_email saves the extra JD addresses as cc, and draft keeps bcc", async () => {
+    const box = fakeBox();
+    const { record } = await job({ jd: "简历投递至 hr@democo.com，抄送 lead@democo.com" });
+    const drafted = await callTool("draft_email", { job_id: record.id }, store) as Record<string, any>;
+    const doc = (await callTool("get", { type: "doc", id: drafted.doc_id }, store)) as { record: Record<string, unknown> };
+    expect(doc.record).toMatchObject({ to: "hr@democo.com", cc: ["lead@democo.com"] });
+    const rt = runtime(() => box);
+    const saved = await mailCall(rt, { action: "draft", doc_id: drafted.doc_id, bcc: "secret@democo.com", subject: "王小明-产品经理实习生", body: "您好" }, AGENT_ACTOR);
+    expect(saved).toMatchObject({ cc: ["lead@democo.com"], bcc: ["secret@democo.com"] });
+    expect(box.drafts[0].mail).toMatchObject({ cc: ["lead@democo.com"], bcc: ["secret@democo.com"] });
+    const again = (await callTool("get", { type: "doc", id: drafted.doc_id }, store)) as { record: Record<string, unknown> };
+    expect(again.record).toMatchObject({ cc: ["lead@democo.com"], bcc: ["secret@democo.com"] });
+    await callTool("save", { type: "doc", id: drafted.doc_id, data: { sent_at: "2026-12-01T00:00:00+08:00", bcc: ["old@democo.com"] } }, store);
+    await callTool("draft_email", { job_id: record.id }, store);
+    const redrafted = (await callTool("get", { type: "doc", id: drafted.doc_id }, store)) as { record: Record<string, unknown> };
+    expect(redrafted.record).toMatchObject({ cc: ["lead@democo.com"], bcc: [] });
+    expect(redrafted.record.sent_at).toBeUndefined();
   });
 
   it("draft refuses a message the server would reject", async () => {
@@ -251,6 +271,48 @@ describe("send gate", () => {
     const saved = (await callTool("get", { type: "job", id: jobId }, store)) as { record: Record<string, unknown> };
     expect(saved.record).toMatchObject({ status: "applied" });
     await expect(mailCall(runtime(() => box), { action: "send", doc_id: docId })).rejects.toMatchObject({ code: "conflict" });
+    await expect(mailCall(runtime(() => box), { action: "draft", doc_id: docId, subject: "重写" })).rejects.toMatchObject({ code: "conflict" });
+    expect(box.sent).toHaveLength(1);
+  });
+
+  it("a cancelled draft cannot be sent", async () => {
+    const box = fakeBox();
+    const { docId } = await drafted(box);
+    await callTool("save", { type: "doc", id: docId, data: { cancelled_at: "2026-12-13T09:00:00+08:00" } }, store);
+    await expect(mailCall(runtime(() => box), { action: "send", doc_id: docId })).rejects.toThrow("已取消");
+    expect(box.sent).toEqual([]);
+  });
+
+  it("send carries the card's latest fields and persists them with the sent stamp", async () => {
+    const box = fakeBox();
+    const { jobId, docId } = await drafted(box);
+    const out = await mailCall(runtime(() => box), {
+      action: "send", doc_id: docId,
+      to: "new@democo.com", cc: "cc@democo.com", bcc: "secret@democo.com", subject: "改过的标题", body: "改过的正文",
+    });
+    expect(out).toMatchObject({ status: "sent", to: ["new@democo.com"], cc: ["cc@democo.com"], bcc: ["secret@democo.com"], subject: "改过的标题" });
+    expect(box.sent[0].mail).toMatchObject({ to: ["new@democo.com"], cc: ["cc@democo.com"], bcc: ["secret@democo.com"], subject: "改过的标题", text: "改过的正文" });
+    const doc = (await callTool("get", { type: "doc", id: docId }, store)) as { record: Record<string, unknown> };
+    expect(doc.record).toMatchObject({ to: "new@democo.com", cc: ["cc@democo.com"], bcc: ["secret@democo.com"], subject: "改过的标题", body: "改过的正文" });
+    expect(typeof doc.record.sent_at).toBe("string");
+    const savedJob = (await callTool("get", { type: "job", id: jobId }, store)) as { record: Record<string, unknown> };
+    expect(savedJob.record).toMatchObject({ status: "applied" });
+  });
+
+  it("concurrent sends hit SMTP once; the second returns conflict", async () => {
+    const box = fakeBox();
+    const { docId } = await drafted(box);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let entered!: () => void;
+    const sendEntered = new Promise<void>((resolve) => { entered = resolve; });
+    const base = box.send;
+    box.send = async (mail, draft) => { entered(); await gate; return base(mail, draft); };
+    const first = mailCall(runtime(() => box), { action: "send", doc_id: docId });
+    await sendEntered;
+    await expect(mailCall(runtime(() => box), { action: "send", doc_id: docId })).rejects.toMatchObject({ code: "conflict" });
+    release();
+    await expect(first).resolves.toMatchObject({ status: "sent" });
     expect(box.sent).toHaveLength(1);
   });
 
@@ -345,6 +407,42 @@ describe("设置 › 邮箱 over HTTP", () => {
     expect((await call(app, "GET", "/api/mail/status")).body.connected).toBe(false);
     const tested = await call(app, "POST", "/api/mail/test", ACCOUNT_FORM);
     expect(tested.body).toMatchObject({ ok: false, imap: { ok: false }, smtp: { ok: true } });
+  });
+
+  it("rewrites a draft through the model, vetoes invented metrics/JD claims, and answers 501 without a model", async () => {
+    const box = fakeBox();
+    const mail = nodeMail(join(tmp, "offeru-mail.json"), () => box);
+    let reply = { subject: "更正式的主题", body: "您好，附上简历。" };
+    const prompts: string[] = [];
+    const llm = {
+      provider: "fake",
+      model: "fake-1",
+      async chat(messages: Array<{ content: unknown }>) {
+        prompts.push(String(messages.at(-1)?.content ?? ""));
+        return JSON.stringify(reply);
+      },
+    } as unknown as LlmClient;
+    const app = createApp({ store, runtime: "node", storage: "sqlite", mail, llm: () => llm } satisfies AppDeps);
+    const doc = await callTool("save", { type: "doc", data: { kind: "email", title: "邮件", to: "hr@x.com", subject: "旧主题", body: "您好，附上简历。" } }, store) as { record: { id: number } };
+    await callTool("save", { type: "memory", data: { kind: "experience", title: "电商运营实习", body: "负责 3 次大促复盘", confirmed: true } }, store);
+    await callTool("save", { type: "memory", data: { kind: "experience", title: "未确认项目", body: "未确认内容", confirmed: false } }, store);
+    const rewritten = await call(app, "POST", "/api/mail/rewrite", { doc_id: doc.record.id, subject: "旧主题", body: "您好，附上简历。", instruction: "突出匹配" });
+    expect(rewritten).toMatchObject({ status: 200, body: reply });
+    expect(prompts[0]).toContain("电商运营实习");
+    expect(prompts[0]).not.toContain("未确认项目");
+
+    const jobRecord = await job({ jd: "要求 3 年经验，负责 10 人团队" });
+    const jobDoc = await callTool("save", { type: "doc", data: { kind: "email", job_id: jobRecord.record.id, to: "hr@x.com", subject: "旧", body: "您好" } }, store) as { record: { id: number } };
+    reply = { subject: "x", body: "您好，我曾负责 10 人团队。" };
+    const vetoedJd = await call(app, "POST", "/api/mail/rewrite", { doc_id: jobDoc.record.id, job_id: jobRecord.record.id, subject: "旧", body: "您好", instruction: "突出匹配" });
+    expect(vetoedJd.status).toBe(400);
+    expect(vetoedJd.body.detail).toContain("无档案出处");
+    reply = { subject: "x", body: "我在实习中主导了 10 个项目。" };
+    const vetoed = await call(app, "POST", "/api/mail/rewrite", { subject: "旧主题", body: "您好，附上简历。", instruction: "突出匹配" });
+    expect(vetoed.status).toBe(400);
+    expect(vetoed.body.detail).toContain("无档案出处");
+    const noModel = createApp({ store, runtime: "node", storage: "sqlite", mail } satisfies AppDeps);
+    expect((await call(noModel, "POST", "/api/mail/rewrite", { subject: "x", body: "y", instruction: "z" })).status).toBe(501);
   });
 
   it("the web runtime has no mailbox: routes answer 501 unsupported", async () => {

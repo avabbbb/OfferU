@@ -31,6 +31,7 @@ import {
   loadAllSkills,
   normalizeMaxSteps,
   llmModelCatalog,
+  type ConversationCardRef,
   type ReasoningEffort,
   createAgentRuntime,
   READ_ONLY_TOOLS,
@@ -454,9 +455,10 @@ export function registerAgent(app: Hono<AppEnv>): void {
     }
     const conversationId = String((result.run as Json | undefined)?.conversation_id || "");
     const assistant = String(result.assistant_message || "").trim();
+    const cards = Array.isArray(result.cards) ? result.cards as ConversationCardRef[] : [];
     const conversation = conversationId ? await host.conversations.get(conversationId) : null;
     if (conversation && assistant) {
-      const saved = await host.conversations.save(conversationId, [...conversation.messages, { role: "assistant", content: assistant }]);
+      const saved = await host.conversations.save(conversationId, [...conversation.messages, { role: "assistant", content: assistant, ...(cards.length ? { cards } : {}) }]);
       result.conversation_id = saved.id;
       result.conversation_title = saved.title;
     }
@@ -492,6 +494,11 @@ export function registerAgent(app: Hono<AppEnv>): void {
     const raw = await jsonBody(c) as Json;
     const answerId = str(raw?.answer_id).trim();
     if (!answerId) throw new CoreError("answer_id 不能为空", "invalid");
+    if (raw?.action_overrides !== undefined && raw?.action_overrides !== null) {
+      if (typeof raw.action_overrides !== "object" || Array.isArray(raw.action_overrides)) {
+        throw new CoreError("action_overrides 必须是对象", "invalid");
+      }
+    }
     const selected = raw.selected_option_ids;
     if (selected !== undefined && selected !== null && !Array.isArray(selected)) throw new CoreError("selected_option_ids 必须是数组", "invalid");
     const decisions = raw.decisions === undefined || raw.decisions === null
@@ -509,6 +516,9 @@ export function registerAgent(app: Hono<AppEnv>): void {
       free_text: str(raw.free_text),
       skipped: Boolean(raw.skipped),
       ...(decisions ? { decisions: decisions as Record<string, "allow" | "deny"> } : {}),
+      ...(raw.action_overrides && typeof raw.action_overrides === "object" && !Array.isArray(raw.action_overrides)
+        ? { action_overrides: raw.action_overrides as Record<string, unknown> }
+        : {}),
     });
     if (!result.ok) {
       const errors = (result.errors as unknown[] | undefined || []).map(String);

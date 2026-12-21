@@ -40,8 +40,8 @@ export const MEMORY_KIND: Record<MemoryKind, string> = {
 };
 export type Profile = Partial<Record<"name" | "school" | "major" | "degree" | "grad_year" | "phone" | "email" | "city" | "target" | "about" | "photo", string>> & { id?: number };
 // source / confirmed 和后端 tools._provenance 一致；老记录没有 confirmed 算确认过
-export type Memory = Base & { kind: MemoryKind; title?: string; body?: string; start?: string; end?: string; mode?: string; source?: "user" | "resume" | "agent"; confirmed?: boolean };
-export type Doc = Base & { kind: string; title?: string; body?: string; resume?: unknown; template?: string; style?: import("@/lib/resumeStyle").StyleInput };
+export type Memory = Base & { kind: MemoryKind; title?: string; body?: string; start?: string; end?: string; mode?: string; quote?: string; said_at?: string; source?: "user" | "resume" | "agent"; confirmed?: boolean };
+export type Doc = Base & { kind: string; title?: string; body?: string; resume?: unknown; template?: string; style?: import("@/lib/resumeStyle").StyleInput; source_resume_id?: number | null; origin?: string | null };
 export type Change = { id: number; at: string; actor: string; summary: string; undone_at: string | null; type?: string; record_id?: number; created?: boolean; deleted?: boolean;
   /** 批次 id：同一次自动动作（一次邮件同步、一次 Agent 工具调用、删岗连带的事项）的改动，撤销时一起撤。 */
   batch?: string };

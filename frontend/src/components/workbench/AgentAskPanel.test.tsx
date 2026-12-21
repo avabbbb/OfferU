@@ -144,227 +144,174 @@ describe("agentAsk normalization and permission API contract", () => {
 });
 
 describe("AgentAskPanel approval cards", () => {
-  it("renders approval header, previews, unchosen radios without batch/skip controls, and requires every item decided", async () => {
-    vi.spyOn(agentRuntimeApi, "inputRequestsPending").mockResolvedValue({
-      requests: [createApprovalPayload()],
+  function mockApproval() {
+    const payload = createApprovalPayload({
+      approval: [
+        { tool_call_id: "call_del_1", tool: "delete", args: { type: "job", id: 7 }, rule: "delete", action_label: "删除岗位：字节跳动 · 前端工程师", preview_lines: ["岗位：字节跳动 · 前端工程师"], record_updated_at: "2026-12-01T00:00:00Z" },
+        { tool_call_id: "call_status_2", tool: "delete", args: { type: "doc", id: 9 }, rule: "delete", action_label: "删除文档：旧笔记", preview_lines: ["文档：旧笔记"], record_updated_at: "2026-12-01T00:01:00Z" },
+      ],
     });
-    const answerSpy = vi.spyOn(agentRuntimeApi, "answerInputRequest").mockResolvedValue({
+    vi.spyOn(agentRuntimeApi, "inputRequestsPending").mockResolvedValue({ requests: [payload] });
+    return vi.spyOn(agentRuntimeApi, "answerInputRequest").mockResolvedValue({
       ok: true,
       request: { request_id: "input_app_1", status: "answered" },
       run: { id: "run_app_1", status: "completed" },
     });
+  }
+
+  it("renders the hand-account delete card, checks every item by default, and submits allow/skip decisions", async () => {
+    const answerSpy = mockApproval();
     const onAnswered = vi.fn();
     const onPendingChange = vi.fn();
-
     render(<AgentAskPanel runId="run_app_1" onAnswered={onAnswered} onPendingChange={onPendingChange} />);
 
-    expect(await screen.findByText("这一步需要你确认")).toBeTruthy();
-    expect(screen.queryByText("助手需要你确认偏好后继续")).toBeNull();
+    expect(await screen.findByText("删除 2 条记录")).toBeTruthy();
     expect(screen.getByText("删除岗位：字节跳动 · 前端工程师")).toBeTruthy();
-    expect(screen.getByText("状态：已投递(applied)")).toBeTruthy();
-    expect(screen.getByText("模型理由：用户要求移除重复岗位")).toBeTruthy();
-    expect(screen.getByText("变更岗位状态：腾讯 · 产品经理")).toBeTruthy();
-    expect(screen.getByText("状态：终面(final_interview) → 录用(offer)")).toBeTruthy();
+    expect(screen.queryByTestId("approval-free-text")).toBeNull();
+    const first = screen.getByTestId("approval-toggle-call_del_1") as HTMLInputElement;
+    const second = screen.getByTestId("approval-toggle-call_status_2") as HTMLInputElement;
+    expect(first.checked).toBe(true);
+    expect(second.checked).toBe(true);
+    expect((screen.getByTestId("approval-submit") as HTMLButtonElement).disabled).toBe(false);
 
-    // No batch allow / similar allow / skip controls
-    expect(screen.queryByText(/全部允许|同类允许|跳过/)).toBeNull();
-
-    const allow1 = screen.getByTestId("approval-allow-call_del_1");
-    const deny1 = screen.getByTestId("approval-deny-call_del_1");
-    const allow2 = screen.getByTestId("approval-allow-call_status_2");
-    const deny2 = screen.getByTestId("approval-deny-call_status_2");
-
-    // Default: none selected
-    for (const btn of [allow1, deny1, allow2, deny2]) {
-      expect(btn.getAttribute("aria-checked")).toBe("false");
-      expect(btn.getAttribute("aria-pressed")).toBe("false");
-    }
-
-    const submitBtn = screen.getByTestId("approval-submit") as HTMLButtonElement;
-    expect(submitBtn.disabled).toBe(true);
-
-    // Only 1st item selected -> still disabled
-    fireEvent.click(allow1);
-    expect(allow1.getAttribute("aria-checked")).toBe("true");
-    expect(allow1.getAttribute("aria-pressed")).toBe("true");
-    expect(deny1.getAttribute("aria-checked")).toBe("false");
-    expect(submitBtn.disabled).toBe(true);
-
-    // Deny 2nd item -> enabled, even with one denied
-    fireEvent.click(deny2);
-    expect(deny2.getAttribute("aria-checked")).toBe("true");
-    expect(submitBtn.disabled).toBe(false);
-
-    fireEvent.click(submitBtn);
+    fireEvent.click(second);
+    expect(second.checked).toBe(false);
+    fireEvent.click(screen.getByTestId("approval-submit"));
     await waitFor(() => expect(answerSpy).toHaveBeenCalledTimes(1));
     expect(answerSpy).toHaveBeenCalledWith("run_app_1", "input_app_1", {
       answer_id: expect.any(String),
       selected_option_ids: [],
       free_text: "",
-      decisions: {
-        call_del_1: "allow",
-        call_status_2: "deny",
-      },
+      decisions: { call_del_1: "allow", call_status_2: "deny" },
     });
     await waitFor(() => expect(onAnswered).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(onPendingChange).toHaveBeenLastCalledWith(0));
   });
 
-  it("auto-focuses the free-text box and submits only free_text on Enter (ignoring Shift+Enter and IME composition)", async () => {
-    vi.spyOn(agentRuntimeApi, "inputRequestsPending").mockResolvedValue({
-      requests: [createApprovalPayload()],
-    });
-    const answerSpy = vi.spyOn(agentRuntimeApi, "answerInputRequest").mockResolvedValue({
-      ok: true,
-      request: { request_id: "input_app_1", status: "answered" },
-    });
-
+  it("cancel denies every item without touching the bottom composer", async () => {
+    const answerSpy = mockApproval();
     render(<AgentAskPanel runId="run_app_1" />);
-
-    const textarea = await screen.findByTestId("approval-free-text");
-    expect(document.activeElement).toBe(textarea);
-
-    // Even if user clicked a decision earlier, typing free_text and pressing Enter submits only free_text
-    fireEvent.click(screen.getByTestId("approval-allow-call_del_1"));
-    fireEvent.change(textarea, { target: { value: "  先改成归档不要删除  " } });
-
-    // Shift+Enter does not submit
-    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: true });
-    expect(answerSpy).not.toHaveBeenCalled();
-
-    // IME composing Enter does not submit
-    fireEvent.keyDown(textarea, { key: "Enter", isComposing: true });
-    fireEvent.keyDown(textarea, { key: "Enter", keyCode: 229 });
-    expect(answerSpy).not.toHaveBeenCalled();
-
-    // Plain Enter submits free_text without decisions
-    fireEvent.keyDown(textarea, { key: "Enter" });
-    await waitFor(() => expect(answerSpy).toHaveBeenCalledTimes(1));
-    const submittedBody = answerSpy.mock.calls[0]?.[2];
-    expect(submittedBody).toEqual({
+    await screen.findByText("删除 2 条记录");
+    fireEvent.click(screen.getByTestId("approval-cancel"));
+    await waitFor(() => expect(answerSpy).toHaveBeenCalledWith("run_app_1", "input_app_1", {
       answer_id: expect.any(String),
       selected_option_ids: [],
-      free_text: "先改成归档不要删除",
-    });
-    expect("decisions" in (submittedBody ?? {})).toBe(false);
-    await waitFor(() => expect(screen.queryByTestId("approval-free-text")).toBeNull());
+      free_text: "",
+      decisions: { call_del_1: "deny", call_status_2: "deny" },
+    }));
   });
 
-  it("does not optimistically remove card while submitting, keeps selections on failure, reuses answer_id on identical retry and changes answer_id on edit", async () => {
-    vi.spyOn(agentRuntimeApi, "inputRequestsPending").mockResolvedValue({
-      requests: [createApprovalPayload()],
-    });
-    let resolveFirst!: (val: any) => void;
-    const firstPromise = new Promise((resolve) => {
-      resolveFirst = resolve;
-    });
+  it("keeps the card on failure and reuses the answer id on an identical retry", async () => {
+    vi.spyOn(agentRuntimeApi, "inputRequestsPending").mockResolvedValue({ requests: [createApprovalPayload({ approval: [{ tool_call_id: "call_del_1", tool: "delete", args: { type: "job", id: 7 }, rule: "delete", action_label: "删除岗位：字节跳动 · 前端工程师", preview_lines: [], record_updated_at: "2026-12-01T00:00:00Z" }] })] });
     const answerSpy = vi.spyOn(agentRuntimeApi, "answerInputRequest")
-      .mockReturnValueOnce(firstPromise as Promise<any>)
-      .mockResolvedValueOnce({ ok: false, errors: ["记录版本已变化"] })
-      .mockResolvedValueOnce({ ok: true, request: { request_id: "input_app_1", status: "answered" } });
-
-    const onAnswered = vi.fn();
-    const onPendingChange = vi.fn();
-
-    render(<AgentAskPanel runId="run_app_1" onAnswered={onAnswered} onPendingChange={onPendingChange} />);
-
-    fireEvent.click(await screen.findByTestId("approval-allow-call_del_1"));
-    fireEvent.click(screen.getByTestId("approval-allow-call_status_2"));
+      .mockResolvedValueOnce({ ok: false, errors: ["保存失败"] } as never)
+      .mockResolvedValueOnce({ ok: true, request: { request_id: "input_app_1", status: "answered" } } as never);
+    render(<AgentAskPanel runId="run_app_1" />);
+    await screen.findByText("删除 1 条记录");
     fireEvent.click(screen.getByTestId("approval-submit"));
-
-    // Still in DOM while pending
-    await waitFor(() => expect(answerSpy).toHaveBeenCalledTimes(1));
-    expect(screen.getByText("这一步需要你确认")).toBeTruthy();
-    expect(onAnswered).not.toHaveBeenCalled();
-    expect(onPendingChange).not.toHaveBeenCalledWith(0);
-
-    // Resolve first attempt with failure response -> keep card & selections, show alert
-    await act(async () => {
-      resolveFirst({ ok: false, errors: ["保存失败，请重试"] });
-    });
-
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("保存失败，请重试");
-    expect(screen.getByTestId("approval-allow-call_del_1").getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByTestId("approval-allow-call_status_2").getAttribute("aria-checked")).toBe("true");
-    expect(onAnswered).not.toHaveBeenCalled();
-
-    const firstAnswerId = answerSpy.mock.calls[0]?.[2].answer_id;
-
-    // Retry identical selection -> reuses same answer_id
+    await screen.findByRole("alert");
+    expect(screen.getByTestId("approval-card")).toBeTruthy();
     fireEvent.click(screen.getByTestId("approval-submit"));
     await waitFor(() => expect(answerSpy).toHaveBeenCalledTimes(2));
-    const retryAnswerId = answerSpy.mock.calls[1]?.[2].answer_id;
-    expect(retryAnswerId).toBe(firstAnswerId);
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("记录版本已变化"));
-
-    // Modify decision after failure -> generates a new answer_id
-    fireEvent.click(screen.getByTestId("approval-deny-call_status_2"));
-    fireEvent.click(screen.getByTestId("approval-submit"));
-    await waitFor(() => expect(answerSpy).toHaveBeenCalledTimes(3));
-    const editedAnswerId = answerSpy.mock.calls[2]?.[2].answer_id;
-    expect(editedAnswerId).not.toBe(firstAnswerId);
-
-    await waitFor(() => expect(onAnswered).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(onPendingChange).toHaveBeenLastCalledWith(0));
+    expect(answerSpy.mock.calls[1]?.[2].answer_id).toBe(answerSpy.mock.calls[0]?.[2].answer_id);
+    await waitFor(() => expect(screen.queryByTestId("approval-card")).toBeNull());
   });
 
-  it("does not notify the parent after unmount while an approval submit is still in flight", async () => {
+  it("renders the main-resume diff card and sends the save_as_copy override", async () => {
     vi.spyOn(agentRuntimeApi, "inputRequestsPending").mockResolvedValue({
-      requests: [createApprovalPayload()],
+      requests: [createApprovalPayload({ approval: [{ tool_call_id: "call_resume_1", tool: "set_resume_media", args: { doc_id: 8, template: "notion", allow_original_edit: true }, rule: "main_resume", action_label: "修改主简历：主简历（#8）", preview_lines: ["- 旧 style：classic", "+ 新 style：notion"], record_updated_at: "2026-12-01T00:00:00Z" }] })],
     });
-    let resolveAnswer!: (value: any) => void;
-    const pending = new Promise((resolve) => {
-      resolveAnswer = resolve;
+    const answerSpy = vi.spyOn(agentRuntimeApi, "answerInputRequest").mockResolvedValue({ ok: true, request: { request_id: "input_app_1", status: "answered" } } as never);
+    render(<AgentAskPanel runId="run_app_1" />);
+    expect(await screen.findByText("修改主简历")).toBeTruthy();
+    expect(screen.getByText("- 旧 style：classic")).toBeTruthy();
+    expect(screen.getByText("+ 新 style：notion")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("main-resume-copy"));
+    await waitFor(() => expect(answerSpy).toHaveBeenCalledWith("run_app_1", "input_app_1", {
+      answer_id: expect.any(String),
+      selected_option_ids: [],
+      free_text: "",
+      decisions: { call_resume_1: "allow" },
+      action_overrides: { call_resume_1: { mode: "save_as_copy" } },
+    }));
+  });
+
+  it("renders the main-resume card for a save on the master resume too", async () => {
+    vi.spyOn(agentRuntimeApi, "inputRequestsPending").mockResolvedValue({
+      requests: [createApprovalPayload({ approval: [{ tool_call_id: "call_save_1", tool: "save", args: { type: "doc", id: 8, data: { title: "投递版主简历" } }, rule: "main_resume", action_label: "修改主简历：主简历（#8）", preview_lines: ["- 旧 标题：主简历", "+ 新 标题：投递版主简历"], record_updated_at: "2026-12-01T00:00:00Z" }] })],
     });
-    const answerSpy = vi.spyOn(agentRuntimeApi, "answerInputRequest")
-      .mockReturnValue(pending as Promise<any>);
-    const onAnswered = vi.fn();
+    const answerSpy = vi.spyOn(agentRuntimeApi, "answerInputRequest").mockResolvedValue({ ok: true, request: { request_id: "input_app_1", status: "answered" } } as never);
+    render(<AgentAskPanel runId="run_app_1" />);
+    expect(await screen.findByText("修改主简历")).toBeTruthy();
+    expect(screen.queryByTestId("approval-card")).toBeNull();
+    fireEvent.click(screen.getByTestId("main-resume-copy"));
+    await waitFor(() => expect(answerSpy).toHaveBeenCalledWith("run_app_1", "input_app_1", {
+      answer_id: expect.any(String),
+      selected_option_ids: [],
+      free_text: "",
+      decisions: { call_save_1: "allow" },
+      action_overrides: { call_save_1: { mode: "save_as_copy" } },
+    }));
+  });
 
-    const view = render(<AgentAskPanel runId="run_app_1" onAnswered={onAnswered} />);
-    const textarea = await screen.findByTestId("approval-free-text");
-    fireEvent.change(textarea, { target: { value: "先不要删" } });
-    fireEvent.keyDown(textarea, { key: "Enter" });
-    await waitFor(() => expect(answerSpy).toHaveBeenCalledTimes(1));
+  it("locks the card while the bottom composer is submitting", async () => {
+    mockApproval();
+    render(<AgentAskPanel runId="run_app_1" busy />);
+    await screen.findByText("删除 2 条记录");
+    expect((screen.getByTestId("approval-submit") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("approval-cancel") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("approval-toggle-call_del_1") as HTMLInputElement).disabled).toBe(true);
+  });
 
-    // 用户切走对话，卡片组件卸载；迟到的 answer 响应不能回调父级、不能覆盖当前对话。
-    view.unmount();
-    await act(async () => {
-      resolveAnswer({
-        ok: true,
-        request: { request_id: "input_app_1", status: "answered" },
-        run: { id: "run_app_1", conversation_id: "conv_a" },
-        continuation: { ok: true, assistant_message: "旧对话续跑完成" },
-      });
+  it("locks the Ask card controls while the bottom composer is submitting", async () => {
+    vi.spyOn(agentRuntimeApi, "inputRequestsPending").mockResolvedValue({
+      requests: [{
+        request_id: "input_ask_busy",
+        run_id: "run_ask_busy",
+        status: "pending",
+        kind: "ask",
+        question: "目标城市倾向哪里？",
+        allow_free_text: true,
+        allow_skip: true,
+        selection_mode: "single",
+        options: [
+          { option_id: "sh", label: "上海", recommended: true },
+          { option_id: "bj", label: "北京" },
+        ],
+      }],
     });
-
-    expect(onAnswered).not.toHaveBeenCalled();
+    const answerSpy = vi.spyOn(agentRuntimeApi, "answerInputRequest");
+    render(<AgentAskPanel runId="run_ask_busy" busy />);
+    await screen.findByText("助手需要你确认偏好后继续");
+    expect((screen.getByRole("radio", { name: /上海/ }) as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole("textbox", { name: "自由回答：目标城市倾向哪里？" }) as HTMLTextAreaElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "跳过：目标城市倾向哪里？" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "提交回答：目标城市倾向哪里？" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "提交回答：目标城市倾向哪里？" }));
+    expect(answerSpy).not.toHaveBeenCalled();
   });
 
   it("preserves existing Ask card behavior with preference header and skip action", async () => {
     vi.spyOn(agentRuntimeApi, "inputRequestsPending").mockResolvedValue({
-      requests: [
-        {
-          request_id: "input_ask_1",
-          run_id: "run_ask_1",
-          status: "pending",
-          kind: "ask",
-          question: "目标城市倾向哪里？",
-          allow_free_text: true,
-          allow_skip: true,
-          selection_mode: "single",
-          options: [
-            { option_id: "sh", label: "上海", recommended: true },
-            { option_id: "bj", label: "北京" },
-          ],
-        },
-      ],
+      requests: [{
+        request_id: "input_ask_1",
+        run_id: "run_ask_1",
+        status: "pending",
+        kind: "ask",
+        question: "目标城市倾向哪里？",
+        allow_free_text: true,
+        allow_skip: true,
+        selection_mode: "single",
+        options: [
+          { option_id: "sh", label: "上海", recommended: true },
+          { option_id: "bj", label: "北京" },
+        ],
+      }],
     });
     const answerSpy = vi.spyOn(agentRuntimeApi, "answerInputRequest").mockResolvedValue({
       ok: true,
       request: { request_id: "input_ask_1", status: "answered" },
     });
-
     render(<AgentAskPanel runId="run_ask_1" />);
     expect(await screen.findByText("助手需要你确认偏好后继续")).toBeTruthy();
     expect(screen.getByRole("button", { name: "跳过：目标城市倾向哪里？" })).toBeTruthy();
@@ -373,31 +320,6 @@ describe("AgentAskPanel approval cards", () => {
       answer_id: expect.any(String),
       selected_option_ids: ["sh"],
       free_text: "",
-    }));
-  });
-
-  it("keeps approval free-text submission enabled even when allow_free_text is false on payload", async () => {
-    vi.spyOn(agentRuntimeApi, "inputRequestsPending").mockResolvedValue({
-      requests: [createApprovalPayload({ allow_free_text: false })],
-    });
-    const answerSpy = vi.spyOn(agentRuntimeApi, "answerInputRequest").mockResolvedValue({
-      ok: true,
-      request: { request_id: "input_app_1", status: "answered" },
-    });
-
-    render(<AgentAskPanel runId="run_app_1" />);
-    const textarea = await screen.findByTestId("approval-free-text");
-    const submitBtn = screen.getByTestId("approval-submit") as HTMLButtonElement;
-    expect(submitBtn.disabled).toBe(true);
-
-    fireEvent.change(textarea, { target: { value: "改成只更新备注" } });
-    expect(submitBtn.disabled).toBe(false);
-
-    fireEvent.keyDown(textarea, { key: "Enter" });
-    await waitFor(() => expect(answerSpy).toHaveBeenCalledWith("run_app_1", "input_app_1", {
-      answer_id: expect.any(String),
-      selected_option_ids: [],
-      free_text: "改成只更新备注",
     }));
   });
 });

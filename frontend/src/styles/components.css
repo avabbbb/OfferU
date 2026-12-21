@@ -896,6 +896,7 @@ button.ou-tag:hover { background: var(--ou-bg-selected); color: var(--ou-text-pr
 .ou-status-line[data-state="done"] > svg { color: var(--ou-tone-green-dot); }
 .ou-status-line[data-state="error"] { color: var(--ou-tone-red-text); }
 .ou-status-line[data-state="error"] > .ou-island-dot { background: var(--ou-tone-red-dot); }
+.ou-status-line[data-state="idle"] > .ou-island-dot { background: var(--ou-text-tertiary); }
 .ou-status-line[data-state="busy"] > .ou-island-dot { animation: ou-island-pulse 1.2s var(--ou-ease-standard) infinite; }
 
 /* ── 分段选择（Bleep 的白胶囊选中态）：磨砂轨道里排一组选项，选中的是一颗浮起的白胶囊。

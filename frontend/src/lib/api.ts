@@ -202,11 +202,18 @@ function waitForReconnect(delayMs: number, signal?: AbortSignal) {
 }
 
 // ---- Main Agent support records ----
+/** Inline confirmation cards a message / run carries; only entity ids, state comes from the record. */
+export type ConversationCardRef =
+  | { kind: "email_draft"; doc_id: number; job_id?: number | null }
+  | { kind: "memory_confirm"; memory_id: number };
+
 export interface AgentConversationMessage {
   role: "user" | "assistant";
   content: string;
   // files the user sent with this message; shown as cards above the bubble
   attachments?: { id: string; name: string; kind: "image" | "document" }[];
+  /** Inline confirmation cards rendered under this message (email draft / pending memory). */
+  cards?: ConversationCardRef[];
   /** Hark-style quote-reply snippet when answering an earlier or steered prompt. */
   reply_to_preview?: string;
   /** Marks a user message sent as mid-turn steering. */
@@ -398,6 +405,8 @@ export interface AgentResponse {
   mail_confirmation?: AgentMailConfirmation | null;
   /** One card per draft when the run asked to send several; mail_confirmation is the first. */
   mail_confirmations?: AgentMailConfirmation[];
+  /** Inline confirmation cards produced by this turn. */
+  cards?: ConversationCardRef[];
   conversation_id?: string;
   conversation_title?: string;
 }
@@ -453,6 +462,8 @@ export interface AgentRunResponse {
   error_kind?: string;
   conversation_id?: string;
   conversation_title?: string;
+  /** Inline confirmation cards produced by this turn (email drafts / pending memories). */
+  cards?: ConversationCardRef[];
   reply_to_preview?: string;
   steered?: boolean;
   deduplicated?: boolean;
@@ -1859,6 +1870,11 @@ export const agentSupportApi = {
       `/api/agent/conversations/${encodeURIComponent(id)}/branch`,
       { method: "POST", body: JSON.stringify(data) },
     ),
+  /** User-only: promote a candidate memory (confirmed=false) into a long-term fact. */
+  confirmMemoryFact: (id: number) =>
+    request<{ record: unknown; change_id: number | null }>(`/api/agent/memories/${id}/confirm-fact`, {
+      method: "POST",
+    }),
 };
 
 export interface UserDataExport {

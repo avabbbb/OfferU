@@ -18,6 +18,8 @@ export type ResumeStyle = {
   template: ResumeTemplate; font: ResumeFont; bodySize: number; lineHeight: number; sectionGap: number; itemGap: number;
   margin: Record<MarginSide, number>; accent: string; photo: boolean; logo: string | null;
   logoPosition?: LogoPosition; logoHeight?: number; photoShape?: PhotoShape; photoWidth?: number; linkStyle?: LinkStyle;
+  /** Per-doc photo snapshot used by the "save as copy" path so the master's global profile photo stays untouched. */
+  photoFile?: string | null;
 };
 
 /** Old docs carry doc.template; resolveStyle reads it as style. */
@@ -55,7 +57,9 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 /** doc.style: unknown keys and out-of-range values are errors, never clamped. */
 export function checkStyle(style: unknown): void {
   if (!isObject(style)) throw new CoreError("doc.style 要是对象");
-  const unknown = Object.keys(style).filter((k) => !(STYLE_KEYS as readonly string[]).includes(k)).sort();
+  // photoFile is an internal per-doc snapshot written by the save-as-copy path; it is not part
+  // of the public style surface, so keep it out of STYLE_KEYS (and the Python-parity error list).
+  const unknown = Object.keys(style).filter((k) => k !== "photoFile" && !(STYLE_KEYS as readonly string[]).includes(k)).sort();
   if (unknown.length) throw new CoreError(`doc.style 没有 ${unknown.join(", ")}；可用：${STYLE_KEYS.join(", ")}`);
   const number = (key: string, value: unknown, low: number, high: number): void => {
     if (typeof value !== "number" || !Number.isFinite(value) || value < low || value > high) {
@@ -90,6 +94,9 @@ export function checkStyle(style: unknown): void {
     if (key === "photo" && typeof value !== "boolean") throw new CoreError("doc.style.photo 是 true / false");
     if (key === "logo" && !(typeof value === "string" && value && baseName(value) === value)) {
       throw new CoreError("doc.style.logo 是上传（POST /api/files）返回的文件名");
+    }
+    if (key === "photoFile" && !(typeof value === "string" && value && baseName(value) === value)) {
+      throw new CoreError("doc.style.photoFile 是上传（POST /api/files）返回的文件名");
     }
     if (key === "logoPosition" && !(typeof value === "string" && (LOGO_POSITIONS as readonly string[]).includes(value))) {
       throw new CoreError(`doc.style.logoPosition 只能是 ${LOGO_POSITIONS.join(", ")}`);

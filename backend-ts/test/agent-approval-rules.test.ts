@@ -1,7 +1,7 @@
 // Which writes wait for a card, by mode (forward job status needs none in edit; deletes still ask in full),
 // and continuations keep the model / effort / step budget the Run started with.
 
-import { isForwardJobStatus, saveRecord, type CoreContext, type LlmChoice } from "@offeru/core";
+import { buildApprovalPreview, checkApprovalFreshness, classifyHighRisk, isForwardJobStatus, needsApproval, saveRecord, upsertCareerSchedule, type CoreContext, type LlmChoice } from "@offeru/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createAgentSeam, createScriptedLlm, type AgentSeam } from "./helpers/agent-seam";
@@ -158,5 +158,143 @@ describe("continuations keep the Run's model, effort and step budget", () => {
     expect(choices.at(-1)).toMatchObject({ model: "m-pro" });
     expect(scripted.seen[2].reasoningEffort).toBe("high");
     expect(resumed.body.run.llm_runtime.max_steps).toBe(5);
+  });
+});
+
+describe("career_schedule(delete) is a delete card", () => {
+  it("asks in edit and full, previews from the schedule doc, and approves without stale_record", async () => {
+    const seam = openSeam();
+    for (const mode of ["edit", "full"] as const) {
+      const created = await upsertCareerSchedule(seam.store, { instruction: "每天早上 9 点帮我初筛今日最值得投的 2 个岗位" }, USER_CTX);
+      const id = created.schedule.id;
+      const callId = `del_sched_${mode}`;
+      seam.pushTurns(
+        { calls: [{ id: callId, name: "career_schedule", args: { action: "delete", id } }] },
+        { text: "已删除。" },
+      );
+      const stringId = await classifyHighRisk(seam.store, "career_schedule", { action: "delete", id: String(id) });
+      expect(stringId).toMatchObject({ highRisk: true, rule: "delete" });
+      const decimalId = await classifyHighRisk(seam.store, "career_schedule", { action: "delete", id: `${id}.0` });
+      expect(decimalId).toMatchObject({ highRisk: true, rule: "delete" });
+      const res = await seam.call("POST", "/api/agent/runtime/runs", { message: "删掉这个定时任务", initial_permission_mode: mode });
+      expect(res.body.input_request?.kind).toBe("approval");
+      expect(res.body.input_request.approval[0]).toMatchObject({ tool: "career_schedule", rule: "delete" });
+      const answered = await answer(seam, res.body.run.id, res.body.input_request.request_id, `ans_sched_${mode}`, {
+        [res.body.input_request.approval[0].tool_call_id]: "allow",
+      });
+      expect(answered.status).toBe(200);
+      expect(await seam.store.get("doc", id)).toBeNull();
+    }
+  });
+});
+
+describe("The master-resume media guard covers both media tools", () => {
+  it("classifies set_resume_media / import_media_asset with allow_original_edit, previews the diff, and checks freshness on the doc", async () => {
+    const seam = openSeam();
+    const master = (await saveRecord(seam.store, {
+      type: "doc",
+      data: { kind: "resume", title: "林晓 · 主简历", body: "原版", style: { template: "classic", photoWidth: 24 } },
+    }, USER_CTX)).record;
+
+    for (const tool of ["set_resume_media", "import_media_asset"] as const) {
+      const args = tool === "set_resume_media"
+        ? { doc_id: master.id, template: "notion", allow_original_edit: true }
+        : { doc_id: master.id, kind: "photo", file_name: "headshot.png", allow_original_edit: true };
+      const classified = await classifyHighRisk(seam.store, tool, args);
+      expect(classified).toMatchObject({ highRisk: true, rule: "main_resume" });
+      expect(needsApproval("edit", classified)).toBe(true);
+      expect(needsApproval("full", classified)).toBe(false);
+
+      const preview = await buildApprovalPreview(seam.store, tool, args);
+      expect(preview.action_label).toContain("修改主简历");
+      if (tool === "set_resume_media") {
+        expect(preview.preview_lines.some((line) => line.startsWith("- 旧 模板：classic"))).toBe(true);
+        expect(preview.preview_lines.some((line) => line.startsWith("+ 新 模板：notion"))).toBe(true);
+      } else {
+        expect(preview.preview_lines.some((line) => line.includes("headshot.png"))).toBe(true);
+      }
+      expect(preview.record_updated_at).toBe(master.updated_at);
+
+      expect(await checkApprovalFreshness(seam.store, tool, args, master.updated_at)).toMatchObject({ fresh: true });
+
+      const stringClassified = await classifyHighRisk(seam.store, tool, { ...args, doc_id: String(master.id) });
+      expect(stringClassified).toMatchObject({ highRisk: true, rule: "main_resume" });
+      const decimalClassified = await classifyHighRisk(seam.store, tool, { ...args, doc_id: `${master.id}.0` });
+      expect(decimalClassified).toMatchObject({ highRisk: true, rule: "main_resume" });
+    }
+
+    const saveWithStringId = await classifyHighRisk(seam.store, "save", {
+      type: "doc",
+      id: String(master.id),
+      data: { body: "新正文" },
+    });
+    expect(saveWithStringId).toMatchObject({ highRisk: true, rule: "main_resume" });
+    const saveWithDecimalId = await classifyHighRisk(seam.store, "save", {
+      type: "doc",
+      id: `${master.id}.0`,
+      data: { body: "新正文" },
+    });
+    expect(saveWithDecimalId).toMatchObject({ highRisk: true, rule: "main_resume" });
+    const copy = (await saveRecord(seam.store, {
+      type: "doc",
+      data: {
+        kind: "resume",
+        title: "主简历 · 定制副本",
+        body: "副本",
+        source_resume_id: master.id,
+        origin: "tailored_copy",
+      },
+    }, USER_CTX)).record;
+    expect(await classifyHighRisk(seam.store, "save", { type: "doc", id: copy.id, data: { title: "再改副本" } })).toMatchObject({ highRisk: false });
+    expect(await classifyHighRisk(seam.store, "set_resume_media", { doc_id: copy.id, template: "notion", allow_original_edit: true })).toMatchObject({ highRisk: false });
+    const deleteWithDecimalId = await classifyHighRisk(seam.store, "delete", { type: "doc", id: `${master.id}.0` });
+    expect(deleteWithDecimalId).toMatchObject({ highRisk: true, rule: "delete", target: expect.objectContaining({ id: master.id }) });
+
+    const nullFilled = await buildApprovalPreview(seam.store, "set_resume_media", {
+      doc_id: master.id,
+      template: "notion",
+      photo: null,
+      photo_file: null,
+      photo_shape: null,
+      photo_width: null,
+      logo: null,
+      school_query: null,
+      logo_position: null,
+      logo_height: null,
+      link_style: null,
+      allow_original_edit: true,
+    });
+    expect(nullFilled.preview_lines.filter((line) => line.startsWith("- 旧 "))).toHaveLength(1);
+    expect(nullFilled.preview_lines.some((line) => line.includes("清空"))).toBe(false);
+
+    const noop = await classifyHighRisk(seam.store, "set_resume_media", { doc_id: master.id, allow_original_edit: true });
+    expect(noop.highRisk).toBe(false);
+
+    const stringWidth = await classifyHighRisk(seam.store, "set_resume_media", { doc_id: master.id, photo_width: "26", allow_original_edit: true });
+    expect(stringWidth).toMatchObject({ highRisk: true, rule: "main_resume" });
+    const stringHeight = await classifyHighRisk(seam.store, "set_resume_media", { doc_id: master.id, logo_height: "18", allow_original_edit: true });
+    expect(stringHeight).toMatchObject({ highRisk: true, rule: "main_resume" });
+    const badNumeric = await classifyHighRisk(seam.store, "set_resume_media", { doc_id: master.id, photo_width: "08", allow_original_edit: true });
+    expect(badNumeric.highRisk).toBe(false);
+
+    const widthPreview = await buildApprovalPreview(seam.store, "set_resume_media", {
+      doc_id: master.id,
+      template: "classic",
+      photo_width: "26.0",
+      allow_original_edit: true,
+    });
+    expect(widthPreview.preview_lines.some((line) => line.startsWith("+ 新 证件照宽度（mm）：26"))).toBe(true);
+    expect(widthPreview.preview_lines.some((line) => line.includes("模板"))).toBe(false);
+    expect(widthPreview.preview_lines.filter((line) => line.startsWith("- 旧 "))).toHaveLength(1);
+
+    const conflictingLogo = await buildApprovalPreview(seam.store, "set_resume_media", {
+      doc_id: master.id,
+      logo: null,
+      school_query: "复旦",
+      allow_original_edit: true,
+    });
+    const logoLines = conflictingLogo.preview_lines.filter((line) => line.includes("校徽"));
+    expect(logoLines.some((line) => line.includes("按「复旦」"))).toBe(true);
+    expect(logoLines.some((line) => line.includes("移除校徽"))).toBe(false);
   });
 });

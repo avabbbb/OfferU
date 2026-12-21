@@ -80,7 +80,7 @@ export interface ScanInboxResult {
 }
 
 export interface ComposeAttachment { name: string; type: string; base64: string }
-export interface ComposeRequest { provider: WebmailId; to: string; cc: string[]; subject: string; body: string; attachment: ComposeAttachment | null }
+export interface ComposeRequest { provider: WebmailId; to: string; cc: string[]; bcc: string[]; subject: string; body: string; attachment: ComposeAttachment | null }
 export interface HandoffMessage {
   provider: WebmailId;
   from: string;

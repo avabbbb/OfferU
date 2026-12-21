@@ -146,10 +146,28 @@ export interface ApprovalBatchCall {
   record_updated_at?: string | null;
 }
 
+/**
+ * Inline confirmation cards a conversation message carries. Only entity ids live here:
+ * the authoritative state is always read from the doc / memory record, so a card can
+ * never show a stale draft body or a status the DB disagrees with.
+ */
+export type ConversationCardRef =
+  | {
+      kind: "email_draft";
+      doc_id: number;
+      job_id?: number | null;
+    }
+  | {
+      kind: "memory_confirm";
+      memory_id: number;
+    };
+
 export interface ConversationMessage {
   role: "user" | "assistant";
   content: string;
   attachments?: Array<{ id: string; name: string; kind: "image" | "document" }>;
+  /** Inline confirmation cards rendered under this message (email draft / pending memory). */
+  cards?: ConversationCardRef[];
   /** Hark-style quote-reply snippet when an assistant reply answers an earlier or steered prompt. */
   reply_to_preview?: string;
   /** Marks a user message injected as a mid-turn steering instruction. */
@@ -689,6 +707,55 @@ export function selectionBounds(mode: string, minRaw: unknown, maxRaw: unknown, 
 const isPlainInputObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** Per-tool whitelist for the optional approval `action_overrides` protocol. */
+const ACTION_OVERRIDE_WHITELIST: Record<string, { modes?: string[]; editedArgs?: string[] }> = {
+  save: { modes: ["save_as_copy"] },
+  set_resume_media: { modes: ["save_as_copy"] },
+  import_media_asset: { modes: ["save_as_copy"] },
+  run_job_acquisition: { editedArgs: ["query", "location", "hire_type", "source_ids", "max_results", "include_login_sources"] },
+};
+
+function validateActionOverrides(request: AgentInputRequest, answer: Json, decisions: Record<string, unknown>): string[] {
+  const raw = answer.action_overrides;
+  if (raw === undefined || raw === null) return [];
+  if (!isPlainInputObject(raw)) return ["action_overrides 必须是对象。"];
+  const errors: string[] = [];
+  const expected = new Map((request.approval ?? []).map((item) => [item.tool_call_id, item]));
+  for (const [callId, value] of Object.entries(raw)) {
+    const item = expected.get(callId);
+    if (!item) {
+      errors.push(`包含未知待确认项的覆写：${callId}。`);
+      continue;
+    }
+    if (!isPlainInputObject(value)) {
+      errors.push(`待确认项 ${callId} 的覆写必须是对象。`);
+      continue;
+    }
+    const allowed = ACTION_OVERRIDE_WHITELIST[item.tool];
+    if (!allowed) {
+      errors.push(`工具 ${item.tool} 不支持 action_overrides。`);
+      continue;
+    }
+    const extra = Object.keys(value).filter((key) => key !== "mode" && key !== "edited_args");
+    if (extra.length) errors.push(`待确认项 ${callId} 的覆写包含未知字段：${extra.join("、")}。`);
+    if (value.mode !== undefined) {
+      if (!allowed.modes?.includes(String(value.mode))) errors.push(`工具 ${item.tool} 不支持覆写模式 ${String(value.mode)}。`);
+      else if (value.mode === "save_as_copy" && item.rule !== "main_resume") errors.push(`待确认项 ${callId} 不是主简历覆盖操作，不能另存副本。`);
+      if (decisions[callId] !== "allow") errors.push(`待确认项 ${callId} 只有选择允许时才能使用覆写模式。`);
+    }
+    if (value.edited_args !== undefined) {
+      if (!isPlainInputObject(value.edited_args)) {
+        errors.push(`待确认项 ${callId} 的 edited_args 必须是对象。`);
+      } else {
+        for (const key of Object.keys(value.edited_args)) {
+          if (!allowed.editedArgs?.includes(key)) errors.push(`工具 ${item.tool} 不允许覆写参数 ${key}。`);
+        }
+      }
+    }
+  }
+  return errors;
+}
+
 export function validateInputAnswer(request: AgentInputRequest, answer: Json): string[] {
   if (request.kind === "approval") {
     const errors: string[] = [];
@@ -721,6 +788,7 @@ export function validateInputAnswer(request: AgentInputRequest, answer: Json): s
         errors.push(`待确认项 ${id} 的决定只能是 allow 或 deny。`);
       }
     }
+    errors.push(...validateActionOverrides(request, answer, decisions));
     return errors;
   }
 
@@ -762,6 +830,35 @@ function cleanAttachments(raw: unknown): ConversationMessage["attachments"] {
     const kind = String((item as Json).kind || "").trim();
     if (!id || (kind !== "image" && kind !== "document")) continue;
     out.push({ id: id.slice(0, 80), name: String((item as Json).name || "").slice(0, 200), kind });
+  }
+  return out;
+}
+
+export function cleanConversationCards(raw: unknown): ConversationCardRef[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ConversationCardRef[] = [];
+  const seen = new Set<string>();
+  for (const item of raw.slice(0, 8)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const obj = item as Json;
+    if (obj.kind === "email_draft") {
+      const docId = Number(obj.doc_id);
+      if (!Number.isInteger(docId) || docId <= 0) continue;
+      const key = `email_draft:${docId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const card: ConversationCardRef = { kind: "email_draft", doc_id: docId };
+      const jobId = Number(obj.job_id);
+      if (Number.isInteger(jobId) && jobId > 0) card.job_id = jobId;
+      out.push(card);
+    } else if (obj.kind === "memory_confirm") {
+      const memoryId = Number(obj.memory_id);
+      if (!Number.isInteger(memoryId) || memoryId <= 0) continue;
+      const key = `memory_confirm:${memoryId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ kind: "memory_confirm", memory_id: memoryId });
+    }
   }
   return out;
 }
@@ -831,6 +928,8 @@ export function cleanConversationMessages(messages: unknown): ConversationMessag
     const cleaned: ConversationMessage = { role, content: content.slice(0, 8000) };
     const attachments = cleanAttachments(obj.attachments);
     if (attachments?.length) cleaned.attachments = attachments;
+    const cards = cleanConversationCards(obj.cards);
+    if (cards.length) cleaned.cards = cards;
     if (role === "user" && obj.steered === true) cleaned.steered = true;
     const replyPreview = role === "assistant" && typeof obj.reply_to_preview === "string"
       ? String(obj.reply_to_preview).replace(/\s+/g, " ").trim().slice(0, 120)

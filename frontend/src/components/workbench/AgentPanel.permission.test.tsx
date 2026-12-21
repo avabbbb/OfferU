@@ -10,6 +10,16 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/core", () => ({
   useTool: vi.fn(() => ({ data: { items: [] }, mutate: vi.fn() })),
   write: vi.fn(),
+  MEMORY_KIND: {
+    experience: "实习 / 工作",
+    project: "项目",
+    education: "教育",
+    skill: "技能",
+    award: "奖项 / 证书",
+    preference: "偏好",
+    note: "其他",
+  },
+  MEMORY_MODE: { experience: ["全职", "实习", "兼职"], education: ["全日制", "非全日制"] },
 }));
 
 import {
@@ -19,6 +29,7 @@ import {
   type AgentRunResponse,
 } from "@/lib/api";
 import { configApi } from "@/lib/configApi";
+import { composeToAgent } from "@/lib/agentCompose";
 import { AgentPanel } from "./AgentPanel";
 
 function makeRunRecord(overrides: Partial<AgentRunRecord> = {}): AgentRunRecord {
@@ -116,8 +127,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("AgentPanel approval takeover", () => {
-  it("hides the normal bottom composer when approval card is pending and restores it immediately once answered", async () => {
+describe("AgentPanel approval flow", () => {
+  it("keeps the normal bottom composer available while an approval card is pending and restores focus after answering", async () => {
     let pendingRequests: unknown[] = [
       {
         request_id: "input_app_panel_1",
@@ -182,19 +193,69 @@ describe("AgentPanel approval takeover", () => {
     fireEvent.change(composerInput, { target: { value: "帮我删掉旧记忆" } });
     fireEvent.keyDown(composerInput, { key: "Enter" });
 
-    // 确认卡出现时，普通底部输入栏被隐藏接管
-    expect(await screen.findByText("这一步需要你确认")).toBeTruthy();
+    // 确认卡出现在滚动流末尾，底部输入框常驻，卡内不再有自由文本
+    expect(await screen.findByText("删除 1 条记录")).toBeTruthy();
     expect(screen.getByText("删除记忆：项目经验")).toBeTruthy();
-    await waitFor(() => expect(screen.queryByTestId("agent-composer")).toBeNull());
-    expect(screen.getByTestId("approval-free-text")).toBeTruthy();
+    expect(screen.getByTestId("agent-composer")).toBeTruthy();
+    expect(screen.queryByTestId("approval-free-text")).toBeNull();
 
-    // 允许并提交确认后，卡片消失，普通底部输入栏立即恢复
-    fireEvent.click(screen.getByTestId("approval-allow-call_panel_1"));
+    // 默认勾选即允许；提交后卡片消失
     fireEvent.click(screen.getByTestId("approval-submit"));
 
-    await waitFor(() => expect(screen.queryByText("这一步需要你确认")).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("approval-card")).toBeNull());
     expect(await screen.findByTestId("agent-composer")).toBeTruthy();
     expect(await screen.findByText("已删除该记忆。")).toBeTruthy();
+  });
+
+  it("queues page-composed messages while an approval submission is in flight instead of starting a second run", async () => {
+    let answerResolve!: (value: unknown) => void;
+    const startSpy = vi.spyOn(agentRuntimeApi, "start").mockImplementation(async (_data, onEvent) => {
+      onEvent?.("run.created", { run_id: "run_lock_1", payload: { status: "planning" } });
+      onEvent?.("input.required", { run_id: "run_lock_1", payload: {} });
+      return makeRunResponse({
+        conversation_id: "conv_lock_1",
+        conversation_title: "互斥锁测试",
+        runOverrides: { id: "run_lock_1", goal: "等确认" },
+      });
+    });
+    vi.spyOn(agentRuntimeApi, "inputRequestsPending").mockResolvedValue({
+      requests: [{
+        request_id: "input_lock_1",
+        run_id: "run_lock_1",
+        status: "pending",
+        kind: "approval",
+        question: "这一步需要你确认",
+        allow_free_text: true,
+        allow_skip: false,
+        approval: [{
+          tool_call_id: "call_lock_1",
+          tool: "delete",
+          args: { type: "memory", id: 3 },
+          rule: "delete",
+          action_label: "删除记忆：互斥锁",
+          preview_lines: ["标题：互斥锁"],
+          record_updated_at: "2026-12-01T00:00:00Z",
+        }],
+      }],
+    } as never);
+    const answerSpy = vi.spyOn(agentRuntimeApi, "answerInputRequest").mockImplementation(
+      () => new Promise((resolve) => { answerResolve = resolve; }) as never,
+    );
+
+    renderPanel();
+    const composerInput = await screen.findByLabelText("问 OfferU");
+    fireEvent.change(composerInput, { target: { value: "等确认" } });
+    fireEvent.keyDown(composerInput, { key: "Enter" });
+    await screen.findByText("删除 1 条记录");
+    fireEvent.click(screen.getByTestId("approval-submit"));
+    await waitFor(() => expect(answerSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect((screen.getByTestId("approval-submit") as HTMLButtonElement).disabled).toBe(true));
+
+    composeToAgent({ message: "从简历页发来的意图" });
+    await waitFor(() => expect((screen.getByLabelText("问 OfferU") as HTMLTextAreaElement).readOnly).toBe(true));
+    expect(startSpy).toHaveBeenCalledTimes(1);
+
+    answerResolve({ ok: true, request: { request_id: "input_lock_1", status: "answered" }, run: { id: "run_lock_1", status: "completed" } });
   });
 
   it("syncs card free_text user message + continuation reply without duplicates and falls back to continuation.assistant_message", async () => {
@@ -220,14 +281,21 @@ describe("AgentPanel approval takeover", () => {
       },
     ];
 
+    let started = 0;
+    let releaseRedirect!: (value: ReturnType<typeof makeRunResponse>) => void;
     vi.spyOn(agentRuntimeApi, "start").mockImplementation(async (_data, onEvent) => {
-      onEvent?.("run.created", { run_id: "run_ft_1", payload: { status: "planning" } });
-      onEvent?.("input.required", { run_id: "run_ft_1", payload: {} });
-      return makeRunResponse({
-        conversation_id: "conv_ft_1",
-        conversation_title: "其他指示测试",
-        runOverrides: { id: "run_ft_1", goal: "清理草稿" },
-      });
+      started += 1;
+      if (started === 1) {
+        onEvent?.("run.created", { run_id: "run_ft_1", payload: { status: "planning" } });
+        onEvent?.("input.required", { run_id: "run_ft_1", payload: {} });
+        return makeRunResponse({
+          conversation_id: "conv_ft_1",
+          conversation_title: "其他指示测试",
+          runOverrides: { id: "run_ft_1", goal: "清理草稿" },
+        });
+      }
+      pendingRequests = [];
+      return await new Promise<ReturnType<typeof makeRunResponse>>((resolve) => { releaseRedirect = resolve; });
     });
     vi.spyOn(agentRuntimeApi, "inputRequestsPending").mockImplementation(async () => ({
       requests: pendingRequests,
@@ -261,11 +329,20 @@ describe("AgentPanel approval takeover", () => {
     fireEvent.change(composerInput, { target: { value: "清理草稿" } });
     fireEvent.keyDown(composerInput, { key: "Enter" });
 
-    const freeInput = await screen.findByTestId("approval-free-text");
-    fireEvent.change(freeInput, { target: { value: "先别删，改成置顶" } });
-    fireEvent.keyDown(freeInput, { key: "Enter" });
+    expect(await screen.findByText("删除 1 条记录")).toBeTruthy();
+    fireEvent.change(composerInput, { target: { value: "先别删，改成置顶" } });
+    fireEvent.keyDown(composerInput, { key: "Enter" });
+    await waitFor(() => expect(started).toBe(2));
+    expect((screen.getByTestId("approval-submit") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("approval-cancel") as HTMLButtonElement).disabled).toBe(true);
+    releaseRedirect(makeRunResponse({
+      assistant_message: "收到，已保留并置顶。",
+      conversation_id: "conv_ft_1",
+      conversation_title: "其他指示测试",
+      runOverrides: { id: "run_ft_1", goal: "清理草稿" },
+    }));
 
-    await waitFor(() => expect(screen.queryByText("这一步需要你确认")).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("approval-card")).toBeNull());
     expect(await screen.findByText("先别删，改成置顶")).toBeTruthy();
     const replies = await screen.findAllByText("收到，已保留并置顶。");
     expect(replies).toHaveLength(1);
@@ -325,10 +402,10 @@ describe("AgentPanel approval takeover", () => {
     fireEvent.change(composerInput, { target: { value: "删除备用" } });
     fireEvent.keyDown(composerInput, { key: "Enter" });
 
-    fireEvent.click(await screen.findByTestId("approval-allow-call_fb_1"));
+    await screen.findByText("删除 1 条记录");
     fireEvent.click(screen.getByTestId("approval-submit"));
 
-    await waitFor(() => expect(screen.queryByText("这一步需要你确认")).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("approval-card")).toBeNull());
     expect(await screen.findByText("兜底续跑回复已显示。")).toBeTruthy();
   });
 });

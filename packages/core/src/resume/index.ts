@@ -7,6 +7,7 @@ export * from "./claim-gate";
 export * from "./impact";
 export * from "./tailor";
 export * from "./doc";
+export * from "./master";
 export * from "./logos";
 export * from "./logo-image";
 export { BASE_CSS, TEMPLATE_CSS } from "./templates";
