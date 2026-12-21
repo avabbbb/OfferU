@@ -960,7 +960,9 @@ export class AgentHost {
       if (String(existing.llm_runtime?.runtime || "") !== RUNTIME_ID) {
         throw new CoreError("旧 Agent 会话已保留为历史，不能由新内核自动重放；请开启新的任务。", "conflict");
       }
-      const allowed = input.continuation ? ["completed", "interrupted", "failed"] : ["interrupted"];
+      // failed 也能从断点继续（方案 B ③）：从持久化的 Agent Session 接着跑，已提交的写入由下面的 reconcile 认账、不重放；
+      // cancelled 是用户主动停止，不恢复。
+      const allowed = input.continuation ? ["completed", "interrupted", "failed"] : ["interrupted", "failed"];
       if (!allowed.includes(existing.status)) throw new CoreError(`Agent Run ${input.resumeRunId} 不能恢复（status=${existing.status}）。`, "conflict");
       if (this.active.has(existing.id)) throw new CoreError("这个对话已经有一轮在运行，等它结束再继续", "conflict");
       goal = goal || String(existing.goal || "").trim();

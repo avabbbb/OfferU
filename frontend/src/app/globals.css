@@ -1922,6 +1922,8 @@ body {
 .offeru-agent-panel .agent-history-search input { min-width: 0; flex: 1; border: 0; background: transparent; font-size: var(--agent-fs-sm); color: var(--ou-text-primary); outline: none; }
 .offeru-agent-panel .agent-history-delete { flex: none; padding: var(--ou-space-1); border-radius: var(--ou-radius-1); color: var(--ou-text-tertiary); transition: background-color var(--ou-motion-fast) var(--ou-ease-standard), color var(--ou-motion-fast) var(--ou-ease-standard); }
 .offeru-agent-panel .agent-history-delete:hover { background: var(--ou-tone-red-bg); color: var(--ou-tone-red-text); }
+.offeru-agent-panel .agent-history-confirm { display: flex; flex: none; align-items: center; gap: var(--ou-space-1); max-width: 72%; }
+.offeru-agent-panel .agent-history-confirm-text { min-width: 0; font-size: var(--agent-fs-xs); line-height: 1.35; color: var(--ou-tone-red-text); }
 
 /* 空状态 */
 .offeru-agent-panel .agent-empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--ou-space-2); padding: var(--ou-space-8) var(--ou-space-2) var(--ou-space-4); }
@@ -2710,3 +2712,18 @@ body {
 
 /* 进入工作台后本地服务断开时的重连提示（providers.tsx BackendReadyGate）。 */
 .offeru-connection-banner { position: sticky; top: 0; z-index: var(--ou-layer-toast); border-bottom: 1px solid var(--ou-tone-yellow-border); padding: var(--ou-space-2) var(--ou-space-4); background: var(--ou-tone-yellow-bg); color: var(--ou-tone-yellow-text); font-size: var(--ou-type-sm); font-weight: 600; }
+
+/* ── 方案 B：每轮末尾的改动回执 + 撤销、出错后的重试分流。只用已有 token 和步骤行，不换皮。 */
+.offeru-agent-panel .agent-receipt { margin-top: var(--ou-space-1); }
+/* 展开的改动清单要被回执宽度兜住：长名字省略，行尾「撤销」始终可见。 */
+.offeru-agent-panel .agent-receipt { max-width: 100%; }
+.offeru-agent-panel .agent-receipt > .agent-step-list { align-self: stretch; min-width: 0; }
+.offeru-agent-panel .agent-receipt-head, .offeru-agent-panel .agent-receipt-row { gap: var(--ou-space-2); }
+.offeru-agent-panel .agent-receipt-link { display: inline-flex; flex: none; align-items: center; gap: var(--ou-space-1); padding: 0; border: 0; background: none; color: var(--ou-text-secondary); font-size: var(--ou-type-xs); cursor: pointer; }
+.offeru-agent-panel .agent-receipt-link:hover { color: var(--ou-text-primary); text-decoration: underline; }
+.offeru-agent-panel .agent-receipt-link:disabled { cursor: default; opacity: 0.5; text-decoration: none; }
+.offeru-agent-panel .agent-receipt-note { flex: none; font-size: var(--ou-type-xs); color: var(--ou-text-tertiary); }
+.offeru-agent-panel .agent-receipt-confirm { display: flex; flex-direction: column; gap: var(--ou-space-2); margin: var(--ou-space-1) 0 0 var(--ou-space-6); padding: var(--ou-space-2) var(--ou-space-3); border-radius: var(--ou-radius-card); background: var(--ou-capsule-hover); box-shadow: var(--ou-glass-highlight); font-size: var(--ou-type-xs); color: var(--ou-text-secondary); }
+.offeru-agent-panel .agent-receipt-confirm[data-warn] { background: color-mix(in oklab, var(--ou-tone-red-bg) 80%, transparent); }
+.offeru-agent-panel .agent-receipt-actions, .offeru-agent-panel .agent-retry-actions { display: flex; flex-wrap: wrap; gap: var(--ou-space-2); }
+.offeru-agent-panel .agent-receipt-error { margin-top: var(--ou-space-1); font-size: var(--ou-type-xs); color: var(--ou-tone-red-text); }

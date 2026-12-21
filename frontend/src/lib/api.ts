@@ -555,6 +555,99 @@ export interface AgentModelService {
   models: AgentModelChoice[];
 }
 
+interface RunEventForwarder {
+  state: { lastSequence: number; nextDeltaIndex: number };
+  forward: (event: string, data: any) => void;
+}
+
+/**
+ * Run 事件的转发：记下最大序号（断线重连的游标），把 assistant.delta 按 delta_index 去重展开。
+ * dropSeen：跟一个已经回放过历史的 Run 时，序号不大于游标的事件直接丢掉。
+ */
+function createRunEventForwarder(
+  onEvent?: (event: string, data: any) => void,
+  init: { lastSequence?: number; nextDeltaIndex?: number; dropSeen?: boolean } = {},
+): RunEventForwarder {
+  const state = { lastSequence: Math.max(0, init.lastSequence || 0), nextDeltaIndex: Math.max(0, init.nextDeltaIndex || 0) };
+  const forward = (event: string, eventData: any) => {
+    const sequence = Number(eventData?.sequence);
+    if (Number.isInteger(sequence)) {
+      if (init.dropSeen && sequence <= state.lastSequence) return;
+      if (sequence > state.lastSequence) state.lastSequence = sequence;
+    }
+
+    if (event !== "assistant.delta" && event !== "message.delta") {
+      onEvent?.(event, eventData);
+      return;
+    }
+
+    const payload = eventData?.payload || {};
+    const parts = Array.isArray(payload.parts) ? payload.parts : null;
+    if (parts) {
+      for (const part of parts) {
+        const deltaIndex = Number(part?.delta_index);
+        if (!Number.isInteger(deltaIndex) || deltaIndex < state.nextDeltaIndex) continue;
+        state.nextDeltaIndex = deltaIndex + 1;
+        onEvent?.("assistant.delta", {
+          ...eventData,
+          payload: {
+            ...payload,
+            parts: undefined,
+            delta: String(part?.delta || ""),
+            delta_index: deltaIndex,
+          },
+        });
+      }
+      return;
+    }
+
+    const deltaIndex = Number(payload.delta_index);
+    if (Number.isInteger(deltaIndex)) {
+      if (deltaIndex < state.nextDeltaIndex) return;
+      state.nextDeltaIndex = deltaIndex + 1;
+    }
+    onEvent?.("assistant.delta", eventData);
+  };
+  return { state, forward };
+}
+
+/** 按事件游标跟一个 Run 的流，直到它这一轮结束；断线最多重连 8 次。 */
+async function followRunEvents(
+  runId: string,
+  forwarder: RunEventForwarder,
+  onEvent?: (event: string, data: any) => void,
+  signal?: AbortSignal,
+): Promise<AgentRunResponse> {
+  let failures = 0;
+  while (true) {
+    try {
+      return await readEventStream<AgentRunResponse>(
+        `/api/agent/runtime/runs/${encodeURIComponent(runId)}/events/stream?${buildQuery({
+          after_sequence: forwarder.state.lastSequence,
+        })}`,
+        { method: "GET" },
+        forwarder.forward,
+        signal
+      );
+    } catch (error) {
+      // 组件已取消（unmount / 手动停止 / 切走）时不重连，直接抛出中止错误
+      if (error instanceof Error && (error.name === "AbortError" || signal?.aborted)) {
+        throw error;
+      }
+      if (error instanceof AgentStreamFailure && error.terminal) throw error;
+      failures += 1;
+      if (failures >= 8) throw error;
+      const delayMs = Math.min(250 * (2 ** (failures - 1)), 2000);
+      onEvent?.("stream.reconnecting", {
+        run_id: runId,
+        after_sequence: forwarder.state.lastSequence,
+        attempt: failures,
+      });
+      await waitForReconnect(delayMs, signal);
+    }
+  }
+}
+
 export const agentRuntimeApi = {
   models: () => request<{ services: AgentModelService[] }>("/api/agent/runtime/models"),
   connections: () => request<AgentConnectionsSnapshot>("/api/agent/runtime/connections", {
@@ -613,78 +706,9 @@ export const agentRuntimeApi = {
   }, onEvent?: (event: string, data: any) => void, signal?: AbortSignal) => {
     const runId = createAgentRunId();
     const requestData = { ...data, run_id: runId };
-    let lastSequence = 0;
-    let nextDeltaIndex = 0;
-
-    const forwardEvent = (event: string, eventData: any) => {
-      const sequence = Number(eventData?.sequence);
-      if (Number.isInteger(sequence) && sequence > lastSequence) {
-        lastSequence = sequence;
-      }
-
-      if (event !== "assistant.delta" && event !== "message.delta") {
-        onEvent?.(event, eventData);
-        return;
-      }
-
-      const payload = eventData?.payload || {};
-      const parts = Array.isArray(payload.parts) ? payload.parts : null;
-      if (parts) {
-        for (const part of parts) {
-          const deltaIndex = Number(part?.delta_index);
-          if (!Number.isInteger(deltaIndex) || deltaIndex < nextDeltaIndex) continue;
-          nextDeltaIndex = deltaIndex + 1;
-          onEvent?.("assistant.delta", {
-            ...eventData,
-            payload: {
-              ...payload,
-              parts: undefined,
-              delta: String(part?.delta || ""),
-              delta_index: deltaIndex,
-            },
-          });
-        }
-        return;
-      }
-
-      const deltaIndex = Number(payload.delta_index);
-      if (Number.isInteger(deltaIndex)) {
-        if (deltaIndex < nextDeltaIndex) return;
-        nextDeltaIndex = deltaIndex + 1;
-      }
-      onEvent?.("assistant.delta", eventData);
-    };
-
-    const followExistingRun = async () => {
-      let failures = 0;
-      while (true) {
-        try {
-          return await readEventStream<AgentRunResponse>(
-            `/api/agent/runtime/runs/${encodeURIComponent(runId)}/events/stream?${buildQuery({
-              after_sequence: lastSequence,
-            })}`,
-            { method: "GET" },
-            forwardEvent,
-            signal
-          );
-        } catch (error) {
-          // 组件已取消（unmount / 手动停止）时不重连，直接抛出中止错误
-          if (error instanceof Error && (error.name === "AbortError" || signal?.aborted)) {
-            throw error;
-          }
-          if (error instanceof AgentStreamFailure && error.terminal) throw error;
-          failures += 1;
-          if (failures >= 8) throw error;
-          const delayMs = Math.min(250 * (2 ** (failures - 1)), 2000);
-          onEvent?.("stream.reconnecting", {
-            run_id: runId,
-            after_sequence: lastSequence,
-            attempt: failures,
-          });
-          await waitForReconnect(delayMs, signal);
-        }
-      }
-    };
+    const forwarder = createRunEventForwarder(onEvent);
+    const forwardEvent = forwarder.forward;
+    const followExistingRun = () => followRunEvents(runId, forwarder, onEvent, signal);
 
     try {
       return await streamResult<AgentRunResponse>(
@@ -709,7 +733,7 @@ export const agentRuntimeApi = {
       try {
         onEvent?.("stream.reconnecting", {
           run_id: runId,
-          after_sequence: lastSequence,
+          after_sequence: forwarder.state.lastSequence,
           attempt: 0,
         });
         return await followExistingRun();
@@ -723,6 +747,20 @@ export const agentRuntimeApi = {
         throw followError;
       }
     }
+  },
+  /**
+   * 接上一个已经在跑的 Run（切回运行中的对话时用）：GET …/events/stream?after_sequence=，断线按事件游标重连。
+   * 序号不大于游标的事件、已见过的 delta_index 都丢掉，所以「回放历史 + 跟流」不会重复。
+   */
+  follow: (
+    runId: string,
+    afterSequence: number,
+    onEvent?: (event: string, data: any) => void,
+    signal?: AbortSignal,
+    options: { nextDeltaIndex?: number } = {},
+  ) => {
+    const forwarder = createRunEventForwarder(onEvent, { lastSequence: afterSequence, nextDeltaIndex: options.nextDeltaIndex, dropSeen: true });
+    return followRunEvents(runId, forwarder, onEvent, signal);
   },
   resume: (runId: string) =>
     request<AgentRunResponse>(

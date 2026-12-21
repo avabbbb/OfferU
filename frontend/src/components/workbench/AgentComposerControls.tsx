@@ -6,7 +6,7 @@
 // GET /api/agent/runtime/models 按服务 / 模型给出（packages/core/src/llm-reasoning.ts），这里不写死。
 // 外观沿用 OfferU 的 Menu 与 Dialog（浅色玻璃、Radix 键盘：↑↓ 移动、→/Enter 展开、←/Esc 收回）。
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronDown, Lock, PencilLine, Settings, ShieldAlert, Sparkles } from "lucide-react";
 import { Button, Dialog, Menu, type MenuItem } from "@/components/ui";
@@ -280,6 +280,11 @@ export function AgentComposerControls({
   const current = resolveComposerChoice(services, options);
   const activeMode: PermissionMode = permissionModeProp ?? normalizeComposerOptions(options).permissionMode ?? "edit";
   const [confirmFullOpen, setConfirmFullOpen] = useState(false);
+  // 权限菜单的说明很长：限制在 Agent 面板里，不再向左伸出面板（原来约 190px）。
+  const [menuBoundary, setMenuBoundary] = useState<Element | null>(null);
+  const trackMenuBoundary = useCallback((element: HTMLDivElement | null) => {
+    if (element) setMenuBoundary(element.closest(".offeru-agent-panel"));
+  }, []);
 
   const commitPermissionMode = (nextMode: PermissionMode) => {
     if (onPermissionModeChange) {
@@ -304,7 +309,7 @@ export function AgentComposerControls({
   const modeItems = modeMenuItems(activeMode, handleSelectMode);
 
   return (
-    <div className="agent-composer-tools">
+    <div className="agent-composer-tools" ref={trackMenuBoundary}>
       <Menu
         label="服务、模型和思考强度"
         side="top"
@@ -325,6 +330,8 @@ export function AgentComposerControls({
         label="权限"
         side="top"
         align="start"
+        collisionBoundary={menuBoundary}
+        fitBoundary
         items={modeItems}
         trigger={
           <button

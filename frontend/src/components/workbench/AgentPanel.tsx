@@ -46,6 +46,8 @@ import { Menu, Pill } from "@/components/ui";
 import { useTool, type Job } from "@/lib/core";
 import { AgentMemoryDialog } from "./AgentMemoryDialog";
 import { AgentOutputPanels } from "./AgentOutputPanels";
+import { AGENT_RECEIPT_OPEN_EVENT, AgentTurnReceipt, previewUndo, undoChanges } from "./AgentTurnReceipt";
+import { extractTurnChanges, retryPlanFor, type RetryPlan } from "@/lib/agentTurnChanges";
 import {
   agentSupportApi,
   agentRuntimeApi,
@@ -259,6 +261,44 @@ function clearRunPendingInputFlag(run: AgentRunRecord | null): AgentRunRecord | 
   return { ...run, final_result: finalResult };
 }
 
+/** 回放 Run 的历史事件里已经流出的正文（按 delta_index 去重），给「切回运行中的对话」接着跟流用。 */
+export function replayAssistantText(events: Array<{ type: string; payload?: Record<string, any> }>): { text: string; nextDeltaIndex: number } {
+  let text = "";
+  let nextDeltaIndex = 0;
+  const take = (delta: unknown, index: unknown) => {
+    const deltaIndex = Number(index);
+    if (Number.isInteger(deltaIndex)) {
+      if (deltaIndex < nextDeltaIndex) return;
+      nextDeltaIndex = deltaIndex + 1;
+    }
+    text += String(delta || "");
+  };
+  for (const event of events) {
+    if (event.type !== "assistant.delta" && event.type !== "message.delta") continue;
+    const payload = event.payload || {};
+    if (Array.isArray(payload.parts)) for (const part of payload.parts) take(part?.delta, part?.delta_index);
+    else take(payload.delta, payload.delta_index);
+  }
+  return { text, nextDeltaIndex };
+}
+
+/** 出错的这一轮：给「重试 / 先撤销再重试 / 从断点继续」用。 */
+interface FailedTurn {
+  error: string;
+  content: string;
+  attachments: ComposerAttachment[];
+  draft: string;
+  restoreQuote: string | null;
+  runId: string | null;
+  plan: RetryPlan;
+  /** 这一轮的写入（先撤销再重试用）。 */
+  changeIds: number[];
+  /** 界面上属于这一轮的消息（整轮重试时拿掉，免得同一句话出现两遍）。 */
+  messageIds: string[];
+  /** 回执所在的消息 id（「查看改动」定位用）。 */
+  receiptId: string | null;
+}
+
 /** 一个正在跑的发送：每轮自己的流式文字、工具进度和进度提示，并发时互不覆盖。 */
 interface InFlightTurn {
   id: string;
@@ -379,7 +419,9 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
     },
   ]);
   const [input, setInput] = useState("");
-  const [pendingActionCount, setPendingActionCount] = useState(0);
+  const [failedTurn, setFailedTurn] = useState<FailedTurn | null>(null);
+  const [retryConfirm, setRetryConfirm] = useState<{ message: string; warn: boolean } | null>(null);
+  const [retryBusy, setRetryBusy] = useState(false);
   const [runActionPending, setRunActionPending] = useState(false);
   const [inFlightTurns, setInFlightTurns] = useState<InFlightTurn[]>([]);
   const [toolStream, setToolStream] = useState(createInitialAgentStreamState);
@@ -463,6 +505,12 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
   const deletedConversationIdsRef = useRef<Set<string>>(new Set());
   // D-2：导航只"分离"正在跑的流，不中断它；分离的流结果不再写进当前界面。
   const detachedControllersRef = useRef<Set<AbortController>>(new Set());
+  // 切回运行中的对话时接上的实时流：只是旁观，切走就断开（abort），不影响 Run 本身。
+  const followControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const abortFollowStreams = () => {
+    followControllersRef.current.forEach((controller) => controller.abort());
+    followControllersRef.current.clear();
+  };
   const [reviewPending, setReviewPending] = useState(0);
   const activeRunHasPendingInput = Boolean(
     activeRunId
@@ -486,6 +534,9 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
   const working = loading;
   // 输入框左侧的点阵球和最新一轮的运行胶囊同一个阶段。
   const latestTurn = inFlightTurns[inFlightTurns.length - 1];
+  // 最终回复正在流式输出（正文在出字、没有工具在跑）：这时 Enter 改为排队。
+  const answerStreaming = Boolean(latestTurn?.streamingText)
+    && !Object.values(latestTurn?.toolStream.toolExecutions ?? {}).some((tool) => tool.status === "running");
   const [sentPulse, setSentPulse] = useState(false);
   const pulseTimer = useRef<number | null>(null);
   useEffect(() => () => { if (pulseTimer.current) window.clearTimeout(pulseTimer.current); }, []);
@@ -637,6 +688,8 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       // projection without cancelling or approving any surviving receipt.
       turnControllersRef.current.forEach((controller) => controller.abort());
       turnControllersRef.current.clear();
+      abortFollowStreams();
+      setFailedTurn(null);
       lastSendRef.current = null;
       suppressResumePromptRef.current = false;
       currentConvRef.current = null;
@@ -652,7 +705,6 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       setProvisionalPendingRunId(null);
       setAskSubmittingRunId(null);
       setLoadingConversationId(null);
-      setPendingActionCount(0);
       setReviewPending(0);
       setConversationId(null);
       setConversationTitle("新对话");
@@ -672,8 +724,9 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
   }, [globalDefaultPermissionMode]);
 
   useEffect(() => () => {
-    const controllers = [...turnControllersRef.current.values()];
+    const controllers = [...turnControllersRef.current.values(), ...followControllersRef.current.values()];
     turnControllersRef.current.clear();
+    followControllersRef.current.clear();
     controllers.forEach((controller) => controller.abort());
   }, []);
 
@@ -793,6 +846,11 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       }
       if (!fromComposer) {
         setQueue((current) => enqueue(current, typed, conversationId));
+        return;
+      }
+      if (answerStreaming) {
+        // 最终回复正在输出：插话会变成这一轮之外的孤儿消息，改为排队。
+        queueFromComposer();
         return;
       }
       const steered = withQuote(typed, quote);
@@ -984,8 +1042,11 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       { id: turnId, progressText: "正在发送...", streamingText: "", toolStream: streamState },
     ]);
     setError("");
+    setFailedTurn(null);
+    setRetryConfirm(null);
     setPermissionNotice("");
     setCompactNotice("");
+    let turnRunId: string | null = null;
 
     const modeAtStart = effectivePermissionModeRef.current;
     const choice = resolveComposerChoice(modelCatalog, composerOptions);
@@ -1020,6 +1081,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
           const nextStream = streamState;
           const eventRunId = String(data?.run_id || "");
           if (eventRunId) {
+            turnRunId = eventRunId;
             activeRunIdRef.current = eventRunId;
             setActiveRunId(eventRunId);
           }
@@ -1055,6 +1117,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       const topLevelInputReq = (runtimeResponse as unknown as Record<string, unknown>).input_request;
       if (!runtimeResponse.ok) {
         const failedRunId = runtimeResponse.run.id;
+        turnRunId = failedRunId;
         activeRunIdRef.current = failedRunId;
         setActiveRunId(failedRunId);
         setActiveRun(runtimeResponse.run);
@@ -1117,7 +1180,6 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       }
       setMessages((prev) => [...prev, assistantMessage]);
       setToolStream(streamState);
-      setPendingActionCount(pendingCountOf(runtimeResponse.run));
       refreshConversations();
     } catch (err: any) {
       deltaBatcher.cancel();
@@ -1137,15 +1199,40 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
         }
         return;
       }
-      // Run 中断 / 失败：已经流出来的文字留在对话里（本地，标明没写完），不随错误一起消失。
+      // Run 中断 / 失败：已经流出来的文字和做过的步骤留在对话里（本地，标明没写完），不随错误一起消失。
       const partial = partialReplyFrom(streamed.text, err);
-      if (partial) setMessages((prev) => [...prev, { id: "assistant-partial-" + turnId, role: "assistant", ...partial }]);
+      const failedSteps = Object.keys(streamState.toolExecutions).length > 0 ? streamState.toolExecutions : undefined;
+      const partialId = "assistant-partial-" + turnId;
+      const keepPartial = Boolean(partial || failedSteps);
+      if (keepPartial) {
+        setMessages((prev) => [...prev, {
+          id: partialId,
+          role: "assistant",
+          content: partial?.content ?? "",
+          partial: partial?.partial ?? "failed",
+          steps: failedSteps,
+        }]);
+      }
       const shown = safeClientErrorMessage(err, "OfferU 请求失败");
       setError(shown);
       setErrorKind(typeof err?.errorKind === "string" ? { message: shown, kind: err.errorKind } : null);
       setInput((current) => current || draft);
       if (options.restoreQuote) setQuote((current) => current ?? options.restoreQuote!);
       composerAttachments.restore(attachments);
+      // 重试分流：这一轮有没有写入 / 外发（借 Iris agentErrorRetry 的闸门）。
+      const executions = Object.values(streamState.toolExecutions);
+      setFailedTurn({
+        error: shown,
+        content,
+        attachments,
+        draft,
+        restoreQuote: options.restoreQuote ?? null,
+        runId: turnRunId,
+        plan: retryPlanFor(executions),
+        changeIds: extractTurnChanges(executions).writes.filter((row) => row.undoable).flatMap((row) => row.changeIds),
+        messageIds: ["user-" + turnId, ...(keepPartial ? [partialId] : [])],
+        receiptId: keepPartial ? partialId : null,
+      });
     } finally {
       deltaBatcher.cancel();
       detachedControllersRef.current.delete(controller);
@@ -1188,6 +1275,9 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       if (!controller.signal.aborted) detachedControllersRef.current.add(controller);
     });
     turnControllersRef.current.clear();
+    abortFollowStreams();
+    setFailedTurn(null);
+    setRetryConfirm(null);
     lastSendRef.current = null;
     setInFlightTurns([]);
   };
@@ -1212,7 +1302,6 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
     setActiveRun(null);
     setProvisionalPendingRunId(null);
     setAskSubmittingRunId(null);
-    setPendingActionCount(0);
     setReviewPending(0);
     setPendingRefreshTick((n) => n + 1);
     setHistoryOpen(false);
@@ -1224,6 +1313,99 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       },
     ]);
     void syncGlobalDefaultPermission();
+  };
+
+  /**
+   * 切回运行中的对话（Codex「Rejoining a running thread」）：历史事件回放完后，按最后一个 sequence
+   * 跟 GET …/events/stream?after_sequence=（后端 routes/agent.ts followResponse），把实时文字和工具步骤接回来。
+   * 只旁观不驱动 Run：切走时 abortFollowStreams() 断开；断开后到的事件一律丢掉，不写进别的对话。
+   */
+  const followRunningRun = (
+    convId: string,
+    run: AgentRunRecord,
+    replay: { toolStream: AgentStreamState; text: string; nextDeltaIndex: number; lastSequence: number },
+  ) => {
+    const turnId = "follow-" + run.id + "-" + ++turnSeqRef.current;
+    const controller = new AbortController();
+    followControllersRef.current.set(turnId, controller);
+    const live = () => !controller.signal.aborted && currentConvRef.current === convId;
+    let streamState = replay.toolStream;
+    let streamedText = replay.text;
+    const deltaBatcher = createFrameBatcher<string>((items) => {
+      if (!live()) return;
+      const text = items.join("");
+      patchTurn(turnId, (turn) => ({ ...turn, streamingText: turn.streamingText + text }));
+    });
+    activeRunIdRef.current = run.id;
+    setActiveRunId(run.id);
+    setInFlightTurns((current) => [
+      ...current,
+      { id: turnId, progressText: "正在继续处理...", streamingText: replay.text, toolStream: streamState },
+    ]);
+    void agentRuntimeApi.follow(run.id, replay.lastSequence, (event, data) => {
+      if (!live()) return;
+      if (event === "assistant.delta" || event === "message.delta") {
+        const delta = String(data?.payload?.delta || "");
+        streamedText += delta;
+        if (delta) deltaBatcher.push(delta);
+        return;
+      }
+      if (event === "reasoning.delta") return;
+      deltaBatcher.flush();
+      streamState = applyRuntimeToolEvent(streamState, event, data || {});
+      const nextStream = streamState;
+      const progress = progressForRuntimeEvent(event, data);
+      const usage = contextUsageFromEvent(data);
+      if (usage) setContextUsage(usage);
+      if (event === "input.required" || event === "approval.requested") {
+        setProvisionalPendingRunId(run.id);
+        window.dispatchEvent(new Event("offeru-ask-refresh"));
+      }
+      patchTurn(turnId, (turn) => ({ ...turn, toolStream: nextStream, progressText: progress ?? turn.progressText }));
+    }, controller.signal, { nextDeltaIndex: replay.nextDeltaIndex })
+      .then((response) => {
+        if (!live()) return;
+        deltaBatcher.flush();
+        setActiveRun(response.run);
+        setToolStream(streamState);
+        const steps = Object.keys(streamState.toolExecutions).length > 0 ? streamState.toolExecutions : undefined;
+        if (response.ok) {
+          const panelResponse = toPanelResponse(response);
+          setMessages((prev) => [...prev, {
+            id: "assistant-" + turnId,
+            role: "assistant",
+            content: response.assistant_message,
+            response: panelResponse,
+            steps,
+          }]);
+          if (runRequiresUserInput(response.run, (response as unknown as Record<string, unknown>).input_request)) {
+            setProvisionalPendingRunId(response.run.id);
+          }
+        } else {
+          const cancelled = response.run.status === "cancelled";
+          if (streamedText.trim() || steps) {
+            setMessages((prev) => [...prev, {
+              id: "assistant-partial-" + turnId,
+              role: "assistant",
+              content: streamedText.trim(),
+              partial: cancelled ? "cancelled" : "failed",
+              steps,
+            }]);
+          }
+          if (!cancelled) setError(response.errors?.join("；") || "内置助手执行失败");
+        }
+        void refreshConversations();
+      })
+      .catch((err: unknown) => {
+        deltaBatcher.cancel();
+        if (!live() || (err instanceof Error && err.name === "AbortError")) return;
+        setError(safeClientErrorMessage(err, "接回运行中的对话失败"));
+      })
+      .finally(() => {
+        deltaBatcher.cancel();
+        followControllersRef.current.delete(turnId);
+        if (!controller.signal.aborted) setInFlightTurns((current) => current.filter((turn) => turn.id !== turnId));
+      });
   };
 
   const loadConversation = async (id: string) => {
@@ -1257,7 +1439,6 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       setActiveRun(null);
       setProvisionalPendingRunId(null);
       setAskSubmittingRunId(null);
-      setPendingActionCount(0);
       setReviewPending(0);
       setMessages(
         (conversation.messages || []).map((message, index) => ({
@@ -1276,15 +1457,31 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       if (currentConvRef.current !== id) return;
       const latestRun = runResult.runs[0];
       setActiveRun(latestRun || null);
+      const stillRunning = Boolean(latestRun)
+        && OTHER_RUNNING_STATUSES.has(String(latestRun!.status || ""))
+        && !runRequiresUserInput(latestRun);
+      let replay: { toolStream: AgentStreamState; text: string; nextDeltaIndex: number; lastSequence: number } | null = null;
       if (latestRun) {
         try {
-          const history = await agentRuntimeApi.events(latestRun.id, 0, AbortSignal.timeout(5000));
+          // 回放全部历史事件（分页），最后一个 sequence 是接实时流的游标。
+          const events: Awaited<ReturnType<typeof agentRuntimeApi.events>>["events"] = [];
+          let after = 0;
+          for (let page = 0; page < 10; page += 1) {
+            const history = await agentRuntimeApi.events(latestRun.id, after, AbortSignal.timeout(5000));
+            events.push(...history.events);
+            const nextAfter = Number(history.last_sequence) || after;
+            if (history.events.length < 200 || nextAfter <= after) { after = nextAfter; break; }
+            after = nextAfter;
+          }
           if (currentConvRef.current === id) {
-            setToolStream(history.events.reduce(
+            const replayedTools = events.reduce(
               (state, event) => applyRuntimeToolEvent(state, event.type, event), createInitialAgentStreamState(),
-            ));
+            );
+            const replayedText = replayAssistantText(events);
+            replay = { toolStream: replayedTools, ...replayedText, lastSequence: after };
+            if (!stillRunning) setToolStream(replayedTools);
             // 用量环只在跑的时候从事件里拿；读历史对话时用最近一次 Run 的最后一条用量补上。
-            const usage = latestContextUsage(history.events);
+            const usage = latestContextUsage(events);
             if (usage) setContextUsage(usage);
           }
         } catch { /* Keep the saved conversation visible if event history is unavailable. */ }
@@ -1294,7 +1491,9 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
         activeRunIdRef.current = latestRun.id;
         setActiveRunId(latestRun.id);
         setProvisionalPendingRunId(runRequiresUserInput(latestRun) ? latestRun.id : null);
-        setPendingActionCount(pendingCountOf(latestRun));
+        if (stillRunning) {
+          followRunningRun(id, latestRun, replay ?? { toolStream: createInitialAgentStreamState(), text: "", nextDeltaIndex: 0, lastSequence: Number(latestRun.event_sequence) || 0 });
+        }
       }
       setPendingRefreshTick((n) => n + 1);
     } catch (err: any) {
@@ -1458,7 +1657,6 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
           if (runRequiresUserInput(run)) {
             setProvisionalPendingRunId(run.id);
           }
-          setPendingActionCount(pendingCountOf(run));
 
           const conversation = await agentSupportApi.conversation(targetConversationId);
           if (
@@ -1495,9 +1693,96 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
     };
   }, [activeRunId]);
 
+  /** 整轮重试（这一轮没有写入 / 外发）：拿掉失败的那一轮，原话 + 引用 + 附件原样重发。 */
+  const retryFailedTurn = async (turn: FailedTurn) => {
+    const dropIds = new Set(turn.messageIds);
+    setMessages((prev) => prev.filter((message) => !dropIds.has(message.id)));
+    setInput((current) => (current.trim() === turn.draft.trim() ? "" : current));
+    if (turn.restoreQuote) setQuote((current) => (current === turn.restoreQuote ? null : current));
+    for (const item of turn.attachments) composerAttachments.remove(item.localId);
+    setFailedTurn(null);
+    setRetryConfirm(null);
+    setError("");
+    await startTurn(turn.content, turn.attachments, { bypassDedup: true, draft: turn.draft, restoreQuote: turn.restoreQuote });
+  };
+
+  /** 先撤销再重试：预览这一轮的写入（之后又被改过会提示），确认后倒序撤销，再整轮重试。 */
+  const askUndoThenRetry = async (turn: FailedTurn) => {
+    setRetryBusy(true);
+    try {
+      const { warn, notes } = await previewUndo(turn.changeIds);
+      setRetryConfirm({ warn, message: [`会先撤销这一轮的 ${turn.plan.kind === "guarded" ? turn.plan.writes : 0} 处改动（按倒序），再把这句话重发一遍。`, ...notes].join(" ") });
+    } catch (err: any) {
+      setError(safeClientErrorMessage(err, "没能预览撤销"));
+    } finally {
+      setRetryBusy(false);
+    }
+  };
+  const confirmUndoThenRetry = async (turn: FailedTurn) => {
+    setRetryBusy(true);
+    try {
+      await undoChanges(turn.changeIds);
+    } catch (err: any) {
+      setRetryBusy(false);
+      setRetryConfirm(null);
+      setError(safeClientErrorMessage(err, "撤销失败，没有重试"));
+      return;
+    }
+    setRetryBusy(false);
+    await retryFailedTurn(turn);
+  };
+
+  /** 从断点继续：POST /runs/:id/resume，从持久化的 Agent Session 接着跑，已提交的写入不重放。 */
+  const resumeFailedTurn = async (turn: FailedTurn) => {
+    if (!turn.runId) return;
+    const targetConvId = currentConvRef.current;
+    setRetryBusy(true);
+    setRunActionPending(true);
+    setProgressText("正在从断点继续...");
+    setRetryConfirm(null);
+    try {
+      const result = await agentRuntimeApi.resume(turn.runId);
+      if (currentConvRef.current !== targetConvId) return;
+      if (!result.ok) throw new Error(result.errors?.join("；") || "从断点继续没成功");
+      setFailedTurn(null);
+      setError("");
+      setInput((current) => (current.trim() === turn.draft.trim() ? "" : current));
+      for (const item of turn.attachments) composerAttachments.remove(item.localId);
+      setActiveRun(result.run);
+      setMessages((prev) => [...prev, {
+        id: "assistant-resume-" + turn.runId + "-" + ++turnSeqRef.current,
+        role: "assistant",
+        content: result.assistant_message,
+        response: toPanelResponse(result),
+      }]);
+      void refreshConversations();
+    } catch (err: any) {
+      const shown = safeClientErrorMessage(err, "从断点继续没成功");
+      setError(shown);
+      setFailedTurn((current) => (current ? { ...current, error: shown } : current));
+    } finally {
+      setRetryBusy(false);
+      setRunActionPending(false);
+      setProgressText("");
+    }
+  };
+
+  /** 这个对话现在有没有 Run 在跑（删除确认用；当前对话以本地状态为准）。 */
+  const conversationIsRunning = useCallback(async (id: string) => {
+    if (id === currentConvRef.current && busyRef.current) return true;
+    try {
+      const latest = (await agentRuntimeApi.runs({ conversation_id: id, limit: 1 })).runs[0];
+      return Boolean(latest && OTHER_RUNNING_STATUSES.has(String(latest.status || "")));
+    } catch {
+      return false;
+    }
+  }, []);
+
+  /** 删除对话（历史列表里已确认过）：有 Run 在跑先停，停不下来就不删。 */
   const removeConversation = async (id: string) => {
     setError("");
     try {
+      if (await conversationIsRunning(id)) await agentRuntimeApi.abortConversation(id);
       await agentSupportApi.deleteConversation(id);
       deletedConversationIdsRef.current.add(id);
       if (conversationId === id) await startNewConversation();
@@ -1587,6 +1872,11 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
   // 提醒和「接下来可以」每轮都会重算，只跟在最新一条回复下面，旧回复不重复贴。
   const guidanceMessageId = messages.reduce<string | undefined>((last, item) => (item.response ? item.id : last), undefined);
 
+  const runningConversationIds = new Set([
+    ...otherRunningRuns.map((item) => item.conversationId),
+    ...(conversationId && loading ? [conversationId] : []),
+  ]);
+
   const lastAssistantIndex = messages.reduce((last, message, index) => (message.role === "assistant" && message.id !== "welcome" ? index : last), -1);
   return (
     <div className="offeru-agent-panel flex h-full min-h-0 flex-col" onKeyDown={onPanelKeyDown}>
@@ -1657,6 +1947,8 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
           jobLabels={jobLabels}
           onOpen={(id) => { void loadConversation(id); }}
           onDelete={(id) => { void removeConversation(id); }}
+          runningIds={runningConversationIds}
+          isRunning={conversationIsRunning}
           onNew={startNewConversation}
           onClose={() => { setHistoryOpen(false); composerInputRef.current?.focus(); }}
         />
@@ -1766,18 +2058,6 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
           {activeMailConfirmations.map((confirmation) => <AgentMailConfirm key={confirmation.doc_id} confirmation={confirmation} />)}
         </div>
       )}
-      {pendingActionCount > 0 && (
-        <div className="agent-notice agent-notice-warn px-3 py-2.5">
-          <p className="text-[12px] font-semibold text-[var(--foreground)]">有 {pendingActionCount} 步不可撤销的操作等你确认</p>
-          <p className="mt-1 text-[11px] leading-4 text-[var(--foreground-soft)]">助手没有停下来等；你确认后才会执行，结果会在下一轮告诉它。</p>
-          <Button
-            onClick={() => window.dispatchEvent(new Event("offeru-open-agent-actions"))}
-            className="mt-2 w-full"
-          >
-            打开待确认
-          </Button>
-        </div>
-      )}
       {activeRunId && (
         <div data-testid="agent-ask-panel">
           <AgentAskPanel
@@ -1872,6 +2152,46 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
           <p className="break-words text-[var(--primary-red)]">{error}</p>
           <p className="text-[var(--foreground-muted)]">{agentRecovery(error, errorKind?.message === error ? errorKind.kind : null).hint}</p>
           {agentRecovery(error, errorKind?.message === error ? errorKind.kind : null).configure && <Link href={MODEL_SETTINGS_ROUTE} className="ou-button ou-button-primary ou-button-sm no-underline">去配置模型</Link>}
+          {failedTurn && failedTurn.error === error && !loading && (
+            failedTurn.plan.kind === "retry" ? (
+              <div className="agent-retry-actions" data-testid="agent-retry">
+                <Button variant="secondary" size="sm" disabled={retryBusy} onClick={() => void retryFailedTurn(failedTurn)}>
+                  <RefreshCw size={12} aria-hidden />
+                  重试
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-2" data-testid="agent-retry-guarded">
+                <p className="text-[var(--foreground-soft)]">
+                  {[
+                    failedTurn.plan.writes ? `这一轮已改了 ${failedTurn.plan.writes} 处` : "",
+                    failedTurn.plan.outbound ? `已外发 ${failedTurn.plan.outbound} 项（不可撤销）` : "",
+                    failedTurn.plan.uncertain ? `有 ${failedTurn.plan.uncertain} 步写入没等到结果` : "",
+                  ].filter(Boolean).join("，")}，为免重复写入，不整轮重试。
+                </p>
+                <div className="agent-retry-actions">
+                  {failedTurn.receiptId && (failedTurn.plan.writes > 0 || failedTurn.plan.outbound > 0) && (
+                    <Button variant="ghost" size="sm" onClick={() => window.dispatchEvent(new CustomEvent(AGENT_RECEIPT_OPEN_EVENT, { detail: { id: failedTurn.receiptId } }))}>查看改动</Button>
+                  )}
+                  {failedTurn.plan.canUndoThenRetry && (
+                    <Button variant="ghost" size="sm" disabled={retryBusy} onClick={() => void askUndoThenRetry(failedTurn)}>先撤销再重试</Button>
+                  )}
+                  {failedTurn.runId && (
+                    <Button variant="secondary" size="sm" disabled={retryBusy} onClick={() => void resumeFailedTurn(failedTurn)}>从断点继续</Button>
+                  )}
+                </div>
+                {retryConfirm && (
+                  <div className="agent-receipt-confirm" role="group" aria-label="确认撤销后重试" data-warn={retryConfirm.warn || undefined}>
+                    <p>{retryConfirm.message}</p>
+                    <div className="agent-receipt-actions">
+                      <Button variant="secondary" size="sm" disabled={retryBusy} onClick={() => void confirmUndoThenRetry(failedTurn)}>确认撤销并重试</Button>
+                      <Button variant="ghost" size="sm" disabled={retryBusy} onClick={() => setRetryConfirm(null)}>取消</Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          )}
         </div>
       )}
 
@@ -1956,7 +2276,9 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
             rows={2}
             placeholder={
               working
-                ? "Enter 插话 · Tab 排队 · Ctrl+Enter 立即打断重发"
+                ? answerStreaming
+                  ? "回复输出中：Enter 排队 · Ctrl+Enter 立即打断重发"
+                  : "Enter 插话 · Tab 排队 · Ctrl+Enter 立即打断重发"
                 : runNeedsUser
                   ? "继续对话或说明如何调整；当前待处理的任务会先保存，随时可回来"
                   : ""
@@ -1983,7 +2305,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
               }
               const intent = composerKeyIntent(
                 { key: event.key, shiftKey: event.shiftKey, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, isComposing: event.nativeEvent.isComposing, keyCode: event.nativeEvent.keyCode },
-                { busy: loading, hasText: Boolean(input.trim()) },
+                { busy: loading, hasText: Boolean(input.trim()), answerStreaming },
               );
               if (intent === "send" || intent === "steer") {
                 event.preventDefault();
@@ -2045,7 +2367,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
             )}
             <button
               type="button"
-              aria-label={working && !canSend ? "停止" : working ? "插话（Enter）" : "发送"}
+              aria-label={working && !canSend ? "停止" : working ? (answerStreaming ? "排队（Enter）" : "插话（Enter）") : "发送"}
               title={working && !canSend ? "停止这一轮" : undefined}
               onClick={() => (working && !canSend ? void stopRun() : sendFromComposer())}
               disabled={!canSend && !working}
@@ -2056,7 +2378,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
                 <span className="agent-composer-stop" aria-hidden />
               ) : (
                 <>
-                  <span className="agent-composer-send-label">{working ? "插话" : "发送"}</span>
+                  <span className="agent-composer-send-label">{working ? (answerStreaming ? "排队" : "插话") : "发送"}</span>
                   <ArrowUp size={15} strokeWidth={2.2} aria-hidden />
                 </>
               )}
@@ -2128,14 +2450,21 @@ function PanelMessageBubble({
             <span className="truncate">回复：{message.replyToPreview}</span>
           </p>
         )}
-        <div className={isUser ? "agent-msg agent-msg-user" : "agent-msg agent-msg-assistant"} data-partial={message.partial}>
-          {isUser && quoted.quote && <blockquote className="agent-msg-quote">{quotePreview(quoted.quote)}</blockquote>}
-          {isUser ? quoted.body : <AgentMarkdown text={message.content} />}
-        </div>
+        {(isUser || !message.partial || message.content.trim()) && (
+          <div className={isUser ? "agent-msg agent-msg-user" : "agent-msg agent-msg-assistant"} data-partial={message.partial}>
+            {isUser && quoted.quote && <blockquote className="agent-msg-quote">{quotePreview(quoted.quote)}</blockquote>}
+            {isUser ? quoted.body : <AgentMarkdown text={message.content} />}
+          </div>
+        )}
         {message.partial && (
           <p className="agent-msg-partial-note" data-testid="agent-partial-note">
-            {message.partial === "cancelled" ? "Run 已中断，以上是中断前已经写出的部分。" : "Run 失败，以上是失败前已经写出的部分；可以重试或说「继续」。"}
+            {message.partial === "cancelled"
+              ? (message.content.trim() ? "Run 已中断，以上是中断前已经写出的部分。" : "Run 已中断。")
+              : (message.content.trim() ? "Run 失败，以上是失败前已经完成的部分；下面的提示里可以重试或从断点继续。" : "Run 失败了；下面的提示里可以重试或从断点继续。")}
           </p>
+        )}
+        {!isUser && (message.steps ?? fallbackSteps) && (
+          <AgentTurnReceipt executions={(message.steps ?? fallbackSteps)!} receiptId={message.id} />
         )}
         {message.content.trim() && (
           <div className="agent-msg-actions" data-align={isUser ? "end" : undefined} role="toolbar" aria-label="消息操作">

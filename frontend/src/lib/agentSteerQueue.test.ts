@@ -30,6 +30,14 @@ describe("composerKeyIntent", () => {
     expect(composerKeyIntent({ key: "Tab", shiftKey: true }, busy)).toBeNull();
     expect(composerKeyIntent({ key: "Tab", ctrlKey: true }, busy)).toBeNull();
   });
+  it("最终回复正在流式输出时，Enter 改为排队（不插话，免得成了这一轮之外的孤儿消息；参照 Iris routeRunningSubmit）", () => {
+    const streaming = { busy: true, hasText: true, answerStreaming: true };
+    expect(composerKeyIntent({ key: "Enter" }, streaming)).toBe("queue");
+    expect(composerKeyIntent({ key: "Enter" }, { ...streaming, hasText: false })).toBeNull();
+    expect(composerKeyIntent({ key: "Tab" }, streaming)).toBe("queue");
+    expect(composerKeyIntent({ key: "Enter", ctrlKey: true }, streaming)).toBe("interrupt_send");
+    expect(composerKeyIntent({ key: "Enter" }, { busy: true, hasText: true, answerStreaming: false })).toBe("steer");
+  });
   it("输入法确认候选词的那次 Enter（Safari 上 isComposing=false 但 keyCode=229）不发送、不插话、不打断", () => {
     expect(composerKeyIntent({ key: "Enter", keyCode: 229 }, idle)).toBeNull();
     expect(composerKeyIntent({ key: "Enter", keyCode: 229 }, busy)).toBeNull();

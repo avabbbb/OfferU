@@ -71,7 +71,7 @@ describe("history list", () => {
     { id: "b", title: "面试邀约", created_at: "", updated_at: "", message_count: 4, last_message: "周三笔试" },
   ] as AgentConversationSummary[];
 
-  it("is fully keyboard driven: search, ↓, Enter, Delete, Esc", () => {
+  it("is fully keyboard driven: search, ↓, Enter, Delete (confirm with Enter), Esc", () => {
     const onOpen = vi.fn();
     const onDelete = vi.fn();
     const onClose = vi.fn();
@@ -81,7 +81,10 @@ describe("history list", () => {
     fireEvent.keyDown(search, { key: "ArrowDown" });
     fireEvent.keyDown(search, { key: "Enter" });
     expect(onOpen).toHaveBeenCalledWith("b");
+    // 方案 B：Delete 先在这一行确认，再按 Enter 才删。
     fireEvent.keyDown(search, { key: "Delete" });
+    expect(onDelete).not.toHaveBeenCalled();
+    fireEvent.keyDown(search, { key: "Enter" });
     expect(onDelete).toHaveBeenCalledWith("b");
     fireEvent.change(search, { target: { value: "笔试" } });
     expect(screen.getAllByRole("option")).toHaveLength(1);

@@ -65,6 +65,9 @@
   backdrop-filter: saturate(var(--ou-glass-saturate)) blur(var(--ou-glass-blur-heavy));
   box-shadow: var(--ou-glass-highlight), var(--ou-elev-menu);
 }
+/* 待在容器里的菜单（Agent 面板的权限菜单）：宽度不超过可用宽度，说明折行而不是把菜单撑出面板。 */
+.ou-menu.ou-menu-fit { max-width: var(--radix-dropdown-menu-content-available-width); }
+.ou-menu.ou-menu-fit .ou-menu-description { white-space: normal; }
 .ou-menu .ou-menu-item {
   min-height: var(--ou-menu-row);
   gap: var(--ou-space-3);
