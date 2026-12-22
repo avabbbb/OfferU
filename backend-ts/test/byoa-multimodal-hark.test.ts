@@ -253,6 +253,65 @@ describe("Phase 2 pure-BYOA multimodal, shared chat & Canvas tools (HTTP)", () =
     const undoRes = await postTool("undo", { change_id: importedPhoto.body.profile_change_id }, "你");
     expect(undoRes.status).toBe(200);
   });
+
+  it("keeps the master's profile photo unchanged when a forced copy sets a per-doc photo", async () => {
+    const { postTool, store } = setupHttpApp();
+    const master = await postTool("save", {
+      type: "doc",
+      data: { kind: "resume", title: "照片隔离主简历", style: { photo: true, template: "classic" } },
+    }, "你");
+    const masterId = Number(master.body.record.id);
+    await postTool("save", { type: "profile", data: { photo: "old-photo.png" } }, "你");
+
+    const imported = await postTool("import_media_asset", {
+      data_base64: TINY_PNG_BASE64,
+      file_name: "new-photo.png",
+      kind: "portfolio",
+    });
+    expect(imported.status).toBe(200);
+
+    const cloned = await postTool("set_resume_media", {
+      doc_id: masterId,
+      photo_file: "new-photo.png",
+      force_clone: true,
+    });
+    expect(cloned.status).toBe(200);
+    expect(cloned.body).toMatchObject({ ok: true, cloned_from_original: true, original_doc_id: masterId });
+    const copyId = Number(cloned.body.doc_id);
+    expect(copyId).not.toBe(masterId);
+
+    const masterAfter = await postTool("get", { type: "doc", id: masterId });
+    expect(masterAfter.body.record.style).toMatchObject({ photo: true, template: "classic" });
+    expect(masterAfter.body.record.style.photoFile).toBeUndefined();
+    expect((await store.first("profile"))?.photo).toBe("old-photo.png");
+
+    const copyAfter = await postTool("get", { type: "doc", id: copyId });
+    expect(copyAfter.body.record.style).toMatchObject({ photo: true, photoFile: "new-photo.png" });
+    expect(copyAfter.body.record.source_resume_id).toBe(masterId);
+  });
+
+  it("honors apply_to_profile:false by binding a per-doc photo and leaving the profile photo alone", async () => {
+    const { postTool, store } = setupHttpApp();
+    const master = await postTool("save", {
+      type: "doc",
+      data: { kind: "resume", title: "单独换照片主简历", style: { photo: true, template: "classic" } },
+    }, "你");
+    const masterId = Number(master.body.record.id);
+    await postTool("save", { type: "profile", data: { photo: "profile-photo.png" } }, "你");
+    const imported = await postTool("import_media_asset", {
+      data_base64: TINY_PNG_BASE64,
+      file_name: "bound-only.png",
+      kind: "photo",
+      doc_id: masterId,
+      allow_original_edit: true,
+      apply_to_profile: false,
+    });
+    expect(imported.status).toBe(200);
+    expect(imported.body.resume_binding).toMatchObject({ ok: true, cloned_from_original: false, doc_id: masterId });
+    expect((await store.first("profile"))?.photo).toBe("profile-photo.png");
+    const after = await postTool("get", { type: "doc", id: masterId });
+    expect(after.body.record.style).toMatchObject({ photo: true, photoFile: "bound-only.png" });
+  });
 });
 
 describe("Phase 2 pure-BYOA Streamable HTTP MCP (/mcp) parity", () => {

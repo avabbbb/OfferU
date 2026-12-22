@@ -6,8 +6,10 @@ import {
   MemoryBackgroundTaskStore,
   TaskNotifier,
   assertTaskTransition,
+  checkApprovalFreshness,
   classifyHighRisk,
   formatTaskNotification,
+  needsApproval,
   type BackgroundTask,
   type CoreContext,
 } from "@offeru/core";
@@ -332,13 +334,17 @@ describe("wait and final notification delivery", () => {
 });
 
 describe("run_job_acquisition approval", () => {
-  it("is no longer a per-call high-risk action", async () => {
+  it("is a launch confirmation in edit and full, never a stale-record target", async () => {
     const store = openSqlite();
     const classified = await classifyHighRisk(store, "run_job_acquisition", {
       source_ids: ["shixiseng"],
       query: "AI 产品经理",
     });
-    expect(classified.highRisk).toBe(false);
+    expect(classified).toMatchObject({ highRisk: true, rule: "acquisition", target: null });
+    expect(needsApproval("edit", classified)).toBe(true);
+    expect(needsApproval("full", classified)).toBe(true);
+    expect(needsApproval("read_only", classified)).toBe(false);
+    expect(await checkApprovalFreshness(store, "run_job_acquisition", { source_ids: ["shixiseng"], query: "AI" }, null)).toMatchObject({ fresh: true });
   });
 });
 

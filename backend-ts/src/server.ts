@@ -163,6 +163,10 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
           riskLocked: (id) => locked.has(id),
         });
       },
+      consent: async () => {
+        const record = deps.consent ? await deps.consent.load().catch(() => null) : null;
+        return consentStatus(record).agreed === true;
+      },
       control: async ({ task_id, action, conversationId }) => {
         const current = await ledgers.store.getTask(task_id);
         if (!current || current.kind !== "job_acquisition") throw new CoreError("找不到这个采集任务", "not_found");
@@ -230,8 +234,10 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
         }));
         const failed = jobTasks.find((task) => task.notify?.status === "failed_permanent");
         if (filter.task_id && !jobTasks.length) throw new CoreError("找不到这个采集任务", "not_found");
+        const consentRecord = deps.consent ? await deps.consent.load().catch(() => null) : null;
         return {
           sources: deps.jobAcquisition!.sources(),
+          login_consent: consentStatus(consentRecord).agreed === true,
           tasks: summaries,
           latest_notification_failure: failed
             ? { task_id: failed.id, error: failed.notify?.last_error || "通知投递失败" }

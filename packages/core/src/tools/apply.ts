@@ -188,9 +188,9 @@ export async function draftEmail(deps: ToolDeps, jobId: number, resumeId?: numbe
     type: "doc",
     id: existing?.id,
     data: {
-      kind: "email", job_id: job.id, title: `投递邮件 · ${label(job)}`, to: emails[0],
+      kind: "email", job_id: job.id, title: `投递邮件 · ${label(job)}`, to: emails[0], cc: emails.slice(1),
       subject, body, attachment, resume_id: resume?.id ?? null, rules: rules.length ? rules : null,
-      missing: missing.length ? missing : null,
+      missing: missing.length ? missing : null, cancelled_at: null, sent_at: null, bcc: [],
     },
   }, ctx);
   return {

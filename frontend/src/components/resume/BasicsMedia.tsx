@@ -31,6 +31,7 @@ export function BasicsMedia({ style, onStyle, photo, school, onPhoto }: Props) {
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
   const set = (patch: Partial<ResumeStyle>) => onStyle({ ...style, ...patch });
+  const shownPhoto = style.photoFile ?? photo;
   const q = query.trim();
 
   // 边打边查：停顿 200ms 再请求；带序号，过时的响应丢掉。
@@ -64,6 +65,11 @@ export function BasicsMedia({ style, onStyle, photo, school, onPhoto }: Props) {
   };
   const uploadPhoto = (file: File) => run("上传证件照", async () => {
     const { name } = await upload(file);
+    if (style.photoFile) {
+      // 这是一份带独立证件照快照的定制副本：换图只改副本，不动全局档案照片。
+      set({ photoFile: name, photo: true });
+      return;
+    }
     await write("save", { type: "profile", data: { photo: name } });
     onPhoto();
     set({ photo: true });
@@ -101,14 +107,14 @@ export function BasicsMedia({ style, onStyle, photo, school, onPhoto }: Props) {
       <div className="rf-media-box">
         <span className="rf-label">证件照</span>
         <button type="button" className="rf-thumb rf-thumb-photo" onClick={() => photoInput.current?.click()}
-          aria-label={photo ? "更换证件照" : "上传证件照"} title={photo ? "点击更换" : "点击上传"}>
-          {photo ? <ApiImg src={apiUrl("/api/files/" + photo)} alt="证件照" /> : <span>上传</span>}
+          aria-label={shownPhoto ? "更换证件照" : "上传证件照"} title={shownPhoto ? "点击更换" : "点击上传"}>
+          {shownPhoto ? <ApiImg src={apiUrl("/api/files/" + shownPhoto)} alt="证件照" /> : <span>上传</span>}
         </button>
         <label className="rf-check">
-          <input type="checkbox" checked={style.photo} disabled={!photo} onChange={(e) => set({ photo: e.target.checked })} />
+          <input type="checkbox" checked={style.photo} disabled={!shownPhoto} onChange={(e) => set({ photo: e.target.checked })} />
           放到简历上
         </label>
-        {photo && style.photo && (
+        {shownPhoto && style.photo && (
           <div className="re-media-pills" role="group" aria-label="证件照造型">
             {([["rounded", "微圆角"], ["rect", "直角"], ["circle", "圆形"]] as const).map(([shape, text]) => (
               <button

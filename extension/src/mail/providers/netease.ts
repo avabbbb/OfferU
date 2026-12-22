@@ -9,6 +9,7 @@ import type { WebmailAdapter } from "./types.js";
 const SUBJECT = ['input[id$="_subjectInput"]', 'div[aria-label="邮件主题输入框"] input', 'input[aria-label*="主题"]'];
 const TO = ['div[aria-label="收件人地址输入框"] input', "input.nui-editableAddr-ipt", 'input[aria-label*="收件人"]'];
 const CC = ['div[aria-label="抄送人地址输入框"] input'];
+const BCC = ['div[aria-label="密送人地址输入框"] input', 'input[aria-label*="密送"]'];
 const BODY = ["iframe.APP-editor-iframe"];
 const FILE = ['input[type="file"][name="attachments"]', '[id$="_attachBrowser"] input[type="file"]'];
 
@@ -37,6 +38,7 @@ export const neteaseAdapter: WebmailAdapter = {
       subject,
       to: queryFirst<HTMLInputElement>(root, TO) ?? findLabeledInput(root, ["收件人"]),
       cc: queryFirst<HTMLInputElement>(root, CC),
+      bcc: queryFirst<HTMLInputElement>(root, BCC),
       body: body ?? findEditable(root),
       file: pickFileInput([root, doc], FILE),
     };

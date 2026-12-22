@@ -90,4 +90,41 @@ describe("resume after a crash inside a tool batch", () => {
     const index = seen[0].messages.findIndex((message) => message.role === "assistant" && message.tool_calls?.length);
     expect(seen[0].messages.slice(index + 1, index + 4).map((message) => message.tool_call_id)).toEqual(["c1", "c2", "c3"]);
   });
+
+  it("recovers card refs from successful tools that finished before the crash", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    stores.push(store);
+    const runs = new SqliteAgentRunStore(store);
+    let entered!: () => void;
+    const crashed = new Promise<void>((resolve) => { entered = resolve; });
+    const dieAfterDraft: AgentTool = {
+      name: "die_after_draft",
+      description: "test",
+      parameters: { type: "object", properties: {} },
+      async execute() {
+        entered();
+        return new Promise(() => undefined);
+      },
+    };
+    const first = createAgentRuntime({
+      store,
+      runs,
+      llm: () => scripted([
+        { calls: [{ id: "c1", name: "save", args: { type: "job", data: { company: "DemoCo", title: "产品经理实习生", jd: "简历投递至 hr@democo.com" } } }] },
+        { calls: [{ id: "c2", name: "draft_email", args: { job_id: 1 } }] },
+        { calls: [{ id: "c3", name: "die_after_draft", args: {} }] },
+      ]),
+      toolDeps: () => ({ store }),
+      extraTools: () => [dieAfterDraft],
+    });
+    void first.startRun({ message: "起草邮件后卡住" });
+    await crashed;
+    const runId = first.activeRunIds()[0];
+    const second = createAgentRuntime({ store, runs, llm: () => scripted([{ text: "草稿还在，继续。" }]), toolDeps: () => ({ store }) });
+    await second.state.recoverInterrupted();
+    const result = await second.resumeRun(runId);
+    expect(result.ok).toBe(true);
+    expect(result.cards).toEqual([{ kind: "email_draft", doc_id: expect.any(Number), job_id: 1 }]);
+    expect(result.run.final_result.cards).toEqual(result.cards);
+  });
 });

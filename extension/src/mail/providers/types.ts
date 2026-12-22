@@ -5,6 +5,7 @@ export interface ComposeFields {
   root: Document | Element;
   to: HTMLInputElement | HTMLTextAreaElement | null;
   cc: HTMLInputElement | HTMLTextAreaElement | null;
+  bcc: HTMLInputElement | HTMLTextAreaElement | null;
   subject: HTMLInputElement | null;
   body: HTMLElement | null;
   file: HTMLInputElement | null;

@@ -50,6 +50,8 @@ export interface AgentInputAnswerBody {
   free_text: string;
   skipped?: boolean;
   decisions?: Record<string, "allow" | "deny">;
+  /** Per-call approved overrides, whitelisted by tool on the host. */
+  action_overrides?: Record<string, { mode?: "save_as_copy"; edited_args?: Record<string, unknown> }>;
 }
 
 export interface AgentInputAnswerResult {

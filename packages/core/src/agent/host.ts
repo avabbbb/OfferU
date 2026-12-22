@@ -14,6 +14,7 @@ import { classifyLlmError } from "../llm-error-kind";
 import { runAgentLoop, type LoopEvent } from "./loop";
 import type { AgentTool, AgentToolResult } from "./tools";
 import { buildApprovalPreview, checkApprovalFreshness, classifyHighRisk, needsApproval } from "./approval";
+import { isConfirmableFactMemory } from "./role-intelligence";
 import { reconcileApprovalExecEntries, reconcileToolBatch } from "./reconcile";
 import { delegateTool } from "./subagent";
 import { compactionPolicyFor, type CompactionPolicy } from "./compaction";
@@ -34,6 +35,7 @@ import {
 import {
   AgentConversations,
   AgentRunState,
+  cleanConversationCards,
   latestConversationPermissionMode,
   TERMINAL_STATUSES,
   canonicalJsonDigest,
@@ -45,6 +47,7 @@ import {
   type AgentRunEvent,
   type ApprovalBatchCall,
   type ApprovalCardItem,
+  type ConversationCardRef,
   type ConversationEntry,
 } from "./run-state";
 import type { ReasoningEffort } from "../llm-reasoning";
@@ -100,6 +103,81 @@ export function mailConfirmationFromMessages(messages: readonly ChatMessage[]): 
     if (card) return card;
   }
   return null;
+}
+
+function parsedToolResult(message: ChatMessage): Record<string, unknown> | null {
+  if (message.role !== "tool" || typeof message.content !== "string" || !message.content.trim()) return null;
+  try {
+    const parsed = JSON.parse(message.content) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Inline confirmation cards this turn's tool results produced, in order, one per entity
+ * (the latest result for a doc / memory wins). Only ids are kept; the card reads the
+ * authoritative record. Email drafts: draft_email / mail(draft) / mail(send) gate results.
+ * Pending memories: save(memory, confirmed=false) and debrief_interview candidate facts.
+ */
+export function conversationCardsFromMessages(messages: readonly ChatMessage[]): ConversationCardRef[] {
+  const cards = new Map<string, ConversationCardRef>();
+  const add = (card: ConversationCardRef) => {
+    const key = card.kind === "email_draft" ? `email_draft:${card.doc_id}` : `memory_confirm:${card.memory_id}`;
+    cards.delete(key);
+    cards.set(key, card);
+  };
+  for (const message of messages) {
+    const payload = parsedToolResult(message);
+    if (!payload) continue;
+    const tool = String(message.name || "");
+    if (tool === "draft_email" || tool === "mail") {
+      const docId = Number(payload.doc_id);
+      if (Number.isInteger(docId) && docId > 0) {
+        add({ kind: "email_draft", doc_id: docId, job_id: typeof payload.job_id === "number" ? payload.job_id : null });
+      }
+    }
+    if (tool === "save") {
+      const record = payload.record && typeof payload.record === "object" && !Array.isArray(payload.record)
+        ? payload.record as Record<string, unknown>
+        : null;
+      const memoryId = Number(record?.id);
+      if (record?.type === "memory" && record.confirmed === false && isConfirmableFactMemory(record) && Number.isInteger(memoryId) && memoryId > 0) {
+        add({ kind: "memory_confirm", memory_id: memoryId });
+      }
+    }
+    if (tool === "debrief_interview" && Array.isArray(payload.proposed_fact_memory_ids)) {
+      for (const raw of payload.proposed_fact_memory_ids) {
+        const memoryId = Number(raw);
+        if (Number.isInteger(memoryId) && memoryId > 0) add({ kind: "memory_confirm", memory_id: memoryId });
+      }
+    }
+  }
+  return [...cards.values()];
+}
+
+/** Merge card lists in order, deduped by entity; the later list wins for the same entity. */
+export function mergeConversationCards(...lists: ReadonlyArray<readonly ConversationCardRef[]>): ConversationCardRef[] {
+  const merged = new Map<string, ConversationCardRef>();
+  for (const list of lists) {
+    for (const card of list) {
+      const key = card.kind === "email_draft" ? `email_draft:${card.doc_id}` : `memory_confirm:${card.memory_id}`;
+      merged.delete(key);
+      merged.set(key, card);
+    }
+  }
+  return [...merged.values()];
+}
+
+/** Cards produced by tool calls the approval batch actually executed (denied / stale / aborted ones never count). */
+function cardsFromApprovalResults(results: ReadonlyArray<Record<string, unknown>>): ConversationCardRef[] {
+  const messages: ChatMessage[] = [];
+  for (const item of results) {
+    if (item.status !== "executed" || typeof item.tool !== "string" || typeof item.tool_call_id !== "string" || item.result === undefined) continue;
+    messages.push({ role: "tool", name: item.tool, tool_call_id: item.tool_call_id, content: JSON.stringify(item.result) });
+  }
+  return conversationCardsFromMessages(messages);
 }
 
 export interface RunOptions {
@@ -187,6 +265,8 @@ export interface RunResult {
   error_kind?: string;
   conversation_id?: string;
   conversation_title?: string;
+  /** Inline confirmation cards produced by this turn (email drafts / pending memories). */
+  cards?: ConversationCardRef[];
   [key: string]: unknown;
 }
 
@@ -802,9 +882,13 @@ export class AgentHost {
                 ticket,
                 listener: input.listener,
                 images: prepared.images,
-                onAssistantCommitted: async (assistant) => {
+                onAssistantCommitted: async (assistant, cards) => {
                   if (assistant) {
-                    completed = await this.conversations.append(conversation.id, { role: "assistant", content: assistant });
+                    completed = await this.conversations.append(conversation.id, {
+                      role: "assistant",
+                      content: assistant,
+                      ...(cards?.length ? { cards } : {}),
+                    });
                   }
                 },
               });
@@ -848,12 +932,14 @@ export class AgentHost {
         let completed = conversation;
         const assistant = String(result.assistant_message || "").trim();
         const replyPreview = typeof result.reply_to_preview === "string" && result.reply_to_preview ? result.reply_to_preview : undefined;
+        const cards = Array.isArray(result.cards) ? result.cards : [];
         // Atomic append (read-modify-write inside one transaction), never a whole-list overwrite.
         if (assistant) {
           completed = await this.conversations.append(conversation.id, {
             role: "assistant",
             content: assistant,
             ...(replyPreview ? { reply_to_preview: replyPreview } : {}),
+            ...(cards.length ? { cards } : {}),
           });
         }
         result.conversation_id = completed.id;
@@ -903,9 +989,11 @@ export class AgentHost {
     /** A slot already reserved by the caller (conversationTurn); otherwise startRun admits itself. */
     ticket?: AdmissionTicket;
     abortSignal?: AbortSignal;
-    onAssistantCommitted?: (assistant: string) => void | Promise<void>;
+    onAssistantCommitted?: (assistant: string, cards?: ConversationCardRef[]) => void | Promise<void>;
     /** conversationTurn owns phase cleanup after it persists the assistant reply. */
     phaseOwnedByConversation?: boolean;
+    /** Cards already produced earlier in this logical run (approval batch results) to merge in. */
+    seedCards?: ConversationCardRef[];
   }): Promise<RunResult> {
     const state = this.deps.state;
     // A resumed / continued Run keeps the model, effort and step budget it started with; explicit options still win.
@@ -946,6 +1034,10 @@ export class AgentHost {
     };
     let permissionMode: PermissionMode;
     let pendingPermissionEntrySource: PermissionPersistSource | undefined;
+    let cardsSeed: ConversationCardRef[] = input.seedCards ? [...input.seedCards] : [];
+    // Where this Run's own messages begin inside the Agent Session. The session is seeded with
+    // restored conversation history, so recovery must not scan other runs' tool results.
+    let sessionStartIndex = 0;
     if (input.resumeRunId) {
       const existing = await state.loadRun(input.resumeRunId);
       if (!existing) throw new CoreError(`Agent Run ${input.resumeRunId} 不存在。`, "not_found");
@@ -958,9 +1050,17 @@ export class AgentHost {
       goal = goal || String(existing.goal || "").trim();
       const stored = await state.store.getSession(existing.id);
       if (!stored) throw new CoreError("Run 没有可恢复的 Agent Session，不能确定性恢复。", "conflict");
+      const storedStart = Number(existing.llm_runtime?.session_start_index);
+      sessionStartIndex = Number.isInteger(storedStart) && storedStart >= 0 ? storedStart : 0;
       // Died inside a tool batch: answer every unanswered call from the change log (committed or not), never re-run it.
       const reconciled = await reconcileToolBatch(stored, (callId) => this.deps.committedChanges?.(existing.id, callId) ?? Promise.resolve([]));
       session = reconciled.messages;
+      // A process death before finalization leaves successful tool results only in the session:
+      // recover their card refs so the resumed turn still shows the draft / pending memory.
+      // Compaction can shorten the session below session_start_index; cards persisted at save points
+      // in final_result.cards still survive that case (and keep their original order).
+      const recoveredFromSession = conversationCardsFromMessages(session.slice(sessionStartIndex).filter((message) => message.role === "tool"));
+      cardsSeed = mergeConversationCards(recoveredFromSession, cleanConversationCards(existing.final_result?.cards), input.seedCards ?? []);
       if (reconciled.committed.length || reconciled.interrupted.length) {
         await state.store.putSession(existing.id, session);
         await state.appendEvent(existing.id, "recovery.tool_batch_reconciled", { committed: reconciled.committed, interrupted: reconciled.interrupted });
@@ -1244,7 +1344,17 @@ export class AgentHost {
       const contextWindow = this.deps.contextWindow ? await this.deps.contextWindow(llm, options) : resolveContextWindow({ model: llm.metadata.model }).tokens;
       const metadata = { runtime: RUNTIME_ID, provider_id: "embedded", protocol_version: PROTOCOL_VERSION, ...llm.metadata, context_window: contextWindow, max_steps: maxSteps };
       run = await state.saveRun(
-        { ...run, status: "executing", llm_runtime: { ...run.llm_runtime, ...metadata, status: input.resumeRunId ? "resuming" : "starting", session_id: runId } },
+        {
+          ...run,
+          status: "executing",
+          llm_runtime: {
+            ...run.llm_runtime,
+            ...metadata,
+            status: input.resumeRunId ? "resuming" : "starting",
+            session_id: runId,
+            ...(input.resumeRunId ? {} : { session_start_index: session.length }),
+          },
+        },
         input.resumeRunId ? { type: "recovery.started", payload: { session_id: runId } } : undefined,
       );
       await publish(input.resumeRunId ? "runtime.resuming" : "runtime.starting", { provider: llm.metadata.provider, model: llm.metadata.model });
@@ -1310,6 +1420,19 @@ export class AgentHost {
       const consumedSteering = new Set<ChatMessage>();
       const approvalStore = this.deps.store;
       const mailResults = new Map<string, ChatMessage>();
+      const runToolMessages: ChatMessage[] = [];
+      // Persist produced cards alongside the session at every save point. Compaction may shorten
+      // the session below session_start_index, leaving session-slice recovery empty after a crash.
+      const saveSessionAndCards = async (messages: ChatMessage[]) => {
+        await state.store.putSession(runId, messages);
+        const currentCards = mergeConversationCards(cardsSeed, conversationCardsFromMessages(runToolMessages));
+        if (!currentCards.length) return;
+        const latest = await state.loadRun(runId);
+        if (!latest) return;
+        const previous = cleanConversationCards(latest.final_result?.cards);
+        if (JSON.stringify(previous) === JSON.stringify(currentCards)) return;
+        await state.saveRun({ ...latest, final_result: { ...latest.final_result, cards: currentCards } });
+      };
       const result = await runAgentLoop({
         client: llm.client,
         systemPrompt,
@@ -1339,6 +1462,7 @@ export class AgentHost {
           activeRun.steerClosed = true;
         },
         onMessageAppend: async (msg) => {
+          if (msg.role === "tool") runToolMessages.push(msg);
           if (msg.role === "tool" && msg.name === "mail") mailResults.set(msg.tool_call_id || `mail-${mailResults.size}`, msg);
           await appendEntryMessage(msg);
           if (consumedSteering.has(msg)) {
@@ -1409,7 +1533,7 @@ export class AgentHost {
           : undefined,
         streamGuard: this.deps.streamGuard,
         compaction: this.deps.compaction ?? compactionPolicyFor(contextWindow),
-        onSavePoint: (messages) => state.store.putSession(runId, messages),
+        onSavePoint: saveSessionAndCards,
         emit: async (event) => {
           switch (event.type) {
             case "text_delta": {
@@ -1476,6 +1600,7 @@ export class AgentHost {
       const pendingActions: Json[] = [];
       const mailConfirmations = mailConfirmationsFromMessages([...mailResults.values()]);
       const mailConfirmation = mailConfirmationFromMessages([...mailResults.values()]);
+      const cards = mergeConversationCards(cardsSeed, conversationCardsFromMessages(runToolMessages));
       let inputRequest = turnState.inputRequest;
       if (!inputRequest) inputRequest = (await state.pendingInputRequests(runId))[0] ?? null;
       if (!assistant && !pendingActions.length && !inputRequest) {
@@ -1505,10 +1630,11 @@ export class AgentHost {
           terminal_state: terminalState,
           stop_reason: stopReason,
           steps_used: result.turns,
+          cards,
           ...(mailConfirmation ? { mail_confirmation: mailConfirmation, mail_confirmations: mailConfirmations } : {}),
         },
       });
-      await input.onAssistantCommitted?.(assistant);
+      await input.onAssistantCommitted?.(assistant, cards);
       await flushUnconsumedSteering();
       if (inputRequest) await publish("run.waiting_input", { input_request: inputRequest });
       await publish("run.completed", { status: "completed" });
@@ -1526,6 +1652,7 @@ export class AgentHost {
         assistant_message: assistant,
         pending_actions: pendingActions,
         input_request: inputRequest,
+        ...(cards.length ? { cards } : {}),
         ...(replyToPreview ? { reply_to_preview: replyToPreview } : {}),
       };
     } catch (cause) {
@@ -1705,6 +1832,7 @@ export class AgentHost {
     const tools = applyPermissionMode(this.deps.tools(), mode);
     const toolsByName = new Map(tools.map((tool) => [tool.name, tool]));
     const decisions = isPlainObject(answer.decisions) ? answer.decisions : {};
+    const overrides = isPlainObject(answer.action_overrides) ? answer.action_overrides : {};
     const batchCalls: ApprovalBatchCall[] = request.approval_batch?.length
       ? request.approval_batch
       : (request.approval ?? []).map((item) => ({
@@ -1816,7 +1944,65 @@ export class AgentHost {
           });
           continue;
         }
-        results.push(await executeCheckedTool(item, args));
+        let execArgs = args;
+        let cloneFailure: Record<string, unknown> | null = null;
+        const override = isPlainObject(overrides[item.tool_call_id]) ? overrides[item.tool_call_id] as Record<string, unknown> : null;
+        if (override) {
+          if (item.rule === "main_resume" && (item.tool === "set_resume_media" || item.tool === "import_media_asset") && override.mode === "save_as_copy") {
+            execArgs = { ...execArgs, allow_original_edit: false, force_clone: true };
+          }
+          if (item.rule === "main_resume" && item.tool === "save" && override.mode === "save_as_copy") {
+            const targetId = Number(args.id);
+            const target = Number.isInteger(targetId) && targetId > 0 ? await store.get("doc", targetId) : null;
+            if (!target || target.kind !== "resume") {
+              cloneFailure = {
+                tool_call_id: item.tool_call_id,
+                tool: item.tool,
+                status: "error",
+                ok: false,
+                message: "原版主简历已不存在，未保存副本。",
+              };
+            } else {
+              // Original stays untouched: write the merged document as a new doc with copy provenance.
+              const data = isPlainObject(args.data) ? args.data : {};
+              const baseTitle = typeof target.title === "string" && target.title.trim() ? target.title.trim() : `简历 #${targetId}`;
+              const title = typeof data.title === "string" && data.title.trim() ? data.title.trim() : `${baseTitle} · 定制副本`;
+              const copy: Record<string, unknown> = {
+                ...target,
+                ...data,
+                kind: "resume",
+                title,
+                source_resume_id: targetId,
+                origin: "tailored_copy",
+              };
+              // A body-only edit must win over target.resume: normalizeResumeDoc derives body
+              // from resume whenever it is present, so drop the stale resume first.
+              if (data.body !== undefined && data.body !== null && (data.resume === undefined || data.resume === null)) {
+                delete copy.resume;
+              }
+              delete copy.id;
+              delete copy.type;
+              delete copy.uid;
+              delete copy.created_at;
+              delete copy.updated_at;
+              execArgs = { type: "doc", data: copy };
+            }
+          }
+          if (item.tool === "run_job_acquisition" && isPlainObject(override.edited_args)) {
+            execArgs = { ...execArgs };
+            // The legacy alias must not survive an edited card: include_boss=true would re-enable
+            // login sources even when the user deselected every login source.
+            delete execArgs.include_boss;
+            for (const key of ["query", "location", "hire_type", "source_ids", "max_results", "include_login_sources"]) {
+              if (override.edited_args[key] !== undefined) execArgs = { ...execArgs, [key]: override.edited_args[key] };
+            }
+          }
+        }
+        if (cloneFailure) {
+          results.push(cloneFailure);
+          continue;
+        }
+        results.push(await executeCheckedTool(item, execArgs));
       } else {
         if (store && mode !== "read_only") {
           const reclassified = await classifyHighRisk(store, item.tool, args);
@@ -1848,7 +2034,7 @@ export class AgentHost {
     ticket: AdmissionTicket | null;
     listener?: StreamListener;
     images?: string[];
-    onAssistantCommitted?: (assistant: string) => void | Promise<void>;
+    onAssistantCommitted?: (assistant: string, cards?: ConversationCardRef[]) => void | Promise<void>;
   }): Promise<{ abortedBeforeStart?: boolean; run: AgentRun | null; continuation?: RunResult }> {
     const state = this.deps.state;
     const { runId, request, answer, run, options, abortSignal, ticket, listener, images, onAssistantCommitted } = params;
@@ -1863,6 +2049,7 @@ export class AgentHost {
       try {
         const goal = String(latest.goal || "");
         let continuationText: string;
+        let batchCards: ConversationCardRef[] = [];
         if (request.kind === "approval") {
           const freeText = String(answer.free_text || "").trim();
           if (freeText) {
@@ -1872,6 +2059,7 @@ export class AgentHost {
             if (abortSignal?.aborted) {
               return { abortedBeforeStart: true, run: await state.loadRun(runId) || latest };
             }
+            batchCards = cardsFromApprovalResults(batchResults);
             continuationText = buildApprovalBatchMessage(request.request_id, batchResults, goal);
           }
         } else {
@@ -1883,6 +2071,7 @@ export class AgentHost {
           images,
           resumeRunId: runId,
           continuation: true,
+          seedCards: batchCards,
           options,
           ticket: ticket ?? undefined,
           abortSignal,
@@ -1920,6 +2109,7 @@ export class AgentHost {
       free_text?: string;
       skipped?: boolean;
       decisions?: Record<string, "allow" | "deny">;
+      action_overrides?: Record<string, unknown>;
     },
     options: RunOptions = {},
   ): Promise<Json> {
@@ -1931,6 +2121,7 @@ export class AgentHost {
     };
     if (body.skipped) answer.skipped = true;
     if (body.decisions !== undefined) answer.decisions = body.decisions as Json;
+    if (body.action_overrides !== undefined) answer.action_overrides = body.action_overrides as Json;
 
     const clean = redactSecrets(answer);
     const digest = await canonicalJsonDigest(clean);
@@ -2018,9 +2209,13 @@ export class AgentHost {
         abortSignal: abortController?.signal,
         ticket,
         onAssistantCommitted: convId
-          ? async (assistant) => {
+          ? async (assistant, cards) => {
             if (assistant) {
-              await this.conversations.append(convId, { role: "assistant", content: assistant });
+              await this.conversations.append(convId, {
+                role: "assistant",
+                content: assistant,
+                ...(cards?.length ? { cards } : {}),
+              });
             }
           }
           : undefined,

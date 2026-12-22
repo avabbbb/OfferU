@@ -6,7 +6,7 @@ import {
 } from "./dom.js";
 import type { ComposeFields, WebmailAdapter } from "./providers/types.js";
 
-export type FillField = "to" | "cc" | "subject" | "body" | "attachment";
+export type FillField = "to" | "cc" | "bcc" | "subject" | "body" | "attachment";
 
 export interface FillStep {
   field: FillField;
@@ -23,6 +23,7 @@ export interface FillReport {
 export const FIELD_LABEL: Record<FillField, string> = {
   to: "收件人",
   cc: "抄送",
+  bcc: "密送",
   subject: "标题",
   body: "正文",
   attachment: "附件",
@@ -47,6 +48,13 @@ export function fillCompose(fields: ComposeFields, request: ComposeRequest, file
     if (all) steps.push({ field: "cc", ok: true });
     else if (fields.cc) steps.push({ field: "cc", ok: setInputValue(fields.cc, request.cc.join(", ")) });
     else steps.push({ field: "cc", ok: false, note: "抄送框没展开，请手动添加" });
+  }
+
+  if (request.bcc.length) {
+    const all = request.bcc.every((address) => recipientPresent(fields.root, address, fields.bcc));
+    if (all) steps.push({ field: "bcc", ok: true });
+    else if (fields.bcc) steps.push({ field: "bcc", ok: setInputValue(fields.bcc, request.bcc.join(", ")) });
+    else steps.push({ field: "bcc", ok: false, note: "密送框没展开，请手动添加" });
   }
 
   if (!fields.subject) steps.push({ field: "subject", ok: false, note: "没找到标题框" });
@@ -82,10 +90,11 @@ export function fillCompose(fields: ComposeFields, request: ComposeRequest, file
 
 /** 没填上的内容拼成一段纯文本，供「复制」退路用。 */
 export function fallbackText(request: ComposeRequest, report: FillReport | null): string {
-  const failed = new Set(report ? report.steps.filter((step) => !step.ok).map((step) => step.field) : ["to", "cc", "subject", "body"]);
+  const failed = new Set(report ? report.steps.filter((step) => !step.ok).map((step) => step.field) : ["to", "cc", "bcc", "subject", "body"]);
   const lines: string[] = [];
   if (failed.has("to")) lines.push(`收件人：${request.to}`);
   if (failed.has("cc") && request.cc.length) lines.push(`抄送：${request.cc.join(", ")}`);
+  if (failed.has("bcc") && request.bcc.length) lines.push(`密送：${request.bcc.join(", ")}`);
   if (failed.has("subject")) lines.push(`标题：${request.subject}`);
   if (failed.has("body")) lines.push("", request.body);
   return lines.join("\n").trim() || `收件人：${request.to}\n标题：${request.subject}\n\n${request.body}`;

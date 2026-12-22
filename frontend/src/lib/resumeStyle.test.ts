@@ -17,6 +17,10 @@ describe("resolveStyle", () => {
     const s = withTemplate(resolveStyle({ photo: true, logo: "pku.png", bodySize: 12 }), "kami");
     expect(s).toMatchObject({ template: "kami", photo: true, logo: "pku.png", bodySize: 9.2, font: "serif" });
   });
+  it("换模板保留定制副本的独立证件照快照", () => {
+    const s = withTemplate(resolveStyle({ photo: true, photoFile: "copy-photo.png" }), "notion");
+    expect(s).toMatchObject({ template: "notion", photo: true, photoFile: "copy-photo.png" });
+  });
 });
 
 describe("fitOnePage", () => {
