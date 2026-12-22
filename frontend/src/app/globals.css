@@ -816,6 +816,11 @@ body {
   border-radius: var(--ou-radius-control) !important;
 }
 
+/* 手机左下角「使用我的 Agent」胶囊：往下滚收起，往上滚 / 回顶 / 到底再出现（WorkbenchShell capsuleVisibleAfterScroll）。 */
+.offeru-mobile-capsule { transition: transform var(--dur-quick, 160ms) ease, opacity var(--dur-quick, 160ms) ease, visibility 0s; }
+/* visibility 等动画放完再切：收起后读屏和 Tab 都碰不到它。 */
+.offeru-mobile-capsule[data-hidden] { transform: translateY(calc(100% + 1rem)); opacity: 0; pointer-events: none; visibility: hidden; transition: transform var(--dur-quick, 160ms) ease, opacity var(--dur-quick, 160ms) ease, visibility 0s linear var(--dur-quick, 160ms); }
+@media (prefers-reduced-motion: reduce) { .offeru-mobile-capsule { transition: none; } }
 .offeru-mobile-nav {
   /* Clear the iPhone home indicator (viewport-fit=cover). */
   padding-bottom: env(safe-area-inset-bottom, 0px);
