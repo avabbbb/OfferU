@@ -192,25 +192,21 @@ export function AgentOutputPanels({
         const target = doc.kind === "resume" ? `/resume/${doc.id}` : doc.jobId ? `/jobs/${doc.jobId}` : "/resume";
         return (
           <div key={`doc-${doc.id}`} className="ou-sheet space-y-2 p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <FileText size={14} aria-hidden className="shrink-0 text-[var(--ou-text-secondary)]" />
-                <span className="truncate text-xs font-semibold text-[var(--ou-text-primary)]">{doc.title}</span>
-                <Pill tone="purple">{DOC_KIND_LABEL[doc.kind] ?? doc.kind}</Pill>
-              </div>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <FileText size={14} aria-hidden className="shrink-0 text-[var(--ou-text-secondary)]" />
+              <span className="truncate text-xs font-semibold text-[var(--ou-text-primary)]">{doc.title}</span>
+              <span className="shrink-0"><Pill tone="purple">{DOC_KIND_LABEL[doc.kind] ?? doc.kind}</Pill></span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
               <Link href={target} className="ou-button ou-button-secondary ou-button-sm">
                 打开文档
               </Link>
+              {onPrompt && docNextSteps(doc).map((step) => (
+                <Button key={step.label} variant="ghost" size="sm" onClick={() => onPrompt(step.prompt, step.jobId)} data-testid="agent-next-step">
+                  {step.label}
+                </Button>
+              ))}
             </div>
-            {onPrompt && docNextSteps(doc).length > 0 && (
-              <div className="flex flex-wrap items-center gap-2">
-                {docNextSteps(doc).map((step) => (
-                  <Button key={step.label} variant="ghost" size="sm" onClick={() => onPrompt(step.prompt, step.jobId)} data-testid="agent-next-step">
-                    {step.label}
-                  </Button>
-                ))}
-              </div>
-            )}
           </div>
         );
       })}

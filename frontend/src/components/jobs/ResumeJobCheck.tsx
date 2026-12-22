@@ -39,7 +39,7 @@ function ResumeJobCheckBody({ job, keywords, docId }: { job: Job; keywords: stri
       + "只在我的档案里有出处时补进简历；档案里没有的不要写，列成待补问我。",
   });
   return (
-    <div className="jb-block jb-check" data-testid="resume-job-check">
+    <div className="jb-check" data-testid="resume-job-check">
       <h4 className="jb-subhead">
         简历对照<span className="jb-infer" title="按关键词和证据卡直接计算，不经过模型，不是录用概率">规则计算</span>
       </h4>
