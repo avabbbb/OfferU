@@ -482,6 +482,18 @@ export function registerAgent(app: Hono<AppEnv>): void {
     return c.json(await host.abortConversation(c.req.param("conversationId")));
   });
 
+  // 用户点用量环 / 「/compact」：和 Agent 的 compact_context 同一套压缩（trace 里 trigger=user）。
+  // 有 Run 在跑 → 下一步之前压缩；空闲 → 这个对话下一轮开始前压缩。
+  app.post("/api/agent/runtime/conversations/:conversationId/compact", async (c) => {
+    const host = agentHost(c.get("deps"));
+    const raw = await c.req.json().catch(() => ({})) as Json;
+    const focus = str(raw?.focus).trim();
+    if (focus.length > 1000) throw new CoreError("focus 最多 1000 个字符", "invalid");
+    const keep = raw?.keep_recent_turns === undefined || raw?.keep_recent_turns === null ? undefined : Number(raw.keep_recent_turns);
+    if (keep !== undefined && (!Number.isInteger(keep) || keep < 1 || keep > 6)) throw new CoreError("keep_recent_turns 需要 1–6 的整数", "invalid");
+    return c.json(await host.requestCompaction(c.req.param("conversationId"), { ...(focus ? { focus } : {}), ...(keep ? { keepRecentTurns: keep } : {}) }));
+  });
+
   app.get("/api/agent/runtime/runs/:runId/input-requests/pending", async (c) => {
     const host = agentHost(c.get("deps"));
     return c.json({ requests: await host.state.pendingInputRequests(c.req.param("runId")) });

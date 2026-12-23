@@ -19,7 +19,7 @@
 // 设了 OFFERU_DEMO_PROMPT_LOG=<文件> 时再追加一行 JSONL，用来留证据：技能文本进了哪一步的提示词。
 
 import { appendFileSync } from "node:fs";
-import type { LlmChatOptions, LlmClient, LlmMessage } from "@offeru/core";
+import { COMPACT_CONTEXT_TOOL, type ChatMessage, type ChatRequest, type ChatResult, type LlmChatOptions, type LlmClient, type LlmMessage } from "@offeru/core";
 
 export const DEMO_MOCK_PROVIDER = "demo-mock";
 export const DEMO_MOCK_BANNER = "【演示 mock 模型生成，非真实评估】";
@@ -231,6 +231,89 @@ export class DemoMockLlm implements LlmClient {
     if (this.promptLog) {
       try { appendFileSync(this.promptLog, JSON.stringify(entry) + "\n"); } catch { /* 证据日志写不了不影响演示 */ }
     }
+  }
+
+  /**
+   * Agent 对话（带工具的请求，2026-12-18）：以前 mock 只有 chat()，聊天框一发消息就报「当前模型客户端不支持工具调用」。
+   * 这里给一个最小的脚本：用户说「压缩」→ 先调一次 compact_context，拿到结果后用一句话收尾；其他消息回一句标明 mock 的文字。
+   * 不带工具的请求（评估 / 定制等）照旧走 chat()，演示闭环的产出不变。
+   */
+  async complete(request: ChatRequest): Promise<ChatResult> {
+    const base = { provider: DEMO_MOCK_PROVIDER, model: this.model, reasoning: "", usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0, estimated: true } };
+    if (!request.tools?.length) {
+      const content = (await this.chat(request.messages as LlmMessage[])) ?? "";
+      return { ...base, content, toolCalls: [], finishReason: "stop" };
+    }
+    this.calls += 1;
+    const messages = request.messages as ChatMessage[];
+    const text = (m: ChatMessage) => (typeof m.content === "string" ? m.content : "");
+    let lastUser = -1;
+    for (let i = messages.length - 1; i >= 0; i -= 1) if (messages[i].role === "user" && !text(messages[i]).startsWith("[OfferU 工作记忆台账")) { lastUser = i; break; }
+    const userText = lastUser >= 0 ? text(messages[lastUser]).replace(/\n\n\[上下文用量：[^\]]*\]$/, "") : "";
+    const after = messages.slice(lastUser + 1);
+    const compacted = after.find((m) => m.role === "tool" && m.name === COMPACT_CONTEXT_TOOL);
+    const canCompact = request.tools.some((tool) => tool.name === COMPACT_CONTEXT_TOOL);
+    if (canCompact && /压缩/.test(userText) && !compacted) {
+      const args = { keep_recent_turns: 2, focus: "演示：保留最近两轮和已确认的证据" };
+      return { ...base, content: "", toolCalls: [{ id: `mock_compact_${this.calls}`, name: COMPACT_CONTEXT_TOOL, arguments: JSON.stringify(args), args }], finishReason: "tool_calls" };
+    }
+    if (compacted) {
+      let detail = "";
+      try {
+        const parsed = JSON.parse(text(compacted).replace(/\n\n\[上下文用量：[^\]]*\]$/, "")) as { compacted?: boolean; before_tokens?: number; after_tokens?: number };
+        detail = parsed.compacted ? `约 ${parsed.before_tokens} → ${parsed.after_tokens} tokens` : "这次没有可压缩的内容";
+      } catch { /* 结果不是 JSON：只说做过 */ }
+      return { ...base, content: `（演示 mock 模型）已压缩上下文${detail ? `：${detail}` : ""}。`, toolCalls: [], finishReason: "stop" };
+    }
+    const scripted = await this.chatBScript(request, userText, after, base);
+    if (scripted) return scripted;
+    const preview = userText.trim().slice(0, 40);
+    return { ...base, content: `（演示 mock 模型）收到：「${preview}」。这是脚本回复，不是真实模型，不会改你的数据。`, toolCalls: [], finishReason: "stop" };
+  }
+
+  /**
+   * 聊天框方案 B 的浏览器演示脚本（2026-12-22，只在 mock 下、只认带「【演示：…】」标记的消息）：
+   * - 【演示：慢】：先等 12 秒再回答，用来演示「切走再切回运行中的对话能接上实时流」；
+   * - 【演示：写入】：在演示库里新建两条记录（一条待办、一条笔记），用来演示每轮末尾的改动回执 + 撤销；
+   * - 【演示：出错】：直接报错，没有任何写入，用来演示「重试」；
+   * - 【演示：写入后出错】：先新建一条待办，再报错，用来演示「查看改动 / 先撤销再重试 / 从断点继续」。
+   * 从断点继续（resume）时提示词以 "Resume this interrupted" 开头，脚本就正常收尾。
+   */
+  private async chatBScript(request: ChatRequest, userText: string, after: ChatMessage[], base: Omit<ChatResult, "content" | "toolCalls" | "finishReason">): Promise<ChatResult | null> {
+    const marker = /【演示：(慢|写入后出错|写入|出错)】/.exec(userText)?.[1];
+    if (!marker) return null;
+    if (userText.startsWith("Resume this interrupted")) {
+      return { ...base, content: "（演示 mock 模型）已从断点接着做完：刚才写入的那条待办保留，没有重复写。", toolCalls: [], finishReason: "stop" };
+    }
+    const toolsDone = after.filter((m) => m.role === "tool").length;
+    const save = (id: string, data: Record<string, unknown>, type = "event") => {
+      const args = { type, data };
+      return { id: `${id}_${this.calls}`, name: "save", arguments: JSON.stringify(args), args };
+    };
+    if (marker === "慢") {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 12_000);
+        request.signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+      });
+      return { ...base, content: "（演示 mock 模型）慢任务跑完了：8 个收藏岗位都看过一遍（脚本回复，没改数据）。", toolCalls: [], finishReason: "stop" };
+    }
+    if (marker === "出错") throw new Error("演示：模型服务暂时不可用（mock 故意报错）");
+    if (marker === "写入后出错") {
+      if (toolsDone === 0) return { ...base, content: "", toolCalls: [save("mock_w", { title: "演示：准备字节一面", kind: "todo" })], finishReason: "tool_calls" };
+      throw new Error("演示：写入之后模型服务断了（mock 故意报错）");
+    }
+    if (toolsDone === 0) {
+      return {
+        ...base,
+        content: "",
+        toolCalls: [
+          save("mock_e", { title: "演示：周五前投腾讯后端", kind: "todo" }),
+          save("mock_m", { kind: "note", title: "演示：面试偏好", body: "希望下午面试（演示 mock 写入）" }, "memory"),
+        ],
+        finishReason: "tool_calls",
+      };
+    }
+    return { ...base, content: "（演示 mock 模型）记好了：加了一条待办和一条笔记，都可以撤销。", toolCalls: [], finishReason: "stop" };
   }
 
   async chat(messages: LlmMessage[], _options: LlmChatOptions = {}): Promise<string | null> {

@@ -65,6 +65,9 @@
   backdrop-filter: saturate(var(--ou-glass-saturate)) blur(var(--ou-glass-blur-heavy));
   box-shadow: var(--ou-glass-highlight), var(--ou-elev-menu);
 }
+/* 待在容器里的菜单（Agent 面板的权限菜单）：宽度不超过可用宽度，说明折行而不是把菜单撑出面板。 */
+.ou-menu.ou-menu-fit { max-width: var(--radix-dropdown-menu-content-available-width); }
+.ou-menu.ou-menu-fit .ou-menu-description { white-space: normal; }
 .ou-menu .ou-menu-item {
   min-height: var(--ou-menu-row);
   gap: var(--ou-space-3);
@@ -462,13 +465,14 @@ button.ou-tag:hover { background: var(--ou-bg-selected); color: var(--ou-text-pr
 .ou-context-ring-arc { stroke: var(--ou-text-primary); transition: stroke-dashoffset var(--ou-motion-base) var(--ou-ease-standard); }
 .ou-context-ring[data-tone="near"] .ou-context-ring-arc { stroke: var(--ou-tone-yellow-dot); }
 .ou-context-ring[data-tone="full"] .ou-context-ring-arc { stroke: var(--ou-tone-red-dot); }
-.ou-context-popover { display: flex; flex-direction: column; gap: var(--ou-space-2); min-width: 14rem; }
+.ou-context-popover { display: flex; flex-direction: column; gap: var(--ou-space-2); min-width: 14rem; max-width: 20rem; }
 .ou-context-row { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
 .ou-context-bar { height: 0.375rem; overflow: hidden; border-radius: var(--ou-radius-pill); background: var(--ou-bg-selected); }
 .ou-context-bar span { display: block; height: 100%; border-radius: inherit; background: var(--ou-text-primary); }
 .ou-context-bar span[data-tone="near"] { background: var(--ou-tone-yellow-dot); }
 .ou-context-bar span[data-tone="full"] { background: var(--ou-tone-red-dot); }
 .ou-context-hint { font-size: var(--ou-type-xs); color: var(--ou-text-tertiary); }
+.ou-context-actions { display: flex; justify-content: flex-end; gap: var(--ou-space-2); }
 
 /* ── 页面容器：按页面类型取最大宽度，留白随视口流动（390 → 1920）── */
 .ou-page { width: 100%; margin-inline: auto; padding: clamp(1.25rem, 1rem + 1.5vw, 2.5rem) var(--ou-gutter); }
