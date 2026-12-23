@@ -93,10 +93,6 @@
 @container jobs (max-width: 40rem) { .jb-sort { margin-left: 0; } .jb-sort .jb-mode-item { min-height: 2.75rem; } }
 
 /* ── 列表 + 详情 ── */
-.jb-split { display: grid; grid-template-columns: minmax(19rem, 25rem) minmax(0, 1fr); gap: clamp(var(--ou-space-4), 2.5cqi, var(--ou-space-8)); align-items: start; }
-.jb-split-list { position: sticky; top: var(--ou-space-2); display: flex; max-height: calc(100dvh - 9rem); min-width: 0; flex-direction: column; gap: var(--ou-space-3); }
-.jb-split-list > .jb-scroll { min-height: 0; flex: 1; overflow-y: auto; margin: calc(-1 * var(--ou-space-3)); padding: var(--ou-space-3); scrollbar-width: thin; }
-.jb-split-detail { position: relative; min-width: 0; }
 .jb-stage { position: relative; min-width: 0; }
 
 /* 分组卡片：手账白纸面 + 利落墨线 + 纸面偏移投影 */
