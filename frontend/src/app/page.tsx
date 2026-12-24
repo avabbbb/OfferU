@@ -2,25 +2,27 @@
 
 import "@/styles/today.css";
 
-import { useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import Link from "next/link";
 import useSWR from "swr";
-import { ArrowUp, Briefcase, FileText, CalendarCheck } from "lucide-react";
+import { ArrowUp, Briefcase, FileText, CalendarCheck, Zap } from "lucide-react";
 
 import { PageError, PageLoading } from "@/components/layout/PageState";
 import { RecentChanges } from "@/components/core/RecentChanges";
-import { AgentDoneList } from "@/components/today/AgentDoneList";
+import { AgentDoneList, isInternalSystemChange } from "@/components/today/AgentDoneList";
 import { BackgroundTasks, DreamingBlock } from "@/components/today/AgentBackground";
 import { AgentHead } from "@/components/today/AgentPresence";
 import { DecisionCard } from "@/components/today/DecisionCard";
+import { InstantTriageCard, hasUsableLlmConfig } from "@/components/today/InstantTriageCard";
 import { TodayTasks } from "@/components/today/TodayTasks";
 import { WeekAgenda, WeekProgress } from "@/components/today/WeekBlocks";
 import { CareerGoalCard } from "@/components/workbench/CareerGoalCard";
 import { DynamicPanelsSection } from "@/components/workbench/DynamicPanelsSection";
 import { PerceptibleInboxCard } from "@/components/workbench/PerceptibleInboxCard";
-import { careerOsApi, type CareerGoalView } from "@/lib/api";
+import { careerOsApi, type CareerGoalView, type InstantTriageView } from "@/lib/api";
 import { composeToAgent } from "@/lib/agentCompose";
 import { useAgentStatus } from "@/lib/agentStatus";
+import { useConfig } from "@/lib/configApi";
 import { type Overview, refreshAll, useTool } from "@/lib/core";
 
 // 今天页（方向 B：手账 + 专业密度）。打开就三件事：等你决定的、今天要做的、Agent 已经做了的。
@@ -51,30 +53,114 @@ function TodayDate({ today }: { today: string }) {
   );
 }
 
-function Composer({ placeholder, autoFocus = false, initial = "" }: { placeholder: string; autoFocus?: boolean; initial?: string }) {
+const COMPOSER_MAX_HEIGHT_PX = 180;
+
+function Composer({
+  placeholder,
+  autoFocus = false,
+  initial = "",
+  llmConfigured,
+  busy = false,
+  onInstantTriage,
+}: {
+  placeholder: string;
+  autoFocus?: boolean;
+  initial?: string;
+  llmConfigured: boolean;
+  busy?: boolean;
+  onInstantTriage: (text: string) => Promise<boolean>;
+}) {
   const status = useAgentStatus();
   const [text, setText] = useState(initial);
-  const send = (value = text) => {
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, COMPOSER_MAX_HEIGHT_PX)}px`;
+  }, [text]);
+
+  const send = async (value = text) => {
     const clean = value.trim();
-    if (!clean) return;
-    setText("");
-    composeToAgent({ message: clean });
+    if (!clean || busy) return;
+    if (llmConfigured) {
+      setText("");
+      composeToAgent({ message: clean });
+      return;
+    }
+    const ok = await onInstantTriage(clean);
+    if (ok) setText("");
   };
+
+  const runInstant = async () => {
+    const clean = text.trim();
+    if (!clean || busy) return;
+    const ok = await onInstantTriage(clean);
+    if (ok) setText("");
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key !== "Enter" || e.shiftKey) return;
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    void send();
+  };
+
   return (
-    <form className="ou-composer" data-testid="home-agent-composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
-      <AgentHead state={status.state} size={28} />
-      <input
-        className="ou-composer-input"
-        value={text}
-        autoFocus={autoFocus}
-        onChange={(e) => setText(e.target.value)}
-        placeholder={placeholder}
-        aria-label="告诉 Agent 要做什么"
-      />
-      <button type="submit" className="ou-composer-send" disabled={!text.trim()} aria-label="发送给 Agent" data-testid="home-agent-send">
-        <ArrowUp size={18} strokeWidth={2} aria-hidden />
-      </button>
-    </form>
+    <div className="ou-composer-wrap">
+      <form
+        className="ou-composer"
+        data-testid="home-agent-composer"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send();
+        }}
+      >
+        <span className="ou-composer-avatar"><AgentHead state={status.state} size={28} /></span>
+        <textarea
+          ref={textareaRef}
+          className="ou-composer-input"
+          rows={1}
+          value={text}
+          autoFocus={autoFocus}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder={placeholder}
+          aria-label="告诉 Agent 要做什么"
+        />
+        <button
+          type="submit"
+          className="ou-composer-send"
+          disabled={!text.trim() || busy}
+          aria-label={llmConfigured ? "发送给 Agent" : "0-Token 秒测初筛"}
+          data-testid="home-agent-send"
+        >
+          <ArrowUp size={18} strokeWidth={2} aria-hidden />
+        </button>
+      </form>
+      <div className="ou-composer-meta">
+        <span className="ou-composer-hint">
+          {busy
+            ? "正在 0-Token 秒测…"
+            : llmConfigured
+              ? "Enter 发给 Agent · Shift+Enter 换行"
+              : "免配置 · Enter 直接 0-Token 秒测 · Shift+Enter 换行"}
+        </span>
+        {llmConfigured && (
+          <button
+            type="button"
+            className="ou-today-link"
+            disabled={!text.trim() || busy}
+            onClick={() => void runInstant()}
+            data-testid="home-instant-triage"
+          >
+            <Zap size={13} aria-hidden />
+            0-Token 秒测
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -85,11 +171,43 @@ const EMPTY_STEPS = [
   { icon: CalendarCheck, tape: "第三步", title: "排好这一周", body: "笔试、面试、截止日自动进日程，到点提醒你。", href: "/interview", cta: "看看面试" },
 ] as const;
 
-function TodayEmpty({ onSeeded }: { onSeeded: () => Promise<unknown> }) {
+function TodayEmpty({
+  onSeeded,
+  onTriageSaved,
+  onEnterToday,
+  showEnterToday,
+}: {
+  onSeeded: () => Promise<unknown>;
+  onTriageSaved: () => void;
+  onEnterToday: () => void;
+  showEnterToday: boolean;
+}) {
+  const { data: config } = useConfig();
+  const llmConfigured = hasUsableLlmConfig(config);
   const [seeding, setSeeding] = useState(false);
+  const [triaging, setTriaging] = useState(false);
+  const [triageError, setTriageError] = useState("");
+  const [triageState, setTriageState] = useState<{ result: InstantTriageView; rawText: string } | null>(null);
+
   const start = (message: string) => {
     composeToAgent({ message });
   };
+
+  const runInstantTriage = async (rawText: string): Promise<boolean> => {
+    setTriaging(true);
+    setTriageError("");
+    try {
+      const result = await careerOsApi.instantTriage({ text: rawText });
+      setTriageState({ result, rawText });
+      return true;
+    } catch (cause) {
+      setTriageError(cause instanceof Error ? cause.message : "初筛暂时没跑通，请稍后再试。");
+      return false;
+    } finally {
+      setTriaging(false);
+    }
+  };
+
   const seed = async () => {
     setSeeding(true);
     try {
@@ -100,11 +218,47 @@ function TodayEmpty({ onSeeded }: { onSeeded: () => Promise<unknown> }) {
       setSeeding(false);
     }
   };
+
   return (
     <div className="ou-today-empty" data-testid="today-empty">
       <h1 className="ou-today-h1">{greeting()}，先从一个岗位开始</h1>
-      <p className="ou-today-sub">把心仪岗位的链接或描述贴给 Agent，它先帮你看合不合适、差在哪里。</p>
-      <Composer placeholder="贴一个岗位链接，或者说说你想找什么工作" autoFocus />
+      <p className="ou-today-sub">
+        {llmConfigured
+          ? "把心仪岗位的链接或完整 JD 贴进来，可直接交给 Agent 或 0-Token 秒测。"
+          : "不用先配 API Key——粘贴完整岗位 JD 或链接，立刻拿到 0-Token 匹配与风险预览。"}
+      </p>
+      <Composer
+        placeholder="贴一段完整岗位 JD 或招聘链接（支持多行粘贴）"
+        autoFocus
+        llmConfigured={llmConfigured}
+        busy={triaging}
+        onInstantTriage={runInstantTriage}
+      />
+      {triageError && (
+        <p className="ou-triage-error" role="alert">
+          {triageError}{" "}
+          <Link className="ou-today-link" href="/settings?section=models">去配置 AI 模型</Link>
+        </p>
+      )}
+      {triageState && (
+        <InstantTriageCard
+          result={triageState.result}
+          rawText={triageState.rawText}
+          llmConfigured={llmConfigured}
+          showEnterToday={showEnterToday}
+          onSaved={onTriageSaved}
+          onEnterToday={onEnterToday}
+          onDeepAnalyze={
+            llmConfigured
+              ? () => composeToAgent({ message: `请深度分析这个岗位并告诉我简历应该怎么改：\n\n${triageState.rawText}` })
+              : undefined
+          }
+          onClose={() => {
+            setTriageState(null);
+            if (showEnterToday) onEnterToday();
+          }}
+        />
+      )}
       <div className="ou-today-sugg">
         <button type="button" className="ou-sugg" onClick={() => start("我想找一份实习，先问我几个问题帮我理清方向")}>帮我理清想找什么工作</button>
         <Link className="ou-sugg" href="/resume">先上传一份旧简历</Link>
@@ -144,7 +298,7 @@ function TodayMore({ overview }: { overview: Overview }) {
       {view === "inbox" && <PerceptibleInboxCard />}
       {view === "panels" && <DynamicPanelsSection />}
       {view === "goal" && <CareerGoalCard />}
-      {view === "changes" && <div className="ou-sheet ou-today-sheet"><RecentChanges items={overview.recent_changes} /></div>}
+      {view === "changes" && <div className="ou-sheet ou-today-sheet"><RecentChanges items={overview.recent_changes.filter((c) => !isInternalSystemChange(c))} /></div>}
     </section>
   );
 }
@@ -162,14 +316,27 @@ export default function TodayPage() {
   const { data, error, mutate } = useTool<Overview>("overview", {}, 5000);
   const { data: profile } = useTool<{ items?: Array<{ name?: string }> }>("list", { type: "profile" });
   const { data: goals } = useSWR<{ active: CareerGoalView | null }>("career-os-goals", () => careerOsApi.goals(), { revalidateOnFocus: false });
+  const [holdEmpty, setHoldEmpty] = useState(false);
 
   if (error && !data) return <PageError title="今天的安排没能读出来" error={error} onRetry={() => void mutate()} />;
   if (!data) return <PageLoading label="正在整理今天…" />;
 
   const name = profile?.items?.[0]?.name?.trim() || "";
   const jobCount = Object.values(data.jobs || {}).reduce((sum, n) => sum + Number(n || 0), 0);
-  if (data.stage === "not_started" && jobCount === 0 && !name) {
-    return <div className="ou-page ou-today-page"><TodayEmpty onSeeded={() => mutate()} /></div>;
+  if (holdEmpty || (data.stage === "not_started" && jobCount === 0 && !name)) {
+    return (
+      <div className="ou-page ou-today-page">
+        <TodayEmpty
+          onSeeded={async () => {
+            setHoldEmpty(false);
+            await mutate();
+          }}
+          onTriageSaved={() => setHoldEmpty(true)}
+          onEnterToday={() => setHoldEmpty(false)}
+          showEnterToday={holdEmpty}
+        />
+      </div>
+    );
   }
 
   // 三个字的中文名按习惯只叫名（林知夏 → 知夏），其余原样。
