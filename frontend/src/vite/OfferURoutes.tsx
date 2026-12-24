@@ -37,7 +37,8 @@ export function OfferURoutes() {
         <Route path="/interview/ai" element={<AIInterviewPage />} />
         <Route path="/interview/pose" element={<PoseInterviewPage />} />
         <Route path="/calendar" element={<Navigate replace to="/jobs?view=calendar" />} />
-        
+        <Route path="/memory" element={<Navigate replace to="/profile" />} />
+        <Route path="/skills" element={<Navigate replace to="/settings?section=skills" />} />
         <Route path="/profile" element={<ProfilePage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/analytics" element={<Navigate replace to="/" />} />

@@ -110,6 +110,13 @@ import {
   type QueuedMessage,
 } from "@/lib/agentSteerQueue";
 
+interface TurnErrorCard {
+  turnId: string;
+  error: string;
+  errorKind?: string | null;
+  failedTurn?: FailedTurn;
+}
+
 interface PanelMessage {
   id: string;
   role: "user" | "assistant";
@@ -122,6 +129,8 @@ interface PanelMessage {
   steps?: Record<string, ToolExecutionState>;
   /** Run 中断 / 失败前已经流出的半截回答：本地保留，不在服务端对话里。 */
   partial?: "cancelled" | "failed";
+  /** 挂在这一轮上的失败卡片：后续轮次失败不会覆盖前面轮次的报错。 */
+  turnError?: TurnErrorCard;
   /** Run 在跑时用 Enter 插进去的话（服务端也存进了对话）。 */
   steered?: boolean;
   /** Hark 式引用回复摘要（当本条回答响应较早消息或运行中转向时展示）。 */
@@ -419,8 +428,8 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
     },
   ]);
   const [input, setInput] = useState("");
-  const [failedTurn, setFailedTurn] = useState<FailedTurn | null>(null);
-  const [retryConfirm, setRetryConfirm] = useState<{ message: string; warn: boolean } | null>(null);
+  const [turnErrorPaused, setTurnErrorPaused] = useState(false);
+  const [retryConfirm, setRetryConfirm] = useState<{ turnId: string; message: string; warn: boolean } | null>(null);
   const [retryBusy, setRetryBusy] = useState(false);
   const [runActionPending, setRunActionPending] = useState(false);
   const [inFlightTurns, setInFlightTurns] = useState<InFlightTurn[]>([]);
@@ -689,7 +698,8 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       turnControllersRef.current.forEach((controller) => controller.abort());
       turnControllersRef.current.clear();
       abortFollowStreams();
-      setFailedTurn(null);
+      setTurnErrorPaused(false);
+      setRetryConfirm(null);
       lastSendRef.current = null;
       suppressResumePromptRef.current = false;
       currentConvRef.current = null;
@@ -1042,7 +1052,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       { id: turnId, progressText: "正在发送...", streamingText: "", toolStream: streamState },
     ]);
     setError("");
-    setFailedTurn(null);
+    setTurnErrorPaused(false);
     setRetryConfirm(null);
     setPermissionNotice("");
     setCompactNotice("");
@@ -1199,29 +1209,20 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
         }
         return;
       }
-      // Run 中断 / 失败：已经流出来的文字和做过的步骤留在对话里（本地，标明没写完），不随错误一起消失。
+      // Run 中断 / 失败：已经流出来的文字和做过的步骤留在对话里（本地，标明没写完），
+      // 报错卡片挂在这一轮自己的消息上，后续再有失败轮次也不会抹掉前面轮次的报错。
       const partial = partialReplyFrom(streamed.text, err);
       const failedSteps = Object.keys(streamState.toolExecutions).length > 0 ? streamState.toolExecutions : undefined;
       const partialId = "assistant-partial-" + turnId;
-      const keepPartial = Boolean(partial || failedSteps);
-      if (keepPartial) {
-        setMessages((prev) => [...prev, {
-          id: partialId,
-          role: "assistant",
-          content: partial?.content ?? "",
-          partial: partial?.partial ?? "failed",
-          steps: failedSteps,
-        }]);
-      }
       const shown = safeClientErrorMessage(err, "OfferU 请求失败");
-      setError(shown);
-      setErrorKind(typeof err?.errorKind === "string" ? { message: shown, kind: err.errorKind } : null);
+      const errorKindValue = typeof err?.errorKind === "string" ? err.errorKind : null;
+      setTurnErrorPaused(true);
       setInput((current) => current || draft);
       if (options.restoreQuote) setQuote((current) => current ?? options.restoreQuote!);
       composerAttachments.restore(attachments);
       // 重试分流：这一轮有没有写入 / 外发（借 Iris agentErrorRetry 的闸门）。
       const executions = Object.values(streamState.toolExecutions);
-      setFailedTurn({
+      const turnFailure: FailedTurn = {
         error: shown,
         content,
         attachments,
@@ -1230,9 +1231,22 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
         runId: turnRunId,
         plan: retryPlanFor(executions),
         changeIds: extractTurnChanges(executions).writes.filter((row) => row.undoable).flatMap((row) => row.changeIds),
-        messageIds: ["user-" + turnId, ...(keepPartial ? [partialId] : [])],
-        receiptId: keepPartial ? partialId : null,
-      });
+        messageIds: ["user-" + turnId, partialId],
+        receiptId: partialId,
+      };
+      setMessages((prev) => [...prev, {
+        id: partialId,
+        role: "assistant",
+        content: partial?.content ?? "",
+        partial: partial?.partial ?? "failed",
+        steps: failedSteps,
+        turnError: {
+          turnId,
+          error: shown,
+          errorKind: errorKindValue,
+          failedTurn: turnFailure,
+        },
+      }]);
     } finally {
       deltaBatcher.cancel();
       detachedControllersRef.current.delete(controller);
@@ -1259,12 +1273,12 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
 
   // 这一轮结束（且不在切换加载、不在等用户、没有报错）→ 发队列里下一条本次排的消息。
   useEffect(() => {
-    if (loading || loadingConversationId !== null || runNeedsUser || error) return;
+    if (loading || loadingConversationId !== null || runNeedsUser || error || turnErrorPaused) return;
     const next = nextArmed(queue, conversationId);
     if (!next) return;
     setQueue((current) => removeQueued(current, next.id));
     void startTurnRef.current(next.text, [], { fromQueue: true });
-  }, [loading, loadingConversationId, runNeedsUser, error, queue, conversationId]);
+  }, [loading, loadingConversationId, runNeedsUser, error, turnErrorPaused, queue, conversationId]);
 
   /**
    * D-2：切换或新建对话只把当前流"分离"到后台，不中断 Run，也不取消等用户处理的 Run。
@@ -1276,7 +1290,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
     });
     turnControllersRef.current.clear();
     abortFollowStreams();
-    setFailedTurn(null);
+    setTurnErrorPaused(false);
     setRetryConfirm(null);
     lastSendRef.current = null;
     setInFlightTurns([]);
@@ -1383,16 +1397,26 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
           }
         } else {
           const cancelled = response.run.status === "cancelled";
-          if (streamedText.trim() || steps) {
+          const shown = !cancelled ? (response.errors?.join("；") || "内置助手执行失败") : "";
+          if (streamedText.trim() || steps || !cancelled) {
             setMessages((prev) => [...prev, {
               id: "assistant-partial-" + turnId,
               role: "assistant",
               content: streamedText.trim(),
               partial: cancelled ? "cancelled" : "failed",
               steps,
+              ...(!cancelled
+                ? {
+                    turnError: {
+                      turnId,
+                      error: shown,
+                      errorKind: response.error_kind ?? null,
+                    },
+                  }
+                : {}),
             }]);
           }
-          if (!cancelled) setError(response.errors?.join("；") || "内置助手执行失败");
+          if (!cancelled) setTurnErrorPaused(true);
         }
         void refreshConversations();
       })
@@ -1694,72 +1718,86 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
   }, [activeRunId]);
 
   /** 整轮重试（这一轮没有写入 / 外发）：拿掉失败的那一轮，原话 + 引用 + 附件原样重发。 */
-  const retryFailedTurn = async (turn: FailedTurn) => {
+  const retryFailedTurn = async (turn: FailedTurn, turnId: string) => {
     const dropIds = new Set(turn.messageIds);
     setMessages((prev) => prev.filter((message) => !dropIds.has(message.id)));
     setInput((current) => (current.trim() === turn.draft.trim() ? "" : current));
     if (turn.restoreQuote) setQuote((current) => (current === turn.restoreQuote ? null : current));
     for (const item of turn.attachments) composerAttachments.remove(item.localId);
-    setFailedTurn(null);
-    setRetryConfirm(null);
+    setTurnErrorPaused(false);
+    setRetryConfirm((current) => (current?.turnId === turnId ? null : current));
     setError("");
     await startTurn(turn.content, turn.attachments, { bypassDedup: true, draft: turn.draft, restoreQuote: turn.restoreQuote });
   };
 
   /** 先撤销再重试：预览这一轮的写入（之后又被改过会提示），确认后倒序撤销，再整轮重试。 */
-  const askUndoThenRetry = async (turn: FailedTurn) => {
+  const askUndoThenRetry = async (turn: FailedTurn, turnId: string) => {
     setRetryBusy(true);
     try {
       const { warn, notes } = await previewUndo(turn.changeIds);
-      setRetryConfirm({ warn, message: [`会先撤销这一轮的 ${turn.plan.kind === "guarded" ? turn.plan.writes : 0} 处改动（按倒序），再把这句话重发一遍。`, ...notes].join(" ") });
+      setRetryConfirm({ turnId, warn, message: [`会先撤销这一轮的 ${turn.plan.kind === "guarded" ? turn.plan.writes : 0} 处改动（按倒序），再把这句话重发一遍。`, ...notes].join(" ") });
     } catch (err: any) {
       setError(safeClientErrorMessage(err, "没能预览撤销"));
     } finally {
       setRetryBusy(false);
     }
   };
-  const confirmUndoThenRetry = async (turn: FailedTurn) => {
+  const confirmUndoThenRetry = async (turn: FailedTurn, turnId: string) => {
     setRetryBusy(true);
     try {
       await undoChanges(turn.changeIds);
     } catch (err: any) {
       setRetryBusy(false);
-      setRetryConfirm(null);
+      setRetryConfirm((current) => (current?.turnId === turnId ? null : current));
       setError(safeClientErrorMessage(err, "撤销失败，没有重试"));
       return;
     }
     setRetryBusy(false);
-    await retryFailedTurn(turn);
+    await retryFailedTurn(turn, turnId);
   };
 
   /** 从断点继续：POST /runs/:id/resume，从持久化的 Agent Session 接着跑，已提交的写入不重放。 */
-  const resumeFailedTurn = async (turn: FailedTurn) => {
+  const resumeFailedTurn = async (turn: FailedTurn, turnId: string) => {
     if (!turn.runId) return;
     const targetConvId = currentConvRef.current;
     setRetryBusy(true);
     setRunActionPending(true);
     setProgressText("正在从断点继续...");
-    setRetryConfirm(null);
+    setRetryConfirm((current) => (current?.turnId === turnId ? null : current));
     try {
       const result = await agentRuntimeApi.resume(turn.runId);
       if (currentConvRef.current !== targetConvId) return;
       if (!result.ok) throw new Error(result.errors?.join("；") || "从断点继续没成功");
-      setFailedTurn(null);
+      setTurnErrorPaused(false);
       setError("");
       setInput((current) => (current.trim() === turn.draft.trim() ? "" : current));
       for (const item of turn.attachments) composerAttachments.remove(item.localId);
       setActiveRun(result.run);
-      setMessages((prev) => [...prev, {
-        id: "assistant-resume-" + turn.runId + "-" + ++turnSeqRef.current,
-        role: "assistant",
-        content: result.assistant_message,
-        response: toPanelResponse(result),
-      }]);
+      setMessages((prev) => [
+        ...prev.map((message) => (message.turnError?.turnId === turnId ? { ...message, turnError: undefined } : message)),
+        {
+          id: "assistant-resume-" + turn.runId + "-" + ++turnSeqRef.current,
+          role: "assistant",
+          content: result.assistant_message,
+          response: toPanelResponse(result),
+        },
+      ]);
       void refreshConversations();
     } catch (err: any) {
       const shown = safeClientErrorMessage(err, "从断点继续没成功");
-      setError(shown);
-      setFailedTurn((current) => (current ? { ...current, error: shown } : current));
+      setTurnErrorPaused(true);
+      setMessages((prev) => prev.map((message) => (
+        message.turnError?.turnId === turnId
+          ? {
+              ...message,
+              turnError: {
+                ...message.turnError,
+                error: shown,
+                failedTurn: message.turnError.failedTurn ? { ...message.turnError.failedTurn, error: shown } : undefined,
+              },
+            }
+          : message
+      )));
     } finally {
       setRetryBusy(false);
       setRunActionPending(false);
@@ -1897,7 +1935,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
             type="button"
             className="agent-head-button"
             aria-label="记忆与偏好"
-            title="记忆与偏好（/memory）"
+            title="记忆与偏好 · 输入 /memory"
             onClick={() => setMemoryOpen(true)}
           >
             <Brain size={15} strokeWidth={2} />
@@ -1906,7 +1944,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
             type="button"
             className="agent-head-button"
             aria-label="技能与进化"
-            title="Skill Hub 技能与自我进化（/skills）"
+            title="Skill Hub · 输入 /skills"
             onClick={() => setSkillHubOpen(true)}
           >
             <Library size={15} strokeWidth={2} />
@@ -1994,7 +2032,15 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
               onQuote={quoteIntoComposer}
               onBranch={conversationId && canBranchFrom(message) ? () => { void branchFromMessage(message); } : undefined}
               branchDisabled={branching || inFlightTurns.length > 0}
-              alone={messages.length === 1 && inFlightTurns.length === 0} />
+              alone={messages.length === 1 && inFlightTurns.length === 0}
+              loading={loading}
+              retryBusy={retryBusy}
+              retryConfirm={retryConfirm}
+              onRetryTurn={retryFailedTurn}
+              onAskUndoThenRetry={askUndoThenRetry}
+              onConfirmUndoThenRetry={confirmUndoThenRetry}
+              onCancelRetryConfirm={() => setRetryConfirm(null)}
+              onResumeTurn={resumeFailedTurn} />
           ))}
           {inFlightTurns.map((turn) => {
             const toolRunning = Object.values(turn.toolStream.toolExecutions).some((tool) => tool.status === "running");
@@ -2152,46 +2198,6 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
           <p className="break-words text-[var(--primary-red)]">{error}</p>
           <p className="text-[var(--foreground-muted)]">{agentRecovery(error, errorKind?.message === error ? errorKind.kind : null).hint}</p>
           {agentRecovery(error, errorKind?.message === error ? errorKind.kind : null).configure && <Link href={MODEL_SETTINGS_ROUTE} className="ou-button ou-button-primary ou-button-sm no-underline">去配置模型</Link>}
-          {failedTurn && failedTurn.error === error && !loading && (
-            failedTurn.plan.kind === "retry" ? (
-              <div className="agent-retry-actions" data-testid="agent-retry">
-                <Button variant="secondary" size="sm" disabled={retryBusy} onClick={() => void retryFailedTurn(failedTurn)}>
-                  <RefreshCw size={12} aria-hidden />
-                  重试
-                </Button>
-              </div>
-            ) : (
-              <div className="space-y-2" data-testid="agent-retry-guarded">
-                <p className="text-[var(--foreground-soft)]">
-                  {[
-                    failedTurn.plan.writes ? `这一轮已改了 ${failedTurn.plan.writes} 处` : "",
-                    failedTurn.plan.outbound ? `已外发 ${failedTurn.plan.outbound} 项（不可撤销）` : "",
-                    failedTurn.plan.uncertain ? `有 ${failedTurn.plan.uncertain} 步写入没等到结果` : "",
-                  ].filter(Boolean).join("，")}，为免重复写入，不整轮重试。
-                </p>
-                <div className="agent-retry-actions">
-                  {failedTurn.receiptId && (failedTurn.plan.writes > 0 || failedTurn.plan.outbound > 0) && (
-                    <Button variant="ghost" size="sm" onClick={() => window.dispatchEvent(new CustomEvent(AGENT_RECEIPT_OPEN_EVENT, { detail: { id: failedTurn.receiptId } }))}>查看改动</Button>
-                  )}
-                  {failedTurn.plan.canUndoThenRetry && (
-                    <Button variant="ghost" size="sm" disabled={retryBusy} onClick={() => void askUndoThenRetry(failedTurn)}>先撤销再重试</Button>
-                  )}
-                  {failedTurn.runId && (
-                    <Button variant="secondary" size="sm" disabled={retryBusy} onClick={() => void resumeFailedTurn(failedTurn)}>从断点继续</Button>
-                  )}
-                </div>
-                {retryConfirm && (
-                  <div className="agent-receipt-confirm" role="group" aria-label="确认撤销后重试" data-warn={retryConfirm.warn || undefined}>
-                    <p>{retryConfirm.message}</p>
-                    <div className="agent-receipt-actions">
-                      <Button variant="secondary" size="sm" disabled={retryBusy} onClick={() => void confirmUndoThenRetry(failedTurn)}>确认撤销并重试</Button>
-                      <Button variant="ghost" size="sm" disabled={retryBusy} onClick={() => setRetryConfirm(null)}>取消</Button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )
-          )}
         </div>
       )}
 
@@ -2225,7 +2231,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       {/* 输入区：存在待处理 Ask 或确认卡时由 AgentAskPanel 统一接管输入 */}
       {reviewPending === 0 && (
         <footer className="agent-foot">
-        <AgentQueueTray items={visibleQueue} busy={loading} paused={Boolean(error) || runNeedsUser} onSend={sendQueued} onEdit={editQueued}
+        <AgentQueueTray items={visibleQueue} busy={loading} paused={Boolean(error) || turnErrorPaused || runNeedsUser} onSend={sendQueued} onEdit={editQueued}
           onRemove={(id) => setQueue((current) => removeQueued(current, id))} />
         <div
           ref={composerWidth.ref}
@@ -2359,7 +2365,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
               modelOpen={modelMenuOpen}
               onModelOpenChange={setModelMenuOpen}
             />
-            {contextUsage && (
+            {contextUsage && contextUsage.used > 0 && (
               <ContextUsageRing used={contextUsage.used} limit={contextUsage.window}
                 nearAt={Math.round((contextUsage.compactAt / contextUsage.window) * 100)}
                 onCompact={() => { void requestCompact(); }}
@@ -2401,6 +2407,14 @@ function PanelMessageBubble({
   branchDisabled,
   alone = false,
   fallbackSteps,
+  loading = false,
+  retryBusy = false,
+  retryConfirm = null,
+  onRetryTurn,
+  onAskUndoThenRetry,
+  onConfirmUndoThenRetry,
+  onCancelRetryConfirm,
+  onResumeTurn,
 }: {
   /** 读历史对话时：最后一轮的工具步骤只能从事件流重建，挂到最后一条回答上。 */
   fallbackSteps?: Record<string, ToolExecutionState>;
@@ -2416,6 +2430,14 @@ function PanelMessageBubble({
   branchDisabled?: boolean;
   /** 对话里只有这条欢迎语：画成完整的空状态（问候 + 建议胶囊）。 */
   alone?: boolean;
+  loading?: boolean;
+  retryBusy?: boolean;
+  retryConfirm?: { turnId: string; message: string; warn: boolean } | null;
+  onRetryTurn?: (turn: FailedTurn, turnId: string) => Promise<void>;
+  onAskUndoThenRetry?: (turn: FailedTurn, turnId: string) => Promise<void>;
+  onConfirmUndoThenRetry?: (turn: FailedTurn, turnId: string) => Promise<void>;
+  onCancelRetryConfirm?: () => void;
+  onResumeTurn?: (turn: FailedTurn, turnId: string) => Promise<void>;
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
   const quoted = message.role === "user" ? splitQuote(message.content) : { body: message.content };
@@ -2456,16 +2478,69 @@ function PanelMessageBubble({
             {isUser ? quoted.body : <AgentMarkdown text={message.content} />}
           </div>
         )}
-        {message.partial && (
+        {message.partial && (!message.turnError || message.content.trim() || message.steps) && (
           <p className="agent-msg-partial-note" data-testid="agent-partial-note">
             {message.partial === "cancelled"
               ? (message.content.trim() ? "Run 已中断，以上是中断前已经写出的部分。" : "Run 已中断。")
-              : (message.content.trim() ? "Run 失败，以上是失败前已经完成的部分；下面的提示里可以重试或从断点继续。" : "Run 失败了；下面的提示里可以重试或从断点继续。")}
+              : (message.content.trim() ? "Run 失败，以上是失败前已经完成的部分；可在下方重试或从断点继续。" : "Run 失败了；可在下方重试或从断点继续。")}
           </p>
         )}
         {!isUser && (message.steps ?? fallbackSteps) && (
           <AgentTurnReceipt executions={(message.steps ?? fallbackSteps)!} receiptId={message.id} />
         )}
+        {message.turnError && (() => {
+          const turnError = message.turnError;
+          const recovery = agentRecovery(turnError.error, turnError.errorKind ?? null);
+          const turn = turnError.failedTurn;
+          return (
+            <div role="alert" data-testid="agent-turn-error" className="agent-notice agent-notice-warn mt-2 space-y-2 px-3 py-3 text-[length:var(--ou-type-xs)]">
+              <p className="font-semibold text-[var(--foreground)]">{recovery.title}</p>
+              <p className="break-words text-[var(--primary-red)]">{turnError.error}</p>
+              <p className="text-[var(--foreground-muted)]">{recovery.hint}</p>
+              {recovery.configure && <Link href={MODEL_SETTINGS_ROUTE} className="ou-button ou-button-primary ou-button-sm no-underline">去配置模型</Link>}
+              {turn && !loading && (
+                turn.plan.kind === "retry" ? (
+                  <div className="agent-retry-actions" data-testid="agent-retry">
+                    <Button variant="secondary" size="sm" disabled={retryBusy} onClick={() => void onRetryTurn?.(turn, turnError.turnId)}>
+                      <RefreshCw size={12} aria-hidden />
+                      重试
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-2" data-testid="agent-retry-guarded">
+                    <p className="text-[var(--foreground-soft)]">
+                      {[
+                        turn.plan.writes ? `这一轮已改了 ${turn.plan.writes} 处` : "",
+                        turn.plan.outbound ? `已外发 ${turn.plan.outbound} 项（不可撤销）` : "",
+                        turn.plan.uncertain ? `有 ${turn.plan.uncertain} 步写入没等到结果` : "",
+                      ].filter(Boolean).join("，")}，为免重复写入，不整轮重试。
+                    </p>
+                    <div className="agent-retry-actions">
+                      {turn.receiptId && (turn.plan.writes > 0 || turn.plan.outbound > 0) && (
+                        <Button variant="ghost" size="sm" onClick={() => window.dispatchEvent(new CustomEvent(AGENT_RECEIPT_OPEN_EVENT, { detail: { id: turn.receiptId } }))}>查看改动</Button>
+                      )}
+                      {turn.plan.canUndoThenRetry && (
+                        <Button variant="ghost" size="sm" disabled={retryBusy} onClick={() => void onAskUndoThenRetry?.(turn, turnError.turnId)}>先撤销再重试</Button>
+                      )}
+                      {turn.runId && (
+                        <Button variant="secondary" size="sm" disabled={retryBusy} onClick={() => void onResumeTurn?.(turn, turnError.turnId)}>从断点继续</Button>
+                      )}
+                    </div>
+                    {retryConfirm?.turnId === turnError.turnId && (
+                      <div className="agent-receipt-confirm" role="group" aria-label="确认撤销后重试" data-warn={retryConfirm.warn || undefined}>
+                        <p>{retryConfirm.message}</p>
+                        <div className="agent-receipt-actions">
+                          <Button variant="secondary" size="sm" disabled={retryBusy} onClick={() => void onConfirmUndoThenRetry?.(turn, turnError.turnId)}>确认撤销并重试</Button>
+                          <Button variant="ghost" size="sm" disabled={retryBusy} onClick={onCancelRetryConfirm}>取消</Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )
+              )}
+            </div>
+          );
+        })()}
         {message.content.trim() && (
           <div className="agent-msg-actions" data-align={isUser ? "end" : undefined} role="toolbar" aria-label="消息操作">
             <AgentCopyButton text={message.content} label={isUser ? "复制这条消息" : "复制回答（Markdown）"} />

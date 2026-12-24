@@ -1,7 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { TOOL_BRIEFS, buildStaticPromptPrefix } from "@offeru/core";
 
-import { extractOutputPanels, formatToolStep } from "./agentToolPresentation";
+import { extractOutputPanels, formatToolStep, presentAgentToolCall } from "./agentToolPresentation";
 import type { ToolExecutionState } from "./embeddedAgentStream";
+import { ToolExecutionList } from "@/components/workbench/EmbeddedAgentStreamView";
+
+afterEach(() => {
+  cleanup();
+});
 
 describe("agentToolPresentation (Hark live timeline & interactive panels)", () => {
   it("formats human-readable Chinese step labels with argument and result details", () => {
@@ -77,5 +85,80 @@ describe("agentToolPresentation · 定制技能标注", () => {
     });
     expect(formatToolStep("evaluate_jobs", {}, "done", { items: [{ id: 1, skills_used: [{ name: "字节跳动面经", version: "1.1" }] }, { id: 2 }] }).detail).toBe("技能：字节跳动面经 v1.1");
     expect(formatToolStep("tailor_resume", {}, "running").detail).toBeUndefined();
+  });
+});
+
+describe("A10 · human-readable tool labels & browser upload prompt", () => {
+  it("never leaks tool_manual, 字段见, schema docs, or raw snake_case for known or unknown tools", () => {
+    const cases: Array<[string, unknown, unknown]> = [
+      ["list", { type: "job" }, { items: [] }],
+      ["list", { type: "inbox_sync_state" }, { items: [] }],
+      ["get", { type: "memory", id: 3 }, { record: { id: 3 } }],
+      ["get", { type: "internal_meta_row", id: 7 }, { record: { id: 7 } }],
+      ["tailor_resume_grounded", { job_id: 2 }, { ok: true }],
+      ["tool_manual", { names: ["list"] }, { manuals: [] }],
+      ["some_internal_tool_v9", {}, { ok: true }],
+      ["列出一类记录（长文本截断，全文用 get）。字段见 tool_manual。", { type: "job" }, { items: [] }],
+    ];
+    for (const [name, args, result] of cases) {
+      for (const status of ["running", "done"] as const) {
+        const step = formatToolStep(name, args, status, result);
+        expect(step.title, `${name}:${status}`).not.toContain("tool_manual");
+        expect(step.title, `${name}:${status}`).not.toContain("字段见");
+        expect(step.title, `${name}:${status}`).not.toContain("some_internal_tool_v9");
+        expect(step.title, `${name}:${status}`).not.toContain("inbox_sync_state");
+        expect(step.title, `${name}:${status}`).not.toContain("internal_meta_row");
+      }
+      const presented = presentAgentToolCall({ tool: name, args: args as Record<string, unknown>, result });
+      expect(presented ?? "").not.toContain("tool_manual");
+      expect(presented ?? "").not.toContain("字段见");
+      expect(presented ?? "").not.toContain("some_internal_tool_v9");
+    }
+    expect(formatToolStep("some_internal_tool_v9", {}, "running").title).toBe("正在执行辅助步骤");
+    expect(formatToolStep("some_internal_tool_v9", {}, "done").title).toBe("已完成辅助步骤");
+  });
+
+  it("maps every tool registered in TOOL_BRIEFS to a Chinese label instead of raw snake_case", () => {
+    for (const toolName of Object.keys(TOOL_BRIEFS)) {
+      const running = formatToolStep(toolName, {}, "running");
+      const done = formatToolStep(toolName, {}, "done");
+      expect(running.title, `running ${toolName}`).not.toBe(toolName);
+      expect(done.title, `done ${toolName}`).not.toBe(toolName);
+      expect(running.title, `running ${toolName}`).not.toContain("tool_manual");
+      expect(done.title, `done ${toolName}`).not.toContain("字段见");
+    }
+  });
+
+  it("prefers tool.operation over leaked description in ToolExecutionList", () => {
+    const executions: Record<string, ToolExecutionState> = {
+      c1: {
+        id: "c1",
+        toolName: "列出一类记录（长文本截断，全文用 get）。字段见 tool_manual。",
+        operation: "list",
+        args: { type: "job" },
+        status: "done",
+        result: { items: [{ id: 1 }] },
+        startedAt: 1000,
+        endedAt: 2000,
+      },
+    };
+    const { container } = render(createElement(ToolExecutionList, { executions, live: true }));
+    expect(container.textContent).not.toContain("tool_manual");
+    expect(container.textContent).not.toContain("字段见");
+    expect(screen.getAllByText(/已读取岗位/).length).toBeGreaterThan(0);
+  });
+
+  it("instructs browser runtime Agent to use 导入旧简历 or upload attachments instead of local disk paths", () => {
+    const explicitBrowser = buildStaticPromptPrefix(["overview", "read_file", "find_files"], 12, "edit", "browser");
+    expect(explicitBrowser).toContain("导入旧简历");
+    expect(explicitBrowser).toMatch(/附件/);
+    expect(explicitBrowser).toMatch(/本机|本地.*路径/);
+
+    const inferredBrowser = buildStaticPromptPrefix(["overview", "read_file"], 12, "edit");
+    expect(inferredBrowser).toContain("导入旧简历");
+    expect(inferredBrowser).toMatch(/附件/);
+
+    const nodePrompt = buildStaticPromptPrefix(["overview", "read_file", "find_files"], 12, "edit", "node");
+    expect(nodePrompt).not.toContain("当前运行在浏览器网页版");
   });
 });
