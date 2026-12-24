@@ -14,6 +14,26 @@ const InterviewReviewPage = lazy(() => import("@/app/interview/review/page"));
 const AIInterviewPage = lazy(() => import("@/app/interview/ai/page"));
 const PoseInterviewPage = lazy(() => import("@/app/interview/pose/page"));
 const SettingsPage = lazy(() => import("@/app/settings/page"));
+const SkillHubPage = lazy(async () => {
+  const [{ SkillHubPanel }, { PageHeader }] = await Promise.all([
+    import("@/components/settings/SkillHubPanel"),
+    import("@/components/layout/PageHeader"),
+    import("@/styles/settings.css"),
+  ]);
+  return {
+    default: function SkillHubPage() {
+      return (
+        <div className="ou-page ou-page-reading space-y-6" data-testid="skills-route-page">
+          <PageHeader
+            title="Skill Hub"
+            description="查看、导入或导出你的个人求职方法论；支持 A/B 评测验证、启用生效与一键回滚。"
+          />
+          <SkillHubPanel />
+        </div>
+      );
+    },
+  };
+});
 
 function RouteFallback() {
   return <PageLoading label="正在打开工作区…" />;
@@ -38,7 +58,7 @@ export function OfferURoutes() {
         <Route path="/interview/pose" element={<PoseInterviewPage />} />
         <Route path="/calendar" element={<Navigate replace to="/jobs?view=calendar" />} />
         <Route path="/memory" element={<Navigate replace to="/profile" />} />
-        <Route path="/skills" element={<Navigate replace to="/settings?section=skills" />} />
+        <Route path="/skills" element={<SkillHubPage />} />
         <Route path="/profile" element={<ProfilePage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/analytics" element={<Navigate replace to="/" />} />

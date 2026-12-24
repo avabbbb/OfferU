@@ -2027,7 +2027,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
         <div className="space-y-4">
           {messages.map((message, index) => (
             <PanelMessageBubble key={message.id} message={message}
-              fallbackSteps={inFlightTurns.length === 0 && index === lastAssistantIndex && !message.steps ? toolStream.toolExecutions : undefined} showGuidance={message.id === guidanceMessageId} onSuggestion={sendMessage}
+              fallbackSteps={inFlightTurns.length === 0 && index === lastAssistantIndex && !message.steps && !message.partial && !message.turnError ? toolStream.toolExecutions : undefined} showGuidance={message.id === guidanceMessageId} onSuggestion={sendMessage}
               turnIndex={message.role === "user" ? turnIndexById.get(message.id) : undefined}
               onQuote={quoteIntoComposer}
               onBranch={conversationId && canBranchFrom(message) ? () => { void branchFromMessage(message); } : undefined}

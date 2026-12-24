@@ -16,13 +16,10 @@ vi.mock("@/app/profile/page", () => ({
   default: () => <div data-testid="mock-profile-page">profile</div>,
 }));
 
-vi.mock("@/app/settings/page", () => ({
-  default: () => <div data-testid="mock-settings-page">settings</div>,
-}));
-
 import {
   agentRuntimeApi,
   agentSupportApi,
+  careerOsApi,
   type AgentRunRecord,
   type AgentRunResponse,
 } from "@/lib/api";
@@ -135,6 +132,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -159,6 +157,39 @@ describe("A11 · per-turn inline error cards", () => {
       expect(screen.getByText(/第二次失败：模型返回 503/)).toBeTruthy();
     });
     expect(screen.getByText(/第一次失败：上游连接超时/)).toBeTruthy();
+  });
+
+  it("does not leak Turn 1 tool steps or AgentTurnReceipt onto a Turn 2 failure that ran zero tools", async () => {
+    vi.spyOn(agentRuntimeApi, "start")
+      .mockImplementationOnce(async (_data, onEvent) => {
+        onEvent?.("tool.started", {
+          payload: { tool_call_id: "c1", tool_name: "save", args: { type: "job", id: 7, data: { status: "ready" } } },
+        });
+        onEvent?.("tool.completed", {
+          payload: {
+            tool_call_id: "c1",
+            tool_name: "save",
+            result: { record: { id: 7, type: "job", company: "字节", title: "前端" }, change_id: 42, existed: true },
+          },
+        });
+        return makeRunResponse({ assistant_message: "第一轮已完成保存" });
+      })
+      .mockRejectedValueOnce(new Error("第二轮在调用工具前失败"));
+
+    renderPanel();
+    await sendPrompt("第一轮保存岗位");
+    expect(await screen.findByText("第一轮已完成保存")).toBeTruthy();
+    expect(screen.getAllByTestId("agent-turn-receipt")).toHaveLength(1);
+
+    await sendPrompt("第二轮立刻失败");
+    const errCard = await screen.findByTestId("agent-turn-error");
+    expect(errCard.textContent).toContain("第二轮在调用工具前失败");
+    // Turn 2's message row must NOT inherit Turn 1's tool steps or receipt.
+    const turn2Row = errCard.closest("[data-message-row]");
+    expect(turn2Row).toBeTruthy();
+    expect(turn2Row!.querySelector("[data-testid='agent-turn-receipt']")).toBeNull();
+    expect(turn2Row!.querySelector("[data-testid='agent-handoff-stream']")).toBeNull();
+    expect(screen.getAllByTestId("agent-turn-receipt")).toHaveLength(1);
   });
 });
 
@@ -190,8 +221,8 @@ describe("A11 · ContextUsageRing hides zero-token usage", () => {
 });
 
 describe("A06 · real /memory and /skills routes and honest tooltips", () => {
-  it("redirects /memory to /profile and /skills to /settings?section=skills instead of /", async () => {
-    const memoryView = render(
+  it("redirects /memory to /profile", async () => {
+    render(
       <MemoryRouter initialEntries={["/memory"]}>
         <OfferURoutes />
         <LocationProbe />
@@ -199,16 +230,41 @@ describe("A06 · real /memory and /skills routes and honest tooltips", () => {
     );
     expect(await screen.findByTestId("mock-profile-page")).toBeTruthy();
     expect(screen.getByTestId("location-probe").textContent).toBe("/profile");
-    memoryView.unmount();
+  });
 
+  it("renders the real Skill Hub on /skills in normal mode and stays at /skills", async () => {
+    vi.spyOn(careerOsApi, "rsiOverview").mockResolvedValue({ skills: [], feedbacks: [] } as never);
     render(
-      <MemoryRouter initialEntries={["/skills"]}>
-        <OfferURoutes />
-        <LocationProbe />
-      </MemoryRouter>,
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <MemoryRouter initialEntries={["/skills"]}>
+          <OfferURoutes />
+          <LocationProbe />
+        </MemoryRouter>
+      </SWRConfig>,
     );
-    expect(await screen.findByTestId("mock-settings-page")).toBeTruthy();
-    expect(screen.getByTestId("location-probe").textContent).toBe("/settings?section=skills");
+    expect(await screen.findByTestId("skill-hub-panel", {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Skill Hub" })).toBeTruthy();
+    expect(screen.getByText("我的求职专长（Specialties）")).toBeTruthy();
+    expect(screen.getByTestId("location-probe").textContent).toBe("/skills");
+  });
+
+  it("renders the real Skill Hub on /skills in SHOWCASE mode too", async () => {
+    vi.resetModules();
+    vi.stubEnv("VITE_SHOWCASE", "true");
+    const apiMod = await import("@/lib/api");
+    vi.spyOn(apiMod.careerOsApi, "rsiOverview").mockResolvedValue({ skills: [], feedbacks: [] } as never);
+    const { OfferURoutes: ShowcaseRoutes } = await import("@/vite/OfferURoutes");
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <MemoryRouter initialEntries={["/skills"]}>
+          <ShowcaseRoutes />
+          <LocationProbe />
+        </MemoryRouter>
+      </SWRConfig>,
+    );
+    expect(await screen.findByTestId("skill-hub-panel", {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Skill Hub" })).toBeTruthy();
+    expect(screen.getByTestId("location-probe").textContent).toBe("/skills");
   });
 
   it("uses clear dual-mode slash command tooltips on AgentPanel header buttons", async () => {
