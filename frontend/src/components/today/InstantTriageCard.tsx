@@ -66,6 +66,8 @@ export function InstantTriageCard({
   rawText,
   llmConfigured,
   showEnterToday = false,
+  onSaveStart,
+  onSaveEnd,
   onSaved,
   onEnterToday,
   onDeepAnalyze,
@@ -75,6 +77,8 @@ export function InstantTriageCard({
   rawText: string;
   llmConfigured: boolean;
   showEnterToday?: boolean;
+  onSaveStart?: () => void;
+  onSaveEnd?: () => void;
   onSaved?: (jobId: number) => void;
   onEnterToday?: () => void;
   onDeepAnalyze?: () => void;
@@ -94,6 +98,7 @@ export function InstantTriageCard({
     if (saving || linkedJobId) return;
     setSaving(true);
     setSaveError("");
+    onSaveStart?.();
     try {
       const saved = await write<SaveJobResult>("save", {
         type: "job",
@@ -120,6 +125,7 @@ export function InstantTriageCard({
       setSaveError(cause instanceof Error ? cause.message : "没能存下这个岗位，请稍后再试。");
     } finally {
       setSaving(false);
+      onSaveEnd?.();
     }
   };
 

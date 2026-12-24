@@ -173,11 +173,15 @@ const EMPTY_STEPS = [
 
 function TodayEmpty({
   onSeeded,
+  onTriageSaveStart,
+  onTriageSaveEnd,
   onTriageSaved,
   onEnterToday,
   showEnterToday,
 }: {
   onSeeded: () => Promise<unknown>;
+  onTriageSaveStart: () => void;
+  onTriageSaveEnd: () => void;
   onTriageSaved: () => void;
   onEnterToday: () => void;
   showEnterToday: boolean;
@@ -187,7 +191,8 @@ function TodayEmpty({
   const [seeding, setSeeding] = useState(false);
   const [triaging, setTriaging] = useState(false);
   const [triageError, setTriageError] = useState("");
-  const [triageState, setTriageState] = useState<{ result: InstantTriageView; rawText: string } | null>(null);
+  const triageSeqRef = useRef(0);
+  const [triageState, setTriageState] = useState<{ id: number; result: InstantTriageView; rawText: string } | null>(null);
 
   const start = (message: string) => {
     composeToAgent({ message });
@@ -198,7 +203,8 @@ function TodayEmpty({
     setTriageError("");
     try {
       const result = await careerOsApi.instantTriage({ text: rawText });
-      setTriageState({ result, rawText });
+      triageSeqRef.current += 1;
+      setTriageState({ id: triageSeqRef.current, result, rawText });
       return true;
     } catch (cause) {
       setTriageError(cause instanceof Error ? cause.message : "初筛暂时没跑通，请稍后再试。");
@@ -240,12 +246,15 @@ function TodayEmpty({
           <Link className="ou-today-link" href="/settings?section=models">去配置 AI 模型</Link>
         </p>
       )}
-      {triageState && (
+      {triageState ? (
         <InstantTriageCard
+          key={triageState.id}
           result={triageState.result}
           rawText={triageState.rawText}
           llmConfigured={llmConfigured}
           showEnterToday={showEnterToday}
+          onSaveStart={onTriageSaveStart}
+          onSaveEnd={onTriageSaveEnd}
           onSaved={onTriageSaved}
           onEnterToday={onEnterToday}
           onDeepAnalyze={
@@ -258,7 +267,11 @@ function TodayEmpty({
             if (showEnterToday) onEnterToday();
           }}
         />
-      )}
+      ) : showEnterToday ? (
+        <p className="ou-empty-sample">
+          <button type="button" className="ou-today-link" onClick={onEnterToday}>进入工作台 →</button>
+        </p>
+      ) : null}
       <div className="ou-today-sugg">
         <button type="button" className="ou-sugg" onClick={() => start("我想找一份实习，先问我几个问题帮我理清方向")}>帮我理清想找什么工作</button>
         <Link className="ou-sugg" href="/resume">先上传一份旧简历</Link>
@@ -316,7 +329,9 @@ export default function TodayPage() {
   const { data, error, mutate } = useTool<Overview>("overview", {}, 5000);
   const { data: profile } = useTool<{ items?: Array<{ name?: string }> }>("list", { type: "profile" });
   const { data: goals } = useSWR<{ active: CareerGoalView | null }>("career-os-goals", () => careerOsApi.goals(), { revalidateOnFocus: false });
-  const [holdEmpty, setHoldEmpty] = useState(false);
+  const [savingTriage, setSavingTriage] = useState(false);
+  const [hasSavedTriageJob, setHasSavedTriageJob] = useState(false);
+  const holdEmpty = hasSavedTriageJob || savingTriage;
 
   if (error && !data) return <PageError title="今天的安排没能读出来" error={error} onRetry={() => void mutate()} />;
   if (!data) return <PageLoading label="正在整理今天…" />;
@@ -328,12 +343,18 @@ export default function TodayPage() {
       <div className="ou-page ou-today-page">
         <TodayEmpty
           onSeeded={async () => {
-            setHoldEmpty(false);
+            setSavingTriage(false);
+            setHasSavedTriageJob(false);
             await mutate();
           }}
-          onTriageSaved={() => setHoldEmpty(true)}
-          onEnterToday={() => setHoldEmpty(false)}
-          showEnterToday={holdEmpty}
+          onTriageSaveStart={() => setSavingTriage(true)}
+          onTriageSaveEnd={() => setSavingTriage(false)}
+          onTriageSaved={() => setHasSavedTriageJob(true)}
+          onEnterToday={() => {
+            setSavingTriage(false);
+            setHasSavedTriageJob(false);
+          }}
+          showEnterToday={hasSavedTriageJob}
         />
       </div>
     );

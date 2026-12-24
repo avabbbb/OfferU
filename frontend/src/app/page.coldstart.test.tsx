@@ -275,6 +275,110 @@ describe("A05: TodayEmpty multi-line IME-safe composer & zero-key instant triage
     expect(mocks.composeToAgent).toHaveBeenCalledWith({ message: "你好" });
     expect(mocks.instantTriage).not.toHaveBeenCalled();
   });
+
+  it("keeps InstantTriageCard mounted when overview updates to jobCount=1 before write('save') resolves", async () => {
+    let resolveSave!: (value: unknown) => void;
+    const savePromise = new Promise((resolve) => {
+      resolveSave = resolve;
+    });
+    mocks.write.mockImplementation(() => savePromise);
+
+    const { rerender } = renderToday();
+    const textarea = screen.getByTestId("home-agent-composer").querySelector("textarea")!;
+    fireEvent.change(textarea, { target: { value: MULTILINE_JD } });
+    fireEvent.keyDown(textarea, { key: "Enter", code: "Enter" });
+
+    const card = await screen.findByTestId("instant-triage-card");
+    fireEvent.click(within(card).getByRole("button", { name: "存为岗位" }));
+
+    // Simulate write()'s internal globalMutate(["tool", ...]) updating overview to jobCount=1 BEFORE write() resolves.
+    mocks.overview = {
+      ...EMPTY_OVERVIEW,
+      stage: "preparing",
+      jobs: { ...EMPTY_OVERVIEW.jobs, saved: 1 },
+    };
+    rerender(
+      <MemoryRouter>
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <TodayPage />
+        </SWRConfig>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("instant-triage-card")).toBeTruthy();
+
+    resolveSave({ record: { id: 42 }, change_id: 1, existed: false });
+    const updatedCard = await screen.findByTestId("instant-triage-card");
+    expect(await within(updatedCard).findByText("已存为岗位")).toBeTruthy();
+    const jobLink = within(updatedCard).getByRole("link", { name: /查看岗位/ });
+    expect(jobLink.getAttribute("href")).toBe("/jobs/42");
+  });
+
+  it("resets savedJobId and saveError when running a second instant triage", async () => {
+    const secondTriage: InstantTriageView = {
+      ...SAMPLE_TRIAGE,
+      company: "米哈游",
+      title: "AI 生态工具链研发实习生",
+      city: "上海",
+      url: "https://jobs.mihoyo.com/campus/position/999",
+      triage_score: 91,
+      saved_job_id: null,
+      duplicate_job_id: null,
+    };
+
+    // First triage fails save once to populate saveError, then succeeds with job id 42.
+    mocks.instantTriage.mockResolvedValueOnce(SAMPLE_TRIAGE);
+    mocks.write.mockRejectedValueOnce(new Error("保存暂时失败"));
+    mocks.write.mockResolvedValueOnce({ record: { id: 42 }, change_id: 1, existed: false });
+
+    renderToday();
+    const textarea = screen.getByTestId("home-agent-composer").querySelector("textarea")!;
+    fireEvent.change(textarea, { target: { value: MULTILINE_JD } });
+    fireEvent.keyDown(textarea, { key: "Enter", code: "Enter" });
+
+    const firstCard = await screen.findByTestId("instant-triage-card");
+    fireEvent.click(within(firstCard).getByRole("button", { name: "存为岗位" }));
+    expect(await within(firstCard).findByRole("alert")).toBeTruthy();
+
+    // Triage JD #2 while saveError is showing: error must clear and save button must be fresh.
+    mocks.instantTriage.mockResolvedValueOnce(secondTriage);
+    fireEvent.change(textarea, { target: { value: "【米哈游】AI 生态工具链研发实习生\n上海" } });
+    fireEvent.keyDown(textarea, { key: "Enter", code: "Enter" });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("instant-triage-card").textContent).toContain("米哈游");
+    });
+    const secondCardBeforeSave = screen.getByTestId("instant-triage-card");
+    expect(within(secondCardBeforeSave).queryByRole("alert")).toBeNull();
+
+    // Save JD #2 (succeeds as id 42), then triage JD #3: savedJobId 42 must NOT leak to JD #3.
+    fireEvent.click(within(secondCardBeforeSave).getByRole("button", { name: "存为岗位" }));
+    const savedLink = await within(secondCardBeforeSave).findByRole("link", { name: /查看岗位/ });
+    expect(savedLink.getAttribute("href")).toBe("/jobs/42");
+
+    const thirdTriage: InstantTriageView = {
+      ...SAMPLE_TRIAGE,
+      company: "小红书",
+      title: "服务端开发实习生",
+      city: "上海",
+      url: "https://job.xiaohongshu.com/campus/position/777",
+      triage_score: 79,
+      saved_job_id: null,
+      duplicate_job_id: null,
+    };
+    mocks.instantTriage.mockResolvedValueOnce(thirdTriage);
+    fireEvent.change(textarea, { target: { value: "【小红书】服务端开发实习生\n上海" } });
+    fireEvent.keyDown(textarea, { key: "Enter", code: "Enter" });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("instant-triage-card").textContent).toContain("小红书");
+    });
+    const thirdCard = screen.getByTestId("instant-triage-card");
+    const saveBtn = within(thirdCard).getByRole("button", { name: "存为岗位" });
+    expect((saveBtn as HTMLButtonElement).disabled).toBe(false);
+    expect(within(thirdCard).queryByRole("link", { name: /查看岗位/ })).toBeNull();
+    expect(within(thirdCard).queryByRole("alert")).toBeNull();
+  });
 });
 
 describe("A12: internal __offeru_* system documents are hidden from Today activity feeds", () => {
