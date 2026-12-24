@@ -57,6 +57,37 @@ describe("add_job hardening", () => {
     expect(out.record.city).toBe("北京");
   });
 
+  it("re-adding the same link with a different JD keeps the original job untouched", async () => {
+    const url = "https://jobs.example.com/p/42";
+    const saved = await callTool("save", {
+      type: "job",
+      data: { company: "示例科技", title: "产品经理实习生", url, jd: "原始岗位描述", posting: { hard_reqs: ["SQL"] }, tags: ["产品"] },
+    }, { store }) as { record: { id: number; updated_at: string } };
+    const original = saved.record;
+    const beforeChanges = await store.changes(100);
+    const llm: LlmClient = {
+      local: false,
+      async chat() {
+        return JSON.stringify({ company: "示例科技", title: "产品经理实习生", jd: "更长的更新版岗位描述，包含更多职责和要求。", tags: ["产品", "新增标签"] });
+      },
+    };
+
+    const out = await callTool("add_job", { text: "更新版岗位描述文本", source_url: url }, { store, llm: () => llm }) as {
+      existed?: boolean;
+      record?: { id: number };
+      change_ids?: number[];
+      warning?: string;
+    };
+
+    expect(out.existed).toBe(true);
+    expect(out.record?.id).toBe(original.id);
+    expect(out.change_ids).toEqual([]);
+    const after = await store.get("job", original.id);
+    expect(after?.jd).toBe("原始岗位描述");
+    expect(after?.updated_at).toBe(original.updated_at);
+    expect((await store.changes(100)).length).toBe(beforeChanges.length);
+  });
+
   it("no-model errors speak to the person, not in tool vocabulary", async () => {
     await callTool("add_job", { text: JD }, { store });
     const err = await callTool("evaluate_jobs", {}, { store }).then(() => null, (e: Error) => e);

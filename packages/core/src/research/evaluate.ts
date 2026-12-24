@@ -4,7 +4,7 @@
 
 import type { LlmClient } from "../llm";
 import { label, stable } from "../labels";
-import { saveRecord, saveRecordInTx } from "../operations";
+import { saveRecord, saveRecordInTx, undoChange } from "../operations";
 import type { CoreContext, CoreStore, StoredRecord } from "../types";
 import { CoreError } from "../types";
 import { describeUngrounded, ungroundedClaims } from "./fact-guard";
@@ -207,7 +207,12 @@ export async function* runEvaluation(
   yield { type: "start", total };
 
   const bare = jobs.filter((job) => !truthy(job.posting)).map((job) => job.id);
+  const enrichSnapshots = new Map<number, StoredRecord>();
   if (bare.length && options.enrich) {
+    for (const id of bare) {
+      const original = await store.get("job", id);
+      if (original) enrichSnapshots.set(id, structuredClone(original));
+    }
     try {
       changeIds.push(...(await options.enrich(bare, options.signal)).filter((id): id is number => typeof id === "number" && id > 0));
       jobs = await Promise.all(jobs.map(async (job) => (await store.get("job", job.id)) ?? job));
@@ -269,7 +274,32 @@ export async function* runEvaluation(
     items.push(item);
     yield { type: "job", index, total, ...item };
   }
-  if (!items.length) throw new CoreError(`模型没返回可用的评估，岗位没动：${failed.join("、")}`);
+  if (!items.length) {
+    // Enrichment is only useful if at least one evaluation succeeds. If every model call fails,
+    // undo the pre-step and restore the exact pre-run job snapshots so the "岗位没动" error is literal.
+    let rolledBack = true;
+    for (const changeId of [...changeIds].reverse()) {
+      try {
+        await undoChange(store, { change_id: changeId }, options.context());
+      } catch {
+        rolledBack = false;
+      }
+    }
+    if (rolledBack) {
+      for (const [id, original] of enrichSnapshots) {
+        const { id: _id, type: _type, job_id: jobId, created_at: createdAt, updated_at: updatedAt, ...data } = original as StoredRecord & Record<string, unknown>;
+        await store.put("job", data, {
+          id,
+          jobId: jobId ?? null,
+          now: String(updatedAt ?? options.context().now),
+          createdAt,
+          replace: true,
+          restore: true,
+        });
+      }
+    }
+    throw new CoreError(`模型没返回可用的评估，岗位没动：${failed.join("、")}`);
+  }
   items.sort((a, b) => b.score - a.score);
   yield { type: "done", count: items.length, change_ids: changeIds, items, failed, remaining };
 }

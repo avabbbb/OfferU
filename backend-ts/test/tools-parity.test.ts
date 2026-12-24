@@ -184,6 +184,23 @@ describe("network tools", () => {
     await expect(callTool("add_job", { text: "https://x.cn/missing" }, runtime)).rejects.toThrow("HTTP 404");
   });
 
+  it("add_job duplicate link never overwrites existing JD/tags and tells caller not to re-evaluate", async () => {
+    store = new SqliteCoreStore(":memory:");
+    const url = "https://jobs.feishu.cn/campus/position/dup";
+    const saved = await saveRecord(store, {
+      type: "job",
+      data: { company: "飞书", title: "原岗位", url, jd: "用户原有 JD，短一些。", tags: ["我的标签"], notes: "用户备注" },
+    }, { actor: "你", now: "2026-11-09T10:00:00", today: "2026-11-09" });
+    const before = await store.get("job", saved.record.id);
+    const html = `<html><head><title>原岗位 - 飞书招聘</title></head><body><p>${"更长的网页 JD 内容。".repeat(30)}</p></body></html>`;
+    const fetchLong = (async () => new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } })) as unknown as typeof fetch;
+    const out = await callTool("add_job", { text: url }, { store, fetch: fetchLong }, "OfferU Agent") as Record<string, any>;
+    expect(out).toMatchObject({ existed: true, change_ids: [], record: { id: saved.record.id } });
+    expect(String(out.warning)).toContain("不要重复评估");
+    expect(await store.get("job", saved.record.id)).toEqual(before);
+    expect(await store.changes(100)).toHaveLength(1);
+  });
+
   it("add_job from pasted JD text needs no network", async () => {
     store = new SqliteCoreStore(":memory:");
     const out = await callTool("add_job", { text: "字节跳动 · 产品实习生（AI方向）\n负责需求分析\n截止 2026.11.30" }, { store }) as Record<string, any>;
