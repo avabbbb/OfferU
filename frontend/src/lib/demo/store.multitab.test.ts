@@ -30,8 +30,9 @@ vi.mock("localforage", () => {
 });
 
 import { createApp } from "@offeru/backend/app";
-import { getStoreEpoch, isHotCachedStore, saveRecord, undoChange } from "@offeru/core";
+import { getStoreEpoch, isHotCachedStore, saveRecord, seedSampleCareerWorkspace, undoChange } from "@offeru/core";
 import { BrowserDemoStore } from "./store";
+import { classifyLocalRecords } from "@/lib/local/pairMerge";
 import type { DemoState } from "./seed";
 
 const empty = (): DemoState => ({ version: 1, records: [], changes: [], nextRecordId: 1, nextChangeId: 1 });
@@ -295,5 +296,32 @@ describe("duplicate withHotCache removal (A04)", () => {
 
     idbStore.close();
     sqliteStore.close();
+  });
+});
+
+describe("sample workspace classification (A03 P1)", () => {
+  it("classifies real seedSampleCareerWorkspace() output as untouched_demo_seed, then has_user_data after a user edit", async () => {
+    const db = "mt-sample-classify";
+    const store = new BrowserDemoStore(empty, db);
+    await store.ready();
+
+    const seeded = await seedSampleCareerWorkspace(store, ctx);
+    expect(seeded.seeded).toBe(true);
+
+    const afterSeed = store.snapshot();
+    // Confirm the real seed really produces updated_at > created_at via ingestJobEmails / sample_pack tagging.
+    expect(afterSeed.records.some((r) => r.updated_at !== r.created_at)).toBe(true);
+    expect(classifyLocalRecords(afterSeed.records, afterSeed.changes).kind).toBe("untouched_demo_seed");
+
+    const sampleJob = afterSeed.records.find((r) => r.type === "job")!;
+    await saveRecord(store, { type: "job", id: sampleJob.id, data: { notes: "用户手动补充的笔记" } }, {
+      ...ctx,
+      now: "2026-12-25T12:05:00+08:00",
+    });
+
+    const afterEdit = store.snapshot();
+    expect(classifyLocalRecords(afterEdit.records, afterEdit.changes).kind).toBe("has_user_data");
+
+    store.close();
   });
 });

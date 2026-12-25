@@ -1,5 +1,5 @@
-import { SAMPLE_PACK_TAG, companyKey, jobUrlKey, titleKey } from "@offeru/core";
-import type { Json, RecordType, StoredRecord } from "@offeru/core";
+import { MAIL_ACTOR, SAMPLE_PACK_TAG, companyKey, jobUrlKey, titleKey } from "@offeru/core";
+import type { ChangeRow, Json, PlainRecord, RecordType, StoredRecord } from "@offeru/core";
 
 import { parseBridgeBaseFromSearch } from "@/lib/bridge";
 
@@ -16,6 +16,11 @@ export interface LocalRecordCounts {
   resume: number;
   otherDoc: number;
   total: number;
+}
+
+export interface LocalIndexedDbState {
+  records: StoredRecord[];
+  changes: ChangeRow[];
 }
 
 export type LocalDbClassification =
@@ -65,8 +70,69 @@ function isInternalSystemDoc(record: StoredRecord): boolean {
   return record.type === "doc" && typeof record.title === "string" && INTERNAL_DOC_RE.test(record.title.trim());
 }
 
-function isUntouchedSampleRecord(record: StoredRecord): boolean {
-  return record.sample_pack === SAMPLE_PACK_TAG && record.updated_at === record.created_at;
+function stableEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== typeof b || a === null || b === null || typeof a !== "object" || typeof b !== "object") {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((item, idx) => stableEqual(item, b[idx]));
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  const keysA = Object.keys(objA).filter((key) => objA[key] !== undefined);
+  const keysB = Object.keys(objB).filter((key) => objB[key] !== undefined);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every((key) => key in objB && stableEqual(objA[key], objB[key]));
+}
+
+function onlySamplePackAdded(before: PlainRecord | null, after: PlainRecord | null): boolean {
+  if (!before || !after) return false;
+  if (before.sample_pack === SAMPLE_PACK_TAG || after.sample_pack !== SAMPLE_PACK_TAG) return false;
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const key of keys) {
+    if (key === "sample_pack") continue;
+    if (!stableEqual(before[key], after[key])) return false;
+  }
+  return true;
+}
+
+function isWithinSeedWindow(changeAt: string, createdAt: string): boolean {
+  const changeMs = Date.parse(changeAt);
+  const createdMs = Date.parse(createdAt);
+  if (!Number.isFinite(changeMs) || !Number.isFinite(createdMs)) return false;
+  return Math.abs(changeMs - createdMs) <= 5_000;
+}
+
+function isAllowedSampleSeedChange(change: ChangeRow, record: StoredRecord): boolean {
+  if (change.undone_at !== null && change.undone_at !== undefined) return false;
+  if (change.before === null && change.after?.sample_pack === SAMPLE_PACK_TAG) return true;
+  if (onlySamplePackAdded(change.before, change.after)) return true;
+  if (change.actor === MAIL_ACTOR && Boolean(change.op?.startsWith("mail:")) && change.after !== null) {
+    if (change.before === null) return true;
+    return isWithinSeedWindow(change.at, record.created_at);
+  }
+  return false;
+}
+
+function isUntouchedSampleRecord(record: StoredRecord, changesByRecordKey?: Map<string, ChangeRow[]>): boolean {
+  if (record.sample_pack !== SAMPLE_PACK_TAG) return false;
+  const recordChanges = changesByRecordKey?.get(`${record.type}:${record.id}`) ?? [];
+  if (recordChanges.length === 0) return record.updated_at === record.created_at;
+  return recordChanges.every((change) => isAllowedSampleSeedChange(change, record));
+}
+
+function indexChangesByRecord(changes: ChangeRow[]): Map<string, ChangeRow[]> {
+  const map = new Map<string, ChangeRow[]>();
+  for (const change of changes) {
+    if (!change || !change.type || typeof change.record_id !== "number") continue;
+    const key = `${change.type}:${change.record_id}`;
+    const list = map.get(key);
+    if (list) list.push(change);
+    else map.set(key, [change]);
+  }
+  return map;
 }
 
 function countRecords(records: StoredRecord[]): LocalRecordCounts {
@@ -95,14 +161,18 @@ function countRecords(records: StoredRecord[]): LocalRecordCounts {
   return counts;
 }
 
-/** Classify local browser records into empty, untouched sample seed, or real user data. */
-export function classifyLocalRecords(records: StoredRecord[] | null | undefined): LocalDbClassification {
+/** Classify local browser records (and optional change log) into empty, untouched sample seed, or real user data. */
+export function classifyLocalRecords(
+  records: StoredRecord[] | null | undefined,
+  changes: ChangeRow[] | null | undefined = [],
+): LocalDbClassification {
   const list = Array.isArray(records) ? records : [];
   const visible = list.filter((record) => record && !isInternalSystemDoc(record));
   if (visible.length === 0) {
     return { kind: "empty", counts: countRecords([]), userRecords: [] };
   }
-  const userRecords = visible.filter((record) => !isUntouchedSampleRecord(record));
+  const changesByRecordKey = indexChangesByRecord(Array.isArray(changes) ? changes : []);
+  const userRecords = visible.filter((record) => !isUntouchedSampleRecord(record, changesByRecordKey));
   if (userRecords.length === 0) {
     return { kind: "untouched_demo_seed", counts: countRecords([]), userRecords: [] };
   }
@@ -113,7 +183,7 @@ export function classifyLocalRecords(records: StoredRecord[] | null | undefined)
  * Inspect IndexedDB ("offeru-local") directly without creating a new database when absent.
  * Returns null if IndexedDB is unavailable, blocked, or the database/state does not exist.
  */
-export async function readLocalIndexedDbRecords(database = "offeru-local"): Promise<StoredRecord[] | null> {
+export async function readLocalIndexedDbState(database = "offeru-local"): Promise<LocalIndexedDbState | null> {
   if (typeof globalThis.indexedDB === "undefined") return null;
   try {
     if (typeof globalThis.indexedDB.databases === "function") {
@@ -122,7 +192,7 @@ export async function readLocalIndexedDbRecords(database = "offeru-local"): Prom
         return null;
       }
     }
-    return await new Promise<StoredRecord[] | null>((resolve) => {
+    return await new Promise<LocalIndexedDbState | null>((resolve) => {
       let abortedForAbsence = false;
       const request = globalThis.indexedDB.open(database);
       request.onupgradeneeded = () => {
@@ -142,10 +212,13 @@ export async function readLocalIndexedDbRecords(database = "offeru-local"): Prom
           const tx = db.transaction("records", "readonly");
           const getReq = tx.objectStore("records").get(STATE_KEY);
           getReq.onsuccess = () => {
-            const state = getReq.result as { version?: unknown; records?: unknown } | undefined;
+            const state = getReq.result as { version?: unknown; records?: unknown; changes?: unknown } | undefined;
             try { db.close(); } catch { /* ignore */ }
             if (state && state.version === 1 && Array.isArray(state.records)) {
-              resolve(state.records as StoredRecord[]);
+              resolve({
+                records: state.records as StoredRecord[],
+                changes: Array.isArray(state.changes) ? (state.changes as ChangeRow[]) : [],
+              });
               return;
             }
             resolve(null);
@@ -163,6 +236,11 @@ export async function readLocalIndexedDbRecords(database = "offeru-local"): Prom
   } catch {
     return null;
   }
+}
+
+export async function readLocalIndexedDbRecords(database = "offeru-local"): Promise<StoredRecord[] | null> {
+  const state = await readLocalIndexedDbState(database);
+  return state ? state.records : null;
 }
 
 function normText(value: unknown): string {

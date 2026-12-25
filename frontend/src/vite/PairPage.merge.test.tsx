@@ -14,6 +14,7 @@ const mockPair = vi.hoisted(() => ({
   liteToken: vi.fn(() => ""),
   saveLiteToken: vi.fn(),
   readLocalIndexedDbRecords: vi.fn(async () => null as unknown[] | null),
+  readLocalIndexedDbState: vi.fn(async () => null as { records: unknown[]; changes: unknown[] } | null),
 }));
 
 vi.mock("@/lib/local/mode", () => ({
@@ -51,6 +52,7 @@ vi.mock("@/lib/local/pairMerge", async () => {
   return {
     ...actual,
     readLocalIndexedDbRecords: mockPair.readLocalIndexedDbRecords,
+    readLocalIndexedDbState: mockPair.readLocalIndexedDbState,
   };
 });
 
@@ -73,6 +75,7 @@ beforeEach(() => {
   mockPair.bridgeActive.mockReturnValue(false);
   mockPair.bridgeBase.mockReturnValue("http://127.0.0.1:18766");
   mockPair.readLocalIndexedDbRecords.mockResolvedValue(null);
+  mockPair.readLocalIndexedDbState.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -82,7 +85,7 @@ afterEach(() => {
 
 describe("PairPage safe merge interstitial (A03)", () => {
   it("auto-switches with ?port=18766 when browser IndexedDB is empty", async () => {
-    mockPair.readLocalIndexedDbRecords.mockResolvedValue([]);
+    mockPair.readLocalIndexedDbState.mockResolvedValue({ records: [], changes: [] });
     renderPair("/#/pair/CODE123?port=18766");
 
     await waitFor(() => expect(screen.getByTestId("settings-dest")).toBeInTheDocument());
@@ -93,11 +96,14 @@ describe("PairPage safe merge interstitial (A03)", () => {
 
   it("auto-switches without prompting when only untouched golden_3s_demo_v1 records and internal docs exist", async () => {
     const ts = "2026-12-25T10:00:00+08:00";
-    mockPair.readLocalIndexedDbRecords.mockResolvedValue([
-      { id: 1, type: "profile", job_id: null, name: "林沐（样板）", sample_pack: SAMPLE_PACK_TAG, created_at: ts, updated_at: ts },
-      { id: 2, type: "job", job_id: null, company: "字节跳动", title: "后端实习", sample_pack: SAMPLE_PACK_TAG, created_at: ts, updated_at: ts },
-      { id: 3, type: "doc", job_id: null, kind: "note", title: "__offeru_inbox_sync_state__", created_at: ts, updated_at: ts },
-    ]);
+    mockPair.readLocalIndexedDbState.mockResolvedValue({
+      records: [
+        { id: 1, type: "profile", job_id: null, name: "林沐（样板）", sample_pack: SAMPLE_PACK_TAG, created_at: ts, updated_at: ts },
+        { id: 2, type: "job", job_id: null, company: "字节跳动", title: "后端实习", sample_pack: SAMPLE_PACK_TAG, created_at: ts, updated_at: ts },
+        { id: 3, type: "doc", job_id: null, kind: "note", title: "__offeru_inbox_sync_state__", created_at: ts, updated_at: ts },
+      ],
+      changes: [],
+    });
 
     renderPair("/#/pair/CODE_SAMPLE?port=18766");
     await waitFor(() => expect(screen.getByTestId("settings-dest")).toBeInTheDocument());
@@ -121,7 +127,7 @@ describe("PairPage safe merge interstitial (A03)", () => {
       { id: 4, type: "doc", job_id: null, kind: "note", title: "__offeru_inbox_sync_state__", created_at: ts, updated_at: ts },
       { id: 5, type: "job", job_id: null, company: "样板公司", title: "样板岗", sample_pack: SAMPLE_PACK_TAG, created_at: ts, updated_at: ts },
     ];
-    mockPair.readLocalIndexedDbRecords.mockResolvedValue(browserRecords);
+    mockPair.readLocalIndexedDbState.mockResolvedValue({ records: browserRecords, changes: [] });
 
     // Companion starts with 1 SQLite job (#10) and 1 other job (#11) — wait, brief says:
     // "2 jobs + 1 job-linked resume doc -> 3 jobs in companion, remapped job_id FK, 0 overwritten SQLite records"
@@ -221,9 +227,12 @@ describe("PairPage safe merge interstitial (A03)", () => {
 
   it("lets user skip import and switch straight to companion without calling save", async () => {
     const ts = "2026-12-25T10:00:00+08:00";
-    mockPair.readLocalIndexedDbRecords.mockResolvedValue([
-      { id: 1, type: "job", job_id: null, company: "飞书", title: "前端实习", created_at: ts, updated_at: ts },
-    ]);
+    mockPair.readLocalIndexedDbState.mockResolvedValue({
+      records: [
+        { id: 1, type: "job", job_id: null, company: "飞书", title: "前端实习", created_at: ts, updated_at: ts },
+      ],
+      changes: [],
+    });
     const fetchMock = vi.spyOn(globalThis, "fetch");
 
     renderPair("/#/pair/CODE_SKIP?port=18766");
@@ -241,6 +250,71 @@ describe("PairPage safe merge interstitial (A03)", () => {
     await waitFor(() => expect(screen.getByTestId("home-dest")).toBeInTheDocument());
     expect(mockPair.exchangeLitePairCode).toHaveBeenCalledWith("LITE_CODE");
     expect(mockPair.pairLocalBridgeWithCode).not.toHaveBeenCalled();
+  });
+
+  it("re-pairs the requested code and target port on merge even when an earlier bridge session is active on :8766", async () => {
+    const ts = "2026-12-25T10:00:00+08:00";
+    mockPair.bridgeActive.mockReturnValue(true);
+    mockPair.bridgeBase.mockReturnValue("http://127.0.0.1:8766");
+    mockPair.readLocalIndexedDbState.mockResolvedValue({
+      records: [
+        { id: 1, type: "job", job_id: null, company: "米哈游", title: "AI 工程实习", created_at: ts, updated_at: ts },
+      ],
+      changes: [],
+    });
+    mockPair.pairLocalBridgeWithCode.mockImplementationOnce(async (_code, opts) => {
+      mockPair.bridgeBase.mockReturnValue(opts?.base ?? "http://127.0.0.1:8766");
+      mockPair.bridgeActive.mockReturnValue(true);
+    });
+    const fetchUrls: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      fetchUrls.push(url);
+      if (url.endsWith("/api/tools/list")) return new Response(JSON.stringify({ total: 0, items: [] }), { status: 200 });
+      if (url.endsWith("/api/tools/save")) return new Response(JSON.stringify({ record: { id: 42, type: "job" } }), { status: 200 });
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+
+    renderPair("/#/pair/NEW_CODE?port=18768");
+    expect(await screen.findByText(/1 个岗位/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /合并导入到本机伴侣/ }));
+
+    await waitFor(() => expect(screen.getByTestId("settings-dest")).toBeInTheDocument());
+    expect(mockPair.pairLocalBridgeWithCode).toHaveBeenCalledWith("NEW_CODE", { base: "http://127.0.0.1:18768" });
+    expect(fetchUrls.length).toBeGreaterThanOrEqual(2);
+    expect(fetchUrls.every((u) => u.startsWith("http://127.0.0.1:18768/"))).toBe(true);
+    expect(fetchUrls.some((u) => u.includes(":8766"))).toBe(false);
+  });
+
+  it("re-pairs the requested code and target port on skip even when an earlier bridge session is active on :8766", async () => {
+    const ts = "2026-12-25T10:00:00+08:00";
+    mockPair.bridgeActive.mockReturnValue(true);
+    mockPair.bridgeBase.mockReturnValue("http://127.0.0.1:8766");
+    mockPair.readLocalIndexedDbState.mockResolvedValue({
+      records: [
+        { id: 1, type: "job", job_id: null, company: "飞书", title: "前端实习", created_at: ts, updated_at: ts },
+      ],
+      changes: [],
+    });
+
+    renderPair("/#/pair/SKIP_NEW?port=18768");
+    expect(await screen.findByText(/1 个岗位/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /暂不导入，直接切换/ }));
+
+    await waitFor(() => expect(screen.getByTestId("settings-dest")).toBeInTheDocument());
+    expect(mockPair.pairLocalBridgeWithCode).toHaveBeenCalledWith("SKIP_NEW", { base: "http://127.0.0.1:18768" });
+  });
+
+  it("surfaces pairing errors for a new target port instead of silently redirecting via an older active bridge session", async () => {
+    mockPair.bridgeActive.mockReturnValue(true);
+    mockPair.bridgeBase.mockReturnValue("http://127.0.0.1:8766");
+    mockPair.readLocalIndexedDbState.mockResolvedValue({ records: [], changes: [] });
+    mockPair.pairLocalBridgeWithCode.mockRejectedValueOnce(new Error("新端口配对码已失效"));
+
+    renderPair("/#/pair/EXPIRED?port=18768");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("新端口配对码已失效");
+    expect(screen.queryByTestId("settings-dest")).not.toBeInTheDocument();
   });
 });
 

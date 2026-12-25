@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { OfferUMark } from "@/components/brand/OfferUMark";
@@ -19,7 +19,7 @@ import {
   createCompanionToolCaller,
   formatLocalCountsSummary,
   mergeUserRecordsToCompanion,
-  readLocalIndexedDbRecords,
+  readLocalIndexedDbState,
   resolvePairBridgeTarget,
   type LocalRecordCounts,
 } from "@/lib/local/pairMerge";
@@ -39,6 +39,7 @@ export default function PairPage() {
   const [busy, setBusy] = useState(false);
   const [statusText, setStatusText] = useState("");
   const [mergePrompt, setMergePrompt] = useState<MergePrompt | null>(null);
+  const pairedKeyRef = useRef<string | null>(null);
 
   const windowSearch = typeof window !== "undefined" ? window.location.search : "";
   const windowHash = typeof window !== "undefined" ? window.location.hash : "";
@@ -47,9 +48,21 @@ export default function PairPage() {
     [location.search, windowHash, windowSearch],
   );
   const targetBase = bridgeTarget.valid && bridgeTarget.explicit ? bridgeTarget.base : LOCAL_BRIDGE_BASE;
+  const pairRequestKey = `${targetBase}\u0000${code}`;
   const crossOriginWebBridge = isLocalWebRuntime()
     && typeof window !== "undefined"
     && (window.location.origin !== targetBase || bridgeTarget.explicit);
+
+  const isPairedForCurrentTarget = () =>
+    pairedKeyRef.current === pairRequestKey && bridgeActive() && bridgeBase() === targetBase;
+
+  const ensurePairedForTarget = async () => {
+    if (!bridgeTarget.valid) throw new Error(bridgeTarget.error);
+    if (isPairedForCurrentTarget()) return;
+    const baseOption = bridgeTarget.explicit ? { base: bridgeTarget.base } : {};
+    await pairLocalBridgeWithCode(code, baseOption);
+    pairedKeyRef.current = pairRequestKey;
+  };
 
   useEffect(() => {
     let active = true;
@@ -65,20 +78,21 @@ export default function PairPage() {
 
       const baseOption = bridgeTarget.explicit ? { base: bridgeTarget.base } : {};
       void (async () => {
-        const records = await readLocalIndexedDbRecords("offeru-local");
+        const localState = await readLocalIndexedDbState("offeru-local");
         if (!active) return;
-        const classified = classifyLocalRecords(records);
+        const classified = classifyLocalRecords(localState?.records, localState?.changes);
         if (classified.kind === "has_user_data") {
           setMergePrompt({ counts: classified.counts, userRecords: classified.userRecords });
           return;
         }
         await pairLocalBridgeWithCode(code, baseOption);
+        pairedKeyRef.current = pairRequestKey;
         if (!active) return;
         await refreshAll();
         navigate("/settings?section=agent", { replace: true });
       })().catch((cause) => {
         if (!active) return;
-        if (bridgeActive()) {
+        if (pairedKeyRef.current === pairRequestKey && bridgeActive() && bridgeBase() === targetBase) {
           navigate("/settings?section=agent", { replace: true });
           return;
         }
@@ -96,7 +110,7 @@ export default function PairPage() {
       // An already-paired tab reopening an old link just continues.
       .catch(() => (liteToken() ? navigate("/", { replace: true }) : setError("这个链接已失效。在终端重新运行 offeru start 即可。")));
     return () => { active = false; };
-  }, [bridgeTarget, code, crossOriginWebBridge, navigate]);
+  }, [bridgeTarget, code, crossOriginWebBridge, navigate, pairRequestKey, targetBase]);
 
   const handleMergeAndSwitch = async () => {
     if (!mergePrompt || !bridgeTarget.valid || busy) return;
@@ -104,10 +118,7 @@ export default function PairPage() {
     setError("");
     try {
       setStatusText("正在连接本机 OfferU 伴侣…");
-      const baseOption = bridgeTarget.explicit ? { base: bridgeTarget.base } : {};
-      if (!bridgeActive()) {
-        await pairLocalBridgeWithCode(code, baseOption);
-      }
+      await ensurePairedForTarget();
       setStatusText("正在合并导入浏览器本地记录（去重不覆盖）…");
       const callTool = createCompanionToolCaller(bridgeBase(), bridgeHeaders());
       await mergeUserRecordsToCompanion(mergePrompt.userRecords, callTool);
@@ -127,14 +138,11 @@ export default function PairPage() {
     setError("");
     try {
       setStatusText("正在连接本机 OfferU 伴侣…");
-      const baseOption = bridgeTarget.explicit ? { base: bridgeTarget.base } : {};
-      if (!bridgeActive()) {
-        await pairLocalBridgeWithCode(code, baseOption);
-      }
+      await ensurePairedForTarget();
       await refreshAll();
       navigate("/settings?section=agent", { replace: true });
     } catch (cause) {
-      if (bridgeActive()) {
+      if (isPairedForCurrentTarget()) {
         navigate("/settings?section=agent", { replace: true });
         return;
       }
