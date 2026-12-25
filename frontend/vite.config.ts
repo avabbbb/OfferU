@@ -1,9 +1,17 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, searchForWorkspaceRoot } from "vite";
+
+import {
+  FORWARD_REQUEST_HEADERS,
+  FORWARD_RESPONSE_HEADERS,
+  LLM_PROXY_MAX_BODY_BYTES,
+  validateLlmProxyTarget,
+} from "../packages/core/src/llm-proxy-policy";
 
 function resolveGitBuildMeta(): { commit: string; dirty: boolean; timestamp: string } {
   const timestamp = new Date().toISOString();
@@ -91,6 +99,143 @@ function schoolLogoAssetsPlugin() {
   };
 }
 
+function firstHeader(value: string | string[] | undefined): string {
+  return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
+}
+
+function sendProxyJson(res: ServerResponse, status: number, body: unknown): void {
+  res.statusCode = status;
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  res.end(JSON.stringify(body));
+}
+
+async function readProxyBody(req: IncomingMessage, maxBytes: number): Promise<Buffer | null> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = typeof chunk === "string" ? Buffer.from(chunk) : Buffer.from(chunk as Uint8Array);
+    total += buf.byteLength;
+    if (total > maxBytes) return null;
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks);
+}
+
+// Dev-only /llm-proxy relay reusing packages/core's shared policy.
+// Registered strictly in configureServer (never production static build or companion server.ts).
+function devLlmProxyPlugin(env: Record<string, string>) {
+  return {
+    name: "offeru-dev-llm-proxy",
+    configureServer(server: {
+      middlewares: {
+        use: (route: string, fn: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void;
+      };
+    }) {
+      server.middlewares.use("/llm-proxy", (req, res, next) => {
+        const subPath = (req.url || "/").split("?")[0];
+        if (subPath !== "/" && subPath !== "") {
+          next();
+          return;
+        }
+        void (async () => {
+          if ((process.env.LLM_PROXY ?? env.LLM_PROXY) === "off") {
+            sendProxyJson(res, 404, { detail: "模型转发已关闭", code: "unsupported" });
+            return;
+          }
+          const method = (req.method || "").toUpperCase();
+          if (method !== "POST" && method !== "GET") {
+            sendProxyJson(res, 405, { detail: "只支持 POST / GET", code: "invalid" });
+            return;
+          }
+          const origin = firstHeader(req.headers.origin);
+          const host = firstHeader(req.headers.host);
+          const proto = (req.socket as { encrypted?: boolean } | undefined)?.encrypted ? "https:" : "http:";
+          const self = host ? `${proto}//${host}` : "";
+          if (origin && (!self || origin !== self)) {
+            sendProxyJson(res, 403, { detail: "只转发本站页面的请求", code: "forbidden" });
+            return;
+          }
+          const extraHosts = process.env.LLM_PROXY_EXTRA_HOSTS ?? env.LLM_PROXY_EXTRA_HOSTS ?? "";
+          const check = validateLlmProxyTarget(
+            firstHeader(req.headers["x-offeru-llm-url"]),
+            method,
+            extraHosts,
+            { allowLoopbackHttp: true },
+          );
+          if (!check.ok) {
+            sendProxyJson(res, check.status, { detail: check.detail, code: check.code });
+            return;
+          }
+          const contentLength = Number(firstHeader(req.headers["content-length"]) || 0);
+          if (contentLength > LLM_PROXY_MAX_BODY_BYTES) {
+            sendProxyJson(res, 413, { detail: "请求体太大", code: "invalid" });
+            return;
+          }
+          let body: Uint8Array | undefined;
+          if (method === "POST") {
+            const raw = await readProxyBody(req, LLM_PROXY_MAX_BODY_BYTES);
+            if (raw === null) {
+              sendProxyJson(res, 413, { detail: "请求体太大", code: "invalid" });
+              return;
+            }
+            body = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+          }
+
+          const headers = new Headers();
+          for (const name of FORWARD_REQUEST_HEADERS) {
+            const value = firstHeader(req.headers[name]);
+            if (value) headers.set(name, value);
+          }
+          const controller = new AbortController();
+          const onClose = () => {
+            if (!res.writableEnded) controller.abort();
+          };
+          res.once("close", onClose);
+          try {
+            const upstream = await fetch(check.target.toString(), {
+              method,
+              headers,
+              body: body as BodyInit | undefined,
+              redirect: "manual",
+              signal: controller.signal,
+            });
+            res.statusCode = upstream.status;
+            res.setHeader("Cache-Control", "no-store");
+            res.setHeader("X-Accel-Buffering", "no");
+            for (const name of FORWARD_RESPONSE_HEADERS) {
+              const value = upstream.headers.get(name);
+              if (value) res.setHeader(name, value);
+            }
+            if (!upstream.body) {
+              res.end();
+              return;
+            }
+            const reader = upstream.body.getReader();
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value) res.write(Buffer.from(value));
+            }
+            res.end();
+          } catch (cause) {
+            if (!res.headersSent) {
+              sendProxyJson(res, 502, {
+                detail: `模型转发失败：${cause instanceof Error ? cause.message : String(cause)}`,
+                code: "upstream_error",
+              });
+            } else {
+              res.end();
+            }
+          } finally {
+            res.removeListener("close", onClose);
+          }
+        })();
+      });
+    },
+  };
+}
+
 function classifyFrontendTestLanes(srcRoot: string): {
   nodeLane: string[];
   isolatedNodeLane: string[];
@@ -138,7 +283,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     base: "./",
-    plugins: [reactionCatalogPlugin(__dirname), schoolLogoAssetsPlugin(), react()],
+    plugins: [reactionCatalogPlugin(__dirname), schoolLogoAssetsPlugin(), devLlmProxyPlugin(env), react()],
     resolve: {
       alias: {
         "@": path.resolve(__dirname, "src"),
