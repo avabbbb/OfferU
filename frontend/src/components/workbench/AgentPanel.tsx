@@ -64,6 +64,7 @@ import {
 } from "@/lib/api";
 import { configApi } from "@/lib/configApi";
 import { AGENT_COMPOSE_EVENT, drainAgentCompose } from "@/lib/agentCompose";
+import { subscribeAgentDialog } from "@/lib/agentDialogBus";
 import type { ToolExecutionState } from "@/lib/embeddedAgentStream";
 import { safeClientErrorMessage } from "@/lib/safe-error";
 import { AgentConnectionStatus } from "./AgentConnectionPanel";
@@ -412,9 +413,45 @@ type AgentPanelProps = {
   onToggleDock?: () => void;
 };
 
+function useAgentDialogState() {
+  const [skillHubOpen, setSkillHubOpen] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  useEffect(() => {
+    return subscribeAgentDialog((kind) => {
+      if (kind === "memory") {
+        setSkillHubOpen(false);
+        setMemoryOpen(true);
+      } else {
+        setMemoryOpen(false);
+        setSkillHubOpen(true);
+      }
+    });
+  }, []);
+  return { skillHubOpen, setSkillHubOpen, memoryOpen, setMemoryOpen };
+}
+
+function ShowcaseAgentPanel() {
+  const { skillHubOpen, setSkillHubOpen, memoryOpen, setMemoryOpen } = useAgentDialogState();
+  return (
+    <>
+      <DemoAgentPanel />
+      {skillHubOpen && (
+        <AgentSkillHub
+          open
+          onOpenChange={setSkillHubOpen}
+          permissionMode="edit"
+          onPermissionModeChange={() => undefined}
+          onTry={() => undefined}
+        />
+      )}
+      {memoryOpen && <AgentMemoryDialog open onOpenChange={setMemoryOpen} />}
+    </>
+  );
+}
+
 export function AgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps = {}) {
   const bridge = useSyncExternalStore(subscribeBridge, getBridgeState, getBridgeState);
-  return SHOWCASE && !bridge.active ? <DemoAgentPanel /> : <BackendAgentPanel onClose={onClose} docked={docked} onToggleDock={onToggleDock} />;
+  return SHOWCASE && !bridge.active ? <ShowcaseAgentPanel /> : <BackendAgentPanel onClose={onClose} docked={docked} onToggleDock={onToggleDock} />;
 }
 
 function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
@@ -473,8 +510,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
   const effectivePermissionModeRef = useRef(effectivePermissionMode);
   effectivePermissionModeRef.current = effectivePermissionMode;
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
-  const [skillHubOpen, setSkillHubOpen] = useState(false);
-  const [memoryOpen, setMemoryOpen] = useState(false);
+  const { skillHubOpen, setSkillHubOpen, memoryOpen, setMemoryOpen } = useAgentDialogState();
   const modelCatalog = useModelCatalog(modelMenuOpen);
   const { data: jobsList } = useTool<{ items: Job[] }>("list", { type: "job" });
   const jobLabels = useMemo(() => {

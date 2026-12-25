@@ -24,6 +24,7 @@ import {
   type AgentRunResponse,
 } from "@/lib/api";
 import { configApi } from "@/lib/configApi";
+import { consumePendingAgentDialog, resetAgentDialogBus } from "@/lib/agentDialogBus";
 import { ContextUsageRing } from "@/components/ui/agent/ContextUsageRing";
 import { OfferULogo } from "@/components/brand/OfferULogo";
 import { OfferURoutes } from "@/vite/OfferURoutes";
@@ -91,6 +92,7 @@ function LocationProbe() {
 
 beforeEach(() => {
   window.localStorage.clear();
+  resetAgentDialogBus();
   vi.restoreAllMocks();
   Element.prototype.scrollTo = vi.fn();
 
@@ -131,6 +133,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetAgentDialogBus();
   cleanup();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -221,19 +224,19 @@ describe("A11 · ContextUsageRing hides zero-token usage", () => {
 });
 
 describe("A06 · real /memory and /skills routes and honest tooltips", () => {
-  it("redirects /memory to /profile", async () => {
+  it("stays at /memory and queues the memory dialog instead of redirecting to /profile", async () => {
     render(
       <MemoryRouter initialEntries={["/memory"]}>
         <OfferURoutes />
         <LocationProbe />
       </MemoryRouter>,
     );
-    expect(await screen.findByTestId("mock-profile-page")).toBeTruthy();
-    expect(screen.getByTestId("location-probe").textContent).toBe("/profile");
+    expect(await screen.findByTestId("memory-route-page")).toBeTruthy();
+    expect(screen.getByTestId("location-probe").textContent).toBe("/memory");
+    expect(consumePendingAgentDialog()).toBe("memory");
   });
 
-  it("renders the real Skill Hub on /skills in normal mode and stays at /skills", async () => {
-    vi.spyOn(careerOsApi, "rsiOverview").mockResolvedValue({ skills: [], feedbacks: [] } as never);
+  it("stays at /skills and queues the skills dialog without inline SkillHubPanel", async () => {
     render(
       <SWRConfig value={{ provider: () => new Map() }}>
         <MemoryRouter initialEntries={["/skills"]}>
@@ -242,17 +245,17 @@ describe("A06 · real /memory and /skills routes and honest tooltips", () => {
         </MemoryRouter>
       </SWRConfig>,
     );
-    expect(await screen.findByTestId("skill-hub-panel", {}, { timeout: 5000 })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Skill Hub" })).toBeTruthy();
-    expect(screen.getByText("我的求职专长（Specialties）")).toBeTruthy();
+    expect(await screen.findByTestId("skills-route-page")).toBeTruthy();
+    expect(screen.queryByTestId("skill-hub-panel")).toBeNull();
     expect(screen.getByTestId("location-probe").textContent).toBe("/skills");
+    expect(consumePendingAgentDialog()).toBe("skills");
   });
 
-  it("renders the real Skill Hub on /skills in SHOWCASE mode too", async () => {
+  it("stays at /skills and queues the skills dialog in SHOWCASE mode too", async () => {
     vi.resetModules();
     vi.stubEnv("VITE_SHOWCASE", "true");
-    const apiMod = await import("@/lib/api");
-    vi.spyOn(apiMod.careerOsApi, "rsiOverview").mockResolvedValue({ skills: [], feedbacks: [] } as never);
+    const busMod = await import("@/lib/agentDialogBus");
+    busMod.resetAgentDialogBus();
     const { OfferURoutes: ShowcaseRoutes } = await import("@/vite/OfferURoutes");
     render(
       <SWRConfig value={{ provider: () => new Map() }}>
@@ -262,9 +265,10 @@ describe("A06 · real /memory and /skills routes and honest tooltips", () => {
         </MemoryRouter>
       </SWRConfig>,
     );
-    expect(await screen.findByTestId("skill-hub-panel", {}, { timeout: 5000 })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Skill Hub" })).toBeTruthy();
+    expect(await screen.findByTestId("skills-route-page")).toBeTruthy();
+    expect(screen.queryByTestId("skill-hub-panel")).toBeNull();
     expect(screen.getByTestId("location-probe").textContent).toBe("/skills");
+    expect(busMod.consumePendingAgentDialog()).toBe("skills");
   });
 
   it("uses clear dual-mode slash command tooltips on AgentPanel header buttons", async () => {
