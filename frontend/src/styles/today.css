@@ -289,6 +289,7 @@ a.ou-agenda-title:hover { text-decoration: underline; text-underline-offset: 0.2
 .ou-triage-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ou-space-2); padding-top: var(--ou-space-2); border-top: var(--ou-border-dashed); }
 .ou-triage-saved { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ou-space-2); }
 .ou-triage-saved-label { display: inline-flex; align-items: center; gap: var(--ou-space-1); font-size: var(--ou-type-sm); font-weight: 600; color: var(--ou-tone-green-text); }
+.ou-guidance-raw { padding: var(--ou-space-2) var(--ou-space-3); border-radius: var(--ou-radius-control); background: var(--ou-bg-control); font-size: var(--ou-type-xs); line-height: 1.25rem; color: var(--ou-text-secondary); overflow-wrap: anywhere; }
 .ou-empty-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ou-space-4); margin-top: var(--ou-space-8); text-align: left; }
 .ou-empty-step { display: flex; flex-direction: column; align-items: flex-start; gap: var(--ou-space-2); padding: var(--ou-space-6) var(--ou-space-4) var(--ou-space-3); border: var(--ou-border-ink); border-radius: var(--ou-radius-panel); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-shadow-ink-sm); }
 .ou-empty-step-t { display: flex; align-items: center; gap: var(--ou-space-2); font-size: var(--ou-type-body); font-weight: 700; line-height: 1.5rem; color: var(--ou-text-primary); }

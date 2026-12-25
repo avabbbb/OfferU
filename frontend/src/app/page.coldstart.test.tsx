@@ -64,6 +64,7 @@ vi.mock("@/lib/core", async (importOriginal) => {
 
 import TodayPage from "./page";
 import { agentChanges } from "@/components/today/AgentDoneList";
+import { classifyColdStartInput } from "@/components/today/coldStartInput";
 
 const EMPTY_OVERVIEW: Overview = {
   today: "2026-12-24",
@@ -378,6 +379,216 @@ describe("A05: TodayEmpty multi-line IME-safe composer & zero-key instant triage
     expect((saveBtn as HTMLButtonElement).disabled).toBe(false);
     expect(within(thirdCard).queryByRole("link", { name: /查看岗位/ })).toBeNull();
     expect(within(thirdCard).queryByRole("alert")).toBeNull();
+  });
+
+  it("classifies bare URLs, short conversational intents, and JD text accurately", () => {
+    expect(classifyColdStartInput("https://example.com/job/1")).toBe("url");
+    expect(classifyColdStartInput("  http://jobs.bytedance.com/campus/position/123?a=1  ")).toBe("url");
+    expect(classifyColdStartInput("我想找实习")).toBe("intent");
+    expect(classifyColdStartInput("帮我找后端工作")).toBe("intent");
+    expect(classifyColdStartInput("怎么准备面试")).toBe("intent");
+    expect(classifyColdStartInput("我想找一份要求不高的实习")).toBe("intent");
+    expect(classifyColdStartInput("实习怎么谈薪资？")).toBe("intent");
+    expect(classifyColdStartInput(MULTILINE_JD)).toBe("jd");
+    expect(classifyColdStartInput("后端开发实习生 要求：熟悉 Go 每周4天 工作地点杭州")).toBe("jd");
+    expect(classifyColdStartInput("Java 后端开发 薪资 25k-40k")).toBe("jd");
+    expect(classifyColdStartInput("https://example.com/job/1\n岗位要求：熟悉 TypeScript")).toBe("jd");
+    expect(classifyColdStartInput("这是一段超过四十个字符的单行岗位描述内容包含平台开发与微服务架构优化以及分布式缓存实践经验")).toBe("jd");
+  });
+
+  it("shows inline URL guidance card for bare URL without calling instantTriage or scoring as JD", async () => {
+    renderToday();
+    const textarea = screen.getByTestId("home-agent-composer").querySelector("textarea")!;
+    fireEvent.change(textarea, { target: { value: "https://example.com/job/1" } });
+    fireEvent.keyDown(textarea, { key: "Enter", code: "Enter" });
+
+    const card = await screen.findByTestId("coldstart-url-guidance");
+    expect(mocks.instantTriage).not.toHaveBeenCalled();
+    expect(mocks.composeToAgent).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("instant-triage-card")).toBeNull();
+    expect(card.textContent).toMatch(/CORS|跨域/);
+    expect(card.textContent).toContain("插件");
+    const jobsLink = within(card).getByRole("link", { name: /去岗位页/ });
+    expect(jobsLink.getAttribute("href")).toBe("/jobs");
+  });
+
+  it("shows inline intent guidance card for '我想找实习' without calling instantTriage or faking JD scores", async () => {
+    renderToday();
+    const textarea = screen.getByTestId("home-agent-composer").querySelector("textarea")!;
+    fireEvent.change(textarea, { target: { value: "我想找实习" } });
+    fireEvent.keyDown(textarea, { key: "Enter", code: "Enter" });
+
+    const card = await screen.findByTestId("coldstart-intent-guidance");
+    expect(mocks.instantTriage).not.toHaveBeenCalled();
+    expect(mocks.composeToAgent).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("instant-triage-card")).toBeNull();
+    const modelLink = within(card).getByRole("link", { name: /去配置 AI 模型与 Agent 对话/ });
+    expect(modelLink.getAttribute("href")).toBe("/settings?section=models");
+
+    fireEvent.click(within(card).getByRole("button", { name: /改贴一段岗位 JD 秒测匹配度/ }));
+    expect(screen.queryByTestId("coldstart-intent-guidance")).toBeNull();
+  });
+
+  it("does not yank user back to TodayEmpty when an in-flight save resolves after clicking close (onEnterToday)", async () => {
+    let resolveSecondSave!: (value: unknown) => void;
+    const secondSavePromise = new Promise((resolve) => {
+      resolveSecondSave = resolve;
+    });
+
+    mocks.write.mockResolvedValueOnce({ record: { id: 41 }, change_id: 1, existed: false });
+    mocks.write.mockImplementationOnce(() => secondSavePromise);
+
+    const { rerender } = renderToday();
+    const textarea = screen.getByTestId("home-agent-composer").querySelector("textarea")!;
+
+    // Save job #1 so showEnterToday=true.
+    fireEvent.change(textarea, { target: { value: MULTILINE_JD } });
+    fireEvent.keyDown(textarea, { key: "Enter", code: "Enter" });
+    const firstCard = await screen.findByTestId("instant-triage-card");
+    fireEvent.click(within(firstCard).getByRole("button", { name: "存为岗位" }));
+    await within(firstCard).findByText("已存为岗位");
+
+    // Overview now has job #1 persisted, user is still on TodayEmpty via holdEmpty.
+    mocks.overview = {
+      ...EMPTY_OVERVIEW,
+      stage: "preparing",
+      jobs: { ...EMPTY_OVERVIEW.jobs, saved: 1 },
+    };
+    rerender(
+      <MemoryRouter>
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <TodayPage />
+        </SWRConfig>
+      </MemoryRouter>,
+    );
+
+    // Triage job #2 and start save #2 (stays in flight).
+    mocks.instantTriage.mockResolvedValueOnce({
+      ...SAMPLE_TRIAGE,
+      company: "米哈游",
+      title: "Agent Infra 实习生",
+      saved_job_id: null,
+      duplicate_job_id: null,
+    });
+    fireEvent.change(textarea, { target: { value: "【米哈游】Agent Infra 实习生\n上海" } });
+    fireEvent.keyDown(textarea, { key: "Enter", code: "Enter" });
+    await waitFor(() => {
+      expect(screen.getByTestId("instant-triage-card").textContent).toContain("米哈游");
+    });
+    const secondCard = screen.getByTestId("instant-triage-card");
+    fireEvent.click(within(secondCard).getByRole("button", { name: "存为岗位" }));
+
+    // User clicks × (close with showEnterToday=true) while save #2 is still in flight.
+    fireEvent.click(within(secondCard).getByRole("button", { name: "收起初筛结果" }));
+    expect(await screen.findByTestId("hark-home-workspace")).toBeTruthy();
+
+    // Save #2 resolves AFTER exiting TodayEmpty: user MUST remain in hark-home-workspace.
+    resolveSecondSave({ record: { id: 42 }, change_id: 2, existed: false });
+    await waitFor(() => expect(mocks.refreshAll).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId("hark-home-workspace")).toBeTruthy();
+    expect(screen.queryByTestId("today-empty")).toBeNull();
+  });
+
+  it("does not yank user back to TodayEmpty when an in-flight save resolves after clicking sample workspace (onSeeded)", async () => {
+    let resolveSave!: (value: unknown) => void;
+    mocks.write.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveSave = resolve;
+      }),
+    );
+    mocks.seedSampleWorkspace.mockImplementationOnce(async () => {
+      mocks.overview = {
+        ...EMPTY_OVERVIEW,
+        stage: "interviewing",
+        jobs: { ...EMPTY_OVERVIEW.jobs, saved: 2, applied: 1, test: 1 },
+      };
+      return { seeded: true };
+    });
+
+    renderToday();
+    const textarea = screen.getByTestId("home-agent-composer").querySelector("textarea")!;
+    fireEvent.change(textarea, { target: { value: MULTILINE_JD } });
+    fireEvent.keyDown(textarea, { key: "Enter", code: "Enter" });
+
+    const card = await screen.findByTestId("instant-triage-card");
+    fireEvent.click(within(card).getByRole("button", { name: "存为岗位" }));
+
+    // Load sample workspace while save is still pending.
+    fireEvent.click(screen.getByTestId("today-load-sample"));
+    expect(await screen.findByTestId("hark-home-workspace")).toBeTruthy();
+
+    // In-flight save resolves afterwards: must NOT pull user back to blank TodayEmpty.
+    resolveSave({ record: { id: 42 }, change_id: 1, existed: false });
+    await waitFor(() => expect(mocks.refreshAll).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId("hark-home-workspace")).toBeTruthy();
+    expect(screen.queryByTestId("today-empty")).toBeNull();
+  });
+
+  it("keeps holdEmpty active when save #1 rejects after overlapping save #2 has started", async () => {
+    let rejectFirstSave!: (err: Error) => void;
+    let resolveSecondSave!: (value: unknown) => void;
+    mocks.write.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => {
+        rejectFirstSave = reject;
+      }),
+    );
+    mocks.write.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveSecondSave = resolve;
+      }),
+    );
+
+    const { rerender } = renderToday();
+    const textarea = screen.getByTestId("home-agent-composer").querySelector("textarea")!;
+
+    // Start save #1 (remains pending).
+    fireEvent.change(textarea, { target: { value: MULTILINE_JD } });
+    fireEvent.keyDown(textarea, { key: "Enter", code: "Enter" });
+    const firstCard = await screen.findByTestId("instant-triage-card");
+    fireEvent.click(within(firstCard).getByRole("button", { name: "存为岗位" }));
+
+    // Triage JD #2 (unmounts card #1 while save #1 is pending) and start save #2.
+    mocks.instantTriage.mockResolvedValueOnce({
+      ...SAMPLE_TRIAGE,
+      company: "米哈游",
+      title: "AI 工具链实习生",
+      saved_job_id: null,
+      duplicate_job_id: null,
+    });
+    fireEvent.change(textarea, { target: { value: "【米哈游】AI 工具链实习生\n上海" } });
+    fireEvent.keyDown(textarea, { key: "Enter", code: "Enter" });
+    await waitFor(() => {
+      expect(screen.getByTestId("instant-triage-card").textContent).toContain("米哈游");
+    });
+    const secondCard = screen.getByTestId("instant-triage-card");
+    fireEvent.click(within(secondCard).getByRole("button", { name: "存为岗位" }));
+
+    // Simulate overview flipping to jobCount=1 while save #2 is still in flight.
+    mocks.overview = {
+      ...EMPTY_OVERVIEW,
+      stage: "preparing",
+      jobs: { ...EMPTY_OVERVIEW.jobs, saved: 1 },
+    };
+    rerender(
+      <MemoryRouter>
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <TodayPage />
+        </SWRConfig>
+      </MemoryRouter>,
+    );
+
+    // Save #1 fails AFTER save #2 started: savingCount must drop 2 -> 1 (NOT false), keeping Card #2 mounted!
+    rejectFirstSave(new Error("网络波动"));
+    await waitFor(() => {
+      expect(screen.getByTestId("instant-triage-card").textContent).toContain("米哈游");
+    });
+    expect(screen.queryByTestId("hark-home-workspace")).toBeNull();
+
+    // Save #2 finishes cleanly.
+    resolveSecondSave({ record: { id: 99 }, change_id: 2, existed: false });
+    const updatedCard = await screen.findByTestId("instant-triage-card");
+    expect(await within(updatedCard).findByText("已存为岗位")).toBeTruthy();
+    expect(within(updatedCard).getByRole("link", { name: /查看岗位/ }).getAttribute("href")).toBe("/jobs/99");
   });
 });
 
