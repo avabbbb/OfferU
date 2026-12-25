@@ -3,6 +3,7 @@
 // request from inside a real headless Chromium page via the shared pool.
 
 import {
+  jobUrlKey,
   sourceDefinition,
   type AcquisitionRunContext,
   type AdapterFetchInput,
@@ -10,6 +11,7 @@ import {
   type HireCategory,
   type JobSourceAdapter,
   type RawJob,
+  type TenantHealth,
 } from "@offeru/core";
 
 import type { BrowserPool } from "../browser/pool";
@@ -21,6 +23,7 @@ const MAX_PAGES_PER_TENANT = 3;
 const REQUEST_TIMEOUT_MS = 20_000;
 const REQUEST_INTERVAL_MS = 300;
 const RETRY_DELAYS_MS = [600, 1_800];
+const TENANT_COOLDOWN_MS = 15 * 60_000;
 
 type FeishuRef = { id?: string; name?: string; parent?: FeishuRef | null };
 type FeishuJob = {
@@ -40,7 +43,7 @@ type FeishuResponse = {
 };
 
 export interface FeishuAdapterOptions {
-  tenants?: FeishuTenant[];
+  tenants?: FeishuTenant[] | (() => FeishuTenant[]);
   fetch?: typeof fetch;
   browserPool?: BrowserPool | null;
   sleep?: (ms: number) => Promise<void>;
@@ -52,9 +55,56 @@ export interface FeishuAdapterOptions {
 }
 
 class SignatureWallError extends Error {}
+class RateLimitError extends Error {}
+
+type FeishuCursorEntry = {
+  index?: number;
+  slug?: string;
+  page?: number;
+  row?: number;
+  done?: boolean;
+};
+
+type FeishuCursor = {
+  v?: number;
+  source?: string;
+  tenants?: FeishuCursorEntry[];
+};
+
+type FeishuTenantState = {
+  index: number;
+  tenant: FeishuTenant;
+  key: string;
+  page: number;
+  pageLoaded: boolean;
+  resumeRow: number;
+  rows: FeishuJob[];
+  rowIndex: number;
+  reachedEnd: boolean;
+  listDone: boolean;
+  rawRows: number;
+  hadSuccess: boolean;
+  started: boolean;
+  failed: boolean;
+  skipped: boolean;
+  health: TenantHealth | null;
+  zeroRowsWarned: boolean;
+};
+
+type Outcome = "item" | "done" | "failed" | "timeout";
 
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
+}
+
+function errorMessage(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+function isRateLimitError(cause: unknown): boolean {
+  if (cause instanceof RateLimitError) return true;
+  const message = errorMessage(cause);
+  return /\b429\b/.test(message) || /限流|rate.?limit/i.test(message);
 }
 
 function hireTypeOf(name: string): HireCategory {
@@ -77,6 +127,57 @@ function sleepDefault(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function clampInt(value: unknown, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : fallback;
+}
+
+function parseCursor(raw: string | null | undefined): FeishuCursor | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" ? parsed as FeishuCursor : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readHealth(ctx: AcquisitionRunContext, key: string): Promise<TenantHealth | null> {
+  if (!ctx.tenant_health) return null;
+  try {
+    return await ctx.tenant_health.get(key);
+  } catch {
+    return null;
+  }
+}
+
+async function writeHealth(ctx: AcquisitionRunContext, health: TenantHealth): Promise<void> {
+  if (!ctx.tenant_health) return;
+  try {
+    await ctx.tenant_health.put(health);
+  } catch {
+    // Persistence failure must not break collection.
+  }
+}
+
+function cooldownActive(health: TenantHealth | null): boolean {
+  const until = health?.cooldown_until;
+  if (!until) return false;
+  const ms = Date.parse(until);
+  return Number.isFinite(ms) && ms > Date.now();
+}
+
+function isKnownCandidate(ctx: AcquisitionRunContext, job: RawJob): boolean {
+  const keys = ctx.known_keys;
+  if (!keys || keys.size === 0) return false;
+  const urlKey = jobUrlKey(job.url);
+  if (urlKey && keys.has(urlKey)) return true;
+  const sourceJobId = job.source_job_id ?? "";
+  if (sourceJobId && keys.has(`${job.source}:${sourceJobId}`)) return true;
+  if (sourceJobId && keys.has(sourceJobId)) return true;
+  return false;
+}
+
 export class FeishuAdapter implements JobSourceAdapter {
   readonly id = "feishu" as const;
   readonly label = "飞书招聘";
@@ -89,7 +190,7 @@ export class FeishuAdapter implements JobSourceAdapter {
   private readonly maxPagesPerTenant: number;
   private readonly requestTimeoutMs: number;
   private readonly requestIntervalMs: number;
-  private readonly tenants: FeishuTenant[];
+  private readonly tenants: FeishuTenant[] | (() => FeishuTenant[]);
   private lastRequestAt = 0;
 
   constructor(options: FeishuAdapterOptions = {}) {
@@ -103,8 +204,17 @@ export class FeishuAdapter implements JobSourceAdapter {
     this.requestIntervalMs = Math.max(0, options.requestIntervalMs ?? REQUEST_INTERVAL_MS);
   }
 
+  private resolveTenants(): FeishuTenant[] {
+    try {
+      const value = typeof this.tenants === "function" ? this.tenants() : this.tenants;
+      return Array.isArray(value) ? [...value] : [];
+    } catch {
+      return [];
+    }
+  }
+
   ready(): boolean {
-    return this.tenants.length > 0;
+    return this.resolveTenants().length > 0;
   }
 
   async fetch(input: AdapterFetchInput, ctx: AcquisitionRunContext): Promise<AdapterFetchResult> {
@@ -113,67 +223,297 @@ export class FeishuAdapter implements JobSourceAdapter {
     const items: RawJob[] = [];
     const seen = new Set<string>();
     const skippedCities = new Set<string>();
+    const tenants = this.resolveTenants();
+    if (!tenants.length) {
+      return { status: "failed", items: [], warnings, error: "没有可用的飞书租户" };
+    }
+
+    const cursor = parseCursor(input.cursor);
+    const states: FeishuTenantState[] = tenants.map((tenant, index) => ({
+      index,
+      tenant,
+      key: `feishu:${tenant.slug}`,
+      page: 0,
+      pageLoaded: false,
+      resumeRow: 0,
+      rows: [],
+      rowIndex: 0,
+      reachedEnd: false,
+      listDone: false,
+      rawRows: 0,
+      hadSuccess: false,
+      started: false,
+      failed: false,
+      skipped: false,
+      health: null,
+      zeroRowsWarned: false,
+    }));
+
+    if (cursor?.tenants?.length) {
+      for (const state of states) {
+        const entry = cursor.tenants.find((item) => item.slug === state.tenant.slug) ?? cursor.tenants[state.index];
+        if (!entry) continue;
+        if (entry.done) {
+          state.listDone = true;
+          continue;
+        }
+        state.page = clampInt(entry.page, 0);
+        state.resumeRow = clampInt(entry.row, 0);
+        state.pageLoaded = false;
+        state.rowIndex = 0;
+      }
+    }
+
     let attempted = 0;
     let failed = 0;
+    let skippedCooldown = 0;
+    let timedOut = false;
+    const deadlineReached = (): boolean => {
+      const deadlineAt = ctx.deadline_at;
+      return typeof deadlineAt === "number" && Number.isFinite(deadlineAt) && Date.now() >= deadlineAt;
+    };
 
-    for (const tenant of this.tenants) {
-      if (ctx.signal?.aborted) throw new Error("采集已取消");
-      attempted += 1;
-      try {
-        let collected = 0;
-        for (let page = 0; page < this.maxPagesPerTenant; page += 1) {
-          await this.pace();
-          const payload = await this.search(tenant, page, ctx.signal);
-          const rows = Array.isArray(payload.data?.job_post_list) ? payload.data!.job_post_list! : [];
-          for (const row of rows) {
-            const id = text(row.id);
-            if (!id) continue;
-            const scopedId = `${tenant.slug}:${id}`;
-            if (seen.has(scopedId)) continue;
-            const mapped = this.toRaw(tenant, row, id);
-            if (!mapped) continue;
-            if (keywords.length && !this.matchesKeyword(mapped, keywords)) continue;
-            if (input.location) {
-              if (!mapped.location) {
-                skippedCities.add(scopedId);
-                continue;
-              }
-              if (!this.cityMatches(mapped.location, input.location)) continue;
-            }
-            seen.add(scopedId);
-            items.push(mapped);
-            collected += 1;
-            if (items.length >= input.max_results) break;
-          }
-          const total = Number(payload.data?.count ?? 0);
-          const exhausted = rows.length < this.pageSize
-            || (Number.isFinite(total) && total > 0 && (page + 1) * this.pageSize >= total);
-          if (items.length >= input.max_results || !rows.length || exhausted) break;
-        }
-      } catch (cause) {
-        failed += 1;
-        const message = cause instanceof Error ? cause.message : String(cause);
-        warnings.push(`${tenant.name}（${tenant.slug}）采集失败：${message}`.slice(0, 200));
+    for (const state of states) {
+      state.health = await readHealth(ctx, state.key);
+      if (cooldownActive(state.health)) {
+        state.skipped = true;
+        skippedCooldown += 1;
+        warnings.push(`${state.tenant.name}（${state.tenant.slug}）处于冷却中，本次跳过`.slice(0, 300));
       }
-      if (items.length >= input.max_results) break;
+    }
+
+    const isActive = (state: FeishuTenantState): boolean =>
+      !state.failed && !state.skipped && !state.listDone;
+
+    while (items.length < input.max_results) {
+      if (!states.some(isActive)) break;
+      for (const state of states) {
+        if (items.length >= input.max_results) break;
+        if (!isActive(state)) continue;
+        if (deadlineReached()) {
+          timedOut = true;
+          break;
+        }
+        if (ctx.signal?.aborted) throw new Error("采集已取消");
+        if (!state.started) {
+          state.started = true;
+          attempted += 1;
+        }
+        const outcome = await this.advanceTenant(state, {
+          input,
+          ctx,
+          keywords,
+          seen,
+          skippedCities,
+          warnings,
+          items,
+          deadlineReached,
+        });
+        if (outcome === "timeout") {
+          timedOut = true;
+          break;
+        }
+        if (outcome === "failed") failed += 1;
+      }
+      if (timedOut || items.length >= input.max_results) break;
+      if (!states.some(isActive)) break;
+    }
+
+    for (const state of states) {
+      if (state.hadSuccess && !state.failed && !state.skipped && state.rawRows === 0 && !state.zeroRowsWarned) {
+        state.zeroRowsWarned = true;
+        warnings.push(`${state.tenant.name}（${state.tenant.slug}）返回 0 条岗位`);
+      }
+    }
+    for (const state of states) {
+      if (state.health && state.hadSuccess && !state.failed && !state.skipped) {
+        const reset: TenantHealth = {
+          key: state.key,
+          failures: 0,
+          cooldown_until: null,
+          last_error: "",
+          updated_at: new Date().toISOString(),
+        };
+        state.health = reset;
+        await writeHealth(ctx, reset);
+      }
     }
 
     if (skippedCities.size > 0) {
       warnings.push(`飞书列表未返回城市信息，已跳过 ${skippedCities.size} 条无法确认城市的岗位`);
     }
     const sliced = items.slice(0, input.max_results);
+
+    if (timedOut) {
+      warnings.push(`采集超时：已到达本次采集时间上限，提前返回 ${sliced.length} 条岗位`);
+      return {
+        status: "partial",
+        items: sliced,
+        warnings,
+        cursor: this.serializeCursor(states),
+        has_more: true,
+      };
+    }
+    if (cursor && attempted === 0 && states.length > 0
+      && states.every((state) => state.listDone && !state.failed && !state.skipped)) {
+      return { status: "completed", items: [], warnings, cursor: null };
+    }
     if (!attempted) {
-      return { status: "failed", items: [], warnings, error: "没有可用的飞书租户" };
+      return {
+        status: "failed",
+        items: [],
+        warnings,
+        error: skippedCooldown > 0 && skippedCooldown === states.length
+          ? "所有飞书租户均处于冷却中"
+          : "没有可用的飞书租户",
+      };
     }
     if (!sliced.length && failed === attempted) {
       return { status: "failed", items: [], warnings, error: warnings.join("；").slice(0, 400) || "飞书采集失败" };
     }
     return {
-      status: failed > 0 ? "partial" : "completed",
+      status: failed > 0 || skippedCooldown > 0 ? "partial" : "completed",
       items: sliced,
       warnings,
       cursor: null,
     };
+  }
+
+  private async advanceTenant(
+    state: FeishuTenantState,
+    params: {
+      input: AdapterFetchInput;
+      ctx: AcquisitionRunContext;
+      keywords: string[];
+      seen: Set<string>;
+      skippedCities: Set<string>;
+      warnings: string[];
+      items: RawJob[];
+      deadlineReached: () => boolean;
+    },
+  ): Promise<Outcome> {
+    while (!state.listDone) {
+      if (!state.pageLoaded) {
+        if (state.page >= this.maxPagesPerTenant) {
+          state.listDone = true;
+          return "done";
+        }
+        if (params.deadlineReached()) return "timeout";
+        if (params.ctx.signal?.aborted) throw new Error("采集已取消");
+        await this.pace();
+        let payload: FeishuResponse;
+        try {
+          payload = await this.search(state.tenant, state.page, params.ctx.signal);
+        } catch (cause) {
+          if (params.ctx.signal?.aborted) throw new Error("采集已取消");
+          await this.markFailure(state, cause, params.ctx, params.warnings);
+          return "failed";
+        }
+        state.hadSuccess = true;
+        const rows = Array.isArray(payload.data?.job_post_list) ? payload.data!.job_post_list! : [];
+        state.rows = rows;
+        state.pageLoaded = true;
+        state.rowIndex = Math.min(state.resumeRow, rows.length);
+        state.resumeRow = 0;
+        state.rawRows += rows.length;
+        const total = Number(payload.data?.count ?? 0);
+        state.reachedEnd = rows.length < this.pageSize
+          || (Number.isFinite(total) && total > 0 && (state.page + 1) * this.pageSize >= total);
+      }
+
+      if (state.rowIndex >= state.rows.length) {
+        if (state.reachedEnd) {
+          state.listDone = true;
+          return "done";
+        }
+        state.page += 1;
+        state.pageLoaded = false;
+        state.rows = [];
+        state.rowIndex = 0;
+        continue;
+      }
+
+      const row = state.rows[state.rowIndex];
+      state.rowIndex += 1;
+      const id = text(row.id);
+      if (!id) continue;
+      const scopedId = `${state.tenant.slug}:${id}`;
+      if (params.seen.has(scopedId)) continue;
+      const mapped = this.toRaw(state.tenant, row, id);
+      if (!mapped) continue;
+      if (params.keywords.length && !this.matchesKeyword(mapped, params.keywords)) continue;
+      if (isKnownCandidate(params.ctx, mapped)) {
+        params.seen.add(scopedId);
+        continue;
+      }
+      if (params.input.location) {
+        if (!mapped.location) {
+          params.skippedCities.add(scopedId);
+          continue;
+        }
+        if (!this.cityMatches(mapped.location, params.input.location)) continue;
+      }
+      params.seen.add(scopedId);
+      params.items.push(mapped);
+      return "item";
+    }
+    return "done";
+  }
+
+  private async markFailure(
+    state: FeishuTenantState,
+    cause: unknown,
+    ctx: AcquisitionRunContext,
+    warnings: string[],
+  ): Promise<void> {
+    const message = errorMessage(cause);
+    const rateLimited = isRateLimitError(cause);
+    const failures = (state.health?.failures ?? 0) + 1;
+    const cooldown = rateLimited ? new Date(Date.now() + TENANT_COOLDOWN_MS).toISOString() : null;
+    const record: TenantHealth = {
+      key: state.key,
+      failures,
+      cooldown_until: cooldown,
+      last_error: message,
+      updated_at: new Date().toISOString(),
+    };
+    state.health = record;
+    state.failed = true;
+    await writeHealth(ctx, record);
+    const suffix = cooldown ? `（已暂停该租户至 ${cooldown}）` : "";
+    warnings.push(`${state.tenant.name}（${state.tenant.slug}）采集失败：${message}${suffix}`.slice(0, 400));
+  }
+
+  private serializeCursor(states: FeishuTenantState[]): string {
+    return JSON.stringify({
+      v: 1,
+      source: "feishu",
+      tenants: states.map((state) => {
+        if (state.failed || state.skipped) {
+          return {
+            index: state.index,
+            slug: state.tenant.slug,
+            page: state.page,
+            row: state.pageLoaded ? state.rowIndex : state.resumeRow,
+          };
+        }
+        if (state.listDone) {
+          return { index: state.index, slug: state.tenant.slug, done: true };
+        }
+        if (state.pageLoaded && state.rowIndex >= state.rows.length) {
+          if (state.reachedEnd || state.page + 1 >= this.maxPagesPerTenant) {
+            return { index: state.index, slug: state.tenant.slug, done: true };
+          }
+          return { index: state.index, slug: state.tenant.slug, page: state.page + 1, row: 0 };
+        }
+        return {
+          index: state.index,
+          slug: state.tenant.slug,
+          page: state.page,
+          row: state.pageLoaded ? state.rowIndex : state.resumeRow,
+        };
+      }),
+    });
   }
 
   private async pace(): Promise<void> {
@@ -209,7 +549,9 @@ export class FeishuAdapter implements JobSourceAdapter {
 
   private async directSearch(tenant: FeishuTenant, url: string, body: Record<string, unknown>, outerSignal?: AbortSignal): Promise<FeishuResponse> {
     let lastError = "";
+    let lastRateLimited = false;
     for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
+      if (outerSignal?.aborted) throw new Error("采集已取消");
       if (attempt > 0) await this.sleep(RETRY_DELAYS_MS[attempt - 1]);
       const timeout = AbortSignal.timeout(this.requestTimeoutMs);
       const signal = outerSignal ? AbortSignal.any([outerSignal, timeout]) : timeout;
@@ -227,13 +569,21 @@ export class FeishuAdapter implements JobSourceAdapter {
           signal,
         });
       } catch (cause) {
-        lastError = cause instanceof Error ? cause.message : String(cause);
+        if (outerSignal?.aborted) throw new Error("采集已取消");
+        lastError = errorMessage(cause);
+        lastRateLimited = false;
         continue;
       }
       if (response.status === 403 || response.status === 405) throw new SignatureWallError(`HTTP ${response.status} 签名校验`);
       if (!response.ok) {
         lastError = `HTTP ${response.status}`;
-        if (response.status === 429 || response.status >= 500) continue;
+        if (response.status === 429) {
+          lastError = "HTTP 429 限流";
+          lastRateLimited = true;
+          continue;
+        }
+        lastRateLimited = false;
+        if (response.status >= 500) continue;
         throw new Error(lastError);
       }
       const contentType = response.headers.get("content-type") ?? "";
@@ -242,6 +592,7 @@ export class FeishuAdapter implements JobSourceAdapter {
       if (Number(payload.code) !== 0) throw new Error(payload.message || `飞书业务码 ${payload.code}`);
       return payload;
     }
+    if (lastRateLimited) throw new RateLimitError(lastError || "HTTP 429 限流");
     throw new Error(lastError || "飞书请求失败");
   }
 
