@@ -1,15 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  LOCAL_BRIDGE_BASE,
   bridgeActive,
   bridgeAuthToken,
+  bridgeBase,
   bridgeHeaders,
   connectLocalBridge,
   connectLocalBridgeInput,
   disconnectLocalBridge,
   hasSavedBridgeToken,
   pairLocalBridgeWithCode,
+  parseBridgeBaseFromSearch,
   parseBridgeInput,
+  probeLocalBridge,
   restoreLocalBridge,
 } from "./bridge";
 
@@ -86,5 +90,62 @@ describe("local bridge", () => {
 
     await connectLocalBridgeInput("https://offeru.avabbbb.com/#/pair/AbCdEf123456_xyz");
     expect(bridgeActive()).toBe(true);
+  });
+
+  it("supports custom loopback ports in URLs, hash params, JSON, and persists/restores them", async () => {
+    expect(parseBridgeInput("http://127.0.0.1:18768/#/pair/AbCdEf123456_xyz")).toEqual({
+      kind: "code",
+      value: "AbCdEf123456_xyz",
+      base: "http://127.0.0.1:18768",
+    });
+    expect(parseBridgeInput("http://127.0.0.1:18763/#/pair/AbCdEf123456_xyz?port=18766")).toEqual({
+      kind: "code",
+      value: "AbCdEf123456_xyz",
+      base: "http://127.0.0.1:18766",
+    });
+    expect(parseBridgeInput("https://offeru.avabbbb.com/#/pair/AbCdEf123456_xyz?companion=http://localhost:18769")).toEqual({
+      kind: "code",
+      value: "AbCdEf123456_xyz",
+      base: "http://localhost:18769",
+    });
+    expect(parseBridgeInput('{"token":"tok-123456789012345678901234","backend":"http://127.0.0.1:18768"}')).toEqual({
+      kind: "token",
+      value: "tok-123456789012345678901234",
+      base: "http://127.0.0.1:18768",
+    });
+    expect(parseBridgeBaseFromSearch("", "#/pair/AbCdEf123456_xyz?port=18766")).toBe("http://127.0.0.1:18766");
+    expect(parseBridgeBaseFromSearch("?companion=https://evil.example", "")).toBeNull();
+    expect(parseBridgeBaseFromSearch("?port=99999", "")).toBeNull();
+
+    // Reject arbitrary remote companion or invalid port
+    await expect(connectLocalBridgeInput("https://offeru.avabbbb.com/#/pair/AbCdEf123456_xyz?companion=https://evil.example")).rejects.toThrow();
+    await expect(connectLocalBridgeInput('{"token":"tok-123456789012345678901234","backend":"https://evil.example"}')).rejects.toThrow();
+    await expect(connectLocalBridge("tok-123456789012345678901234", { base: "https://evil.example" })).rejects.toThrow();
+    expect(bridgeBase()).toBe(LOCAL_BRIDGE_BASE);
+
+    const mockFetch = vi.fn(async (url: string) => {
+      if (url.endsWith("/api/ui/pair")) return new Response(JSON.stringify({ token: "auth-18768", pairing_token: "pair-18768" }), { status: 200 });
+      if (url.endsWith("/api/tools/overview")) return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      return new Response(JSON.stringify({ status: "ok", service: "OfferU", runtime: "node", version: "0.2.0" }), { status: 200 });
+    });
+    globalThis.fetch = mockFetch as never;
+
+    await connectLocalBridgeInput("http://127.0.0.1:18768/#/pair/AbCdEf123456_xyz");
+    expect(bridgeBase()).toBe("http://127.0.0.1:18768");
+    expect(mockFetch).toHaveBeenCalledWith("http://127.0.0.1:18768/api/ui/pair", expect.anything());
+
+    // Restore remembers custom port
+    expect(await restoreLocalBridge()).toBe(true);
+    expect(bridgeBase()).toBe("http://127.0.0.1:18768");
+
+    // P2-A1-01: explicit :8766 URL/JSON overrides previously paired custom port :18768
+    await connectLocalBridgeInput("http://127.0.0.1:8766/#/pair/AbCdEf123456_xyz");
+    expect(bridgeBase()).toBe("http://127.0.0.1:8766");
+    expect(mockFetch).toHaveBeenCalledWith("http://127.0.0.1:8766/api/ui/pair", expect.anything());
+
+    // Probe accepts explicit custom loopback port
+    const probed = await probeLocalBridge(1000, "http://127.0.0.1:18769");
+    expect(probed).toEqual({ available: true, version: "0.2.0", base: "http://127.0.0.1:18769" });
+    expect(mockFetch).toHaveBeenCalledWith("http://127.0.0.1:18769/api/health", expect.anything());
   });
 });

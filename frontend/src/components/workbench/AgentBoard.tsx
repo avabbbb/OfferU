@@ -7,7 +7,7 @@ import { agentBoardApi, type AgentBoardRow, type AgentBoardSnapshot, type Custom
 import { OFFERU_AGENT_CONNECT_PROMPT } from "@/lib/agentConnectionPrompt";
 import { connectionTime } from "@/lib/agentConnection";
 import { getBridgeState, subscribeBridge } from "@/lib/bridge";
-import { LOCAL_WEB } from "@/lib/local/mode";
+import { isLocalWebRuntime } from "@/lib/local/mode";
 import { safeClientErrorMessage } from "@/lib/safe-error";
 
 const SKILL_TEXT: Record<string, string> = { INSTALLED: "Skill 已安装", OUTDATED: "需更新", NOT_INSTALLED: "未安装", ERROR: "异常", NOT_SUPPORTED: "不支持" };
@@ -105,7 +105,7 @@ function AgentForm({ initial, editing, busy, onCancel, onSave }: {
 /** Board of built-in and user-added Agents: live connection, opening a conversation and Skill install. */
 export function AgentBoard({ onChange }: { onChange?: (snapshot: AgentBoardSnapshot) => void } = {}) {
   const bridge = useSyncExternalStore(subscribeBridge, getBridgeState, getBridgeState);
-  const needsLocalBridge = LOCAL_WEB && !bridge.active;
+  const needsLocalBridge = isLocalWebRuntime() && !bridge.active;
   const [board, setBoard] = useState<AgentBoardSnapshot | null>(null);
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");

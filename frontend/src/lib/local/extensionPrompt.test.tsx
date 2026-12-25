@@ -7,7 +7,12 @@ vi.mock("@/lib/demo/keyVault", () => ({
   encryptSecret: async (value: string) => ({ v: 1, iv: "test", data: btoa(value) }),
   decryptSecret: async (secret?: { data: string }) => (secret?.data ? atob(secret.data) : ""),
 }));
-vi.mock("@/lib/local/mode", () => ({ LOCAL_WEB: true, OFFERU_MODE: "local-web" }));
+vi.mock("@/lib/local/mode", () => ({
+  LOCAL_WEB: true,
+  OFFERU_MODE: "local-web",
+  isCompanionServedRuntime: () => false,
+  isLocalWebRuntime: () => true,
+}));
 const configData = { current: {} as Record<string, unknown> };
 vi.mock("@/lib/configApi", () => ({ useConfig: () => ({ data: configData.current }) }));
 

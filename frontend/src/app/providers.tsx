@@ -10,7 +10,7 @@ import { MotionConfig } from "framer-motion";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { SHOWCASE } from "@/lib/showcase";
-import { APP_VERSION, LOCAL_WEB } from "@/lib/local/mode";
+import { APP_VERSION, isLocalWebRuntime } from "@/lib/local/mode";
 import { ExtensionInstallPrompt } from "@/components/settings/ExtensionInstallPrompt";
 import { ExtensionMailInbox } from "@/components/workbench/ExtensionMailInbox";
 import {
@@ -45,8 +45,9 @@ export function desktopFailureHint(reason: string | null | undefined): string {
 }
 
 export function BackendReadyGate({ children }: { children: React.ReactNode }) {
+  const localWeb = isLocalWebRuntime();
   // 网页版（local-web）的 /api 在页面内运行，无需等待任何本地服务。
-  const [ready, setReady] = useState(SHOWCASE || LOCAL_WEB);
+  const [ready, setReady] = useState(SHOWCASE || localWeb);
   const [startupError, setStartupError] = useState(false);
   const [slowHint, setSlowHint] = useState(false);
   const [readinessState, setReadinessState] = useState<"waiting" | "connection" | "identity-mismatch" | "native-identity-unavailable" | "backend-failed">("waiting");
@@ -61,7 +62,7 @@ export function BackendReadyGate({ children }: { children: React.ReactNode }) {
   } | null>(null);
 
   useEffect(() => {
-    if (SHOWCASE || LOCAL_WEB) return; // 展示模式与网页版不依赖本地服务，直接放行
+    if (SHOWCASE || localWeb) return; // 展示模式与网页版不依赖本地服务，直接放行
     const desktopRuntime = isDesktopRuntime();
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -150,7 +151,7 @@ export function BackendReadyGate({ children }: { children: React.ReactNode }) {
 
   // 进入工作台后后端断开（崩溃、被关掉、休眠唤醒）：不再一直停在报错上，按退避自动重连，恢复后刷新各页数据。
   useEffect(() => {
-    if (!ready || SHOWCASE || LOCAL_WEB) return;
+    if (!ready || SHOWCASE || localWeb) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
@@ -190,7 +191,7 @@ export function BackendReadyGate({ children }: { children: React.ReactNode }) {
 
   // 本机工作台打开后把采集 Token 交给浏览器插件（没装插件时静默结束），插件首次存岗就不会 403。
   useEffect(() => {
-    if (!ready || SHOWCASE || LOCAL_WEB || isDesktopRuntime()) return;
+    if (!ready || SHOWCASE || localWeb || isDesktopRuntime()) return;
     void pairExtensionWithCompanion().catch(() => undefined);
   }, [ready]);
 
