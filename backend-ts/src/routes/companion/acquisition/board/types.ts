@@ -39,6 +39,19 @@ export interface BoardSelectorsSpec {
   next_page?: string;
 }
 
+/** Daily/per-run operation budgets and active hours for a login-state board. */
+export const BOARD_DAILY_OP_LIMIT = 120;
+export const BOARD_PER_RUN_OP_LIMIT = 16;
+export const BOARD_ACTIVE_HOURS: readonly [number, number] = [8, 22];
+/** Temporary failure backoff ladder in minutes: 1st -> 15m, 2nd -> 30m, >=3rd -> 2h. */
+export const BOARD_FAILURE_BACKOFF_MINUTES: readonly number[] = [15, 30, 120];
+
+export interface BoardTrafficSpec {
+  daily_limit?: number;
+  per_run_limit?: number;
+  active_hours?: [number, number];
+}
+
 export interface BoardSiteProfile {
   source_id: BoardSourceId;
   label: string;
@@ -56,11 +69,16 @@ export interface BoardSiteProfile {
   pacing: BoardPacingPolicy;
   max_pages: number;
   selectors: BoardSelectorsSpec;
+  /** City names with a verified code in `search_url`; anything else warns and falls back to national search. */
+  known_cities?: readonly string[];
+  /** Optional traffic overrides; defaults are 120 ops/day, 16 ops/run, 08:00–22:00. */
+  traffic?: BoardTrafficSpec;
   field_map: {
     parse_list: (raw: unknown, ctx: { pageUrl: string; keyword: string }) => { items: RawJob[]; has_more: boolean };
     /** SSR / rendered HTML fallback for boards whose first page is not an XHR. */
     parse_html?: (html: string, ctx: { pageUrl: string; keyword: string }) => { items: RawJob[]; has_more: boolean };
     parse_detail?: (raw: unknown, item: RawJob) => Partial<RawJob>;
+    parse_detail_html?: (html: string, item: RawJob) => Partial<RawJob>;
   };
   verification_status: "verified" | "partial_verified" | "pending_verification";
 }

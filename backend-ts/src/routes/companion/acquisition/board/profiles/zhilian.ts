@@ -1,7 +1,7 @@
 import type { RawJob } from "@offeru/core";
 
 import type { BoardSiteProfile } from "../types";
-import { asArray, firstString, obj, primaryLocation } from "./common";
+import { asArray, firstString, normalizeCityName, obj, primaryLocation } from "./common";
 
 function parseList(raw: unknown): { items: RawJob[]; has_more: boolean } {
   const root = obj(raw);
@@ -118,7 +118,7 @@ export const ZHILIAN_SITE_PROFILE: BoardSiteProfile = {
   enable_env_key: "OFFERU_ENABLE_ZHILIAN",
   profile_dir: "zhilian",
   search_url: ({ keyword, location, page }) =>
-    `https://www.zhaopin.com/jobs/?kw=${encodeURIComponent(keyword)}&jl=${encodeURIComponent(CITY[location.trim()] ?? "489")}&p=${page}`,
+    `https://www.zhaopin.com/jobs/?kw=${encodeURIComponent(keyword)}&jl=${encodeURIComponent(CITY[normalizeCityName(location)] ?? "489")}&p=${page}`,
   list_mode: "ssr_state",
   list_url_pattern: /\/c\/i\/(?:search\/positions|sou)/i,
   detail_url_pattern: /zhaopin\.com\/.*(?:detail|job)\//i,
@@ -147,6 +147,8 @@ export const ZHILIAN_SITE_PROFILE: BoardSiteProfile = {
   pacing: { min_delay_ms: 12_000, max_delay_ms: 25_000, serial_per_account: true, risk_cooldown_minutes: 180, calibrated: false },
   max_pages: 8,
   selectors: { list_ready: ".joblist-box__item", card_item: ".joblist-box__item", detail_body: ".describtion", next_page: ".pagination" },
+  known_cities: Object.keys(CITY),
+  traffic: { daily_limit: 120, per_run_limit: 16, active_hours: [8, 22] },
   field_map: { parse_list: parseList, parse_html: parseHtml },
   verification_status: "pending_verification",
 };

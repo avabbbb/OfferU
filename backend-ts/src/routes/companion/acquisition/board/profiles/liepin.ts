@@ -1,7 +1,7 @@
 import type { RawJob } from "@offeru/core";
 
 import type { BoardSiteProfile } from "../types";
-import { asArray, firstString, obj, primaryLocation } from "./common";
+import { asArray, firstString, normalizeCityName, obj, primaryLocation } from "./common";
 
 function liepinDate(value: string): string {
   const digits = value.replace(/\D/g, "");
@@ -57,7 +57,7 @@ export const LIEPIN_SITE_PROFILE: BoardSiteProfile = {
   enable_env_key: "OFFERU_ENABLE_LIEPIN",
   profile_dir: "liepin",
   search_url: ({ keyword, location, page }) =>
-    `https://www.liepin.com/zhaopin/?key=${encodeURIComponent(keyword)}&dq=${encodeURIComponent(CITY[location.trim()] ?? NATIONAL)}&currentPage=${Math.max(0, page - 1)}`,
+    `https://www.liepin.com/zhaopin/?key=${encodeURIComponent(keyword)}&dq=${encodeURIComponent(CITY[normalizeCityName(location)] ?? NATIONAL)}&currentPage=${Math.max(0, page - 1)}`,
   list_mode: "xhr_json",
   list_url_pattern: /com\.liepin\.searchfront4c\.pc-search-job(?!-cond-init)/i,
   detail_url_pattern: /liepin\.com\/(?:job|a)\/\d+\.shtml/i,
@@ -85,6 +85,8 @@ export const LIEPIN_SITE_PROFILE: BoardSiteProfile = {
   pacing: { min_delay_ms: 15_000, max_delay_ms: 30_000, serial_per_account: true, risk_cooldown_minutes: 180, calibrated: false },
   max_pages: 6,
   selectors: { list_ready: ".job-list-box", card_item: ".job-card", detail_body: ".job-description", next_page: ".pagination" },
+  known_cities: Object.keys(CITY),
+  traffic: { daily_limit: 120, per_run_limit: 16, active_hours: [8, 22] },
   field_map: { parse_list: parseList },
   verification_status: "pending_verification",
 };

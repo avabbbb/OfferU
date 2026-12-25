@@ -13,6 +13,13 @@ import { CdpConnection, type CdpSocket } from "../src/routes/companion/acquisiti
 import { BoardBrowserSidecar, isPersistableBoardCookie, LEGACY_COOKIE_FILE } from "../src/routes/companion/acquisition/board/sidecar";
 import { ensureBoardProfileDir } from "../src/routes/companion/acquisition/board/profile-dir";
 import type { BoardDriver, BoardPage } from "../src/routes/companion/acquisition/board/driver-types";
+import {
+  LOGIN_ACTIVE_HOURS,
+  LOGIN_DAILY_OP_LIMIT,
+  LOGIN_FAILURE_BACKOFF_MINUTES,
+  LOGIN_PER_RUN_OP_LIMIT,
+  loginFailureBackoffMinutes,
+} from "../src/routes/companion/acquisition/board/login-state-adapter";
 import type { BoardSourceId } from "../src/routes/companion/acquisition/board/types";
 
 class FakeSocket implements CdpSocket {
@@ -157,5 +164,23 @@ describe("login cookie lifetime", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("login-board traffic guard invariants", () => {
+  it("uses 120/day, <=16/run, 08:00–22:00 and a monotonic 15m -> 30m -> >=120m backoff ladder", () => {
+    expect(LOGIN_DAILY_OP_LIMIT).toBe(120);
+    expect(LOGIN_PER_RUN_OP_LIMIT).toBe(16);
+    expect(LOGIN_ACTIVE_HOURS).toEqual([8, 22]);
+    expect(LOGIN_FAILURE_BACKOFF_MINUTES).toEqual([15, 30, 120]);
+    fc.assert(fc.property(fc.nat({ max: 100 }), (failures) => {
+      const minutes = loginFailureBackoffMinutes(failures);
+      if (failures === 0) expect(minutes).toBe(15);
+      else if (failures === 1) expect(minutes).toBe(30);
+      else {
+        expect(minutes).toBeGreaterThanOrEqual(120);
+        expect(minutes).toBeGreaterThanOrEqual(loginFailureBackoffMinutes(failures - 1));
+      }
+    }), { numRuns: 50 });
   });
 });
