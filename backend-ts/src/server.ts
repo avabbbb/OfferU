@@ -26,6 +26,7 @@ import { SqliteBackgroundTaskStore } from "./routes/companion/background-store";
 import { CompanionAutonomyScheduler } from "./routes/companion/scheduler";
 import { ShixisengFetcher } from "./routes/companion/shixiseng";
 import { createAcquisitionRuntime, envSourceEnabled } from "./routes/companion/acquisition";
+import { sharedBrowserPool } from "./routes/companion/acquisition/browser/pool";
 import { resolveReasoningEngine } from "./routes/career-os";
 import { CoreError, TaskNotifier, consentStatus, defaultAutonomyPolicy, isRiskLocked, normalizeAutonomyPolicy, routeAcquisitionSources, syncUserTimeZoneFromStore, withHotCache, type AcquisitionInput } from "@offeru/core";
 import { llmFromEnv } from "./llm-env";
@@ -50,7 +51,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
   const files = "files" in overrides ? overrides.files : nodeFileStore(filesDirFor(dbPath()));
   const renderer = "renderer" in overrides ? overrides.renderer : playwrightRenderer();
   const mail = "mail" in overrides ? overrides.mail : nodeMail(mailAccountPath());
-  const { search, fetch, companion } = nodeToolRuntime(hotStore, config, { files, renderer, mailRuntime: mail });
+  const { search, fetch, spaRender, companion } = nodeToolRuntime(hotStore, config, { files, renderer, mailRuntime: mail });
   void config.get().catch(() => undefined);
   const deps: AppDeps = {
     store: hotStore,
@@ -63,6 +64,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
     config,
     search,
     fetch,
+    spaRender,
     jobAcquisitionFetcher: new ShixisengFetcher(),
     companion,
     files,
@@ -273,6 +275,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
   server.on("close", () => {
     deps.autonomyScheduler?.stop();
     void mcp.close();
+    void sharedBrowserPool().close();
   });
   return server;
 }

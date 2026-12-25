@@ -16,6 +16,7 @@ import type { DataBundleDeps } from "./data-bundle";
 import { nodeAttachmentFiles } from "./routes/companion/attachments";
 import { nodeBackupFiles } from "./routes/companion/backups";
 import { nodeConsentFile } from "./routes/companion/consent-file";
+import { createCompanionSpaRenderer } from "./routes/companion/spa-fetcher";
 import type { SqliteCoreStore } from "./store";
 import { CompanionSync } from "./sync";
 
@@ -60,6 +61,7 @@ export interface NodeToolRuntimeOptions {
   agentRuns?: AgentRunStore | null;
   schoolLogos?: ToolRuntime["schoolLogos"];
   runCanvasBatch?: ToolRuntime["runCanvasBatch"];
+  spaRender?: ToolRuntime["spaRender"];
 }
 
 /** Everything the shared tools get on the Node companion: model, search, network, local files, mailbox. */
@@ -67,13 +69,14 @@ export function nodeToolRuntime(
   store: CoreStore,
   config?: ConfigRuntime,
   options: NodeToolRuntimeOptions = {},
-): Required<Pick<ToolRuntime, "store" | "llm" | "search" | "fetch" | "companion">> & Pick<ToolRuntime, "files" | "schoolLogos" | "measure" | "conversations" | "runCanvasBatch" | "exportResumePdf" | "mail"> {
+): Required<Pick<ToolRuntime, "store" | "llm" | "search" | "fetch" | "spaRender" | "companion">> & Pick<ToolRuntime, "files" | "schoolLogos" | "measure" | "conversations" | "runCanvasBatch" | "exportResumePdf" | "mail"> {
   const uploadsDir = filesDirFor(dbPath());
   const files = createLocalFiles(uploadsDir);
   const uploads = "files" in options ? options.files : nodeFileStore(uploadsDir);
   const renderer = "renderer" in options ? options.renderer : playwrightRenderer();
   const mailRuntime = "mailRuntime" in options ? options.mailRuntime : nodeMail(mailAccountPath());
   const schoolLogos = "schoolLogos" in options ? options.schoolLogos : nodeSchoolLogos();
+  const spaRender = ("spaRender" in options ? options.spaRender : createCompanionSpaRenderer()) ?? null;
   return {
     files: uploads,
     schoolLogos,
@@ -85,6 +88,7 @@ export function nodeToolRuntime(
     llm: () => config?.llm() ?? llmFromEnv(),
     search: () => config?.search() ?? searchFromEnv(),
     fetch: (input, init) => globalThis.fetch(input, init),
+    spaRender,
     companion: { handlers: files.handlers, readFile: files.readFile },
     mail: () => mailRuntime?.client() ?? null,
   };

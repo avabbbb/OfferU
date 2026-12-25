@@ -5,7 +5,7 @@ import type { LlmClient } from "../llm";
 import type { MailClient } from "../mail/account";
 import type { FileSource, FileStore } from "../resume/render";
 import type { CoreContext, CoreStore } from "../types";
-import type { HttpFetch, SearchClient } from "./net";
+import type { HttpFetch, SearchClient, SpaRenderer } from "./net";
 
 export interface JobAcquisitionToolDeps {
   sources(): AcquisitionSource[];
@@ -29,6 +29,8 @@ export type ToolDeps = {
   ctx: CoreContext;
   llm?: LlmClient | null;
   fetch?: HttpFetch;
+  /** Companion-only headless SPA renderer fallback for JS-heavy public pages; absent on web / Worker. */
+  spaRender?: SpaRenderer | null;
   search?: SearchClient | null;
   /** Caller disconnected / cancelled: long tools (evaluate) stop between jobs. */
   signal?: AbortSignal;

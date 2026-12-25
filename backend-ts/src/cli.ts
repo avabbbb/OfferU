@@ -11,6 +11,8 @@ import { startHttpServer } from "./server";
 import { AGENT_TOOL_SPECS, ALL_TOOL_SPECS, CAPABILITIES, CoreError, buildByoaContextPack, executeByoaBatch, syncUserTimeZoneFromStore, isCoreError, nowIso, todayIso, TOOL_GROUPS, TOOL_INSTRUCTIONS, toolBrief, toolManual, withHotCache } from "@offeru/core";
 
 import { nodeConfigRuntime, nodeDataDeps, nodeToolRuntime } from "./node-runtime";
+import { sharedBrowserPool } from "./routes/companion/acquisition/browser/pool";
+import { createCompanionSpaRenderer } from "./routes/companion/spa-fetcher";
 import { SqliteAgentRunStore } from "./agent-store";
 import { executeCanvasBatch } from "./routes/agent-canvas";
 import { CompanionSync } from "./sync";
@@ -238,8 +240,10 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
   const config = nodeConfigRuntime();
   await config.get().catch(() => undefined);
   const agentRuns = new SqliteAgentRunStore(rawStore);
+  const spaRender = createCompanionSpaRenderer();
   const runtime = nodeToolRuntime(store, config, {
     agentRuns,
+    spaRender,
     runCanvasBatch: (input) => executeCanvasBatch({
       store,
       runtime: "node",
@@ -248,6 +252,7 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
       llm: () => config.llm(),
       search: () => config.search(),
       fetch: (u, init) => globalThis.fetch(u, init),
+      spaRender,
     }, input),
   });
   try {
@@ -458,7 +463,10 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
     process.stderr.write(HELP);
     return 2;
   } finally {
-    if (command !== "serve" && command !== "start") rawStore.close();
+    if (command !== "serve" && command !== "start") {
+      rawStore.close();
+      await sharedBrowserPool().close().catch(() => undefined);
+    }
   }
 }
 

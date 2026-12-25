@@ -32,6 +32,7 @@ import {
   type PageRenderer,
   type ReasoningEngine,
   type SearchClient,
+  type SpaRenderer,
   type StoredConfig,
   type TaskNotifier,
   type ToolDeps,
@@ -255,6 +256,8 @@ export interface AppDeps {
   jobAcquisition?: JobAcquisitionToolDeps | null;
   /** Outbound fetch for fetch_page / add_job (global fetch on Node and Workers). */
   fetch?: HttpFetch;
+  /** Companion only: headless SPA renderer fallback for thin JS-heavy public pages; absent elsewhere. */
+  spaRender?: SpaRenderer | null;
   /** Node companion only: local-file tools (read_file, find_files). */
   companion?: ToolRuntime["companion"];
   /** Uploads (<data>/files on the companion); absent on the stateless Worker. */
