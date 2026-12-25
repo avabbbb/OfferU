@@ -27,6 +27,9 @@ export const AGENT_ACTOR = "助手";
 const INDEX_LINES = 60;
 const INDEX_CHARS = 3000;
 export type MemoryArm = "none" | "index" | "full";
+export type PromptRuntime = "browser" | "node" | "worker";
+
+const BROWSER_UPLOAD_RULE = "- 当前运行在浏览器网页版，无法读取用户电脑上的本机磁盘路径；切勿向用户索要本地文件路径，请引导用户点击「导入旧简历」或在输入框上传附件（PDF / Word / 图片 / PPT）。\n";
 
 export const HOST_PROMPT_SUFFIX = "\n缺少只有用户能定的偏好或取舍时，用 request_user_input 问一句。";
 
@@ -93,6 +96,8 @@ export interface PromptOptions {
   cache?: PromptCacheEngine;
   /** Current Run's frozen permission mode (read_only / edit / full). */
   permissionMode?: PermissionMode;
+  /** Runtime environment (browser / node / worker). */
+  runtime?: PromptRuntime;
 }
 
 const READ_ONLY_CORE_RULES = "规则：\n"
@@ -145,14 +150,24 @@ const MAX_STATIC_PREFIX_CACHE = 64;
  * Memoized in O(1) across turns and across 100+ concurrent agents so upstream LLM KV prompt caches
  * (Anthropic cache_control / OpenAI prompt_cache_key / DeepSeek / Qwen prefix cache) achieve maximal hit rate.
  */
-export function buildStaticPromptPrefix(tools?: readonly string[], maxSteps?: number, permissionMode: PermissionMode = DEFAULT_PERMISSION_MODE): string {
+export function buildStaticPromptPrefix(
+  tools?: readonly string[],
+  maxSteps?: number,
+  permissionMode: PermissionMode = DEFAULT_PERMISSION_MODE,
+  runtime?: PromptRuntime,
+): string {
   const steps = maxSteps || MAX_STEPS;
   const mode: PermissionMode = permissionMode ?? DEFAULT_PERMISSION_MODE;
   const visibleTools = mode === "read_only"
     ? (tools ?? []).filter((name) => isModelVisibleInReadOnly(name))
     : tools;
+  // local-web uniquely registers read_file (for uploaded files) without find_files;
+  // explicit runtime always overrides this capability check.
+  const isBrowser = runtime === "browser"
+    || (runtime === undefined && Boolean(visibleTools?.includes("read_file") && !visibleTools?.includes("find_files")));
+  const runtimeKey = isBrowser ? "browser" : (runtime ?? "default");
   const toolKey = visibleTools?.length ? visibleTools.join(",") : "";
-  const cacheKey = `${steps}|${mode}|${toolKey}`;
+  const cacheKey = `${steps}|${mode}|${runtimeKey}|${toolKey}`;
   const hit = STATIC_PREFIX_CACHE.get(cacheKey);
   if (hit !== undefined) return hit;
 
@@ -163,6 +178,7 @@ export function buildStaticPromptPrefix(tools?: readonly string[], maxSteps?: nu
   const prefix = "你是 OfferU 里的求职助手。\n"
     + (visibleTools?.length ? capabilityIndex(visibleTools) : "")
     + rules
+    + (isBrowser ? BROWSER_UPLOAD_RULE : "")
     + permissionRules(mode)
     + stepRule;
 
@@ -190,10 +206,11 @@ export async function agentSystemPromptCompiled(
   const arm = options.memoryArm ?? "index";
   const permissionMode: PermissionMode = options.permissionMode ?? DEFAULT_PERMISSION_MODE;
   const toolList = options.tools?.length ? options.tools : [];
-  const staticKey = `${maxSteps}|${permissionMode}|${toolList.join(",")}`;
+  const runtimeKey = options.runtime ?? "auto";
+  const staticKey = `${maxSteps}|${permissionMode}|${runtimeKey}|${toolList.join(",")}`;
 
   // Tier 0 (L1): Immutable Static Prefix — 100% byte-identical across turns, days, queries, and 100 canvas agents.
-  const staticBlock = cache.getOrBuildStatic(staticKey, () => buildStaticPromptPrefix(toolList, maxSteps, permissionMode));
+  const staticBlock = cache.getOrBuildStatic(staticKey, () => buildStaticPromptPrefix(toolList, maxSteps, permissionMode, options.runtime));
 
   // Tier 1 (L2): Epoch-versioned Shared Workspace Context (coalesced via SingleFlight).
   const sharedKey = `${ctx.today}|${arm}`;

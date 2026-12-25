@@ -6,6 +6,8 @@ import type { ToolExecutionState } from "@/lib/embeddedAgentStream";
 import { formatToolStep } from "@/lib/agentToolPresentation";
 import { AgentToolError } from "./AgentToolErrorCard";
 
+const toolKey = (tool: ToolExecutionState) => tool.operation || tool.toolName;
+
 // 一组工具从首个开始到最后结束的秒数；运行中的工具按 now 计。
 export function toolGroupSeconds(rows: ToolExecutionState[], now: number): number {
   const starts = rows
@@ -22,7 +24,7 @@ export function toolGroupSummary(rows: ToolExecutionState[], now: number): { tit
   const current = rows.find((tool) => tool.status === "running");
   const seconds = toolGroupSeconds(rows, now);
   if (current) {
-    const step = formatToolStep(current.toolName, current.args, "running", current.result);
+    const step = formatToolStep(toolKey(current), current.args, "running", current.result);
     return { title: "工作中 · " + step.title, meta: "第 " + rows.length + " 步" + (seconds > 0 ? " · " + seconds + " 秒" : "") };
   }
   const failed = rows.filter((tool) => tool.status === "error").length;
@@ -63,7 +65,7 @@ export function ToolExecutionList({ executions, thinking, live }: {
   const seconds = toolGroupSeconds(finished, now);
   const label = (tool: ToolExecutionState) => {
     const failed = tool.status === "error";
-    const full = formatToolStep(tool.toolName, tool.args, failed || tool.status === "running" ? "running" : "done", tool.result).title;
+    const full = formatToolStep(toolKey(tool), tool.args, failed || tool.status === "running" ? "running" : "done", tool.result).title;
     const name = full.split(/[：·]/)[0].trim();
     return { full, name: tool.status === "running" ? name : failed ? "已" + stripVerb(name) : name };
   };
@@ -71,7 +73,7 @@ export function ToolExecutionList({ executions, thinking, live }: {
   const groups = mergeSteps(finished);
   const stepRow = (group: StepGroup) => {
     const tool = group.items[0];
-    const Icon = toolIcon(tool.toolName);
+    const Icon = toolIcon(toolKey(tool));
     const { full, name } = label(tool);
     const text = group.items.length > 1 ? mergedLabel(group.kind, group.items.length) : name;
     const title = group.items.map((item) => label(item).full).join("\n");
@@ -87,7 +89,7 @@ export function ToolExecutionList({ executions, thinking, live }: {
   };
   // 正在跑的那行：和别的行一样是动作图标（不是转圈），文字上一道流光，后面跟已用秒数。
   const runningRow = (tool: ToolExecutionState) => {
-    const Icon = toolIcon(tool.toolName);
+    const Icon = toolIcon(toolKey(tool));
     const { full, name } = label(tool);
     const elapsed = tool.startedAt ? Math.max(0, Math.round((now - tool.startedAt) / 1000)) : 0;
     return (
@@ -110,7 +112,7 @@ export function ToolExecutionList({ executions, thinking, live }: {
   // 标题行 = 最近做完的那一组（Tapnow 跑的时候标题就是「读取了 2 个节点」，图标跟着动作走）；
   // 跑完后同类就说同类，混着来说「完成了 N 个操作」，后面带总用时。
   const last = groups[groups.length - 1];
-  const HeadIcon = live ? toolIcon(last.items[0].toolName) : headIconFor(finished);
+  const HeadIcon = live ? toolIcon(toolKey(last.items[0])) : headIconFor(finished);
   const headText = live
     ? (last.items.length > 1 ? mergedLabel(last.kind, last.items.length) : label(last.items[0]).name)
     : `${groupVerb(finished)}${seconds > 0 ? ` · ${seconds}s` : ""}`;
@@ -135,7 +137,7 @@ export function ToolExecutionList({ executions, thinking, live }: {
       )}
       {!open && failedRows.length > 0 && (
         <div className="agent-tool-errors" data-testid="agent-tool-errors">
-          {failedRows.map((tool) => stepRow({ kind: toolKind(tool.toolName), items: [tool] }))}
+          {failedRows.map((tool) => stepRow({ kind: toolKind(toolKey(tool)), items: [tool] }))}
         </div>
       )}
       {!open && liveRows.map(runningRow)}
@@ -149,7 +151,7 @@ type StepGroup = { kind: StepKind; items: ToolExecutionState[] };
 function mergeSteps(rows: ToolExecutionState[]): StepGroup[] {
   const out: StepGroup[] = [];
   for (const tool of rows) {
-    const kind = toolKind(tool.toolName);
+    const kind = toolKind(toolKey(tool));
     const prev = out[out.length - 1];
     if (prev && tool.status !== "error" && prev.items[0].status !== "error" && prev.kind === kind && kind !== "other") prev.items.push(tool);
     else out.push({ kind, items: [tool] });
@@ -165,13 +167,13 @@ function mergedLabel(kind: StepKind, n: number): string {
 }
 
 function headIconFor(rows: ToolExecutionState[]): LucideIcon {
-  const kinds = new Set(rows.map((tool) => toolKind(tool.toolName)));
-  return kinds.size === 1 ? toolIcon(rows[0].toolName) : ListChecks;
+  const kinds = new Set(rows.map((tool) => toolKind(toolKey(tool))));
+  return kinds.size === 1 ? toolIcon(toolKey(rows[0])) : ListChecks;
 }
 
 // 跑的时候标题按动作归类（Tapnow「读取了 2 个节点」「修改画布 3 次」）；混着来就说「完成了 N 个操作」。
 function groupVerb(rows: ToolExecutionState[]): string {
-  const kinds = new Set(rows.map((tool) => toolKind(tool.toolName)));
+  const kinds = new Set(rows.map((tool) => toolKind(toolKey(tool))));
   const n = rows.length;
   if (kinds.size === 1) {
     const [kind] = [...kinds];
