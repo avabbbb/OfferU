@@ -50,6 +50,11 @@ describe("/api/config", () => {
     expect(res.body.llm_api_configs).toEqual([]);
     expect(res.body.active_llm_config_id).toBe("");
     expect(res.body.provider_presets.map((p: { id: string }) => p.id)).toEqual(["openai-compatible", "anthropic-compatible"]);
+    expect(res.body.quick_presets.some((p: { id: string; default_base_url: string; tiers?: { fast?: string } }) => (
+      p.id === "opencode-go"
+      && p.default_base_url === "https://opencode.ai/inference/go/openai/v1"
+      && p.tiers?.fast === "deepseek-v4.1-flash"
+    ))).toBe(true);
     expect(res.body.active_llm_summary.source).toBe("legacy_env");
   });
 

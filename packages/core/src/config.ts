@@ -8,7 +8,7 @@
 import { CoreError } from "./types";
 import { llmProtocolHeaders } from "./llm-headers";
 import type { LlmApiConfig, LlmSettings } from "./llm-config";
-import { ENDPOINT_PROTOCOL_TEMPLATES, providerDefaultModel, providerDefaultUrl, providerName, providerTierModels } from "./llm-presets";
+import { ENDPOINT_PROTOCOL_TEMPLATES, PROVIDER_PRESETS, providerDefaultModel, providerDefaultUrl, providerName, providerTierModels } from "./llm-presets";
 import type { HttpFetch } from "./tools/net";
 import { normalizeContextWindow } from "./llm-context";
 import { MAX_STEPS, normalizeMaxSteps } from "./agent/limits";
@@ -343,6 +343,7 @@ export function configResponse(cfg: StoredConfig, extra: Record<string, unknown>
   };
   data.provider_presets = ENDPOINT_PROTOCOL_TEMPLATES;
   data.available_providers = ENDPOINT_PROTOCOL_TEMPLATES;
+  data.quick_presets = PROVIDER_PRESETS.filter((preset) => preset.id !== "custom" && preset.default_base_url);
   const maskedSearch: Record<string, unknown> = { provider: cfg.search_config.provider };
   let hasSearchKey = false;
   for (const field of SEARCH_KEY_FIELDS) {

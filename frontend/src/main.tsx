@@ -1,3 +1,4 @@
+import { isTauri } from "@tauri-apps/api/core";
 import { createRoot } from "react-dom/client";
 import { HashRouter, Route, Routes } from "react-router-dom";
 import { lazy, Suspense } from "react";
@@ -8,17 +9,21 @@ import { WorkbenchShell } from "@/components/workbench/WorkbenchShell";
 import { OfferURoutes } from "@/vite/OfferURoutes";
 import { AppErrorBoundary } from "@/components/layout/AppErrorBoundary";
 import { installStaleChunkReload } from "@/lib/chunkReload";
-import { LOCAL_WEB } from "@/lib/local/mode";
+import { LOCAL_WEB, probeCompanionServedRuntime, setCompanionServedRuntime } from "@/lib/local/mode";
 
 installStaleChunkReload();
 
 const PairPage = lazy(() => import("@/vite/PairPage"));
 const SyncPairPage = lazy(() => import("@/vite/SyncPairPage"));
 
-// Web build (VITE_OFFERU_MODE=local-web): serve /api/* from the in-page backend before anything fetches.
-// If the user previously paired this browser with their local OfferU companion, restore that bridge before
-// first render (0 ms when unpaired; fast loopback check when paired) so CLI changes show up immediately.
-if (LOCAL_WEB) {
+// Runtime detection on loopback (both standard `npm run build` and `VITE_OFFERU_MODE=local-web`):
+// - Outside Tauri, probe same-origin GET /api/health strictly (`runtime === "node" && storage === "sqlite"`).
+//   If confirmed, talk straight to same-origin SQLite (even on custom ports like :18768) and skip IndexedDB.
+// - If not companion-served (e.g. Vite dev :7410/:5173 returns HTML), standard builds stay pointed at :8766;
+//   local-web builds install the in-page IndexedDB backend and restore any paired bridge.
+if (!isTauri() && await probeCompanionServedRuntime()) {
+  setCompanionServedRuntime(true);
+} else if (LOCAL_WEB) {
   const [{ installLocalBackend }, { restoreLocalBridge }] = await Promise.all([
     import("@/lib/local/backend"),
     import("@/lib/bridge"),

@@ -20,6 +20,22 @@ export function initialDisplayName(config: { service_name: string; model: string
   return model;
 }
 
+export function isSameModelIdentity(serviceName?: string, model?: string): boolean {
+  const name = (serviceName || "").trim();
+  const id = (model || "").trim();
+  if (!name || !id) return false;
+  return compact(name) === compact(id);
+}
+
+/** 模型卡片/状态摘要标题：显示名称与模型 ID 相同（忽略大小写与分隔符）时只渲染一次。 */
+export function formatModelTitle(serviceName?: string, model?: string): string {
+  const name = (serviceName || "").trim();
+  const id = (model || "").trim();
+  if (!name) return id;
+  if (!id) return name;
+  return isSameModelIdentity(name, id) ? name : `${name} · ${id}`;
+}
+
 export function providerIdForNewConfig(baseUrl: string): string {
   try {
     return normalizeProviderId(new URL(baseUrl.trim()).hostname);

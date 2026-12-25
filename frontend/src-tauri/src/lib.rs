@@ -127,8 +127,9 @@ async fn post_approval_request(
     .map_err(|_| "OfferU 提案决定任务中断".to_string())?
 }
 
-/// Agent writes waiting on the user (services/action_gate.py) and timeline
-/// undo. Only this desktop command holds the approval capability.
+/// Agent action decisions (packages/core/src/agent/runtime.ts,
+/// backend-ts/src/routes/agent.ts) and timeline undo. Only this desktop
+/// command holds the approval capability.
 fn validate_action_input(action_id: String, decision: String) -> Result<(String, String), String> {
     let valid_id = action_id.strip_prefix("act_").is_some_and(|suffix| {
         suffix.len() == 24
@@ -159,7 +160,7 @@ async fn decide_agent_action(
     .await
 }
 
-/// Board ids follow backend services/agent_board.py _ID; anything else never reaches a URL path.
+/// Board ids follow packages/core/src/agent-board.ts ID; anything else never reaches a URL path.
 fn validate_agent_id(agent_id: &str) -> Result<(), String> {
     let bytes = agent_id.as_bytes();
     let valid = !bytes.is_empty()

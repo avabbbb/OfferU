@@ -20,11 +20,12 @@
 import { createApp, type AppDeps } from "@offeru/backend/app";
 import { agentHost } from "@offeru/backend/routes/agent";
 import { ConfigRuntime } from "@offeru/backend/routes/config";
-import { CoreError, extractDocumentText, staticSchoolLogos, withHotCache } from "@offeru/core";
+import { CoreError, extractDocumentText, staticSchoolLogos } from "@offeru/core";
 import { extractBrowserPdfText } from "./pdfJsReader";
 
 import { BrowserDemoStore } from "@/lib/demo/store";
-import { LOCAL_BRIDGE_BASE, bridgeActive, bridgeHeaders } from "@/lib/bridge";
+import { LOCAL_BRIDGE_BASE, bridgeActive, bridgeBase, bridgeHeaders } from "@/lib/bridge";
+import { isCompanionServedRuntime } from "./mode";
 
 import { IndexedDbAgentRunStore } from "./agentRuns";
 import { BrowserSyncController, startAutoSync } from "./sync";
@@ -137,9 +138,16 @@ export function createLocalBackend(
   const config = new ConfigRuntime(indexedDbConfigStore(), llmFetch);
   void config.get().catch(() => undefined);
   const logoBase = new URL("school-logos/", globalThis.location?.href ?? "http://localhost/").toString();
-  const rawStore = new BrowserDemoStore(() => ({ version: 1, nextRecordId: 1, nextChangeId: 1, records: [], changes: [] }), "offeru-local");
-  const ready = rawStore.ready().then(() => undefined);
-  const store = withHotCache(rawStore);
+  const store = new BrowserDemoStore(
+    () => ({ version: 1, nextRecordId: 1, nextChangeId: 1, records: [], changes: [] }),
+    "offeru-local",
+    {
+      onRemoteChange: () => {
+        if (!bridgeActive()) void import("@/lib/core").then(({ refreshAll }) => refreshAll());
+      },
+    },
+  );
+  const ready = store.ready().then(() => undefined);
   // All user data lives in this IndexedDB: ask the browser not to evict it (Settings → 数据 shows the answer).
   void requestPersistentStorage();
   const sync = new BrowserSyncController(store, { fetch: (input, init) => baseFetch(input, init) });
@@ -225,7 +233,7 @@ export function forwardToLocalBridge(
   input: RequestInfo | URL,
   init?: RequestInit,
 ): Promise<Response> {
-  const target = `${LOCAL_BRIDGE_BASE}${url.pathname}${url.search}`;
+  const target = `${bridgeBase()}${url.pathname}${url.search}`;
   const headers = new Headers(input instanceof Request ? input.headers : undefined);
   if (init?.headers) new Headers(init.headers).forEach((value, key) => headers.set(key, value));
   for (const [key, value] of Object.entries(bridgeHeaders())) headers.set(key, value);
@@ -244,7 +252,8 @@ export function forwardToLocalBridge(
 
 let installed: LocalBackend | null = null;
 
-export function installLocalBackend(): LocalBackend {
+export function installLocalBackend(): LocalBackend | null {
+  if (isCompanionServedRuntime()) return null;
   if (installed) return installed;
   const original = globalThis.fetch.bind(globalThis);
   const extension = getExtensionLlmTransport();

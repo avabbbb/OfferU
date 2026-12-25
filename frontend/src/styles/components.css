@@ -300,11 +300,12 @@ button.ou-tag:hover { background: var(--ou-bg-selected); color: var(--ou-text-pr
 
 /* ── 弹窗 L4 ── */
 .ou-scrim { position: fixed; inset: 0; z-index: var(--ou-layer-overlay); background: var(--ou-scrim); -webkit-backdrop-filter: blur(var(--ou-scrim-blur)); backdrop-filter: blur(var(--ou-scrim-blur)); }
+.ou-scrim-dialog { z-index: var(--ou-layer-modal-top-scrim); }
 .ou-dialog {
   position: fixed;
   top: 50%;
   left: 50%;
-  z-index: var(--ou-layer-modal);
+  z-index: var(--ou-layer-modal-top);
   width: min(32rem, calc(100vw - 2 * var(--ou-gutter)));
   max-height: calc(100dvh - 4rem);
   overflow: auto;

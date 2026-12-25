@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 
 import { createExtensionLlmTransport, type ExtensionLlmTransport } from "./extensionLlm";
 import { createExtensionPromptStore, type ExtensionPromptStore } from "./extensionPrompt";
-import { LOCAL_WEB } from "./mode";
+import { isLocalWebRuntime } from "./mode";
 
 export type LlmTransportMode = "extension" | "proxy";
 
@@ -47,7 +47,7 @@ let promptStore: ExtensionPromptStore | null = null;
 export function getExtensionPromptStore(): ExtensionPromptStore {
   if (promptStore) return promptStore;
   promptStore = createExtensionPromptStore({
-    localWeb: LOCAL_WEB,
+    localWeb: isLocalWebRuntime(),
     isExtensionConnected: async () => !!(await getExtensionLlmTransport()?.detect()),
   });
   return promptStore;

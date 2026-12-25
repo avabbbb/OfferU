@@ -51,6 +51,8 @@ export type LoopEvent =
     type: "turn_end";
     usage: LlmUsage;
     messages: ChatMessage[];
+    /** True when the turn ended in error or abort; host suppresses fabricated token estimates. */
+    failed?: boolean;
     /** 系统提示词 + 工具说明的估算 token（估算用量时要加上）。 */
     fixedTokens?: number;
     /** 这次 Run 的上下文窗口与自动压缩线（compaction 关闭时没有）。 */
@@ -519,7 +521,13 @@ export async function runAgentLoop(options: LoopOptions): Promise<LoopResult> {
     }
 
     if (lastFinish === "error" || lastFinish === "aborted") {
-      await emit({ type: "turn_end", usage: lastUsage ?? { input_tokens: 0, output_tokens: 0, total_tokens: 0, estimated: true }, messages: session, ...turnWindow() });
+      await emit({
+        type: "turn_end",
+        usage: lastUsage ?? { input_tokens: 0, output_tokens: 0, total_tokens: 0, estimated: true },
+        messages: session,
+        failed: true,
+        ...turnWindow(),
+      });
       return finish(lastFinish, error);
     }
 

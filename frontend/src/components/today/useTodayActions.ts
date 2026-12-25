@@ -48,6 +48,56 @@ function friendlyWhen(raw?: string | null): string {
   return `${Number(match[2])}月${Number(match[3])}日 ${match[4]}`;
 }
 
+function normalizeActionFamily(action: TodayAction): string {
+  if (action.kind === "tailor_job" || /^tailor[_:]/i.test(action.id) || /定制简历|专属简历|tailor/i.test(action.title)) {
+    return "tailor_resume";
+  }
+  if (action.kind === "interview_prep" || /^upcoming_interview:/i.test(action.id) || /^准备「.*」/.test(action.title)) {
+    return "interview_prep";
+  }
+  if (/^interview_review:/i.test(action.id) || /复盘.*面试/.test(action.title)) {
+    return "interview_review";
+  }
+  if (/^stale_application:/i.test(action.id) || /跟进.*投递/.test(action.title)) {
+    return "followup";
+  }
+  return action.title.trim().replace(/\s+/g, "").toLowerCase();
+}
+
+function actionPriorityRank(action: TodayAction): number {
+  if (action.kind === "interview_prep" || action.tag === "要紧") return 4;
+  if (action.kind === "insight") return 3;
+  if (action.kind === "tailor_job") return 2;
+  if (action.tag === "建议") return 1;
+  return 0;
+}
+
+/** 按 (job_id, normalized_action_family) 去重，避免同一个岗位出现两条“定制简历”等重复待办，优先保留高优/信息更丰富的条目。 */
+function dedupeTodayQueue(items: TodayAction[]): TodayAction[] {
+  const result: TodayAction[] = [];
+  const indexByKey = new Map<string, number>();
+  for (const item of items) {
+    if (item.jobId === null || item.jobId === undefined) {
+      result.push(item);
+      continue;
+    }
+    const key = `${item.jobId}::${normalizeActionFamily(item)}`;
+    const existingIndex = indexByKey.get(key);
+    if (existingIndex === undefined) {
+      indexByKey.set(key, result.length);
+      result.push(item);
+      continue;
+    }
+    const existing = result[existingIndex];
+    const nextRank = actionPriorityRank(item);
+    const prevRank = actionPriorityRank(existing);
+    if (nextRank > prevRank || (nextRank === prevRank && item.reason.length > existing.reason.length)) {
+      result[existingIndex] = item;
+    }
+  }
+  return result;
+}
+
 export function buildTodayQueue(overview: Overview, proactive?: ProactiveSnapshot, triage?: DailyTriageReportView): TodayAction[] {
   const queue: TodayAction[] = [];
   const covered = new Set<number>();
@@ -118,7 +168,7 @@ export function buildTodayQueue(overview: Overview, proactive?: ProactiveSnapsho
       jobId: top.job_id,
     });
   }
-  return queue;
+  return dedupeTodayQueue(queue);
 }
 
 export function useTodayActions(overview: Overview) {

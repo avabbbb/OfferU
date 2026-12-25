@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 
 import { ingestToken, pairingToken } from "./pairing";
 import { dbPath, defaultDataRoot } from "./paths";
-import { createApp, type AppDeps } from "./app";
+import { createApp, isAllowedLoopbackHost, type AppDeps } from "./app";
 import type { StartupRecovery } from "./app-context";
 import { SqliteAgentRunStore } from "./agent-store";
 import { mailAccountPath, nodeConfigRuntime, nodeToolRuntime } from "./node-runtime";
@@ -252,13 +252,28 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
   }
   // Runs that were executing when the last process died become resumable.
   void trackStartupRecovery(deps.startupRecovery!, "agent_runs", agentHost(deps).state.recoverInterrupted());
-  const mcp = createMcpHttpHandler(toolRuntime(deps));
+  const mcp = createMcpHttpHandler(toolRuntime(deps), {
+    pairingToken: deps.pairingToken,
+    token: () => process.env.OFFERU_MCP_TOKEN,
+  });
   const server = createAdaptorServer({ fetch: app.fetch }) as Server & { offeruRuntime?: AppDeps["runtimeInfo"] };
   const honoListeners = server.listeners("request").slice();
   server.removeAllListeners("request");
   server.on("request", (req, res) => {
     void mcp.handle(req, res).then((handled) => {
       if (handled) return;
+      if (!isAllowedLoopbackHost(req.headers.host)) {
+        if (!res.headersSent && !res.writableEnded) {
+          const body = JSON.stringify({ detail: "Forbidden Host", code: "forbidden" });
+          res.writeHead(403, {
+            "Content-Type": "application/json",
+            "Content-Length": String(Buffer.byteLength(body)),
+            "Cache-Control": "no-store",
+          });
+          res.end(body);
+        }
+        return;
+      }
       for (const listener of honoListeners) {
         (listener as (r: typeof req, s: typeof res) => void)(req, res);
       }

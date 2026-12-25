@@ -15,7 +15,7 @@ export function OfferULogo({
   className?: string;
 }) {
   return (
-    <span className={`inline-flex flex-col leading-none select-none ${className}`}>
+    <span className={`inline-flex max-w-full flex-col leading-none select-none ${className}`}>
       <span className="inline-flex items-baseline font-extrabold tracking-tight text-[var(--ou-text-primary)]">
         <span className={compact ? "text-[length:var(--ou-type-section)]" : "text-[length:var(--ou-type-doc-heading)]"}>
           Offer
@@ -42,7 +42,7 @@ export function OfferULogo({
         </span>
       </span>
       {subtitle && (
-        <span className="mt-1 truncate text-[length:var(--ou-type-xs)] font-normal text-[var(--ou-text-tertiary)]">
+        <span className="mt-1 overflow-hidden text-ellipsis whitespace-nowrap pb-0.5 text-[length:var(--ou-type-xs)] font-normal leading-normal text-[var(--ou-text-tertiary)]">
           {subtitle}
         </span>
       )}

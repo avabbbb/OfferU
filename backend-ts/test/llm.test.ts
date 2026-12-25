@@ -195,10 +195,12 @@ describe("LlmClient (Anthropic Messages)", () => {
 });
 
 describe("LLM presets and config resolution (parity with Python)", () => {
-  it("presets are a data copy of llm_presets.py", () => {
-    expect(PROVIDER_PRESETS).toEqual(pythonPresets.presets);
+  it("presets keep Python parity plus intentional TS-only opencode-go addition", () => {
+    expect(PROVIDER_PRESETS.filter((preset) => preset.id !== "opencode-go")).toEqual(pythonPresets.presets);
+    expect(PROVIDER_PRESETS.find((preset) => preset.id === "opencode-go")?.default_base_url).toBe("https://opencode.ai/inference/go/openai/v1");
     expect(ENDPOINT_PROTOCOL_TEMPLATES).toEqual(pythonPresets.templates);
-    expect(AVAILABLE_PROVIDERS).toEqual(pythonPresets.available);
+    expect(AVAILABLE_PROVIDERS.filter((preset) => preset.id !== "opencode-go")).toEqual(pythonPresets.available);
+    expect(AVAILABLE_PROVIDERS.some((preset) => preset.id === "opencode-go")).toBe(true);
   });
 
   it("resolves the active config, per-run choice and tiers", () => {
