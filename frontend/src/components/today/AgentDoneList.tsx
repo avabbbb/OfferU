@@ -12,6 +12,15 @@ const USER_ACTOR = "你";
 const AGENT_ACTOR = "助手";
 const WINDOW_MS = 48 * 60 * 60 * 1000;
 const SHOWN = 4;
+const INTERNAL_DOC_TITLE_RE = /^__offeru_[a-z0-9_]+__$/i;
+const INTERNAL_DOC_SUMMARY_RE = /「(__offeru_[a-z0-9_]+__)」|(?<![a-z0-9_])(__offeru_[a-z0-9_]+__)(?![a-z0-9_])/i;
+
+/** 过滤内部系统状态文档（如 __offeru_inbox_sync_state__），不展示在用户可见的活动流里。 */
+export function isInternalSystemChange(change: Pick<Change, "summary"> & { title?: string }): boolean {
+  const title = (change.title ?? "").trim();
+  if (title && INTERNAL_DOC_TITLE_RE.test(title)) return true;
+  return INTERNAL_DOC_SUMMARY_RE.test(change.summary ?? "");
+}
 
 /** change.at 是用户时区的墙钟（不带偏移）；「今天 / 昨天」按后端的 today 判断，和今天页同一个钟。 */
 function timeLabel(at: string, today: string): string {
@@ -30,12 +39,12 @@ function timeLabel(at: string, today: string): string {
 const recent = (c: Change, now: Date) => !c.undone_at && now.getTime() - new Date(c.at).getTime() < WINDOW_MS;
 
 export function agentChanges(items: Change[], now = new Date()): Change[] {
-  return items.filter((c) => c.actor !== USER_ACTOR && recent(c, now));
+  return items.filter((c) => c.actor !== USER_ACTOR && recent(c, now) && !isInternalSystemChange(c));
 }
 
 /** 你本人最近删掉的岗位（删岗会连带它的事项，撤销一起回来）。 */
 export function userDeletions(items: Change[], now = new Date()): Change[] {
-  const mine = items.filter((c) => c.actor === USER_ACTOR && recent(c, now));
+  const mine = items.filter((c) => c.actor === USER_ACTOR && recent(c, now) && !isInternalSystemChange(c));
   const jobs = mine.filter((c) => c.deleted && c.type === "job");
   const batches = new Set(jobs.map((c) => c.batch).filter(Boolean));
   return mine.filter((c) => jobs.includes(c) || (c.batch && batches.has(c.batch)));
