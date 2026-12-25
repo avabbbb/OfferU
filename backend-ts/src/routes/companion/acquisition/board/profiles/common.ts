@@ -26,3 +26,8 @@ export function primaryLocation(value: unknown): string {
   const text = str(value);
   return (text.split(/[-·\s]+/u)[0] ?? "").replace(/(?:特别行政区|自治区|省|市)$/u, "");
 }
+
+/** Normalize a requested city name so "北京市" and "北京" use the same verified city code. */
+export function normalizeCityName(value: unknown): string {
+  return str(value).replace(/(?:特别行政区|自治区|省|市)$/u, "").trim();
+}

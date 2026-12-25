@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { jobUrlKey, type AcquisitionRunContext, type AdapterFetchInput } from "@offeru/core";
+import { jobUrlKey, type AcquisitionRunContext, type AdapterFetchInput, type AdapterFetchResult } from "@offeru/core";
 
 import { BossAdapter } from "../src/routes/companion/acquisition/adapters/boss";
 import { LoginStateBoardAdapter } from "../src/routes/companion/acquisition/board/login-state-adapter";
@@ -528,7 +528,116 @@ describe("login-state-board traffic guard and Stage-2", () => {
       ...second.items.map((item) => item.source_job_id),
     ]);
     expect(recovered.size).toBe(30);
-    expect(store.snapshot()?.daily_ops).toBe(32);
+    expect(store.snapshot()?.daily_ops).toBe(31);
+  });
+
+  it("recovers all candidates across chained runs without list-budget livelock", async () => {
+    const keywords = ["AI产品经理", "大模型PM"];
+    const pagesPerKeyword = 8;
+    const cardsPerPage = 20;
+    const keywordSlots = new Map(keywords.map((keyword, index) => [keyword, index]));
+    const detailCalls: string[] = [];
+    const closedIds = new Set<string>();
+    const failingIds = new Set<string>();
+    const validIds = new Set<string>();
+    for (let slot = 0; slot < keywords.length; slot += 1) {
+      for (let page = 1; page <= pagesPerKeyword; page += 1) {
+        for (let index = 0; index < cardsPerPage; index += 1) {
+          const id = `kw${slot}_p${page}_${index}`;
+          if (index === 0) closedIds.add(id);
+          else if (index === 1) failingIds.add(id);
+          else validIds.add(id);
+        }
+      }
+    }
+    const { page, gotoUrls } = routePage({
+      list: (url, keyword) => {
+        const pageNo = Number(url.searchParams.get("page") ?? "1");
+        const slot = keywordSlots.get(keyword) ?? 0;
+        const jobList = pageNo > pagesPerKeyword
+          ? []
+          : Array.from({ length: cardsPerPage }, (_, index) => ({
+            encryptJobId: `kw${slot}_p${pageNo}_${index}`,
+            jobName: `${keyword}岗位${pageNo}_${index}`,
+            brandName: `公司${slot}_${pageNo}_${index}`,
+            cityName: "北京",
+            salaryDesc: "面议",
+            lid: "lid",
+            securityId: "sec",
+          }));
+        return { code: 0, zpData: { jobList, hasMore: pageNo < pagesPerKeyword } };
+      },
+      detail: (id) => {
+        detailCalls.push(id);
+        const match = /^kw(\d+)_p(\d+)_(\d+)$/.exec(id);
+        const index = Number(match?.[3] ?? "-1");
+        if (index === 1) return undefined;
+        if (index === 0) {
+          return bossDetailPayload(id, { jobName: `关闭${id}`, jobStatus: 0, jobDescription: "" });
+        }
+        return bossDetailPayload(id, {
+          jobName: `${id}岗位`,
+          jobDescription: `岗位职责：${id} 负责产品规划与落地，要求本科及以上学历，每周到岗四天，具备良好沟通能力。`,
+        });
+      },
+    });
+    const adapter = new LoginStateBoardAdapter(BOSS_SITE_PROFILE, {
+      sidecar: spySidecar(page).sidecar,
+      sleep: async () => undefined,
+    });
+    const knownKeys = new Set<string>();
+    const recoveredIds = new Set<string>();
+    let cursor: string | null = null;
+    let previousCursor: string | null = null;
+    let runs = 0;
+    let last: AdapterFetchResult | null = null;
+
+    while (runs < 60) {
+      runs += 1;
+      const gotoBefore = gotoUrls.length;
+      const detailBefore = detailCalls.length;
+      const result = await adapter.fetch({
+        keywords,
+        location: "北京",
+        max_results: 30,
+        hire_type: "any",
+        cursor,
+      }, {
+        ...boardCtx,
+        known_keys: knownKeys,
+      });
+      const runGotos = gotoUrls.length - gotoBefore;
+      const runDetailCalls = detailCalls.length - detailBefore;
+      expect(runGotos).toBeLessThanOrEqual(16);
+      expect(result.items.length).toBeLessThanOrEqual(30);
+
+      for (const item of result.items) {
+        if (item.source_job_id) {
+          knownKeys.add(`boss:${item.source_job_id}`);
+          knownKeys.add(item.source_job_id);
+          knownKeys.add(jobUrlKey(item.url));
+        }
+        if ((item.jd ?? "").trim().length >= 15) recoveredIds.add(String(item.source_job_id));
+      }
+      last = result;
+      if (result.cursor === null || result.cursor === undefined) break;
+      expect(Buffer.byteLength(result.cursor, "utf8")).toBeLessThan(64 * 1024);
+      if (runs > 1) {
+        const livelock = runDetailCalls === 0 && result.cursor === previousCursor && result.items.length === 0;
+        expect(livelock, `run ${runs} made no progress`).toBe(false);
+        expect(result.cursor !== previousCursor || result.items.length > 0 || runDetailCalls > 0, `run ${runs}`).toBe(true);
+      }
+      previousCursor = result.cursor;
+      cursor = result.cursor;
+    }
+
+    expect(runs).toBeGreaterThanOrEqual(20);
+    expect(last?.status).toBe("completed");
+    expect(last?.cursor ?? null).toBeNull();
+    expect(recoveredIds.size).toBe(validIds.size);
+    expect([...recoveredIds].every((id) => validIds.has(id))).toBe(true);
+    expect(detailCalls).toHaveLength(closedIds.size + failingIds.size + validIds.size);
+    expect(new Set(detailCalls).size).toBe(detailCalls.length);
   });
 
   it("queries all keywords round-robin, enriches BOSS details, marks PUA salary and drops closed jobs", async () => {
@@ -983,6 +1092,7 @@ describe("login-state-board traffic guard and Stage-2", () => {
     const knownCity = routePage({ list: () => bossPayload(), detail: (id) => bossDetailPayload(id) });
     const knownAdapter = new LoginStateBoardAdapter(BOSS_SITE_PROFILE, { sidecar: spySidecar(knownCity.page).sidecar, sleep: async () => undefined });
     const knownResult = await knownAdapter.fetch(input({ location: "北京市" }), boardCtx);
+    expect(knownCity.gotoUrls[0]).toContain("city=101010100");
     expect(knownResult.warnings?.join("\n") ?? "").not.toContain("未识别城市");
   });
 });

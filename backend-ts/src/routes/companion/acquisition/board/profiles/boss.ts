@@ -4,7 +4,7 @@
 import type { RawJob } from "@offeru/core";
 
 import type { BoardSiteProfile } from "../types";
-import { asArray, firstString, obj } from "./common";
+import { asArray, firstString, normalizeCityName, obj } from "./common";
 
 const CITY: Record<string, string> = {
   全国: "100010000", 北京: "101010100", 上海: "101020100", 广州: "101280100", 深圳: "101280600",
@@ -174,7 +174,7 @@ export const BOSS_SITE_PROFILE: BoardSiteProfile = {
   enable_env_key: "OFFERU_ENABLE_BOSS",
   profile_dir: "boss",
   search_url: ({ keyword, location, page }) => {
-    const city = CITY[location.trim()] ?? CITY["全国"];
+    const city = CITY[normalizeCityName(location)] ?? CITY["全国"];
     return `https://www.zhipin.com/web/geek/job?query=${encodeURIComponent(keyword)}&city=${city}&page=${page}`;
   },
   list_mode: "xhr_json",

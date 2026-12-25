@@ -10,6 +10,7 @@ import {
 } from "@offeru/core";
 
 import { LoginStateBoardAdapter } from "../src/routes/companion/acquisition/board/login-state-adapter";
+import { BOSS_SITE_PROFILE } from "../src/routes/companion/acquisition/board/profiles/boss";
 import { JOB51_SITE_PROFILE } from "../src/routes/companion/acquisition/board/profiles/job51";
 import { LIEPIN_SITE_PROFILE } from "../src/routes/companion/acquisition/board/profiles/liepin";
 import { ZHILIAN_SITE_PROFILE } from "../src/routes/companion/acquisition/board/profiles/zhilian";
@@ -189,6 +190,18 @@ describe("pending login-state board profiles", () => {
     expect(JOB51_SITE_PROFILE.search_url({ keyword: "x", location: "杭州", page: 1, hire_type: "any" })).toContain("jobArea=080200");
   });
 
+  it("normalizes 市/省 city suffixes consistently across all four profiles", () => {
+    const params = { keyword: "x", location: "北京市", page: 1, hire_type: "any" as const };
+    expect(BOSS_SITE_PROFILE.search_url(params)).toContain("city=101010100");
+    expect(ZHILIAN_SITE_PROFILE.search_url(params)).toContain("jl=530");
+    expect(LIEPIN_SITE_PROFILE.search_url(params)).toContain("dq=010");
+    expect(JOB51_SITE_PROFILE.search_url(params)).toContain("jobArea=010000");
+    expect(BOSS_SITE_PROFILE.search_url({ ...params, location: "上海市" })).toContain("city=101020100");
+    expect(ZHILIAN_SITE_PROFILE.search_url({ ...params, location: "上海市" })).toContain("jl=538");
+    expect(LIEPIN_SITE_PROFILE.search_url({ ...params, location: "上海市" })).toContain("dq=020");
+    expect(JOB51_SITE_PROFILE.search_url({ ...params, location: "上海市" })).toContain("jobArea=020000");
+  });
+
   it("does not contact a pending board without its login cookie", async () => {
     const adapter = new LoginStateBoardAdapter(ZHILIAN_SITE_PROFILE, {
       sidecar: sidecar(page([], {}, "about:blank")),
@@ -272,6 +285,37 @@ describe("pending login-state board modes", () => {
       fallback: /jobArea=000000/,
     },
   };
+
+  it("does not warn for 北京市 but still warns once and falls back for unknown cities", async () => {
+    const expectedCodes: Record<string, string> = { zhilian: "jl=530", liepin: "dq=010", job51: "jobArea=010000" };
+    for (const [key, fixture] of Object.entries(pendingFixtures)) {
+      const { page, gotoUrls } = recordingPage(fixture.cookies, fixture.body, fixture.responseUrl);
+      const adapter = new LoginStateBoardAdapter(fixture.profile, { sidecar: sidecar(page), sleep: async () => undefined });
+      const result = await adapter.fetch({
+        keywords: ["算法"],
+        location: "北京市",
+        max_results: 5,
+        hire_type: "any",
+      }, ctx);
+      expect(gotoUrls[0], key).toContain(expectedCodes[key]);
+      expect(result.warnings?.join("\n") ?? "", key).not.toContain("未识别城市");
+    }
+
+    for (const [key, fixture] of Object.entries(pendingFixtures)) {
+      const { page, gotoUrls } = recordingPage(fixture.cookies, fixture.body, fixture.responseUrl);
+      const adapter = new LoginStateBoardAdapter(fixture.profile, { sidecar: sidecar(page), sleep: async () => undefined });
+      const result = await adapter.fetch({
+        keywords: ["算法"],
+        location: "乌鲁木齐",
+        max_results: 5,
+        hire_type: "any",
+      }, ctx);
+      const unknownWarnings = (result.warnings ?? []).filter((warning) => warning.includes("未识别城市"));
+      expect(unknownWarnings, key).toHaveLength(1);
+      expect(unknownWarnings[0], key).toContain("乌鲁木齐");
+      expect(gotoUrls.some((url) => fixture.fallback.test(url)), key).toBe(true);
+    }
+  });
 
   it("marks every pending-board item list_summary_only and warns on unknown-city fallback", async () => {
     for (const [key, fixture] of Object.entries(pendingFixtures)) {

@@ -1,7 +1,7 @@
 import type { RawJob } from "@offeru/core";
 
 import type { BoardSiteProfile } from "../types";
-import { asArray, firstString, obj, primaryLocation } from "./common";
+import { asArray, firstString, normalizeCityName, obj, primaryLocation } from "./common";
 
 function parseList(raw: unknown): { items: RawJob[]; has_more: boolean } {
   const root = obj(raw);
@@ -118,7 +118,7 @@ export const ZHILIAN_SITE_PROFILE: BoardSiteProfile = {
   enable_env_key: "OFFERU_ENABLE_ZHILIAN",
   profile_dir: "zhilian",
   search_url: ({ keyword, location, page }) =>
-    `https://www.zhaopin.com/jobs/?kw=${encodeURIComponent(keyword)}&jl=${encodeURIComponent(CITY[location.trim()] ?? "489")}&p=${page}`,
+    `https://www.zhaopin.com/jobs/?kw=${encodeURIComponent(keyword)}&jl=${encodeURIComponent(CITY[normalizeCityName(location)] ?? "489")}&p=${page}`,
   list_mode: "ssr_state",
   list_url_pattern: /\/c\/i\/(?:search\/positions|sou)/i,
   detail_url_pattern: /zhaopin\.com\/.*(?:detail|job)\//i,

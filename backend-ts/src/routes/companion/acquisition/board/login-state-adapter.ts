@@ -22,6 +22,7 @@ import {
 } from "@offeru/core";
 
 import type { BoardBrowserSidecar, BoardPage, BoardResponse } from "./sidecar";
+import { normalizeCityName } from "./profiles/common";
 import {
   BOARD_ACTIVE_HOURS,
   BOARD_FAILURE_BACKOFF_MINUTES,
@@ -78,6 +79,60 @@ function text(value: unknown): string {
 
 function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
+}
+
+function compactRawJob(item: RawJob): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (item.source_job_id) out.i = item.source_job_id;
+  if (item.title) out.t = item.title;
+  if (item.company) out.c = item.company;
+  if (item.location) out.l = item.location;
+  if (item.url) out.u = item.url;
+  if (item.jd) out.j = item.jd;
+  if (item.salary) out.s = item.salary;
+  if (item.salary_raw) out.sr = item.salary_raw;
+  if (item.salary_obfuscated) out.so = true;
+  if (item.address) out.a = item.address;
+  if (item.employment_type) out.e = item.employment_type;
+  if (item.posted_at) out.p = item.posted_at;
+  if (Array.isArray(item.tags) && item.tags.length) out.g = item.tags;
+  if (item.closed) out.cl = true;
+  if (item.list_summary_only) out.ls = true;
+  return out;
+}
+
+function expandRawJob(value: unknown, source: RawJob["source"]): RawJob | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const title = typeof raw.t === "string" ? raw.t : "";
+  const url = typeof raw.u === "string" ? raw.u : "";
+  if (!title || !url) return null;
+  return {
+    source,
+    ...(typeof raw.i === "string" && raw.i ? { source_job_id: raw.i } : {}),
+    title,
+    company: typeof raw.c === "string" ? raw.c : "",
+    url,
+    ...(typeof raw.l === "string" ? { location: raw.l } : {}),
+    ...(typeof raw.j === "string" ? { jd: raw.j } : {}),
+    ...(typeof raw.s === "string" ? { salary: raw.s } : {}),
+    ...(typeof raw.sr === "string" ? { salary_raw: raw.sr } : {}),
+    ...(raw.so === true ? { salary_obfuscated: true } : {}),
+    ...(typeof raw.a === "string" ? { address: raw.a } : {}),
+    ...(typeof raw.e === "string" ? { employment_type: raw.e } : {}),
+    ...(typeof raw.p === "string" ? { posted_at: raw.p } : {}),
+    ...(Array.isArray(raw.g) ? { tags: raw.g.filter((tag): tag is string => typeof tag === "string") } : {}),
+    ...(raw.cl === true ? { closed: true } : {}),
+    ...(raw.ls === true ? { list_summary_only: true } : {}),
+  };
+}
+
+interface ResumeCursorState {
+  page: number;
+  keywordIndex: number;
+  active: boolean[];
+  queues: RawJob[][];
+  rotation: number;
 }
 
 interface TrafficPolicy {
@@ -290,6 +345,12 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
           };
         };
 
+        const canDetail = this.profile.verification_status === "verified"
+          && this.profile.detail_mode !== "none"
+          && (typeof this.profile.field_map.parse_detail === "function"
+            || typeof this.profile.field_map.parse_detail_html === "function");
+
+        if (!canDetail) {
         // ── Stage 1: list pages, round-robin across ALL keywords ──
         const pools: RawJob[][] = keywords.map(() => []);
         const poolCap = Math.max(1, input.max_results);
@@ -297,7 +358,6 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
         let pooledCount = 0;
         const active = keywords.map(() => true);
         const start = this.decodeCursor(input);
-        const listStartCursor = this.encodeCursor(input, start.page, start.keywordIndex);
         let pageNo = start.page;
         let keywordIndex = start.keywordIndex;
         let listStopped: { page: number; keywordIndex: number; reason: string } | null = null;
@@ -462,104 +522,314 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
           };
         }
 
-        // Verified detail-capable boards (BOSS): Stage-2 detail enrichment.
-        const canDetail = this.profile.verification_status === "verified"
-          && this.profile.detail_mode !== "none"
-          && (typeof this.profile.field_map.parse_detail === "function"
-            || typeof this.profile.field_map.parse_detail_html === "function");
-
-        if (!canDetail) {
-          await putTraffic(false);
-          return {
-            status: listStopped ? "partial" : "completed",
-            items: candidates.map((item) => this.finalizeSalary(item)),
-            warnings: [...warnings, ...(listStopped ? [listStopped.reason] : [])],
-            cursor: listStopped
-              ? this.encodeCursor(input, listStopped.page, listStopped.keywordIndex)
-              : listCursor,
-          };
-        }
-
-        const resultItems: RawJob[] = [];
-        const detailWarnings: string[] = [];
-        let stage2PartialReason: string | null = null;
-        let closedCount = 0;
-        let failedCount = 0;
-        let riskAbort: AdapterFetchResult | null = null;
-        const detailState: { lastUrl: string | null } = { lastUrl: null };
-
-        for (let index = 0; index < candidates.length; index += 1) {
-          const candidate = candidates[index];
-          if (ctx.signal?.aborted) throw new Error("采集已取消");
-          const blocked = budgetBlocked();
-          if (blocked) {
-            stage2PartialReason = blocked;
-            for (let rest = index; rest < candidates.length; rest += 1) {
-              resultItems.push(this.finalizeSalary(candidates[rest]));
-            }
-            break;
-          }
-          const opBlocked = await prepareNavigation("detail");
-          if (opBlocked) {
-            stage2PartialReason = opBlocked;
-            for (let rest = index; rest < candidates.length; rest += 1) {
-              resultItems.push(this.finalizeSalary(candidates[rest]));
-            }
-            break;
-          }
-          const detail = await this.fetchDetail(page, candidate, detailState);
-          if (detail.risk && detail.action) {
-            if (detail.action.kind === "verification_required" || detail.action.kind === "risk_locked") {
-              await putTraffic(true);
-            }
-            riskAbort = {
-              status: "waiting_user_action",
-              items: resultItems,
-              action_required: [detail.action],
-              warnings: [...warnings],
-              cursor: listStartCursor,
-            };
-            break;
-          }
-          if (detail.patch && detail.hasContent) {
-            const merged = this.mergeDetail(candidate, detail.patch);
-            if (merged.closed === true) {
-              closedCount += 1;
-              continue;
-            }
-            resultItems.push(this.finalizeSalary(merged));
-          } else {
-            failedCount += 1;
-            resultItems.push(this.finalizeSalary(candidate));
-          }
-        }
-
-        if (riskAbort) return riskAbort;
-
-        if (closedCount > 0) detailWarnings.push(`已跳过 ${closedCount} 条已关闭岗位`);
-        if (failedCount > 0) detailWarnings.push(`detail_fetch_failed：${failedCount} 条岗位详情未取到，保留列表摘要`);
-
-        if (stage2PartialReason) {
-          detailWarnings.push(stage2PartialReason);
-          // Unprocessed candidates remain: keep the cursor anchored at the list start
-          // so the next run re-fetches list pages, skips persisted known_keys, and
-          // enriches the remaining candidates instead of skipping them forever.
-          return {
-            status: "partial",
-            items: resultItems,
-            warnings: [...warnings, ...detailWarnings],
-            cursor: listStartCursor,
-          };
-        }
-
-        if (store) await putTraffic(false);
+        await putTraffic(false);
         return {
           status: listStopped ? "partial" : "completed",
-          items: resultItems,
-          warnings: [...warnings, ...(listStopped ? [listStopped.reason] : []), ...detailWarnings],
+          items: candidates.map((item) => this.finalizeSalary(item)),
+          warnings: [...warnings, ...(listStopped ? [listStopped.reason] : [])],
           cursor: listStopped
             ? this.encodeCursor(input, listStopped.page, listStopped.keywordIndex)
             : listCursor,
+        };
+        }
+
+        // ── Verified boards: forward list progress + resumable pending detail queue ──
+        // Unprocessed candidates live in the cursor (per-keyword queues), so a
+        // resumed run spends its budget on details first and advances page/keyword
+        // progress instead of re-fetching earlier list pages and livelocking.
+        const resume = this.decodeResumeCursor(input, keywords.length, input.max_results);
+        const queues = resume.queues;
+        const active = resume.active;
+        let pageNo = resume.page;
+        let keywordIndex = resume.keywordIndex;
+        let rotation = resume.rotation;
+        const queueCap = Math.max(1, input.max_results, 100);
+        const reserveDetailOp = policy.perRunLimit > 1 ? 1 : 0;
+        const seen = new Set<string>();
+        for (const queue of queues) {
+          for (const item of queue) {
+            const key = item.source_job_id ? `${source}:${item.source_job_id}` : item.url;
+            if (key) seen.add(key);
+          }
+        }
+        let listStageComplete = !active.some(Boolean) || pageNo > this.profile.max_pages;
+        let listCeilingReached = pageNo > this.profile.max_pages && active.some(Boolean);
+        let stopReason: string | null = null;
+        let batchComplete = false;
+        let riskAbort: AdapterFetchResult | null = null;
+        const resultItems: RawJob[] = [];
+        const detailWarnings: string[] = [];
+        const detailState: { lastUrl: string | null } = { lastUrl: null };
+        let closedCount = 0;
+        let failedCount = 0;
+
+        const totalPending = (): number => queues.reduce((sum, queue) => sum + queue.length, 0);
+        const snapshotCursor = (): string => this.encodeResumeCursor(input, {
+          page: pageNo,
+          keywordIndex,
+          active,
+          queues,
+          rotation,
+        });
+        const previewPending = (limit: number): RawJob[] => {
+          const out: RawJob[] = [];
+          if (limit <= 0) return out;
+          const offsets = queues.map(() => 0);
+          let cursorRotation = rotation;
+          while (out.length < limit) {
+            let picked = -1;
+            for (let offset = 0; offset < queues.length; offset += 1) {
+              const slot = (cursorRotation + offset) % queues.length;
+              if (offsets[slot] < queues[slot].length) {
+                picked = slot;
+                break;
+              }
+            }
+            if (picked < 0) break;
+            out.push(this.finalizeSalary(queues[picked][offsets[picked]]));
+            offsets[picked] += 1;
+            cursorRotation = (picked + 1) % queues.length;
+          }
+          return out;
+        };
+        const pickPendingSlot = (): number => {
+          for (let offset = 0; offset < queues.length; offset += 1) {
+            const slot = (rotation + offset) % queues.length;
+            if (queues[slot].length > 0) return slot;
+          }
+          return -1;
+        };
+        const addQueuedCandidate = (item: RawJob, slot: number): boolean => {
+          const queue = queues[slot];
+          if (!queue || queue.length >= queueCap) return false;
+          const key = item.source_job_id ? `${source}:${item.source_job_id}` : item.url;
+          if (!key || seen.has(key)) return false;
+          if (this.isKnown(item, ctx)) return false;
+          if (!this.matches(item, input)) return false;
+          seen.add(key);
+          queue.push(item);
+          return true;
+        };
+        const advanceCycleIfDone = (): void => {
+          if (keywordIndex < keywords.length) return;
+          keywordIndex = 0;
+          pageNo += 1;
+          if (pageNo > this.profile.max_pages) {
+            listStageComplete = true;
+            if (active.some(Boolean)) listCeilingReached = true;
+          } else if (!active.some(Boolean)) {
+            listStageComplete = true;
+          }
+        };
+
+        // Pending candidates carried over from the previous cursor get details first;
+        // within a fresh run, list pages are collected until enough candidates are
+        // queued (or the list ends), with at least one detail op reserved per run.
+        let drainPending = totalPending() > 0;
+        let hasDetailedThisRun = false;
+
+        while (true) {
+          if (ctx.signal?.aborted) throw new Error("采集已取消");
+          const pendingCount = totalPending();
+          if (listStageComplete && pendingCount === 0) break;
+          if (resultItems.length >= input.max_results) {
+            batchComplete = true;
+            break;
+          }
+          const blocked = budgetBlocked();
+          if (blocked) {
+            stopReason = blocked;
+            break;
+          }
+          if (drainPending && pendingCount === 0) drainPending = false;
+          const midCycle = keywordIndex > 0;
+          const canFetchList = !drainPending
+            && !listStageComplete
+            && (midCycle || pendingCount === 0 || (!hasDetailedThisRun && pendingCount < input.max_results))
+            && !(pendingCount > 0 && runOps >= policy.perRunLimit - reserveDetailOp);
+
+          if (canFetchList) {
+            let fetchSlot = keywordIndex;
+            while (fetchSlot < keywords.length && !active[fetchSlot]) fetchSlot += 1;
+            if (fetchSlot >= keywords.length) {
+              keywordIndex = keywords.length;
+              advanceCycleIfDone();
+              continue;
+            }
+            const keyword = keywords[fetchSlot];
+            const blockedList = await prepareNavigation("list");
+            if (blockedList) {
+              stopReason = blockedList;
+              break;
+            }
+            const url = this.profile.search_url({
+              keyword,
+              location: input.location,
+              page: pageNo,
+              hire_type: input.hire_type,
+            });
+            const responsePromise = page.waitForResponse(
+              (response) => this.profile.list_url_pattern.test(response.url()),
+              { timeout: this.pageTimeoutMs },
+            ).catch(() => null);
+            try {
+              await page.goto(url, { waitUntil: "domcontentloaded", timeout: this.pageTimeoutMs });
+            } catch {
+              const classified = await this.classifyPage(page);
+              if (classified) {
+                return (await classifiedResult(classified, previewPending(input.max_results), snapshotCursor()))!;
+              }
+              const prior = ctx.source_state?.consecutive_failures ?? 0;
+              const minutes = loginFailureBackoffMinutes(prior);
+              const message = `${label}页面打开失败，临时退避 ${minutes} 分钟`;
+              return {
+                status: "failed",
+                error: message,
+                items: previewPending(input.max_results),
+                action_required: [{ source, kind: "risk_locked", message, cooldown_minutes: minutes }],
+                warnings: [...warnings, message],
+                cursor: snapshotCursor(),
+              };
+            }
+            const response = this.profile.list_mode === "xhr_json"
+              ? await responsePromise
+              : await Promise.race([responsePromise, page.waitForTimeout(2_000).then(() => null)]);
+            if (!response) {
+              const classified = await this.classifyPage(page);
+              if (classified) {
+                return (await classifiedResult(classified, previewPending(input.max_results), snapshotCursor()))!;
+              }
+              if (this.profile.field_map.parse_html) {
+                const html = await page.content().catch(() => "");
+                try {
+                  const parsed = this.profile.field_map.parse_html(html, { pageUrl: page.url(), keyword });
+                  for (const item of parsed.items) addQueuedCandidate(item, fetchSlot);
+                  active[fetchSlot] = parsed.has_more && parsed.items.length > 0;
+                  keywordIndex = fetchSlot + 1;
+                  advanceCycleIfDone();
+                  continue;
+                } catch {
+                  // Fall through to the partial warning below.
+                }
+              }
+              return {
+                status: "partial",
+                items: previewPending(input.max_results),
+                warnings: [...warnings, "没有等到列表响应，可能被验证页拦截"],
+                cursor: snapshotCursor(),
+              };
+            }
+            const risk = await this.risk(response, page);
+            if (risk) {
+              return await riskResult(risk, previewPending(input.max_results), snapshotCursor());
+            }
+            let payload: unknown;
+            try {
+              payload = await response.json();
+            } catch {
+              return {
+                status: "partial",
+                items: previewPending(input.max_results),
+                warnings: [...warnings, "列表响应不是 JSON"],
+                cursor: snapshotCursor(),
+              };
+            }
+            const parsed = this.profile.field_map.parse_list(payload, { pageUrl: response.url(), keyword });
+            for (const item of parsed.items) addQueuedCandidate(item, fetchSlot);
+            active[fetchSlot] = parsed.has_more && parsed.items.length > 0;
+            keywordIndex = fetchSlot + 1;
+            advanceCycleIfDone();
+            continue;
+          }
+
+          if (pendingCount > 0) {
+            // One fair round-robin detail op.
+            hasDetailedThisRun = true;
+            const pickedSlot = pickPendingSlot();
+            if (pickedSlot < 0) continue;
+            const candidate = queues[pickedSlot][0];
+            const opBlocked = await prepareNavigation("detail");
+            if (opBlocked) {
+              stopReason = opBlocked;
+              break;
+            }
+            queues[pickedSlot].shift();
+            rotation = (pickedSlot + 1) % queues.length;
+            const detail = await this.fetchDetail(page, candidate, detailState);
+            if (detail.risk && detail.action) {
+              queues[pickedSlot].unshift(candidate);
+              if (detail.action.kind === "verification_required" || detail.action.kind === "risk_locked") {
+                await putTraffic(true);
+              }
+              riskAbort = {
+                status: "waiting_user_action",
+                items: resultItems,
+                action_required: [detail.action],
+                warnings: [...warnings],
+                cursor: snapshotCursor(),
+              };
+              break;
+            }
+            if (detail.patch && detail.hasContent) {
+              const merged = this.mergeDetail(candidate, detail.patch);
+              if (merged.closed === true) {
+                closedCount += 1;
+                continue;
+              }
+              resultItems.push(this.finalizeSalary(merged));
+            } else {
+              failedCount += 1;
+              resultItems.push(this.finalizeSalary(candidate));
+            }
+            continue;
+          }
+
+          // No fetchable list work and no pending candidates: finish.
+          if (listStageComplete) break;
+          keywordIndex = keywords.length;
+          advanceCycleIfDone();
+          if (listStageComplete) break;
+          if (!active.some(Boolean)) break;
+        }
+
+        if (riskAbort) return riskAbort;
+        if (store) await putTraffic(false);
+        if (closedCount > 0) detailWarnings.push(`已跳过 ${closedCount} 条已关闭岗位`);
+        if (failedCount > 0) detailWarnings.push(`detail_fetch_failed：${failedCount} 条岗位详情未取到，保留列表摘要`);
+
+        const pendingItems = previewPending(Math.max(0, input.max_results - resultItems.length));
+        const emitted = [...resultItems, ...pendingItems];
+
+        if (stopReason) {
+          return {
+            status: "partial",
+            items: emitted,
+            warnings: [...warnings, ...detailWarnings, stopReason],
+            cursor: snapshotCursor(),
+          };
+        }
+        if (batchComplete) {
+          return {
+            status: "completed",
+            items: emitted,
+            warnings: [...warnings, ...detailWarnings],
+            cursor: snapshotCursor(),
+          };
+        }
+        if (listCeilingReached) {
+          // Preserve the legacy page-ceiling cursor behaviour (logged P2-B3-3).
+          return {
+            status: "completed",
+            items: emitted,
+            warnings: [...warnings, ...detailWarnings],
+            cursor: this.encodeCursor(input, pageNo, 0),
+          };
+        }
+        return {
+          status: "completed",
+          items: emitted,
+          warnings: [...warnings, ...detailWarnings],
+          cursor: null,
         };
       }, { cookieNames: this.profile.login_check.cookie_names, signal: ctx.signal });
     } catch (cause) {
@@ -600,10 +870,9 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
     if (!raw) return null;
     const known = this.profile.known_cities;
     if (!known || known.length === 0) return null;
-    const normalize = (value: string): string => value.trim().replace(/(?:市|省)$/u, "");
-    const target = normalize(raw);
+    const target = normalizeCityName(raw);
     if (!target) return null;
-    if (known.some((city) => normalize(city) === target)) return null;
+    if (known.some((city) => normalizeCityName(city) === target)) return null;
     return `未识别城市「${raw}」，已回退全国搜索`;
   }
 
@@ -934,12 +1203,74 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
     return { page: 1, keywordIndex: 0 };
   }
 
-  private progressCursor(input: AdapterFetchInput, page: number, nextKeywordIndex: number, active: readonly boolean[]): string | null {
-    for (let index = nextKeywordIndex; index < active.length; index += 1) {
-      if (active[index]) return this.encodeCursor(input, page, index);
+  private encodeResumeCursor(input: AdapterFetchInput, state: ResumeCursorState): string {
+    const anyActive = state.active.some(Boolean);
+    const payload: Record<string, unknown> = {
+      ...this.cursorQuery(input),
+      p: anyActive ? state.page : 1,
+      k: anyActive ? state.keywordIndex : 0,
+      r: state.rotation,
+      a: state.active.map((flag) => (flag ? 1 : 0)),
+    };
+    const queues = state.queues.map((queue) => queue.map(compactRawJob));
+    if (queues.some((queue) => queue.length > 0)) payload.pending = queues;
+    return JSON.stringify(payload);
+  }
+
+  private decodeResumeCursor(input: AdapterFetchInput, keywordCount: number, maxResults: number): ResumeCursorState {
+    const fresh = (): ResumeCursorState => ({
+      page: 1,
+      keywordIndex: 0,
+      active: Array.from({ length: keywordCount }, () => true),
+      queues: Array.from({ length: keywordCount }, () => []),
+      rotation: 0,
+    });
+    if (!input.cursor) return fresh();
+    try {
+      const parsed = JSON.parse(input.cursor) as {
+        q?: string;
+        l?: string;
+        p?: number;
+        k?: number;
+        r?: number;
+        a?: unknown;
+        pending?: unknown;
+      };
+      const current = this.cursorQuery(input);
+      if (parsed.q !== current.q || parsed.l !== current.l) return fresh();
+      const page = Number.isInteger(parsed.p) ? Math.max(1, Math.min(this.profile.max_pages, parsed.p!)) : 1;
+      const keywordIndex = Number.isInteger(parsed.k)
+        ? Math.max(0, Math.min(keywordCount - 1, parsed.k!))
+        : 0;
+      const rotation = Number.isInteger(parsed.r)
+        ? ((parsed.r! % keywordCount) + keywordCount) % keywordCount
+        : 0;
+      const active = Array.from({ length: keywordCount }, (_, index) => (
+        Array.isArray(parsed.a) && typeof parsed.a[index] === "number" ? parsed.a[index] !== 0 : true
+      ));
+      const queues: RawJob[][] = Array.from({ length: keywordCount }, () => []);
+      if (Array.isArray(parsed.pending)) {
+        const source = this.profile.source_id as RawJob["source"];
+        const cap = Math.max(1, maxResults, 100);
+        for (let index = 0; index < keywordCount; index += 1) {
+          const rawQueue = parsed.pending[index];
+          if (!Array.isArray(rawQueue)) continue;
+          for (const rawItem of rawQueue) {
+            if (queues[index].length >= cap) break;
+            const item = expandRawJob(rawItem, source);
+            if (item) queues[index].push(item);
+          }
+        }
+      }
+      return { page, keywordIndex, active, queues, rotation };
+    } catch {
+      // Plain-number legacy cursor.
+      const page = Number(input.cursor);
+      if (Number.isInteger(page)) {
+        return { ...fresh(), page: Math.max(1, Math.min(this.profile.max_pages, page)) };
+      }
+      return fresh();
     }
-    if (active.some(Boolean)) return this.encodeCursor(input, page + 1, 0);
-    return null;
   }
 
   private delay(): number {

@@ -1,7 +1,7 @@
 import type { RawJob } from "@offeru/core";
 
 import type { BoardSiteProfile } from "../types";
-import { asArray, firstString, obj, primaryLocation } from "./common";
+import { asArray, firstString, normalizeCityName, obj, primaryLocation } from "./common";
 
 function parseList(raw: unknown): { items: RawJob[]; has_more: boolean } {
   const root = obj(raw);
@@ -40,7 +40,7 @@ export const JOB51_SITE_PROFILE: BoardSiteProfile = {
   enable_env_key: "OFFERU_ENABLE_JOB51",
   profile_dir: "job51",
   search_url: ({ keyword, location, page }) =>
-    `https://we.51job.com/pc/search?keyword=${encodeURIComponent(keyword)}&jobArea=${encodeURIComponent(AREA[location.trim()] ?? "000000")}&pageNum=${page}`,
+    `https://we.51job.com/pc/search?keyword=${encodeURIComponent(keyword)}&jobArea=${encodeURIComponent(AREA[normalizeCityName(location)] ?? "000000")}&pageNum=${page}`,
   list_mode: "xhr_json",
   list_url_pattern: /51job\.com\/api\/job\/search-pc/i,
   detail_url_pattern: /51job\.com\/.*\/\d+\.html/i,

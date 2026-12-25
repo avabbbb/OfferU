@@ -1,7 +1,7 @@
 import type { RawJob } from "@offeru/core";
 
 import type { BoardSiteProfile } from "../types";
-import { asArray, firstString, obj, primaryLocation } from "./common";
+import { asArray, firstString, normalizeCityName, obj, primaryLocation } from "./common";
 
 function liepinDate(value: string): string {
   const digits = value.replace(/\D/g, "");
@@ -57,7 +57,7 @@ export const LIEPIN_SITE_PROFILE: BoardSiteProfile = {
   enable_env_key: "OFFERU_ENABLE_LIEPIN",
   profile_dir: "liepin",
   search_url: ({ keyword, location, page }) =>
-    `https://www.liepin.com/zhaopin/?key=${encodeURIComponent(keyword)}&dq=${encodeURIComponent(CITY[location.trim()] ?? NATIONAL)}&currentPage=${Math.max(0, page - 1)}`,
+    `https://www.liepin.com/zhaopin/?key=${encodeURIComponent(keyword)}&dq=${encodeURIComponent(CITY[normalizeCityName(location)] ?? NATIONAL)}&currentPage=${Math.max(0, page - 1)}`,
   list_mode: "xhr_json",
   list_url_pattern: /com\.liepin\.searchfront4c\.pc-search-job(?!-cond-init)/i,
   detail_url_pattern: /liepin\.com\/(?:job|a)\/\d+\.shtml/i,
