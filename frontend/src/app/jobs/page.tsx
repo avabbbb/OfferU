@@ -11,11 +11,13 @@ import { JobsList, ModeTrack } from "@/components/jobs/JobsList";
 import { ViewBar } from "@/components/jobs/ViewBar";
 import { DisclosurePanel } from "@/components/settings/SettingsLayout";
 import { JobBoard, createJob } from "@/components/today/JobBoard";
-import { Plus } from "lucide-react";
-import { liveJobEvents } from "@offeru/core";
+import { Plus, Radar } from "lucide-react";
+import { liveJobEvents, sourceLabel } from "@offeru/core";
 import { type Event, type Job, refreshAll, useTool, write } from "@/lib/core";
 import { AddJob } from "@/components/jobs/AddJob";
+import { AcquisitionLaunchDrawer } from "@/components/jobs/AcquisitionLaunchDrawer";
 import { careerOsApi, type JobAcquisitionTaskView } from "@/lib/api";
+import { Pill } from "@/components/ui";
 import { evaluateJobs } from "@/lib/evaluate";
 import { boardColumns, boardGroupField, groupPatch, hiddenCardFields } from "@/lib/jobBoard";
 import { JOBS_MODES, type JobsMode, applyView, resolveJobsMode, defaultState, defaultView, loadViews, saveViews, type ViewConfig, type ViewKind, type ViewState } from "@/lib/jobView";
@@ -23,6 +25,42 @@ import { JOBS_MODES, type JobsMode, applyView, resolveJobsMode, defaultState, de
 type Mode = JobsMode;
 const MODE_KEY = "offeru.jobs.mode.v1";
 const MODES = JOBS_MODES;
+
+type AcquisitionTaskCounters = JobAcquisitionTaskView & {
+  skipped_missing_jd?: number;
+  skipped_closed?: number;
+  result?: { skipped_missing_jd?: number; skipped_closed?: number } | null;
+};
+
+function acquisitionSourceNames(task: JobAcquisitionTaskView): string {
+  const ids = Array.isArray(task.source_ids) ? task.source_ids.filter((id): id is string => typeof id === "string" && id.trim().length > 0) : [];
+  if (!ids.length) return "多来源";
+  return ids.map((id) => sourceLabel(id)).join("、");
+}
+
+function acquisitionTaskWarnings(task: JobAcquisitionTaskView): string[] {
+  const warnings = Array.isArray(task.warnings)
+    ? task.warnings.filter((warning): warning is string => typeof warning === "string" && warning.trim().length > 0)
+    : [];
+  const counters = task as AcquisitionTaskCounters;
+  const skippedMissingJd = counters.skipped_missing_jd ?? counters.result?.skipped_missing_jd;
+  if (
+    typeof skippedMissingJd === "number"
+    && skippedMissingJd > 0
+    && !warnings.some((warning) => /skipped_missing_jd|缺少完整\s*JD|缺少 JD/i.test(warning))
+  ) {
+    warnings.push(`skipped_missing_jd：已跳过 ${skippedMissingJd} 条缺少完整 JD 的岗位`);
+  }
+  const skippedClosed = counters.skipped_closed ?? counters.result?.skipped_closed;
+  if (
+    typeof skippedClosed === "number"
+    && skippedClosed > 0
+    && !warnings.some((warning) => /skipped_closed|已关闭岗位/i.test(warning))
+  ) {
+    warnings.push(`已跳过 ${skippedClosed} 条已关闭岗位`);
+  }
+  return warnings;
+}
 
 // 岗位：默认是「列表」（搜索 + 阶段 chip + 排序，宽屏列表 + 详情双栏，窄屏推入详情）；
 // 表格 / 看板 / 甘特 / 日历是多维表视图，各自记住筛选、分组、排序、字段（存在本机浏览器），收在同一条视图分段里。
@@ -45,31 +83,30 @@ export default function JobsPage() {
   const [rankProgress, setRankProgress] = useState("");
   const [error, setError] = useState("");
   const [acquisitionTasks, setAcquisitionTasks] = useState<JobAcquisitionTaskView[]>([]);
+  const [launchOpen, setLaunchOpen] = useState(false);
+  const [launchNotice, setLaunchNotice] = useState("");
   const activeAcquisitionRef = useRef<Set<string>>(new Set());
 
-  useEffect(() => {
-    let cancelled = false;
-    const poll = async () => {
-      try {
-        const result = await careerOsApi.backgroundTasks({ kind: "job_acquisition", limit: 20 });
-        if (cancelled) return;
-        const active = result.tasks.filter((task) => task.status === "queued" || task.status === "running");
-        setAcquisitionTasks(active);
-        const next = new Set(active.map((task) => task.task_id));
-        const had = activeAcquisitionRef.current.size > 0;
-        activeAcquisitionRef.current = next;
-        if (had && next.size === 0) void refreshAll();
-      } catch {
-        // Jobs remain usable if the companion is offline.
-      }
-    };
-    void poll();
-    const timer = window.setInterval(() => { void poll(); }, 3000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
+  const pollAcquisitionTasks = useCallback(async () => {
+    try {
+      const result = await careerOsApi.backgroundTasks({ kind: "job_acquisition", limit: 20 });
+      const tasks = Array.isArray(result?.tasks) ? result.tasks : [];
+      const active = tasks.filter((task) => task.status === "queued" || task.status === "running");
+      setAcquisitionTasks(active);
+      const next = new Set(active.map((task) => task.task_id));
+      const had = activeAcquisitionRef.current.size > 0;
+      activeAcquisitionRef.current = next;
+      if (had && next.size === 0) void refreshAll();
+    } catch {
+      // Jobs remain usable if the companion is offline.
+    }
   }, []);
+
+  useEffect(() => {
+    void pollAcquisitionTasks();
+    const timer = window.setInterval(() => { void pollAcquisitionTasks(); }, 3000);
+    return () => window.clearInterval(timer);
+  }, [pollAcquisitionTasks]);
 
   useEffect(() => {
     const saved = loadViews();
@@ -158,20 +195,63 @@ export default function JobsPage() {
         <div className="jb-head-actions">
           {adding
             ? <button type="button" onClick={() => setAdding(false)} className="jb-text" data-testid="jobs-add-toggle">收起</button>
+            : null}
+          <button type="button" className="jb-secondary" data-testid="jobs-acquisition-launch" onClick={() => setLaunchOpen(true)}>
+            <Radar size={16} aria-hidden="true" />批量采集
+          </button>
+          {adding
+            ? null
             : <button type="button" onClick={() => setAdding(true)} className={inkAdd ? "jb-primary" : "jb-secondary"} data-testid="jobs-add-toggle"><Plus size={16} aria-hidden="true" />添加岗位</button>}
         </div>
       </header>
       <DisclosurePanel open={adding}><AddJob /></DisclosurePanel>
-      {acquisitionTasks.length > 0 && (
-        <div role="status" className="rounded-xl border border-[var(--ou-line)] bg-[var(--ou-surface)] px-3 py-2 text-[length:var(--ou-type-xs)] text-[var(--ou-text-secondary)]">
-          正在采集{acquisitionTasks[0].source_ids?.includes("shixiseng") ? "实习僧" : ""}：
-          {acquisitionTasks[0].keywords?.length ? `关键词 ${acquisitionTasks[0].keywords.join("、")}` : "岗位"}
-          {acquisitionTasks[0].location ? ` · ${acquisitionTasks[0].location}` : ""}
-          {" · "}
-          {acquisitionTasks[0].status === "queued" ? "排队中" : "采集中"}
-          {acquisitionTasks.length > 1 ? ` · ${acquisitionTasks.length} 个任务` : ""}
-        </div>
+      {launchNotice && (
+        <p
+          role="status"
+          data-testid="jobs-acquisition-launch-notice"
+          className="rounded-[var(--ou-radius-card)] bg-[var(--ou-tone-green-bg)] px-3 py-2 text-[length:var(--ou-type-xs)] text-[var(--ou-tone-green-text)]"
+        >
+          {launchNotice}
+        </p>
       )}
+      {acquisitionTasks.length > 0 && (() => {
+        const activeTask = acquisitionTasks[0];
+        const warnings = [...new Set(acquisitionTasks.flatMap((task) => acquisitionTaskWarnings(task)))];
+        return (
+          <div
+            role="status"
+            data-testid="jobs-acquisition-banner"
+            className="flex flex-col gap-1 rounded-[var(--ou-radius-card)] bg-[var(--ou-bg-control)] px-3 py-2 text-[length:var(--ou-type-xs)] text-[var(--ou-text-secondary)]"
+          >
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <Pill tone={activeTask.status === "queued" ? "yellow" : "blue"}>
+                {activeTask.status === "queued" ? "排队中" : "采集中"}
+              </Pill>
+              <span>
+                正在采集：{acquisitionSourceNames(activeTask)}：
+                {activeTask.keywords?.length ? `关键词 ${activeTask.keywords.join("、")}` : "岗位"}
+                {activeTask.location ? ` · ${activeTask.location}` : ""}
+                {acquisitionTasks.length > 1 ? ` · 共 ${acquisitionTasks.length} 个任务，当前显示第 1 个` : ""}
+              </span>
+            </div>
+            {warnings.length > 0 && (
+              <ul className="flex flex-col gap-0.5 text-[var(--ou-tone-yellow-text)]">
+                {warnings.slice(0, 4).map((warning) => (
+                  <li key={warning}>· {warning}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        );
+      })()}
+      <AcquisitionLaunchDrawer
+        open={launchOpen}
+        onOpenChange={setLaunchOpen}
+        onLaunched={(message) => {
+          setLaunchNotice(message);
+          void pollAcquisitionTasks();
+        }}
+      />
       <div className="jb-bar">
         <div className="jb-modes"><ModeTrack label="视图" value={mode} options={MODES} onChange={switchMode} testId="jobs-mode" /></div>
       </div>

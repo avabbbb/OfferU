@@ -1,0 +1,305 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+
+import type { AcquisitionConfig, JobAcquisitionTaskView } from "@/lib/api";
+
+const apiMocks = vi.hoisted(() => ({
+  backgroundTasks: vi.fn(),
+  config: vi.fn(),
+  enqueueAcquisition: vi.fn(),
+  wakeScheduler: vi.fn(),
+}));
+
+vi.mock("@/lib/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/core")>()),
+  useTool: () => ({ data: { items: [] }, error: null, loading: false, reload: vi.fn() }),
+  refreshAll: vi.fn(),
+  write: vi.fn(),
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return {
+    ...actual,
+    careerOsApi: {
+      ...actual.careerOsApi,
+      backgroundTasks: apiMocks.backgroundTasks,
+    },
+    acquisitionApi: {
+      config: apiMocks.config,
+      enqueueAcquisition: apiMocks.enqueueAcquisition,
+      wakeScheduler: apiMocks.wakeScheduler,
+      setSource: vi.fn(),
+      setPreferences: vi.fn(),
+      parseUrl: vi.fn(),
+      addTenant: vi.fn(),
+      patchTenant: vi.fn(),
+      removeTenant: vi.fn(),
+      resumeBoard: vi.fn(),
+      enqueueBackgroundTask: vi.fn(),
+    },
+  };
+});
+
+import JobsPage from "./page";
+
+const SOURCE_DEFS: Array<[string, string]> = [
+  ["shixiseng", "实习僧"],
+  ["beisen", "北森"],
+  ["feishu", "飞书招聘"],
+  ["moka", "Moka"],
+  ["ats_greenhouse", "Greenhouse"],
+  ["ats_lever", "Lever"],
+  ["ats_ashby", "Ashby"],
+  ["ats_workable", "Workable"],
+  ["ats_smartrecruiters", "SmartRecruiters"],
+  ["ats_workday", "Workday"],
+  ["boss", "BOSS 直聘"],
+  ["zhilian", "智联招聘"],
+  ["job51", "前程无忧 51job"],
+  ["liepin", "猎聘"],
+];
+
+const LOGIN_IDS = new Set(["boss", "zhilian", "job51", "liepin"]);
+
+const INDUSTRIES = [
+  { id: "ai_llm", label: "人工智能与大模型" },
+  { id: "internet", label: "互联网" },
+  { id: "semiconductor_hardware", label: "半导体硬件" },
+  { id: "ev_robotics", label: "新能源与机器人" },
+  { id: "gaming_media", label: "游戏与媒体" },
+  { id: "fintech", label: "金融科技" },
+  { id: "advanced_manufacturing", label: "先进制造" },
+  { id: "consumer_retail", label: "消费零售" },
+  { id: "enterprise_saas", label: "企业服务" },
+];
+
+function makeLaunchConfig(options: {
+  consentAgreed?: boolean;
+  bossEnabled?: boolean;
+  zhilianEnabled?: boolean;
+  liepinEnabled?: boolean;
+} = {}): AcquisitionConfig {
+  const consentAgreed = Boolean(options.consentAgreed);
+  return {
+    sources: SOURCE_DEFS.map(([id, label]) => {
+      const login = LOGIN_IDS.has(id);
+      return {
+        id,
+        label,
+        enabled: login
+          ? (id === "boss" && Boolean(options.bossEnabled))
+            || (id === "zhilian" && Boolean(options.zhilianEnabled))
+            || (id === "liepin" && Boolean(options.liepinEnabled))
+          : true,
+        default_enabled: !login,
+        requires_login: login,
+        ready: true,
+        note: `${label} 说明`,
+        verification_status: id === "boss" ? "verified" : login ? "pending_verification" : undefined,
+        badges: [],
+        consent_required: login,
+        consent_agreed: consentAgreed && login,
+        manual_resume_required: false,
+        locked_until: null,
+        daily_ops: 0,
+        daily_day: "2026-12-25",
+        daily_limit: login ? 120 : 0,
+      };
+    }),
+    preferences: { preferred_industries: ["ai_llm"], expand_cross_industry: true },
+    industries: INDUSTRIES,
+    tenants: [],
+    consent: { agreed: consentAgreed },
+  };
+}
+
+function makeTask(overrides: Partial<JobAcquisitionTaskView> = {}): JobAcquisitionTaskView {
+  return {
+    task_id: "task_1",
+    kind: "job_acquisition",
+    title: "采集岗位",
+    status: "running",
+    conversation_id: "",
+    source_ids: ["beisen", "moka"],
+    keywords: ["AI产品经理"],
+    location: "上海",
+    max_results: 30,
+    outcome_status: null,
+    total_fetched: 5,
+    created_count: 3,
+    skipped_count: 1,
+    batch_tag: "",
+    warnings: [],
+    error: "",
+    notification: null,
+    updated_at: "2026-12-25T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function renderPage() {
+  return render(
+    <MemoryRouter>
+      <JobsPage />
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  window.location.hash = "#/jobs";
+  vi.clearAllMocks();
+  if (!HTMLElement.prototype.hasPointerCapture) {
+    HTMLElement.prototype.hasPointerCapture = () => false;
+  }
+  if (!HTMLElement.prototype.releasePointerCapture) {
+    HTMLElement.prototype.releasePointerCapture = () => {};
+  }
+  if (!HTMLElement.prototype.scrollIntoView) {
+    HTMLElement.prototype.scrollIntoView = () => {};
+  }
+  apiMocks.backgroundTasks.mockResolvedValue({
+    tasks: [],
+    has_pending: false,
+    pending_task_ids: [],
+    latest_notification_failure: null,
+  });
+  apiMocks.config.mockResolvedValue(makeLaunchConfig());
+  apiMocks.enqueueAcquisition.mockResolvedValue({ task: { id: "bgt_1" }, deduplicated: false });
+  apiMocks.wakeScheduler.mockResolvedValue({ processed: [], enqueued: [] });
+});
+
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+  window.location.hash = "";
+});
+
+describe("/jobs acquisition launcher and progress banner", () => {
+  it("opens the launcher from 批量采集, lists sources and submits the selected sources and keywords", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByTestId("jobs-acquisition-launch"));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByTestId("acq-launch-keywords");
+
+    expect(within(dialog).getByText("北森")).toBeTruthy();
+    expect(within(dialog).getByText("Moka")).toBeTruthy();
+    expect(within(dialog).getByText("飞书招聘")).toBeTruthy();
+    expect(within(dialog).getAllByText("仅列表摘要 · 待真机校准").length).toBeGreaterThanOrEqual(3);
+    expect(within(dialog).getByRole("combobox", { name: "招聘类型" })).toBeTruthy();
+    const tierSummary = within(dialog).getByTestId("acq-launch-tier-summary").textContent || "";
+    expect(tierSummary).toContain("Tier 1");
+    expect(tierSummary).toContain("人工智能与大模型");
+    expect(tierSummary).toContain("自定义");
+    expect(tierSummary).toContain("Tier 2");
+    expect(tierSummary).toContain("跨行业扩招");
+
+    // 登录态来源在未同意条款时不可选择
+    expect((within(dialog).getByTestId("acq-launch-source-boss") as HTMLButtonElement).disabled).toBe(true);
+    expect((within(dialog).getByTestId("acq-launch-source-zhilian") as HTMLButtonElement).disabled).toBe(true);
+
+    // 关键词必填校验
+    fireEvent.click(within(dialog).getByTestId("acq-launch-submit"));
+    expect(await within(dialog).findByText("请至少填写一个关键词")).toBeTruthy();
+    expect(apiMocks.enqueueAcquisition).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByTestId("acq-launch-source-feishu"));
+    fireEvent.change(within(dialog).getByTestId("acq-launch-keywords"), { target: { value: "AI产品经理、产品实习" } });
+    fireEvent.change(within(dialog).getByTestId("acq-launch-location"), { target: { value: "北京" } });
+    fireEvent.click(within(dialog).getByTestId("acq-launch-submit"));
+
+    await waitFor(() => expect(apiMocks.enqueueAcquisition).toHaveBeenCalledTimes(1));
+    const arg = apiMocks.enqueueAcquisition.mock.calls[0][0];
+    expect(arg.keywords).toEqual(["AI产品经理", "产品实习"]);
+    expect(arg.query).toBe("AI产品经理、产品实习");
+    expect(arg.location).toBe("北京");
+    expect(arg.max_results).toBe(30);
+    expect(arg.hire_type).toBe("any");
+    expect(arg.include_login_sources).toBe(false);
+    expect(arg.include_boss).toBe(false);
+    expect(arg.source_ids).toContain("beisen");
+    expect(arg.source_ids).toContain("moka");
+    expect(arg.source_ids).toContain("shixiseng");
+    expect(arg.source_ids).not.toContain("feishu");
+    expect(arg.source_ids).not.toContain("boss");
+
+    await waitFor(() => expect(apiMocks.wakeScheduler).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const notice = await screen.findByTestId("jobs-acquisition-launch-notice");
+    expect(notice.textContent).toContain("已加入采集队列");
+    expect(notice.textContent).toContain("北森");
+    expect(notice.textContent).not.toContain("飞书招聘");
+  });
+
+  it("allows selecting enabled login boards only after consent and sets login flags", async () => {
+    apiMocks.config.mockResolvedValue(makeLaunchConfig({
+      consentAgreed: true,
+      bossEnabled: true,
+      zhilianEnabled: true,
+      liepinEnabled: false,
+    }));
+    renderPage();
+    fireEvent.click(await screen.findByTestId("jobs-acquisition-launch"));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByTestId("acq-launch-keywords");
+
+    const boss = within(dialog).getByTestId("acq-launch-source-boss") as HTMLButtonElement;
+    const zhilian = within(dialog).getByTestId("acq-launch-source-zhilian") as HTMLButtonElement;
+    const liepin = within(dialog).getByTestId("acq-launch-source-liepin") as HTMLButtonElement;
+    expect(boss.disabled).toBe(false);
+    expect(zhilian.disabled).toBe(false);
+    expect(liepin.disabled).toBe(true);
+    expect(boss.getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click(boss);
+    expect(boss.getAttribute("aria-checked")).toBe("true");
+    fireEvent.change(within(dialog).getByTestId("acq-launch-keywords"), { target: { value: "产品经理" } });
+    fireEvent.click(within(dialog).getByTestId("acq-launch-submit"));
+
+    await waitFor(() => expect(apiMocks.enqueueAcquisition).toHaveBeenCalledTimes(1));
+    const arg = apiMocks.enqueueAcquisition.mock.calls[0][0];
+    expect(arg.source_ids).toContain("boss");
+    expect(arg.source_ids).toContain("beisen");
+    expect(arg.include_login_sources).toBe(true);
+    expect(arg.include_boss).toBe(true);
+  });
+
+  it("shows all active source labels (never hardcoded 实习僧) and warnings in the progress banner", async () => {
+    apiMocks.backgroundTasks.mockResolvedValue({
+      tasks: [makeTask({
+        warnings: ["部分来源被限流，已暂停采集", "skipped_missing_jd: 2 条岗位因缺少完整 JD 未入库"],
+      })],
+      has_pending: true,
+      pending_task_ids: ["task_1"],
+      latest_notification_failure: null,
+    });
+    renderPage();
+    const banner = await screen.findByTestId("jobs-acquisition-banner");
+    expect(banner.textContent).toContain("正在采集：北森、Moka");
+    expect(banner.textContent).not.toContain("实习僧");
+    expect(banner.textContent).toContain("采集中");
+    expect(banner.textContent).toContain("部分来源被限流");
+    expect(banner.textContent).toContain("skipped_missing_jd: 2 条岗位因缺少完整 JD 未入库");
+  });
+
+  it("falls back to 多来源 for tasks without source_ids and shows skipped_missing_jd counters", async () => {
+    const task = {
+      ...makeTask({ status: "queued", source_ids: [], warnings: [] }),
+      skipped_missing_jd: 3,
+    } as JobAcquisitionTaskView;
+    apiMocks.backgroundTasks.mockResolvedValue({
+      tasks: [task],
+      has_pending: true,
+      pending_task_ids: [task.task_id],
+      latest_notification_failure: null,
+    });
+    renderPage();
+    const banner = await screen.findByTestId("jobs-acquisition-banner");
+    expect(banner.textContent).toContain("正在采集：多来源");
+    expect(banner.textContent).toContain("排队中");
+    expect(banner.textContent).not.toContain("实习僧");
+    expect(banner.textContent).toContain("skipped_missing_jd：已跳过 3 条缺少完整 JD 的岗位");
+  });
+});
