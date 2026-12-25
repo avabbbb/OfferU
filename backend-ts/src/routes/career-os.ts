@@ -93,6 +93,7 @@ import {
 
 import {
   agentContext,
+  BodyTooLarge,
   jsonBody,
   requestContext,
   type AppDeps,
@@ -716,7 +717,11 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
   app.post("/api/agent/jobs/:id/role-intelligence", async (c) => {
     const deps = c.get("deps");
     const id = positiveIdParam(c.req.param("id"), "job_id");
-    const body = await jsonBody(c).catch(() => ({})) as Json;
+    const parsedBody = await jsonBody(c).catch((cause) => {
+      if (cause instanceof BodyTooLarge) throw cause;
+      return {};
+    });
+    const body = (parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody) ? parsedBody : {}) as Json;
     const policy = await currentAutonomyPolicy(deps);
     const engine = resolveReasoningEngine(deps, policy);
     const ctx = { actor: AGENT_ACTOR, now: nowIso(), today: todayIso() };

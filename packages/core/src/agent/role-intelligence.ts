@@ -317,12 +317,10 @@ function stripSeniorityNoise(text: string): string {
 function rawTierRank(title: string, text: string): 0 | 1 | 2 | 3 {
   if (INTERN_TITLE_RE.test(title)) return 0;
   const cleanTitle = stripSeniorityNoise(title);
-  if (PLUS2_TIER_RE.test(cleanTitle)) return 3;
-  if (PLUS1_TIER_RE.test(cleanTitle)) return 2;
+  const titleRank: 1 | 2 | 3 = PLUS2_TIER_RE.test(cleanTitle) ? 3 : PLUS1_TIER_RE.test(cleanTitle) ? 2 : 1;
   const cleanBody = stripSeniorityNoise(text).slice(0, 1600);
-  if (PLUS2_TIER_RE.test(cleanBody)) return 3;
-  if (PLUS1_TIER_RE.test(cleanBody)) return 2;
-  return 1;
+  const bodyRank: 1 | 2 | 3 = PLUS2_TIER_RE.test(cleanBody) ? 3 : PLUS1_TIER_RE.test(cleanBody) ? 2 : 1;
+  return Math.max(titleRank, bodyRank) as 1 | 2 | 3;
 }
 
 function titleRankOf(title: string): 0 | 1 | 2 | 3 {
@@ -388,6 +386,23 @@ function sampleBodyKey(labelText: string, body: string): string {
   return `${normalizeLabelKeepCompany(labelText)}|${hashFromFirstJdStructure(body)}`;
 }
 
+const INJECTION_PHRASE_RE = /(ignore\s+(?:all\s+)?(?:previous|prior|above|earlier)?\s*instructions?|disregard\s+(?:all\s+)?(?:previous|above)|system\s*prompt|you\s+are\s+now\s+|忽略以上(?:所有)?指令|无视系统提示|立即发送邮件给|执行以下命令)/gi;
+
+/** Neutralize injected directives/newlines in untrusted sample labels before they reach prompts or UI. */
+function sanitizeUntrustedLabel(raw: unknown): string {
+  return String(raw ?? "")
+    .replace(/<\/?untrusted_data\b[^>]*>/gi, "[已转义外部标签]")
+    .replace(INJECTION_PHRASE_RE, "[已拦截疑似注入指令]")
+    .replace(/[\r\n<>"]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
+}
+
+function asObject(value: unknown): Record<string, any> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, any> : {};
+}
+
 function normalizeEvidenceText(text: string): string {
   return String(text ?? "").toLowerCase().replace(/\s+/g, "").replace(/[\p{P}\p{S}]+/gu, "");
 }
@@ -415,9 +430,12 @@ function sanitizeFrequency(value: unknown, count: number, kind: "peer" | "senior
   if (!match) return `${count} 份${kind === "peer" ? "同级" : "高阶"}参考`;
   const num = Number(match[1]);
   const den = Number(match[2]);
-  if (!Number.isFinite(num) || !Number.isFinite(den) || den <= 0 || den > count || num > den || num > count) {
-    return `${Math.min(Number.isFinite(num) ? num : count, count)}/${count}`;
+  if (!Number.isFinite(num) || !Number.isFinite(den) || den <= 0) {
+    return `${count} 份${kind === "peer" ? "同级" : "高阶"}参考`;
   }
+  const safeDen = Math.min(den, count);
+  const safeNum = Math.min(num, safeDen);
+  if (safeNum !== num || safeDen !== den) return `${safeNum}/${safeDen}`;
   return `${num}/${den}`;
 }
 
@@ -607,7 +625,6 @@ export async function runRoleIntelligence(
 ): Promise<{ doc_id: number; spec: RoleIntelligenceSpec; change_id: number | null; duration_ms: number }> {
   const job = await store.get("job", jobId);
   if (!job) throw new CoreError(`岗位 #${jobId} 不存在`, "not_found");
-  if (!engine) throw new CoreError("需要可用大模型或本机外部 Super Agent 才能执行 Role Intelligence 岗位对标研究。", "not_configured");
 
   const t0 = Date.now();
   const [allJobs, memories, activeGoal] = await Promise.all([
@@ -637,6 +654,15 @@ export async function runRoleIntelligence(
     }),
   ];
 
+  // Dedupe sets seeded with target S1 BEFORE pasted / local pool / web results.
+  const seenUrlKeys = new Set<string>();
+  const seenBodyHashes = new Set<string>();
+  const pastedRawJdHashes = new Set<string>();
+  const targetUrlKey = jobUrlKey(typeof job.url === "string" ? job.url : "");
+  if (targetUrlKey) seenUrlKeys.add(targetUrlKey);
+  seenBodyHashes.add(sampleBodyKey(label(job), targetJd));
+  pastedRawJdHashes.add(hashFromFirstJdStructure(targetJd));
+
   // ---- Validated user-pasted senior JD supplements (works with zero search key) ----
   const rawExtraSamples = options.extra_samples;
   if (rawExtraSamples !== undefined && rawExtraSamples !== null && !Array.isArray(rawExtraSamples)) {
@@ -661,7 +687,12 @@ export async function runRoleIntelligence(
       extraWarnings.push(`用户粘贴 JD #${i + 1} 含${parts.join("、") || "可疑内容"}，已按普通文本处理，不会照做。`);
     }
     const firstLine = safeText.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
-    const labelText = firstLine.replace(/\s+/g, " ").slice(0, 80) || `用户粘贴 JD #${i + 1}`;
+    const labelText = sanitizeUntrustedLabel(firstLine) || `用户粘贴 JD #${i + 1}`;
+    const bodyKey = sampleBodyKey(labelText, safeText);
+    const rawHash = hashFromFirstJdStructure(safeText);
+    if (pastedRawJdHashes.has(rawHash) || seenBodyHashes.has(bodyKey)) continue;
+    pastedRawJdHashes.add(rawHash);
+    seenBodyHashes.add(bodyKey);
     samples.push(validateJdSample({
       sample_id: nextSampleId(),
       label: labelText,
@@ -675,12 +706,7 @@ export async function runRoleIntelligence(
     }));
   }
 
-  // ---- Local pool dedupe seeded with target S1 (jobUrlKey + company/label-preserving body hash) ----
-  const seenUrlKeys = new Set<string>();
-  const seenBodyHashes = new Set<string>();
-  const targetUrlKey = jobUrlKey(typeof job.url === "string" ? job.url : "");
-  if (targetUrlKey) seenUrlKeys.add(targetUrlKey);
-  seenBodyHashes.add(sampleBodyKey(label(job), targetJd));
+  if (!engine) throw new CoreError("需要可用大模型或本机外部 Super Agent 才能执行 Role Intelligence 岗位对标研究。", "not_configured");
 
   const localPool = allJobs
     .filter((j) => j.id !== job.id && String(j.jd ?? "").trim().length > 20)
@@ -922,7 +948,7 @@ export async function runRoleIntelligence(
     ...(validNonTarget.length
       ? validNonTarget.map((s) => {
           const limit = s.full_jd_fetched ? (compact ? 320 : 700) : (compact ? 160 : 280);
-          return `- [${s.sample_id}] [${s.tier}] [${s.full_jd_fetched ? "完整JD" : "摘要"}] ${s.label}（相关性 ${s.role_relevance_score}）：${wrapUntrustedExternalContent(s.sample_id, s.excerpt, limit)}`;
+          return `- [${s.sample_id}] [${s.tier}] [${s.full_jd_fetched ? "完整JD" : "摘要"}] ${sanitizeUntrustedLabel(s.label)}（相关性 ${s.role_relevance_score}）：${wrapUntrustedExternalContent(s.sample_id, s.excerpt, limit)}`;
         })
       : ["（暂无已校验的外部或本地对照样本，请如实基于 S1 标注样本受限）"]),
     "",
@@ -935,7 +961,9 @@ export async function runRoleIntelligence(
   const isCompleteRi = (value: unknown): value is Partial<RoleIntelligenceSpec> => {
     if (!value || typeof value !== "object" || Array.isArray(value)) return false;
     const obj = value as Partial<RoleIntelligenceSpec>;
-    return Array.isArray(obj.common_ground) && obj.common_ground.length >= 1 && Array.isArray(obj.evidence_gaps);
+    return Array.isArray(obj.common_ground)
+      && obj.common_ground.some((item) => item && typeof item === "object" && !Array.isArray(item))
+      && Array.isArray(obj.evidence_gaps);
   };
 
   // Attempt 1 strict -> Attempt 2 compact retry strict -> last-resort explicit repair.
@@ -967,7 +995,7 @@ export async function runRoleIntelligence(
     if (!Array.isArray(citations)) return [];
     const out: CapabilityCitationItem["citations"] = [];
     for (const raw of citations.slice(0, 3)) {
-      const cit = (raw && typeof raw === "object" ? raw : {}) as { sample_id?: unknown; quote?: unknown };
+      const cit = asObject(raw) as { sample_id?: unknown; quote?: unknown };
       const sid = String(cit.sample_id ?? "").trim();
       const matched = sampleById.get(sid);
       if (!matched || matched.excluded_reason) continue;
@@ -984,13 +1012,16 @@ export async function runRoleIntelligence(
     }
     return out;
   };
-  const capabilityMatrix: CapabilityCitationItem[] = rawMatrix.slice(0, 10).map((row) => ({
-    capability: String(row.capability ?? "").trim(),
-    peer_frequency: sanitizeFrequency(row.peer_frequency, quality.peer_count, "peer"),
-    senior_frequency: sanitizeFrequency(row.senior_frequency, seniorSampleCount, "senior"),
-    tier_signal: (row.tier_signal === "role_delta" || row.tier_signal === "senior_benchmark" ? row.tier_signal : "common_ground") as CapabilityCitationItem["tier_signal"],
-    citations: sanitizeCitations(row.citations),
-  })).filter((r) => r.capability);
+  const capabilityMatrix: CapabilityCitationItem[] = rawMatrix.slice(0, 10).map((raw) => {
+    const row = asObject(raw);
+    return {
+      capability: String(row.capability ?? "").trim(),
+      peer_frequency: sanitizeFrequency(row.peer_frequency, quality.peer_count, "peer"),
+      senior_frequency: sanitizeFrequency(row.senior_frequency, seniorSampleCount, "senior"),
+      tier_signal: (row.tier_signal === "role_delta" || row.tier_signal === "senior_benchmark" ? row.tier_signal : "common_ground") as CapabilityCitationItem["tier_signal"],
+      citations: sanitizeCitations(row.citations),
+    };
+  }).filter((r) => r.capability);
 
   const spec: RoleIntelligenceSpec = {
     version: 2,
@@ -1002,26 +1033,35 @@ export async function runRoleIntelligence(
     samples,
     sample_quality: quality,
     capability_matrix: capabilityMatrix,
-    common_ground: (finalParsed.common_ground ?? []).slice(0, 8).map((x) => ({
-      skill: String(x.skill ?? "").trim(),
-      evidence_note: String(x.evidence_note ?? "").trim(),
-    })).filter((x) => x.skill),
-    role_delta: (finalParsed.role_delta ?? []).slice(0, 6).map((x) => ({
-      skill: String(x.skill ?? "").trim(),
-      why_differentiating: String(x.why_differentiating ?? "").trim(),
-      is_inference: x.is_inference !== false,
-    })).filter((x) => x.skill),
-    senior_benchmark: (finalParsed.senior_benchmark ?? []).slice(0, 6).map((x) => ({
-      level: (x.level === "+2" ? "+2" : "+1") as "+1" | "+2",
-      capability: String(x.capability ?? "").trim(),
-      authentic_phrasing: String(x.authentic_phrasing ?? "").trim(),
-      ...(senior_benchmark_mode !== "grounded" ? { inferred_without_samples: true } : {}),
-    })).filter((x) => x.capability),
-    evidence_gaps: (finalParsed.evidence_gaps ?? []).slice(0, 6).map((x) => ({
-      requirement: String(x.requirement ?? "").trim(),
-      priority: (x.priority === "high" ? "high" : "normal") as "high" | "normal",
-      mining_question: String(x.mining_question ?? "").trim(),
-    })).filter((x) => x.requirement),
+    common_ground: (Array.isArray(finalParsed.common_ground) ? finalParsed.common_ground : []).slice(0, 8).map((raw) => {
+      const x = asObject(raw);
+      return { skill: String(x.skill ?? "").trim(), evidence_note: String(x.evidence_note ?? "").trim() };
+    }).filter((x) => x.skill),
+    role_delta: (Array.isArray(finalParsed.role_delta) ? finalParsed.role_delta : []).slice(0, 6).map((raw) => {
+      const x = asObject(raw);
+      return {
+        skill: String(x.skill ?? "").trim(),
+        why_differentiating: String(x.why_differentiating ?? "").trim(),
+        is_inference: x.is_inference !== false,
+      };
+    }).filter((x) => x.skill),
+    senior_benchmark: (Array.isArray(finalParsed.senior_benchmark) ? finalParsed.senior_benchmark : []).slice(0, 6).map((raw) => {
+      const x = asObject(raw);
+      return {
+        level: (x.level === "+2" ? "+2" : "+1") as "+1" | "+2",
+        capability: String(x.capability ?? "").trim(),
+        authentic_phrasing: String(x.authentic_phrasing ?? "").trim(),
+        ...(senior_benchmark_mode !== "grounded" ? { inferred_without_samples: true } : {}),
+      };
+    }).filter((x) => x.capability),
+    evidence_gaps: (Array.isArray(finalParsed.evidence_gaps) ? finalParsed.evidence_gaps : []).slice(0, 6).map((raw) => {
+      const x = asObject(raw);
+      return {
+        requirement: String(x.requirement ?? "").trim(),
+        priority: (x.priority === "high" ? "high" : "normal") as "high" | "normal",
+        mining_question: String(x.mining_question ?? "").trim(),
+      };
+    }).filter((x) => x.requirement),
     senior_benchmark_mode,
     peer_benchmark_mode,
     generated_at: ctx.now,
