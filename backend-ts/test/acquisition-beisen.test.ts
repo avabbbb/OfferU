@@ -472,7 +472,7 @@ describe("BeisenAdapter", () => {
     ]);
     expect(loadBeisenTenants(" ").length).toBeGreaterThan(0);
     expect(loadBeisenTenants("bad slug:x")).toEqual([]);
-    expect(loadBeisenTenants("")).toHaveLength(4);
+    expect(loadBeisenTenants("")).toHaveLength(9);
   });
 
   it("replays a real DisplayFields response preserving Duty/Require and extracting LocNames/PostDate/Salary", async () => {

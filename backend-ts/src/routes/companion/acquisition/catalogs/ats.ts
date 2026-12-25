@@ -1,5 +1,8 @@
-// Seed catalogs for the six international ATS platforms. Each platform has a
-// different identifier shape; env overrides replace the seed list per platform.
+// Seed catalogs for the six international ATS platforms, derived from the
+// curated live-probed industry directory. Each platform has a different
+// identifier shape; env overrides replace the seed list per platform.
+
+import { INDUSTRY_DIRECTORY, type IndustryDirectoryEntry } from "./industry-directory";
 
 export type AtsPlatform =
   | "ats_greenhouse"
@@ -30,35 +33,50 @@ export interface AtsTenant {
   region?: "us" | "eu";
 }
 
+// Keep the historically seeded boards first on platforms where older tests and
+// stored cursor indexes assume them at the head of the default list. Every
+// entry still comes from the curated directory; obsolete seeds whose live
+// probe failed (figma, fuseenergy, Visa, ...) are intentionally absent.
+const LEGACY_FIRST: Partial<Record<AtsPlatform, readonly string[]>> = {
+  ats_greenhouse: ["stripe"],
+  ats_lever: [],
+  ats_ashby: ["openai"],
+  ats_workable: [],
+  ats_smartrecruiters: ["Ubisoft2"],
+  ats_workday: ["nvidia"],
+};
+
+function atsTenantsFor(platform: AtsPlatform): AtsTenant[] {
+  const entries = INDUSTRY_DIRECTORY.filter((entry) => entry.source_id === platform);
+  const legacy = LEGACY_FIRST[platform] ?? [];
+  const ordered: IndustryDirectoryEntry[] = [];
+  for (const key of legacy) {
+    const match = entries.find((entry) => entry.key === key || entry.slug === key);
+    if (match && !ordered.includes(match)) ordered.push(match);
+  }
+  for (const entry of entries) {
+    if (!ordered.includes(entry)) ordered.push(entry);
+  }
+  return ordered.map((entry) => {
+    const tenant: AtsTenant = {
+      platform,
+      slug: entry.slug ?? entry.key,
+      name: entry.name,
+    };
+    if (entry.host !== undefined) tenant.host = entry.host;
+    if (entry.site !== undefined) tenant.site = entry.site;
+    if (entry.region !== undefined) tenant.region = entry.region;
+    return tenant;
+  });
+}
+
 export const ATS_TENANTS: Record<AtsPlatform, readonly AtsTenant[]> = {
-  ats_greenhouse: [
-    { platform: "ats_greenhouse", slug: "stripe", name: "Stripe" },
-    { platform: "ats_greenhouse", slug: "figma", name: "Figma" },
-  ],
-  ats_lever: [
-    { platform: "ats_lever", slug: "lever", name: "Lever", region: "eu" },
-  ],
-  ats_ashby: [
-    { platform: "ats_ashby", slug: "openai", name: "OpenAI" },
-    { platform: "ats_ashby", slug: "ramp", name: "Ramp" },
-    { platform: "ats_ashby", slug: "linear", name: "Linear" },
-  ],
-  ats_workable: [
-    { platform: "ats_workable", slug: "fuseenergy", name: "Fuse Energy" },
-  ],
-  ats_smartrecruiters: [
-    { platform: "ats_smartrecruiters", slug: "Ubisoft2", name: "Ubisoft" },
-    { platform: "ats_smartrecruiters", slug: "Visa", name: "Visa" },
-  ],
-  ats_workday: [
-    {
-      platform: "ats_workday",
-      slug: "nvidia",
-      name: "NVIDIA",
-      host: "nvidia.wd5.myworkdayjobs.com",
-      site: "NVIDIAExternalCareerSite",
-    },
-  ],
+  ats_greenhouse: atsTenantsFor("ats_greenhouse"),
+  ats_lever: atsTenantsFor("ats_lever"),
+  ats_ashby: atsTenantsFor("ats_ashby"),
+  ats_workable: atsTenantsFor("ats_workable"),
+  ats_smartrecruiters: atsTenantsFor("ats_smartrecruiters"),
+  ats_workday: atsTenantsFor("ats_workday"),
 };
 
 const ENV_KEYS: Record<AtsPlatform, string> = {

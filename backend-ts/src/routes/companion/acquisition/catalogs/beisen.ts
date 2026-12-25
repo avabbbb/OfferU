@@ -1,17 +1,17 @@
-// Seed Beisen tenant catalog. `slug` is the `{slug}.zhiye.com` subdomain.
+// Seed Beisen tenant catalog derived from the curated live-probed industry
+// directory. `slug` is the `{slug}.zhiye.com` subdomain.
 // Env override: OFFERU_BEISEN_TENANTS="slug:公司名,slug2:公司名2" (replaces the seed list).
+
+import { INDUSTRY_DIRECTORY } from "./industry-directory";
 
 export interface BeisenTenant {
   slug: string;
   name: string;
 }
 
-export const BEISEN_TENANTS: readonly BeisenTenant[] = [
-  { slug: "haige", name: "海格通信" },
-  { slug: "cnnc", name: "中国核工业集团" },
-  { slug: "dreame", name: "追觅科技" },
-  { slug: "cafedecoral", name: "大家乐" },
-];
+export const BEISEN_TENANTS: readonly BeisenTenant[] = INDUSTRY_DIRECTORY
+  .filter((entry) => entry.source_id === "beisen")
+  .map((entry) => ({ slug: entry.slug ?? entry.key, name: entry.name }));
 
 const SLUG = /^[a-z0-9][a-z0-9-]*$/i;
 
