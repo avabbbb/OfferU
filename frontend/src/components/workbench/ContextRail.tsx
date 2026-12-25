@@ -19,7 +19,7 @@ import {
 } from "react";
 import { Bot, PanelRightClose } from "lucide-react";
 import { useWorkbench } from "@/lib/workbench";
-import { AGENT_COMPOSE_EVENT, AGENT_OPEN_EVENT, AGENT_TOGGLE_EVENT } from "@/lib/agentCompose";
+import { AGENT_COMPOSE_EVENT, AGENT_OPEN_EVENT, AGENT_TOGGLE_EVENT, consumePendingAgentRailOpen } from "@/lib/agentCompose";
 
 const AgentPanel = lazy(() =>
   import("./AgentPanel").then((module) => ({ default: module.AgentPanel })),
@@ -157,11 +157,18 @@ export function ContextRail() {
   };
 
   useEffect(() => {
-    const openAgent = () => { setRailMode("agent"); setRailOpen(true); };
+    const openAgent = () => {
+      consumePendingAgentRailOpen();
+      setRailMode("agent");
+      setRailOpen(true);
+    };
     const toggle = () => { setRailMode("agent"); setRailOpen(!railOpenRef.current); };
     window.addEventListener(AGENT_COMPOSE_EVENT, openAgent);
     window.addEventListener(AGENT_OPEN_EVENT, openAgent);
     window.addEventListener(AGENT_TOGGLE_EVENT, toggle);
+    if (consumePendingAgentRailOpen()) {
+      openAgent();
+    }
     return () => {
       window.removeEventListener(AGENT_COMPOSE_EVENT, openAgent);
       window.removeEventListener(AGENT_OPEN_EVENT, openAgent);

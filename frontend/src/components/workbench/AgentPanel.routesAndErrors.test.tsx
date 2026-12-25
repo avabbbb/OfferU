@@ -1,10 +1,15 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { SWRConfig } from "swr";
 
+let mockedPathname = "/";
+
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
+  usePathname: () => mockedPathname,
 }));
 
 vi.mock("@/lib/core", () => ({
@@ -28,11 +33,12 @@ import {
   careerOsApi,
 } from "@/lib/api";
 import { configApi } from "@/lib/configApi";
-import { AGENT_OPEN_EVENT } from "@/lib/agentCompose";
+import { AGENT_OPEN_EVENT, consumePendingAgentRailOpen } from "@/lib/agentCompose";
 import { openAgentDialog, resetAgentDialogBus } from "@/lib/agentDialogBus";
 import { formatToolStep } from "@/lib/agentToolPresentation";
 import { OfferURoutes } from "@/vite/OfferURoutes";
 import { AgentPanel } from "./AgentPanel";
+import { WorkbenchShell } from "./WorkbenchShell";
 
 function LocationProbe() {
   const location = useLocation();
@@ -94,15 +100,32 @@ function setupCommonMocks() {
 }
 
 beforeEach(() => {
+  mockedPathname = "/";
   window.localStorage.clear();
   resetAgentDialogBus();
+  consumePendingAgentRailOpen();
   vi.restoreAllMocks();
   Element.prototype.scrollTo = vi.fn();
+  Object.defineProperty(window, "matchMedia", {
+    writable: true,
+    configurable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  });
   setupCommonMocks();
 });
 
 afterEach(() => {
   resetAgentDialogBus();
+  consumePendingAgentRailOpen();
   cleanup();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -189,6 +212,77 @@ describe("A06 · agentDialogBus & /memory, /skills dialog routes", () => {
     });
     expect(screen.queryByTestId("agent-memory-dialog")).toBeNull();
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+
+  it("opens lazy ContextRail drawer and Memory/SkillHub dialogs on cold load below 1280px", async () => {
+    for (const [route, testId, pattern] of [
+      ["/memory", "agent-memory-dialog", /记忆|偏好/],
+      ["/skills", "agent-skill-hub", /Skill Hub|技能/],
+    ] as const) {
+      resetAgentDialogBus();
+      consumePendingAgentRailOpen();
+      mockedPathname = route;
+
+      const { unmount } = render(
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <MemoryRouter initialEntries={[route]}>
+            <WorkbenchShell>
+              <OfferURoutes />
+            </WorkbenchShell>
+          </MemoryRouter>
+        </SWRConfig>,
+      );
+
+      const dialog = await screen.findByRole("dialog", {}, { timeout: 5000 });
+      expect(dialog.textContent).toMatch(pattern);
+      expect(screen.getByTestId(testId)).toBeTruthy();
+      expect(document.querySelector(".offeru-context-rail")).toBeTruthy();
+      unmount();
+      cleanup();
+    }
+  });
+
+  it("layers Dialog scrim and content strictly above drawer (50) and below floating (60) without burying Drawer", () => {
+    const tokensCss = readFileSync(resolve(__dirname, "../../styles/design-tokens.css"), "utf8");
+    const componentsCss = readFileSync(resolve(__dirname, "../../styles/components.css"), "utf8");
+    const dialogTsx = readFileSync(resolve(__dirname, "../ui/Dialog.tsx"), "utf8");
+
+    const tokenValue = (name: string): number => {
+      const seen = new Set<string>();
+      let cur = name;
+      while (!seen.has(cur)) {
+        seen.add(cur);
+        const match = new RegExp(`--${cur}:\\s*([^;]+);`).exec(tokensCss);
+        if (!match) return Number.NaN;
+        const raw = match[1].trim();
+        const ref = /^var\(--([^)]+)\)$/.exec(raw);
+        if (ref) {
+          cur = ref[1];
+          continue;
+        }
+        return Number(raw);
+      }
+      return Number.NaN;
+    };
+
+    const overlay = tokenValue("ou-layer-overlay");
+    const modal = tokenValue("ou-layer-modal");
+    const drawer = tokenValue("ou-layer-drawer");
+    const floating = tokenValue("ou-layer-floating");
+    const dialogScrim = tokenValue("ou-layer-modal-top-scrim");
+    const dialogTop = tokenValue("ou-layer-modal-top");
+
+    expect(drawer).toBe(50);
+    expect(floating).toBe(60);
+    expect(dialogScrim).toBeGreaterThan(drawer);
+    expect(dialogTop).toBeGreaterThan(dialogScrim);
+    expect(dialogTop).toBeLessThan(floating);
+    // Keep Drawer's .ou-scrim (overlay 30) strictly below Drawer (.ou-drawer 40).
+    expect(overlay).toBeLessThan(modal);
+    expect(componentsCss).toMatch(/\.ou-scrim\s*\{[^}]*z-index:\s*var\(--ou-layer-overlay\)/);
+    expect(componentsCss).toMatch(/\.ou-scrim-dialog\s*\{[^}]*z-index:\s*var\(--ou-layer-modal-top-scrim\)/);
+    expect(componentsCss).toMatch(/\.ou-dialog\s*\{[^}]*z-index:\s*var\(--ou-layer-modal-top\)/);
+    expect(dialogTsx).toContain('className="ou-scrim ou-scrim-dialog"');
   });
 
   it("opens AgentMemoryDialog and AgentSkillHub cleanly in SHOWCASE mode", async () => {

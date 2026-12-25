@@ -87,7 +87,9 @@
   --ou-layer-overlay: 30;
   --ou-layer-modal: 40;
   --ou-layer-toast: 50;
-  /* 浮层都 portal 到 body：弹窗（40）/ Agent 抽屉（= toast 50）里的下拉、菜单、Popover 必须高于它们，但仍低于 ⌘K（90）。 */
+  --ou-layer-modal-top-scrim: 52;
+  --ou-layer-modal-top: 54;
+  /* 浮层都 portal 到 body：弹窗（54）/ Agent 抽屉（= toast 50）里的下拉、菜单、Popover 必须高于它们，但仍低于 ⌘K（90）。 */
   --ou-layer-floating: 60;
   --ou-layer-command: 90;
 
