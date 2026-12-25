@@ -4,7 +4,17 @@ import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { jobUrlKey, type AcquisitionRunContext, type AdapterFetchInput, type AdapterFetchResult } from "@offeru/core";
+import {
+  AcquisitionService,
+  AcquisitionSourceRegistry,
+  MemoryAcquisitionStateStore,
+  jobUrlKey,
+  validateAcquisitionInput,
+  type AcquisitionRunContext,
+  type AdapterFetchInput,
+  type AdapterFetchResult,
+} from "@offeru/core";
+import { MemoryCoreStore } from "../../packages/sync/src/memory-store";
 
 import { BossAdapter } from "../src/routes/companion/acquisition/adapters/boss";
 import { LoginStateBoardAdapter } from "../src/routes/companion/acquisition/board/login-state-adapter";
@@ -843,7 +853,7 @@ describe("login-state-board traffic guard and Stage-2", () => {
     {
       name: "goto throws",
       page2Mode: { kind: "throw" as const },
-      expectedStatus: "failed",
+      expectedStatus: "waiting_user_action",
       expectedAction: "risk_locked",
       expectedWarning: "页面打开失败",
       expectManualHold: false,
@@ -1321,7 +1331,7 @@ describe("login-state-board traffic guard and Stage-2", () => {
         },
         board_traffic: store as unknown as AcquisitionRunContext["board_traffic"],
       });
-      expect(result.status).toBe("failed");
+      expect(result.status).toBe("waiting_user_action");
       expect(actionsOf(result)[0]).toMatchObject({
         source: "boss",
         kind: "risk_locked",
@@ -1413,5 +1423,62 @@ describe("login-state-board traffic guard and Stage-2", () => {
     const knownResult = await knownAdapter.fetch(input({ location: "北京市" }), boardCtx);
     expect(knownCity.gotoUrls[0]).toContain("city=101010100");
     expect(knownResult.warnings?.join("\n") ?? "").not.toContain("未识别城市");
+  });
+});
+
+describe("Wave 1 integration: login-board results survive service on list goto failure", () => {
+  it("persists collected jobs, cursor and cooldown action when resumed list page 2 goto throws", async () => {
+    const cards = Array.from({ length: 30 }, (_, index) => ({
+      encryptJobId: `int_g${index}`,
+      jobName: `AI产品经理${index}`,
+      brandName: `甲公司${index}`,
+      cityName: "北京",
+      salaryDesc: "25-35K",
+      lid: "lid",
+      securityId: "sec",
+    }));
+    const { page } = routePage({
+      list: (url) => {
+        const pageNo = Number(url.searchParams.get("page") ?? "1");
+        if (pageNo === 1) return { code: 0, zpData: { jobList: cards, hasMore: true } };
+        return { code: 0, zpData: { jobList: [], hasMore: false } };
+      },
+      gotoError: (url) => (url.includes("page=2") ? new Error("network down") : null),
+      detail: (id) => bossDetailPayload(id),
+    });
+    const adapter = new LoginStateBoardAdapter(BOSS_SITE_PROFILE, {
+      sidecar: spySidecar(page).sidecar,
+      sleep: async () => undefined,
+    });
+    const store = new MemoryCoreStore();
+    const registry = new AcquisitionSourceRegistry().register(adapter);
+    const state = new MemoryAcquisitionStateStore();
+    const service = new AcquisitionService({
+      store,
+      registry,
+      state,
+      consent: () => true,
+      sourceEnabled: () => true,
+      now: () => "2026-12-25T10:00:00+08:00",
+    });
+    const coreCtx = { actor: "agent", now: "2026-12-25T10:00:00+08:00", today: "2026-12-25" };
+    const inputArgs = {
+      source_ids: ["boss"],
+      query: "AI",
+      location: "北京",
+      max_results: 30,
+      include_login_sources: true,
+    };
+    const first = await service.executeInput(validateAcquisitionInput(inputArgs), coreCtx);
+    expect(first.created_count).toBe(15);
+    expect((await state.get("boss"))?.cursor).toBeTruthy();
+
+    const second = await service.executeInput(validateAcquisitionInput(inputArgs), coreCtx);
+    expect(second.created_count).toBe(15);
+    expect((await store.all("job")).length).toBe(30);
+    const saved = await state.get("boss");
+    expect(saved?.cursor).toBeTruthy();
+    expect(saved?.risk_locked_until).toBeTruthy();
+    expect(second.actions_required.some((action) => action.kind === "risk_locked")).toBe(true);
   });
 });

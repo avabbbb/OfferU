@@ -440,7 +440,7 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
               const minutes = loginFailureBackoffMinutes(prior);
               const message = `${label}页面打开失败，临时退避 ${minutes} 分钟`;
               return {
-                status: "failed",
+                status: "waiting_user_action",
                 error: message,
                 items: collected,
                 action_required: [{ source, kind: "risk_locked", message, cooldown_minutes: minutes }],
@@ -737,7 +737,7 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
               const minutes = loginFailureBackoffMinutes(prior);
               const message = `${label}页面打开失败，临时退避 ${minutes} 分钟`;
               return finalizeVerified({
-                status: "failed",
+                status: "waiting_user_action",
                 error: message,
                 action_required: [{ source, kind: "risk_locked", message, cooldown_minutes: minutes }],
                 extraWarnings: [message],
