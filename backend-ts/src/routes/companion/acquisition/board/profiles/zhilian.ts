@@ -147,6 +147,8 @@ export const ZHILIAN_SITE_PROFILE: BoardSiteProfile = {
   pacing: { min_delay_ms: 12_000, max_delay_ms: 25_000, serial_per_account: true, risk_cooldown_minutes: 180, calibrated: false },
   max_pages: 8,
   selectors: { list_ready: ".joblist-box__item", card_item: ".joblist-box__item", detail_body: ".describtion", next_page: ".pagination" },
+  known_cities: Object.keys(CITY),
+  traffic: { daily_limit: 120, per_run_limit: 16, active_hours: [8, 22] },
   field_map: { parse_list: parseList, parse_html: parseHtml },
   verification_status: "pending_verification",
 };

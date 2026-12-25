@@ -85,6 +85,8 @@ export const LIEPIN_SITE_PROFILE: BoardSiteProfile = {
   pacing: { min_delay_ms: 15_000, max_delay_ms: 30_000, serial_per_account: true, risk_cooldown_minutes: 180, calibrated: false },
   max_pages: 6,
   selectors: { list_ready: ".job-list-box", card_item: ".job-card", detail_body: ".job-description", next_page: ".pagination" },
+  known_cities: Object.keys(CITY),
+  traffic: { daily_limit: 120, per_run_limit: 16, active_hours: [8, 22] },
   field_map: { parse_list: parseList },
   verification_status: "pending_verification",
 };

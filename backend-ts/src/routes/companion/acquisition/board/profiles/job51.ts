@@ -69,6 +69,8 @@ export const JOB51_SITE_PROFILE: BoardSiteProfile = {
   pacing: { min_delay_ms: 20_000, max_delay_ms: 40_000, serial_per_account: true, risk_cooldown_minutes: 240, calibrated: false },
   max_pages: 6,
   selectors: { list_ready: ".joblist", card_item: ".joblist-item", detail_body: ".job-detail", next_page: ".pagination" },
+  known_cities: Object.keys(AREA),
+  traffic: { daily_limit: 120, per_run_limit: 16, active_hours: [8, 22] },
   field_map: { parse_list: parseList },
   verification_status: "pending_verification",
 };
