@@ -251,9 +251,15 @@ const CHROME_TAGS = new Set(["nav", "footer", "aside"]);
 export function stripPageChromeHtml(raw: string): string {
   const input = String(raw ?? "");
   if (!input) return input;
+  // Mask comments + raw-text script/style blocks with same-length spaces so a literal
+  // "</nav>" inside JavaScript can never confuse the tag scanner (indices stay aligned).
+  const blank = (match: string) => " ".repeat(match.length);
+  const masked = input
+    .replace(/<!--[\s\S]*?-->/g, blank)
+    .replace(/<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, blank);
   const tokens: Array<{ start: number; end: number; closing: boolean; name: string }> = [];
   const tagRe = /<(\/?)([a-zA-Z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
-  for (const match of input.matchAll(tagRe)) {
+  for (const match of masked.matchAll(tagRe)) {
     tokens.push({
       start: match.index!,
       end: match.index! + match[0].length,
@@ -263,13 +269,11 @@ export function stripPageChromeHtml(raw: string): string {
   }
   const ranges: Array<[number, number]> = [];
   const stack: Array<{ name: string; start: number; contentStart: number; insideMain: boolean }> = [];
-  let mainDepth = 0;
   for (const token of tokens) {
     if (!token.closing) {
       if (VOID.has(token.name)) continue;
-      const isMain = token.name === "main" || token.name === "article";
-      const insideMain = mainDepth > 0 || isMain;
-      if (isMain) mainDepth += 1;
+      const insideMain = token.name === "main" || token.name === "article"
+        || stack.some((frame) => frame.name === "main" || frame.name === "article");
       stack.push({ name: token.name, start: token.start, contentStart: token.end, insideMain });
       continue;
     }
@@ -280,11 +284,10 @@ export function stripPageChromeHtml(raw: string): string {
     if (index < 0) continue;
     const frame = stack[index];
     stack.splice(index);
-    if ((frame.name === "main" || frame.name === "article") && mainDepth > 0) mainDepth -= 1;
     if (CHROME_TAGS.has(frame.name)) {
       ranges.push([frame.start, token.end]);
     } else if (frame.name === "header") {
-      const inner = input.slice(frame.contentStart, token.start);
+      const inner = masked.slice(frame.contentStart, token.start);
       const hasHeading = /<h[12]\b/i.test(inner);
       if (!hasHeading && !frame.insideMain) ranges.push([frame.start, token.end]);
     }

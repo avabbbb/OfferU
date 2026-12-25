@@ -648,7 +648,7 @@ export * from "./preflight";
 export { TOOL_INSTRUCTIONS, TOOL_SPECS } from "./specs";
 export { cleanHtml, cleanText, guard as guardPosting, guardCounts, guardWarning, stripPageChromeHtml, unescapeHtml } from "./posting-guard";
 export type { GuardCounts, GuardFindings } from "./posting-guard";
-export { createSearchClient, fetchPage, isPublicHttpUrl, webSearch, NO_SEARCH, PASTE_ONLY_DOMAINS, RESTRICTED_DOMAINS } from "./net";
+export { createSearchClient, fetchPage, isPublicHttpUrl, normalizeHttpHost, webSearch, NO_SEARCH, PASTE_ONLY_DOMAINS, RESTRICTED_DOMAINS } from "./net";
 export type { FetchPageOptions, FetchPageResult, HttpFetch, SearchClient, SearchKeys, SearchResult, SpaRenderer } from "./net";
 export { autoTags, extractIntake, guessIntake, hireFromUrl, normalizeIntake, postingOf } from "./job-intake";
 export { findViaApi, parseWant, splitName } from "./job-sources";

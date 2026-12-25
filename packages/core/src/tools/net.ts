@@ -68,9 +68,17 @@ function decode(bytes: Uint8Array, charset: string): string {
   }
 }
 
+/** Lowercase, strip IPv6 brackets and a trailing FQDN dot; empty/invalid labels become "". */
+export function normalizeHttpHost(raw: string): string {
+  let host = String(raw ?? "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (host.endsWith(".")) host = host.slice(0, -1);
+  if (!host || host.startsWith(".") || host.endsWith(".") || host.includes("..")) return "";
+  return host;
+}
+
 function hostBlockedByPolicy(url: string): boolean {
   try {
-    const host = new URL(url).hostname.toLowerCase();
+    const host = new URL(url).hostname;
     return hostIn(host, RESTRICTED_DOMAINS) || hostIn(host, PASTE_ONLY_DOMAINS);
   } catch {
     return true;
@@ -103,8 +111,12 @@ export async function fetchPage(fetcher: HttpFetch | undefined, url: string, opt
   if (!fetcher) throw new CoreError("这个运行环境不能联网抓网页", "unsupported");
 
   const timeoutMs = options.timeoutMs && options.timeoutMs > 0 ? options.timeoutMs : PAGE_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
+  // When a SPA fallback exists, reserve the last 40% of the timeout budget for rendering
+  // so fetch + SPA rendering share ONE overall deadline (no 6s + 6s double timeout).
+  const fetchBudget = options.spaRender ? Math.max(500, Math.min(timeoutMs, Math.round(timeoutMs * 0.6))) : timeoutMs;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), fetchBudget);
   const outer = options.signal;
   const onOuterAbort = () => controller.abort();
   if (outer) {
@@ -115,14 +127,30 @@ export async function fetchPage(fetcher: HttpFetch | undefined, url: string, opt
     clearTimeout(timer);
     outer?.removeEventListener("abort", onOuterAbort);
   };
+  const discardResponse = async (response: Response | null) => {
+    try { await response?.body?.cancel?.(); } catch { /* ignore */ }
+  };
 
-  const trySpaRender = async (targetUrl: string, signal?: AbortSignal): Promise<string | null> => {
+  const trySpaRender = async (targetUrl: string): Promise<string | null> => {
     if (!options.spaRender || outer?.aborted) return null;
+    const remaining = deadline - Date.now();
+    if (remaining < 150) return null;
+    const spaController = new AbortController();
+    const onSpaOuter = () => spaController.abort();
+    if (outer) {
+      if (outer.aborted) spaController.abort();
+      else outer.addEventListener("abort", onSpaOuter, { once: true });
+    }
+    const spaBudget = Math.min(remaining, 8000);
+    const spaTimer = setTimeout(() => spaController.abort(), spaBudget);
     try {
-      const rendered = await options.spaRender(targetUrl, { timeoutMs: Math.min(timeoutMs, 8000), ...(signal ? { signal } : {}) });
+      const rendered = await options.spaRender(targetUrl, { timeoutMs: spaBudget, signal: spaController.signal });
       if (typeof rendered === "string" && rendered.trim()) return rendered;
     } catch {
       // SPA fallback is best-effort; keep the HTTP/snippet error path honest.
+    } finally {
+      clearTimeout(spaTimer);
+      outer?.removeEventListener("abort", onSpaOuter);
     }
     return null;
   };
@@ -142,6 +170,7 @@ export async function fetchPage(fetcher: HttpFetch | undefined, url: string, opt
       });
       if (REDIRECT_STATUS.has(response.status)) {
         const location = response.headers?.get?.("location");
+        await discardResponse(response);
         if (!location) throw new CoreError(`抓取失败：HTTP ${response.status}`);
         if (hop === 3) throw new CoreError("抓取失败：跳转次数过多");
         currentUrl = new URL(location, currentUrl).toString();
@@ -155,23 +184,25 @@ export async function fetchPage(fetcher: HttpFetch | undefined, url: string, opt
       const html = decode(await readCapped(response, MAX_PAGE_BYTES), charsetOf(response.headers.get("content-type")));
       const [fullText] = guard(html, true);
       if (looksLikeSpaShell(html, fullText.length)) {
-        const rendered = await trySpaRender(currentUrl, controller.signal);
+        const rendered = await trySpaRender(currentUrl);
         raw = rendered ?? html;
       } else {
         raw = html;
       }
     } else {
       const spaEligible = response.status === 403 || response.status === 429 || response.status >= 500;
+      await discardResponse(response);
       if (!spaEligible) throw new CoreError(`抓取失败：HTTP ${response.status}`);
-      const rendered = await trySpaRender(currentUrl, controller.signal);
+      const rendered = await trySpaRender(currentUrl);
       if (rendered) raw = rendered;
       else throw new CoreError(`抓取失败：HTTP ${response.status}`);
     }
   } catch (cause) {
     if (cause instanceof CoreError) throw cause;
-    // Network error / own timeout on a public non-restricted URL: one SPA fallback attempt.
+    // Network error / own timeout on a public non-restricted URL: one SPA fallback attempt
+    // within the same overall deadline (when budget remains).
     if (!outer?.aborted) {
-      const rendered = await trySpaRender(currentUrl, outer);
+      const rendered = await trySpaRender(currentUrl);
       if (rendered) raw = rendered;
     }
     if (raw === null) {
@@ -229,7 +260,12 @@ export const RESTRICTED_DOMAINS = ["xiaohongshu.com", "xhslink.com", "maimai.cn"
 export const PASTE_ONLY_DOMAINS = ["linkedin.com", "liepin.com", "lagou.com"];
 
 export function hostIn(host: string, domains: readonly string[]): boolean {
-  return domains.some((domain) => host === domain || host.endsWith(`.${domain}`));
+  const normalized = normalizeHttpHost(host);
+  if (!normalized) return false;
+  return domains.some((domain) => {
+    const clean = normalizeHttpHost(domain);
+    return Boolean(clean) && (normalized === clean || normalized.endsWith(`.${clean}`));
+  });
 }
 
 function isPrivateIpv4(host: string): boolean {
@@ -250,8 +286,9 @@ export function isPublicHttpUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
     if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password) return false;
-    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return false;
+    const host = normalizeHttpHost(parsed.hostname);
+    if (!host) return false;
+    if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return false;
     if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) return !isPrivateIpv4(host);
     if (host.includes(":")) {
       if (host === "::" || host === "::1" || host === "0:0:0:0:0:0:0:0" || host === "0:0:0:0:0:0:0:1") return false;

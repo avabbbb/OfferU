@@ -5,7 +5,7 @@
 // settle instead of 12s networkidle, bounded by pool concurrency (max 2) and caller signal.
 
 import { lookup } from "node:dns/promises";
-import { isPublicHttpUrl, type SpaRenderer } from "@offeru/core";
+import { isPublicHttpUrl, normalizeHttpHost, type SpaRenderer } from "@offeru/core";
 
 import { sharedBrowserPool, type BrowserPool, type PoolPage, type PoolRoute } from "./acquisition/browser/pool";
 
@@ -26,13 +26,9 @@ const SETTLE_MIN_CHARS = 250;
 const SETTLE_POLL_MS = 150;
 const BLOCKED_RESOURCE_TYPES = new Set(["image", "media", "font", "stylesheet"]);
 
-function stripBrackets(host: string): string {
-  return host.toLowerCase().replace(/^\[|\]$/g, "");
-}
-
 function hostOf(url: string): string {
   try {
-    return stripBrackets(new URL(url).hostname);
+    return normalizeHttpHost(new URL(url).hostname);
   } catch {
     return "";
   }
@@ -40,7 +36,7 @@ function hostOf(url: string): string {
 
 /** True for loopback/private/unspecified literal hosts (localhost, *.localhost, RFC1918, IPv6 ULA/link-local, ::1, ::ffff:*). */
 function isLiteralPrivateHost(host: string): boolean {
-  const clean = stripBrackets(host);
+  const clean = normalizeHttpHost(host);
   if (!clean) return true;
   if (clean === "localhost" || clean.endsWith(".localhost") || clean.endsWith(".local")) return true;
   if (/^\d+\.\d+\.\d+\.\d+$/.test(clean)) return !isPublicHttpUrl(`http://${clean}/`);
@@ -49,7 +45,7 @@ function isLiteralPrivateHost(host: string): boolean {
 }
 
 function isPrivateResolvedIp(address: string): boolean {
-  const clean = stripBrackets(String(address ?? "").trim());
+  const clean = normalizeHttpHost(String(address ?? "").trim());
   if (!clean) return true;
   if (/^\d+\.\d+\.\d+\.\d+$/.test(clean)) return !isPublicHttpUrl(`http://${clean}/`);
   return !isPublicHttpUrl(`http://[${clean}]/`);
@@ -73,54 +69,62 @@ function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-function installRouteGuard(page: PoolPage, targetUrl: string, testHosts: ReadonlySet<string>): void {
-  if (typeof page.route !== "function") return;
+async function installRouteGuard(page: PoolPage, targetUrl: string, testHosts: ReadonlySet<string>): Promise<boolean> {
+  if (typeof page.route !== "function") return false;
   let target: URL;
   try {
     target = new URL(targetUrl);
   } catch {
-    return;
+    return false;
   }
   let mainAllowed = false;
-  void page.route("**/*", async (route: PoolRoute) => {
-    try {
-      const request = route.request();
-      const requestUrl = request.url();
-      const parsed = new URL(requestUrl);
-      const resourceType = String(request.resourceType?.() ?? "");
-      if (BLOCKED_RESOURCE_TYPES.has(resourceType)) {
-        await route.abort();
-        return;
-      }
-      const isMainNavigation = Boolean(request.isNavigationRequest?.()) && !mainAllowed && parsed.origin === target.origin;
-      if (isMainNavigation) {
-        mainAllowed = true;
-        await route.continue();
-        return;
-      }
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-        await route.abort();
-        return;
-      }
-      const host = stripBrackets(parsed.hostname);
-      if (isLiteralPrivateHost(host)) {
-        // Explicit test-harness exception: same-origin resources of an allowHostsForTest host.
-        if (testHosts.has(host) && parsed.origin === target.origin) {
+  try {
+    // MUST be awaited before goto: a rejected/failed registration fails closed (never navigate blind).
+    await page.route("**/*", async (route: PoolRoute) => {
+      try {
+        const request = route.request();
+        const requestUrl = request.url();
+        const parsed = new URL(requestUrl);
+        const resourceType = String(request.resourceType?.() ?? "");
+        if (BLOCKED_RESOURCE_TYPES.has(resourceType)) {
+          await route.abort();
+          return;
+        }
+        const isMainNavigation = Boolean(request.isNavigationRequest?.()) && !mainAllowed && parsed.origin === target.origin;
+        if (isMainNavigation) {
+          mainAllowed = true;
           await route.continue();
           return;
         }
-        await route.abort();
-        return;
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          await route.abort();
+          return;
+        }
+        // Subresource hostnames are checked against literal private ranges here; the main document
+        // hostname also passed a pre-navigation dns.lookup(..., { all: true }) public-IP check.
+        const host = normalizeHttpHost(parsed.hostname);
+        if (isLiteralPrivateHost(host)) {
+          // Explicit test-harness exception: same-origin resources of an allowHostsForTest host.
+          if (testHosts.has(host) && parsed.origin === target.origin) {
+            await route.continue();
+            return;
+          }
+          await route.abort();
+          return;
+        }
+        if (!isPublicHttpUrl(requestUrl)) {
+          await route.abort();
+          return;
+        }
+        await route.continue();
+      } catch {
+        await route.abort().catch(() => undefined);
       }
-      if (!isPublicHttpUrl(requestUrl)) {
-        await route.abort();
-        return;
-      }
-      await route.continue();
-    } catch {
-      await route.abort().catch(() => undefined);
-    }
-  });
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Create the companion SPA renderer injected as ToolDeps.spaRender. */
@@ -130,7 +134,7 @@ export function createCompanionSpaRenderer(options: CompanionSpaRendererOptions 
     Math.max(options.timeoutMs ?? SPA_RENDERER_DEFAULT_TIMEOUT_MS, 1000),
     SPA_RENDERER_MAX_TIMEOUT_MS,
   );
-  const testHosts = new Set((options.allowHostsForTest ?? []).map(stripBrackets));
+  const testHosts = new Set((options.allowHostsForTest ?? []).map((host) => normalizeHttpHost(host)).filter(Boolean));
   const resolveHost = options.resolveHost ?? ((hostname: string) => lookup(hostname, { all: true }));
 
   return async (url, callOptions = {}) => {
@@ -142,7 +146,7 @@ export function createCompanionSpaRenderer(options: CompanionSpaRendererOptions 
       return null;
     }
     if (parsed.username || parsed.password) return null;
-    const host = stripBrackets(parsed.hostname);
+    const host = normalizeHttpHost(parsed.hostname);
     if (!host) return null;
     const allowLoopback = testHosts.has(host);
     if (!allowLoopback) {
@@ -163,7 +167,8 @@ export function createCompanionSpaRenderer(options: CompanionSpaRendererOptions 
     if (signal.aborted) return null;
     try {
       return await pool.withPage(async (page) => {
-        installRouteGuard(page, parsed.toString(), testHosts);
+        const guarded = await installRouteGuard(page, parsed.toString(), testHosts);
+        if (!guarded) return null;
         await raceAbort(page.goto(parsed.toString(), {
           waitUntil: "domcontentloaded",
           timeout: Math.max(500, timeoutMs - 100),

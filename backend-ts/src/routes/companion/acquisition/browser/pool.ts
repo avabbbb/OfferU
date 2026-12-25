@@ -48,6 +48,7 @@ const LAUNCH_ERROR = "本机没有可用的 Chromium：装 Chrome / Edge，并�
 export class PlaywrightBrowserPool implements BrowserPool {
   private browser: BrowserLike | null = null;
   private launching: Promise<BrowserLike> | null = null;
+  private generation = 0;
   private active = 0;
   private readonly waiters: SemaphoreWaiter[] = [];
 
@@ -81,11 +82,16 @@ export class PlaywrightBrowserPool implements BrowserPool {
       else return this.browser;
     }
     if (!this.launching) {
-      this.launching = this.launch().then((browser) => {
+      const generation = this.generation;
+      this.launching = this.launch().then(async (browser) => {
+        if (generation !== this.generation) {
+          await browser.close().catch(() => undefined);
+          throw new Error("浏览器池已关闭");
+        }
         this.browser = browser;
         return browser;
       }).finally(() => {
-        this.launching = null;
+        if (generation === this.generation) this.launching = null;
       });
     }
     return this.launching;
@@ -143,13 +149,13 @@ export class PlaywrightBrowserPool implements BrowserPool {
   }
 
   async close(): Promise<void> {
+    this.generation += 1;
     const browser = this.browser;
     const launching = this.launching;
     this.browser = null;
     this.launching = null;
     const pending = this.waiters.splice(0);
     for (const waiter of pending) waiter.abort(new Error("浏览器池已关闭"));
-    this.active = 0;
     if (browser) await browser.close().catch(() => undefined);
     if (launching) await launching.then((late) => late.close()).catch(() => undefined);
   }

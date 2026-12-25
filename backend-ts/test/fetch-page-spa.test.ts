@@ -4,7 +4,7 @@ import { fetchPage, isPublicHttpUrl, stripPageChromeHtml, type HttpFetch, type S
 import { createApp } from "../src/app";
 import { SqliteCoreStore } from "../src/store";
 import { createCompanionSpaRenderer } from "../src/routes/companion/spa-fetcher";
-import type { BrowserPool, PoolPage, PoolRoute, PoolRouteHandler } from "../src/routes/companion/acquisition/browser/pool";
+import { PlaywrightBrowserPool, type BrowserPool, type PoolPage, type PoolRoute, type PoolRouteHandler } from "../src/routes/companion/acquisition/browser/pool";
 
 const stores: SqliteCoreStore[] = [];
 function makeStore(): SqliteCoreStore {
@@ -112,11 +112,50 @@ describe("D02 fetchPage SSR clean path, SPA fallback and SSRF hardening", () => 
     expect(spaCalls).toBe(0);
   });
 
+  it("falls back to spaRender on 403/429/5xx and timeout within the shared deadline, never on 404", async () => {
+    const rendered = `<html><body><main><p>${"负责多 Agent 编排与自动化 Eval 评测体系建设。".repeat(8)}</p></main></body></html>`;
+    for (const status of [403, 429, 503]) {
+      let spaCalls = 0;
+      const result = await fetchPage(
+        (async () => new Response("denied", { status })) as unknown as HttpFetch,
+        "https://jobs.example.com/blocked",
+        { spaRender: async () => { spaCalls += 1; return rendered; }, timeoutMs: 4000 },
+      );
+      expect(spaCalls).toBe(1);
+      expect(result.text).toContain("负责多 Agent 编排");
+    }
+    // Hanging fetch: fetch budget 60% (600ms), remaining 400ms goes to one SPA fallback.
+    const started = Date.now();
+    let timeoutSpaCalls = 0;
+    const hanging = ((_url: string, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+    })) as unknown as HttpFetch;
+    const timeoutResult = await fetchPage(hanging, "https://jobs.example.com/slow", {
+      timeoutMs: 1000,
+      spaRender: async (_url, opts) => {
+        timeoutSpaCalls += 1;
+        expect(opts?.timeoutMs).toBeGreaterThan(0);
+        expect(opts?.timeoutMs).toBeLessThanOrEqual(500);
+        return rendered;
+      },
+    });
+    expect(timeoutSpaCalls).toBe(1);
+    expect(timeoutResult.text).toContain("负责多 Agent 编排");
+    expect(Date.now() - started).toBeLessThan(1800);
+  });
+
+  it("manual redirect re-validates restricted/paste-only domains per hop and cancels redirect bodies", async () => {
+    const fetchSpy = vi.fn(async () => new Response("moved", { status: 302, headers: { Location: "https://www.linkedin.com./jobs/1" } }));
+    await expect(fetchPage(fetchSpy as unknown as HttpFetch, "https://jobs.example.com/go")).rejects.toThrow("登录");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
   it("blocks private/loopback/CGNAT/IPv4-mapped IPv6 literals and re-validates manual redirects hop by hop", async () => {
     expect(isPublicHttpUrl("https://jobs.feishu.cn/x")).toBe(true);
     expect(isPublicHttpUrl("https://mock-jobs.example/1")).toBe(true);
     for (const bad of [
-      "http://127.0.0.1/", "http://localhost/", "http://foo.localhost/", "http://0.0.0.0/",
+      "http://127.0.0.1/", "http://localhost/", "http://localhost./", "http://foo.localhost/", "http://foo.localhost./",
+      "http://x.local./", "http://0.0.0.0/",
       "http://[::]/", "http://[::1]/", "http://10.0.0.1/", "http://172.16.0.1/", "http://172.31.255.1/",
       "http://192.168.1.1/", "http://169.254.1.1/", "http://100.64.0.1/", "http://100.127.255.1/",
       "http://[::ffff:127.0.0.1]/", "http://[::ffff:7f00:1]/", "http://[fe80::1]/", "http://[fc00::1]/", "http://[fd12::1]/",
@@ -125,15 +164,13 @@ describe("D02 fetchPage SSR clean path, SPA fallback and SSRF hardening", () => 
     }
     expect(isPublicHttpUrl("http://100.128.0.1/")).toBe(true);
 
-    const store = makeStore();
-    const app = createApp({ store, runtime: "node", storage: "sqlite" });
-
     // Direct private/loopback URLs never touch the injected fetcher.
     const fetchSpy = vi.fn(async () => new Response("secret", { status: 200 }));
     const spa = vi.fn(async () => "<html>bad</html>");
     await expect(fetchPage(fetchSpy as unknown as HttpFetch, "http://127.0.0.1:8766/mcp", { spaRender: spa as SpaRenderer })).rejects.toThrow("公开");
     await expect(fetchPage(fetchSpy as unknown as HttpFetch, "http://10.0.0.1/admin", { spaRender: spa as SpaRenderer })).rejects.toThrow("公开");
     await expect(fetchPage(fetchSpy as unknown as HttpFetch, "http://[::ffff:127.0.0.1]/", { spaRender: spa as SpaRenderer })).rejects.toThrow("公开");
+    await expect(fetchPage(fetchSpy as unknown as HttpFetch, "http://localhost.:8766/mcp", { spaRender: spa as SpaRenderer })).rejects.toThrow("公开");
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(spa).not.toHaveBeenCalled();
 
@@ -154,14 +191,14 @@ describe("D02 fetchPage SSR clean path, SPA fallback and SSRF hardening", () => 
     expect(relativeFetch).toHaveBeenCalledTimes(2);
     expect(relativeFetch.mock.calls[1][0]).toBe("https://jobs.example.com/jd?x=1");
 
-    // Restricted / paste-only domains are blocked before any fetch.
+    // Restricted / paste-only domains are blocked before any fetch (including trailing-dot FQDN).
     const blockedFetch = vi.fn();
     await expect(fetchPage(blockedFetch as unknown as HttpFetch, "https://www.linkedin.com/jobs/1")).rejects.toThrow("登录");
+    await expect(fetchPage(blockedFetch as unknown as HttpFetch, "https://www.linkedin.com./jobs/1")).rejects.toThrow("登录");
     await expect(fetchPage(blockedFetch as unknown as HttpFetch, "https://www.xiaohongshu.com/explore/1")).rejects.toThrow("登录");
     expect(blockedFetch).not.toHaveBeenCalled();
 
     // Max 3 hops.
-    if (app) expect(app).toBeTruthy();
     let hop = 0;
     const loopFetch = vi.fn(async () => {
       hop += 1;
@@ -196,6 +233,66 @@ function fakePool(page: PoolPage, onGoto?: (url: string) => void): BrowserPool &
 }
 
 describe("D02 companion spa-fetcher DNS check + route guard + domcontentloaded settle", () => {
+  it("fails closed when page.route is missing or rejects: zero goto navigations", async () => {
+    const gotoSpy = vi.fn();
+    const pageNoRoute: PoolPage = {
+      async goto(url) { gotoSpy(url); return null; },
+      async evaluate(fn) { return fn(undefined) as never; },
+      async close() {},
+    };
+    const pool1 = fakePool(pageNoRoute);
+    const r1 = createCompanionSpaRenderer({ pool: pool1, timeoutMs: 2000, allowHostsForTest: ["127.0.0.1"] });
+    expect(await r1("http://127.0.0.1:18799/spa/bytedance")).toBeNull();
+    expect(gotoSpy).not.toHaveBeenCalled();
+
+    const pageRejectingRoute: PoolPage = {
+      async goto(url) { gotoSpy(url); return null; },
+      async evaluate(fn) { return fn(undefined) as never; },
+      route() { return Promise.reject(new Error("route registration failed")); },
+      async close() {},
+    };
+    const pool2 = fakePool(pageRejectingRoute);
+    const r2 = createCompanionSpaRenderer({ pool: pool2, timeoutMs: 2000, allowHostsForTest: ["127.0.0.1"] });
+    expect(await r2("http://127.0.0.1:18799/spa/bytedance")).toBeNull();
+    expect(gotoSpy).not.toHaveBeenCalled();
+  });
+
+  it("awaits route registration before goto and blocks trailing-dot localhost subresources", async () => {
+    const events: string[] = [];
+    const handlers: PoolRouteHandler[] = [];
+    const fakePage: PoolPage = {
+      async goto() { events.push("goto"); return null; },
+      async evaluate(fn) {
+        const source = String(fn);
+        if (source.includes("outerHTML")) return "<html><body><main>rendered</main></body></html>" as never;
+        return 300 as never;
+      },
+      async route(_pattern, handler) {
+        await Promise.resolve();
+        handlers.push(handler);
+        events.push("route-ready");
+      },
+      async close() {},
+    };
+    const pool = fakePool(fakePage);
+    const renderer = createCompanionSpaRenderer({
+      pool,
+      timeoutMs: 3000,
+      resolveHost: async () => [{ address: "93.184.216.34" }],
+    });
+    const out = await renderer("https://jobs.example.com/jd");
+    expect(out).toBeTruthy();
+    expect(events).toEqual(["route-ready", "goto"]);
+    const main = fakeRoute("https://jobs.example.com/jd", "document", true);
+    await handlers[0](main.route);
+    expect(main.state.continued).toBe(true);
+    for (const target of ["http://localhost.:8766/mcp", "http://foo.localhost.:8766/mcp", "http://x.local./a"]) {
+      const r = fakeRoute(target, "fetch", false);
+      await handlers[0](r.route);
+      expect(r.state.aborted, target).toBe(true);
+    }
+  });
+
   it("rejects hostnames resolving to loopback/private IPs before any BrowserPool navigation", async () => {
     const pool = fakePool({} as PoolPage);
     const renderer = createCompanionSpaRenderer({
@@ -267,6 +364,61 @@ describe("D02 companion spa-fetcher DNS check + route guard + domcontentloaded s
       requests.push({ url: item.url, type: item.type, nav: item.nav });
       expect(state[item.expect === "abort" ? "aborted" : "continued"], `${item.url} ${item.type}`).toBe(true);
     }
+  });
+
+  it("pool caps concurrent pages at 2, aborts queued waiters, and relaunches after crash", async () => {
+    const pool = new PlaywrightBrowserPool(2);
+    let current = 0;
+    let max = 0;
+    let closes = 0;
+    let launches = 0;
+    const page: PoolPage = {
+      async goto() { return null; },
+      async evaluate(fn) { return fn(undefined) as never; },
+      async close() { closes += 1; },
+    };
+    (pool as unknown as { launch: () => Promise<unknown> }).launch = async () => {
+      launches += 1;
+      return { newPage: async () => page, close: async () => undefined, isConnected: () => true };
+    };
+    const results = await Promise.all([1, 2, 3, 4].map(async (i) => pool.withPage(async () => {
+      current += 1;
+      max = Math.max(max, current);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      current -= 1;
+      return i;
+    })));
+    expect(results).toEqual([1, 2, 3, 4]);
+    expect(max).toBe(2);
+    expect(closes).toBe(4);
+    expect(launches).toBe(1);
+
+    const pool2 = new PlaywrightBrowserPool(1);
+    let connected = true;
+    let launches2 = 0;
+    const page2: PoolPage = {
+      async goto() { return null; },
+      async evaluate(fn) { return fn(undefined) as never; },
+      async close() {},
+    };
+    (pool2 as unknown as { launch: () => Promise<unknown> }).launch = async () => {
+      launches2 += 1;
+      return { newPage: async () => page2, close: async () => undefined, isConnected: () => connected };
+    };
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    const first = pool2.withPage(async () => { await hold; return "first"; });
+    const abort = new AbortController();
+    const queued = pool2.withPage(async () => "second", { signal: abort.signal });
+    abort.abort();
+    await expect(queued).rejects.toThrow("取消");
+    release();
+    await expect(first).resolves.toBe("first");
+    expect(launches2).toBe(1);
+    connected = false;
+    await expect(pool2.withPage(async () => "third")).resolves.toBe("third");
+    expect(launches2).toBe(2);
+    await pool2.close();
   });
 
   it("allowHostsForTest lets same-origin test scripts load while still blocking private subresources outside the target origin", async () => {
