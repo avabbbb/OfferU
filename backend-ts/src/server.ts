@@ -27,6 +27,7 @@ import { CompanionAutonomyScheduler } from "./routes/companion/scheduler";
 import { ShixisengFetcher } from "./routes/companion/shixiseng";
 import { createAcquisitionRuntime } from "./routes/companion/acquisition";
 import { createAcquisitionConfigService, effectiveSourceEnabled, SqliteAcquisitionConfigStore } from "./routes/companion/acquisition/config-store";
+import { createNodeAcquisitionCatalogProvider, readNodeTenantRoutingConfig } from "./routes/companion/acquisition/node-wiring";
 import { resolveReasoningEngine } from "./routes/career-os";
 import { CoreError, TaskNotifier, consentStatus, defaultAutonomyPolicy, isRiskLocked, normalizeAutonomyPolicy, routeAcquisitionSources, syncUserTimeZoneFromStore, withHotCache, type AcquisitionInput, type AcquisitionSourceId } from "@offeru/core";
 import { llmFromEnv } from "./llm-env";
@@ -102,6 +103,9 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
       sourceTimeoutMs: 15 * 60_000,
       dataDir: dirname(dbPath()),
       consent: consentAgreed,
+      // Re-read persisted preferences/tenant overrides on each run so Settings
+      // toggles and subscriptions take effect immediately without restart.
+      tenantRouting: () => readNodeTenantRoutingConfig(configStore),
     });
     if (!("acquisitionConfig" in overrides)) {
       deps.acquisitionConfig = createAcquisitionConfigService({
@@ -111,6 +115,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
         state: acquisition.state,
         sourceEnabled,
         sourceList: () => acquisition.sources(),
+        catalog: createNodeAcquisitionCatalogProvider(),
       });
     }
     deps.boardLogin = async (source) => {
