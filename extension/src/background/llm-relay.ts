@@ -1,7 +1,7 @@
 // LLM relay inside the extension: the OfferU web page hands model calls to the extension
 // instead of the Cloudflare Worker's /llm-proxy (which spends the Workers daily quota).
 //
-// Same rules as backend-ts/src/worker.ts relayLlm():
+// Same rules as packages/core/src/llm-proxy-policy.ts (used by Worker relayLlm()):
 //   - only https targets, no credentials in the URL, only the built-in provider hosts
 //     (plus OpenCode's /zen/ and /inference/ paths) — never an open relay;
 //   - POST for completions, GET only for .../models;
@@ -10,7 +10,7 @@
 // Additionally only the OfferU pages (https://offeru.avabbbb.com, localhost dev) may ask.
 // Nothing here logs URLs' query strings, headers, keys or bodies.
 //
-// Keep LLM_RELAY_HOSTS in sync with the Worker (PROVIDER_PRESETS https hosts + Anthropic);
+// Keep LLM_RELAY_HOSTS in sync with packages/core/src/llm-proxy-policy.ts (PROVIDER_PRESETS https hosts + Anthropic, excluding path-restricted hosts);
 // llm-relay.test.ts reads packages/core/src/llm-presets.ts and fails when they drift.
 // wxt.config.ts derives host_permissions from this list, so it must stay pure (no chrome.*).
 import { senderOrigin } from "./origin.js";
