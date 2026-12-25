@@ -11,7 +11,6 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { SHOWCASE } from "@/lib/showcase";
 import { APP_VERSION, isLocalWebRuntime } from "@/lib/local/mode";
-import { ExtensionInstallPrompt } from "@/components/settings/ExtensionInstallPrompt";
 import { ExtensionMailInbox } from "@/components/workbench/ExtensionMailInbox";
 import {
   getDesktopRuntimeIdentity,
@@ -324,7 +323,6 @@ export function Providers({ children }: { children: React.ReactNode }) {
     >
       <BackendReadyGate>
         {children}
-        <ExtensionInstallPrompt />
         <ExtensionMailInbox />
       </BackendReadyGate>
     </SWRConfig>
