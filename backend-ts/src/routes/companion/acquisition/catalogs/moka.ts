@@ -1,6 +1,9 @@
-// Seed Moka (mokahr.com) tenants. The public board URL carries orgId + numeric
-// siteId: /social-recruitment/{org}/{siteId} or /campus-recruitment/...
+// Seed Moka (mokahr.com) tenants derived from the curated live-probed industry
+// directory. The public board URL carries orgId + numeric siteId:
+// /social-recruitment/{org}/{siteId} or /campus-recruitment/...
 // Env override: OFFERU_MOKA_TENANTS="org:siteId:Name,..." (replaces the seeds).
+
+import { INDUSTRY_DIRECTORY } from "./industry-directory";
 
 export interface MokaTenant {
   org: string;
@@ -9,13 +12,14 @@ export interface MokaTenant {
   site: "social" | "campus";
 }
 
-export const MOKA_TENANTS: readonly MokaTenant[] = [
-  { org: "high-flyer", siteId: "140576", name: "DeepSeek", site: "social" },
-  { org: "moonshot", siteId: "148506", name: "月之暗面", site: "social" },
-  { org: "zphz", siteId: "148983", name: "智谱AI", site: "social" },
-  { org: "cambricon", siteId: "1113", name: "寒武纪", site: "social" },
-  { org: "trinasolar", siteId: "126157", name: "天合光能", site: "campus" },
-];
+export const MOKA_TENANTS: readonly MokaTenant[] = INDUSTRY_DIRECTORY
+  .filter((entry) => entry.source_id === "moka")
+  .map((entry) => ({
+    org: entry.org ?? "",
+    siteId: entry.siteId ?? "",
+    name: entry.name,
+    site: entry.site === "campus" ? "campus" : "social",
+  }));
 
 const ORG = /^[a-z0-9][a-z0-9-]*$/i;
 

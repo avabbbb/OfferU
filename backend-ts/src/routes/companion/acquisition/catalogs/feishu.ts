@@ -1,18 +1,17 @@
-// Seed Feishu Recruiting (ATSX) tenants. `slug` is the left part of
-// `{slug}.jobs.feishu.cn`. Env override:
-// OFFERU_FEISHU_TENANTS="slug:公司名,slug2:公司名2" (replaces the seed list).
+// Seed Feishu Recruiting (ATSX) tenants derived from the curated live-probed
+// industry directory. `slug` is the left part of `{slug}.jobs.feishu.cn`.
+// Env override: OFFERU_FEISHU_TENANTS="slug:公司名,slug2:公司名2" (replaces the seed list).
+
+import { INDUSTRY_DIRECTORY } from "./industry-directory";
 
 export interface FeishuTenant {
   slug: string;
   name: string;
 }
 
-export const FEISHU_TENANTS: readonly FeishuTenant[] = [
-  { slug: "xiaopeng", name: "小鹏汽车" },
-  { slug: "nio", name: "蔚来" },
-  { slug: "lilithgames", name: "莉莉丝游戏" },
-  { slug: "agirobot", name: "智元机器人" },
-];
+export const FEISHU_TENANTS: readonly FeishuTenant[] = INDUSTRY_DIRECTORY
+  .filter((entry) => entry.source_id === "feishu")
+  .map((entry) => ({ slug: entry.slug ?? entry.key, name: entry.name }));
 
 const SLUG = /^[a-z0-9][a-z0-9-]*$/i;
 
