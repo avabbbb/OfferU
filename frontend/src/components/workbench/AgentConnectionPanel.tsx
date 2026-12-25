@@ -9,7 +9,7 @@ import { ByoaSyncCard } from "./ByoaSyncCard";
 import { LocalBridgeCard } from "./LocalBridgeCard";
 import { agentRuntimeApi, type AgentConnectionsSnapshot } from "@/lib/api";
 import { getBridgeState, subscribeBridge } from "@/lib/bridge";
-import { LOCAL_WEB } from "@/lib/local/mode";
+import { isLocalWebRuntime } from "@/lib/local/mode";
 import { safeClientErrorMessage } from "@/lib/safe-error";
 import { SHOWCASE } from "@/lib/showcase";
 import { Button, Dialog, Pill } from "@/components/ui";
@@ -24,16 +24,17 @@ export function AgentConnectionStatus({ compact = false }: { compact?: boolean }
   const bridge = useSyncExternalStore(subscribeBridge, getBridgeState, getBridgeState);
   const syncing = state.sync.status === "syncing";
   const connected = state.connection?.connection_verified && state.connection.status === "ready";
+  const localWeb = isLocalWebRuntime();
   const label = state.sync.status === "failed"
     ? "OfferU 页面同步失败"
     : connected
       ? `${state.connection?.name} · 已验证连接`
-      : LOCAL_WEB && bridge.active
+      : localWeb && bridge.active
         ? "已连接本机 OfferU"
         : "使用我的 Agent";
   const detail = state.sync.status === "failed"
     ? "点击查看同步与接入状态"
-    : LOCAL_WEB && bridge.active
+    : localWeb && bridge.active
       ? "与本机共享同一档案库"
       : "接入你常用的外部 Agent";
 
@@ -76,6 +77,7 @@ export function AgentConnectionPanel({ embedded = false }: { embedded?: boolean 
   const [selectedId, setSelectedId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const localWeb = isLocalWebRuntime();
   const desktop = isTauri() || isLiteRuntime();
   const candidates = connections?.items.filter((item) => item.installed && item.compatible && item.can_install_skill) || [];
   const selected = candidates.find((item) => item.id === selectedId)
@@ -159,16 +161,16 @@ export function AgentConnectionPanel({ embedded = false }: { embedded?: boolean 
         <span className="inline-flex items-center gap-2 text-[11px] font-semibold tracking-wide text-[var(--foreground-muted)]"><Plug size={14} /> 你的 Agent</span>
         <h3 className="mt-4 text-xl font-semibold tracking-tight sm:text-2xl">把 OfferU 交给你正在使用的 Agent。</h3>
         <p className="mt-2 max-w-xl text-sm leading-relaxed text-[var(--foreground-muted)]">
-          {LOCAL_WEB && bridge.active
+          {localWeb && bridge.active
             ? "当前网页已直连本机 OfferU（127.0.0.1:8766），与本机命令行及外置 Agent 实时共享同一份 offeru.db，无需配置 S3 / R2 存储桶。"
-            : LOCAL_WEB
+            : localWeb
               ? "网页版默认把数据存在当前浏览器里。推荐先在下方连接本机 OfferU 直连读写；若需跨设备同步，也可把提示词交给 Agent 接好你自己的加密存储桶。"
               : "OfferU 为你已有的 Agent 提供职业档案、岗位工具和审核工作区。准备接入后，在你的 Agent 中使用 OfferU，连接结果会自动回读。你也可以先用内置 Agent 操作 OfferU、准备岗位简历。"}
         </p>
       </div>
 
       {SHOWCASE ? <div role="status" className="space-y-2 p-6 text-sm leading-relaxed text-[var(--foreground-muted)]"><p>展示模式默认使用浏览器里的虚构数据，不会自动连接本机；右上角 OfferU 面板里的内置 Agent 用你自己填的 Key。</p><p>在页面顶部点「连接本机 OfferU」，配对后外置 Agent 通过本机 <code>offeru</code> 命令行读写同一份 <code>offeru.db</code>。</p></div> : <div className="space-y-5 p-5 sm:p-7">
-        {LOCAL_WEB ? <>
+        {localWeb ? <>
           <LocalBridgeCard />
           <ByoaSyncCard />
           <AgentConnectPrompt

@@ -24,7 +24,8 @@ import { CoreError, extractDocumentText, staticSchoolLogos, withHotCache } from 
 import { extractBrowserPdfText } from "./pdfJsReader";
 
 import { BrowserDemoStore } from "@/lib/demo/store";
-import { LOCAL_BRIDGE_BASE, bridgeActive, bridgeHeaders } from "@/lib/bridge";
+import { LOCAL_BRIDGE_BASE, bridgeActive, bridgeBase, bridgeHeaders } from "@/lib/bridge";
+import { isCompanionServedRuntime } from "./mode";
 
 import { IndexedDbAgentRunStore } from "./agentRuns";
 import { BrowserSyncController, startAutoSync } from "./sync";
@@ -225,7 +226,7 @@ export function forwardToLocalBridge(
   input: RequestInfo | URL,
   init?: RequestInit,
 ): Promise<Response> {
-  const target = `${LOCAL_BRIDGE_BASE}${url.pathname}${url.search}`;
+  const target = `${bridgeBase()}${url.pathname}${url.search}`;
   const headers = new Headers(input instanceof Request ? input.headers : undefined);
   if (init?.headers) new Headers(init.headers).forEach((value, key) => headers.set(key, value));
   for (const [key, value] of Object.entries(bridgeHeaders())) headers.set(key, value);
@@ -244,7 +245,8 @@ export function forwardToLocalBridge(
 
 let installed: LocalBackend | null = null;
 
-export function installLocalBackend(): LocalBackend {
+export function installLocalBackend(): LocalBackend | null {
+  if (isCompanionServedRuntime()) return null;
   if (installed) return installed;
   const original = globalThis.fetch.bind(globalThis);
   const extension = getExtensionLlmTransport();

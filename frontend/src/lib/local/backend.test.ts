@@ -23,8 +23,11 @@ import {
   type ParsedToolCall,
 } from "@offeru/core";
 
-import { createLlmFetch, createLocalBackend, forwardToLocalBridge, isLocalApiRequest } from "./backend";
+import { createLlmFetch, createLocalBackend, forwardToLocalBridge, installLocalBackend, isLocalApiRequest } from "./backend";
+import { normalizeLoopbackOrigin, resolveApiBase } from "@/lib/apiBase";
 import { connectLocalBridge, disconnectLocalBridge } from "@/lib/bridge";
+import { isLiteRuntime } from "@/lib/liteSession";
+import { isCompanionServedRuntime, isLocalWebRuntime, probeCompanionServedRuntime, setCompanionServedRuntime } from "@/lib/local/mode";
 import { BrowserDemoStore } from "@/lib/demo/store";
 import { IndexedDbAgentRunStore } from "./agentRuns";
 import { indexedDbConfigStore } from "./config";
@@ -197,6 +200,84 @@ describe("in-page backend", () => {
       expect(headers.get("content-type")).toBe("application/json");
     } finally {
       disconnectLocalBridge();
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  it("forwards /api/* to the active custom loopback bridgeBase()", async () => {
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 })) as never;
+    try {
+      await connectLocalBridge("pair-token-custom-port-1234567890", { base: "http://127.0.0.1:18768", persist: false });
+      const original = vi.fn(async () => new Response(JSON.stringify({ items: [] }), { status: 200 }));
+      await forwardToLocalBridge(
+        original as never,
+        new URL("https://offeru.avabbbb.com/api/tools/list?x=2"),
+        "/api/tools/list?x=2",
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+      );
+      const [target] = original.mock.calls[0] as unknown as [string, RequestInit];
+      expect(target).toBe("http://127.0.0.1:18768/api/tools/list?x=2");
+    } finally {
+      disconnectLocalBridge();
+      globalThis.fetch = prevFetch;
+    }
+  });
+});
+
+describe("companion detection and loopback apiBase continuity", () => {
+  it("normalizes loopback origins strictly and protects Vite dev 5173", () => {
+    expect(normalizeLoopbackOrigin("http://127.0.0.1:18761")).toBe("http://127.0.0.1:18761");
+    expect(normalizeLoopbackOrigin("http://localhost:8766/")).toBe("http://localhost:8766");
+    expect(normalizeLoopbackOrigin("http://[::1]:18761")).toBe("http://[::1]:18761");
+    expect(normalizeLoopbackOrigin("https://tauri.localhost")).toBe("https://tauri.localhost");
+    expect(normalizeLoopbackOrigin("https://evil.example")).toBeNull();
+    expect(normalizeLoopbackOrigin("http://user:pass@127.0.0.1:8766")).toBeNull();
+    expect(normalizeLoopbackOrigin("ftp://127.0.0.1:8766")).toBeNull();
+    expect(normalizeLoopbackOrigin("http://127.0.0.1:0")).toBeNull();
+    expect(normalizeLoopbackOrigin("http://127.0.0.1:99999")).toBeNull();
+    expect(normalizeLoopbackOrigin("http://127.0.0.1.evil.example:8766")).toBeNull();
+
+    // Reverse regression: without companion probe confirmation, non-local-web dev server (e.g. 127.0.0.1:5173) targets 127.0.0.1:8766.
+    setCompanionServedRuntime(false);
+    expect(isCompanionServedRuntime()).toBe(false);
+    expect(resolveApiBase()).toBe("http://127.0.0.1:8766");
+  });
+
+  it("switches to same-origin node/sqlite mode only on strict /api/health confirmation and skips installLocalBackend", async () => {
+    const prevFetch = globalThis.fetch;
+    try {
+      // Strict companion response -> true
+      const companionFetch = vi.fn(async () => new Response(JSON.stringify({ runtime: "node", storage: "sqlite", service: "OfferU" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      }));
+      expect(await probeCompanionServedRuntime(400, "127.0.0.1", companionFetch as never)).toBe(true);
+
+      // Worker (storage: "none"), SPA HTML, error, non-loopback -> false
+      const workerFetch = vi.fn(async () => new Response(JSON.stringify({ runtime: "worker", storage: "none" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }));
+      expect(await probeCompanionServedRuntime(400, "127.0.0.1", workerFetch as never)).toBe(false);
+      const htmlFetch = vi.fn(async () => new Response("<!doctype html><html></html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html" },
+      }));
+      expect(await probeCompanionServedRuntime(400, "127.0.0.1", htmlFetch as never)).toBe(false);
+      const failFetch = vi.fn(async () => { throw new TypeError("offline"); });
+      expect(await probeCompanionServedRuntime(400, "127.0.0.1", failFetch as never)).toBe(false);
+      expect(await probeCompanionServedRuntime(400, "offeru.avabbbb.com", companionFetch as never)).toBe(false);
+
+      // Confirmed companion runtime routes apiBase to "", marks lite runtime, disables isLocalWebRuntime(), and short-circuits installLocalBackend().
+      setCompanionServedRuntime(true);
+      expect(isCompanionServedRuntime()).toBe(true);
+      expect(isLocalWebRuntime()).toBe(false);
+      expect(resolveApiBase()).toBe("");
+      expect(isLiteRuntime()).toBe(true);
+      expect(installLocalBackend()).toBeNull();
+    } finally {
+      setCompanionServedRuntime(false);
       globalThis.fetch = prevFetch;
     }
   });

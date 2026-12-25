@@ -11,6 +11,20 @@ export { STATUS_OF, jsonBody, type AppDeps, type AppEnv };
 
 const BRIDGE_ORIGIN = /^https:\/\/(?:offeru\.avabbbb\.com|offeru-showcase\.pages\.dev|[a-z0-9-]+\.offeru-showcase\.pages\.dev)$/;
 
+const LOOPBACK_HOST_HEADER_RE = /^(?:127\.0\.0\.1|localhost|\[::1\]|tauri\.localhost)(?::(\d{1,5}))?$/i;
+
+export function isAllowedLoopbackHost(host: string | undefined | null): boolean {
+  if (!host) return false;
+  const trimmed = host.trim();
+  const match = LOOPBACK_HOST_HEADER_RE.exec(trimmed);
+  if (!match) return false;
+  if (match[1] !== undefined) {
+    const port = Number(match[1]);
+    return Number.isInteger(port) && port >= 1 && port <= 65535;
+  }
+  return true;
+}
+
 export function isBridgeOrigin(origin: string | undefined | null): boolean {
   return Boolean(origin && BRIDGE_ORIGIN.test(origin));
 }
@@ -73,7 +87,10 @@ function limitModelCalls(deps: AppDeps): void {
 }
 
 /** 403 for an extension without a valid ingest token: what is wrong and how to fix it (the workbench pairs it). */
-const NEEDS_PAIRING_DETAIL = "插件还没和本机 OfferU 配对（或采集 Token 已变化）：打开一次本机 OfferU 页面（http://127.0.0.1:8766）会自动配对，然后再试";
+function needsPairingDetail(host?: string): string {
+  const safeHost = host && isAllowedLoopbackHost(host) ? host.trim() : "127.0.0.1:8766";
+  return `插件还没和本机 OfferU 配对（或采集 Token 已变化）：打开一次本机 OfferU 页面（http://${safeHost}）会自动配对，然后再试`;
+}
 
 export function createApp(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -135,7 +152,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       if (extension) {
         const supplied = c.req.header("x-offeru-ingest-token") || "";
         if (!deps.ingestToken || !sameSecret(supplied, deps.ingestToken())) {
-          return c.json({ detail: NEEDS_PAIRING_DETAIL, code: "forbidden", reason: "needs_pairing" }, 403);
+          return c.json({ detail: needsPairingDetail(c.req.header("host")), code: "forbidden", reason: "needs_pairing" }, 403);
         }
         // Least privilege: the ingest token imports jobs (plus the deadline event the extension
         // hangs under a job it just saved). Record writes wait for the user's yes in their own
@@ -205,12 +222,16 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     if (!deps.ingestToken) return c.json({ ok: false, detail: "采集写入只在本机 OfferU 里可用", code: "unsupported" }, 501);
     const supplied = c.req.header("x-offeru-ingest-token") || "";
     if (!supplied || !sameSecret(supplied, deps.ingestToken())) {
-      return c.json({ ok: false, detail: NEEDS_PAIRING_DETAIL, code: "forbidden", reason: "needs_pairing" }, 403);
+      return c.json({ ok: false, detail: needsPairingDetail(c.req.header("host")), code: "forbidden", reason: "needs_pairing" }, 403);
     }
     return c.json({ ok: true });
   });
 
   app.get("/api/pairing", (c) => {
+    const host = c.req.header("host");
+    if (host !== undefined && !isAllowedLoopbackHost(host)) {
+      return c.json({ detail: "配对信息只给本机 Host" }, 403);
+    }
     const origin = c.req.header("origin");
     if (!deps.pairingToken || (origin && !allowOrigin(origin)) || isBridgeOrigin(origin)) {
       return c.json({ detail: "配对信息只给本机页面" }, 403);
@@ -218,7 +239,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     return c.json({
       token: deps.pairingToken(),
       ingest_token: deps.ingestToken?.(),
-      backend: `http://${c.req.header("host") || "127.0.0.1:8766"}`,
+      backend: `http://${host && isAllowedLoopbackHost(host) ? host.trim() : "127.0.0.1:8766"}`,
     });
   });
 

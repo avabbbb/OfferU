@@ -1,12 +1,13 @@
 import { isTauri } from "@tauri-apps/api/core";
 
 import { resolveApiBase } from "@/lib/apiBase";
+import { isCompanionServedRuntime } from "@/lib/local/mode";
 
 const TOKEN_KEY = "offeru.ui_token";
 
-/** Workbench served by an `offeru start` backend (same origin, port 8766). */
+/** Workbench served by an `offeru start` companion (same origin, probed /api/health or legacy port 8766). */
 export function isLiteRuntime(): boolean {
-  return !isTauri() && typeof window !== "undefined" && window.location.port === "8766";
+  return !isTauri() && typeof window !== "undefined" && (isCompanionServedRuntime() || window.location.port === "8766");
 }
 
 export function liteToken(): string {

@@ -152,6 +152,27 @@ describe("TS backend HTTP", () => {
     });
     expect(board.status).toBe(200);
   });
+
+  it("blocks DNS rebinding Host headers on /mcp and /api/pairing and never mounts /llm-proxy", async () => {
+    const { base } = await start();
+    const { port } = new URL(base);
+    const badHost = (path: string, method = "GET") => new Promise<number>((resolve, reject) => {
+      import("node:http").then(({ request }) => {
+        const req = request({ hostname: "127.0.0.1", port: Number(port), path, method, headers: { Host: "evil.example" } }, (res) => {
+          res.resume();
+          res.on("end", () => resolve(res.statusCode ?? 0));
+        });
+        req.on("error", reject);
+        req.end();
+      }).catch(reject);
+    });
+    expect(await badHost("/mcp", "POST")).toBe(403);
+    expect(await badHost("/api/pairing", "GET")).toBe(403);
+    expect(await badHost("/api/health", "GET")).toBe(403);
+    // v2 dropped companion /llm-proxy.
+    const proxyRes = await fetch(`${base}/llm-proxy`, { method: "POST" });
+    expect([404, 405]).toContain(proxyRes.status);
+  });
 });
 
 // G1 #14 / #15：端口被占时给出明确原因并以固定退出码退出；/api/health 如实返回启动恢复结果。
