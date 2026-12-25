@@ -12,7 +12,7 @@ import { newBatchId } from "../../job-identity";
 import { jobConflicts, jobUrlKey, mergeSavedJob, saveRecordInTx } from "../../operations";
 import type { BackgroundTask } from "../background-tasks";
 import { safeRedact } from "../safe-redact";
-import { batchTag, canonicalJobKey, isPlaceholderCompany, isPlaceholderTitle, normalizeJob } from "./normalizer";
+import { batchTag, canonicalJobKey, isPlaceholderCompany, isPlaceholderTitle, normalizeCompanyName, normalizeJob } from "./normalizer";
 import { AcquisitionResilienceGuard } from "./resilience";
 import { sourceLabel } from "./registry";
 import type { AcquisitionSourceRegistry } from "./registry";
@@ -78,6 +78,8 @@ async function jdFingerprint(rawJd: unknown): Promise<string | null> {
 }
 
 function spamCompanyKey(company: unknown): string {
+  const normalized = normalizeCompanyName(company);
+  if (normalized) return normalized;
   return String(company ?? "").trim().toLowerCase();
 }
 

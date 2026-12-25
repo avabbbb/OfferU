@@ -369,6 +369,36 @@ describe("AcquisitionService shared core contract", () => {
     expect((second.tags as string[]).length).toBeLessThanOrEqual(12);
   });
 
+  it("does not flag legal-name variants of the same company as cross-company clones", async () => {
+    registry.register(fakeAdapter("shixiseng", async () => ({
+      status: "completed",
+      items: [
+        raw({
+          source: "shixiseng",
+          title: "后端开发实习生",
+          company: "字节跳动",
+          url: "https://www.shixiseng.com/intern/inn_legal_variant_a",
+          jd: LONG_JD,
+        }),
+        raw({
+          source: "shixiseng",
+          title: "后端开发实习生",
+          company: "字节跳动有限公司",
+          url: "https://www.shixiseng.com/intern/inn_legal_variant_b",
+          jd: LONG_JD,
+        }),
+      ],
+    })));
+
+    const result = await service().executeInput(input(["shixiseng"]), ctx);
+
+    expect(result.created_count).toBe(2);
+    expect(result.warnings.join("")).not.toContain("跨公司");
+    const jobs = await store.all("job");
+    expect(jobs).toHaveLength(2);
+    for (const job of jobs) expect(job.tags).not.toContain("疑似模板JD");
+  });
+
   it("flags against previously stored fingerprints while ignoring same-company repeats", async () => {
     registry.register(fakeAdapter("shixiseng", async () => ({
       status: "completed",
