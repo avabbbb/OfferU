@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { routeAcquisitionSources, routeTenantTiers, type TierRoutingResult, type TierTenant } from "@offeru/core";
+import {
+  routeAcquisitionSources,
+  routeTenantTiers,
+  type AcquisitionRunContext,
+  type AdapterFetchInput,
+  type TierRoutingResult,
+  type TierTenant,
+} from "@offeru/core";
 
 import { createAcquisitionRuntime } from "../src/routes/companion/acquisition";
 import { SqliteCoreStore } from "../src/store";
@@ -30,6 +37,73 @@ function runtimeWith(store: SqliteCoreStore, options: Record<string, unknown> = 
     consent: () => true,
     ...options,
   });
+}
+
+const ROUTED_CTX: AcquisitionRunContext = {
+  actor: "agent",
+  now: "2026-12-25T00:00:00.000Z",
+  today: "2026-12-25",
+};
+
+function routedInput(overrides: Partial<AdapterFetchInput> = {}): AdapterFetchInput {
+  return {
+    keywords: [],
+    location: "",
+    max_results: 3,
+    hire_type: "any",
+    cursor: null,
+    ...overrides,
+  };
+}
+
+/** Stub Greenhouse boards API: returns `count` full-JD jobs per requested slug. */
+function stubGreenhouse(
+  jobCounts: Record<string, number>,
+  options: { delayMs?: number; onRequest?: (slug: string) => void } = {},
+) {
+  const requests: string[] = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const fetchMock = vi.fn(async (input: string | URL | Request) => {
+    const match = /\/v1\/boards\/([^/]+)\/jobs/.exec(String(input));
+    const slug = match ? decodeURIComponent(match[1]) : "unknown";
+    requests.push(slug);
+    inFlight += 1;
+    if (inFlight > maxInFlight) maxInFlight = inFlight;
+    try {
+      options.onRequest?.(slug);
+      if (options.delayMs) await new Promise((resolve) => setTimeout(resolve, options.delayMs));
+      const count = jobCounts[slug] ?? 0;
+      const jobs = Array.from({ length: count }, (_, index) => ({
+        id: index + 1,
+        title: `${slug} 工程师 ${index + 1}`,
+        content: `<p>${slug} 岗位职责：负责核心系统研发与维护，要求具备扎实的工程基础与协作能力。</p>`,
+        absolute_url: `https://boards.greenhouse.io/${slug}/jobs/${index + 1}`,
+        location: { name: "Remote" },
+        updated_at: "2026-12-25T00:00:00Z",
+        departments: [{ name: "Engineering" }],
+      }));
+      return new Response(JSON.stringify({ jobs }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    } finally {
+      inFlight -= 1;
+    }
+  });
+  return {
+    fetchMock,
+    requests,
+    maxInFlight: () => maxInFlight,
+  };
+}
+
+function decodeTestTierCursor(cursor: string | null | undefined): { t1: string | null; t2: string | null } {
+  expect(typeof cursor).toBe("string");
+  expect(cursor!.startsWith("tiered-v1:")).toBe(true);
+  return JSON.parse(
+    Buffer.from(cursor!.slice("tiered-v1:".length), "base64url").toString("utf8"),
+  ) as { t1: string | null; t2: string | null };
 }
 
 describe("routeAcquisitionSources (legacy source ordering)", () => {
@@ -519,6 +593,291 @@ describe("acquisition runtime two-tier tenant wiring", () => {
       // With budget=1 only the first sorted semiconductor tenant ("haige") is
       // exposed to the adapter; other catalog tenants are never contacted.
       expect(new Set(requestedHosts)).toEqual(new Set(["haige.zhiye.com"]));
+    } finally {
+      vi.unstubAllGlobals();
+      store.close();
+    }
+  });
+});
+
+describe("acquisition runtime tiered dispatch gating (P1 regression)", () => {
+  it("keeps Tier 2 uncontacted and un-emitted when Tier 1 alone satisfies max_results", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    const stub = stubGreenhouse({ anthropic: 5, formlabs: 5, deliveroo: 5, cloudflare: 5 });
+    vi.stubGlobal("fetch", stub.fetchMock);
+    try {
+      const runtime = runtimeWith(store, {
+        tenantRouting: {
+          preferred_industries: ["ai_llm"],
+          expand_cross_industry: true,
+          budget: 10,
+        },
+      });
+      const adapter = runtime.registry.get("ats_greenhouse");
+      expect(adapter).not.toBeNull();
+      expect(adapter).toMatchObject({ id: "ats_greenhouse", label: "Greenhouse" });
+      expect(adapter!.capabilities.max_pages).toBeGreaterThan(0);
+      expect(adapter!.ready?.()).toBe(true);
+      // The routing plan still exposes Tier 1 + Tier 2 for previews/budgeting.
+      expect(runtime.tenantRoute("ats_greenhouse").ordered.map((entry) => entry.key)).toEqual(
+        expect.arrayContaining(["anthropic", "formlabs", "deliveroo"]),
+      );
+
+      const result = await adapter!.fetch(routedInput({ max_results: 3 }), ROUTED_CTX);
+
+      // Tier 1 (anthropic) yields >= max_results, so Tier 2 boards are never requested.
+      expect(stub.requests).toEqual(["anthropic"]);
+      expect(result.items).toHaveLength(3);
+      expect(result.items.every((item) => item.company === "Anthropic")).toBe(true);
+      expect(result.items.every((item) => item.source_job_id?.startsWith("anthropic:"))).toBe(true);
+      expect(typeof result.cursor).toBe("string");
+    } finally {
+      vi.unstubAllGlobals();
+      store.close();
+    }
+  });
+
+  it("runs Tier 2 only after Tier 1 underfills, with remaining slots and capped total", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    const stub = stubGreenhouse({ anthropic: 1, formlabs: 5, deliveroo: 5, cloudflare: 5, xometry: 5 });
+    vi.stubGlobal("fetch", stub.fetchMock);
+    try {
+      const runtime = runtimeWith(store, {
+        tenantRouting: {
+          preferred_industries: ["ai_llm"],
+          expand_cross_industry: true,
+          budget: 10,
+        },
+      });
+      const adapter = runtime.registry.get("ats_greenhouse")!;
+
+      const result = await adapter.fetch(routedInput({ max_results: 4 }), ROUTED_CTX);
+
+      // Tier 1 anthropic returns 1, so Tier 2 runs with max_results=3 and stops there.
+      expect(stub.requests).toEqual(["anthropic", "formlabs", "deliveroo", "cloudflare"]);
+      expect(result.items).toHaveLength(4);
+      expect(result.items.map((item) => item.source_job_id)).toEqual([
+        "anthropic:1",
+        "formlabs:1",
+        "deliveroo:1",
+        "cloudflare:1",
+      ]);
+      expect(result.items.every((item) => (item.jd ?? "").trim().length >= 15)).toBe(true);
+      expect(typeof result.cursor).toBe("string");
+    } finally {
+      vi.unstubAllGlobals();
+      store.close();
+    }
+  });
+
+  it("restricts Tier 2 to the current budget slice when Tier 1 underfills", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    const stub = stubGreenhouse({ anthropic: 1, formlabs: 5, deliveroo: 5, cloudflare: 5 });
+    vi.stubGlobal("fetch", stub.fetchMock);
+    try {
+      const runtime = runtimeWith(store, {
+        tenantRouting: {
+          preferred_industries: ["ai_llm"],
+          expand_cross_industry: true,
+          budget: 2,
+        },
+      });
+      const adapter = runtime.registry.get("ats_greenhouse")!;
+      // Budget 2 slice = [anthropic (Tier 1), formlabs (Tier 2)].
+      const result = await adapter.fetch(routedInput({ max_results: 3 }), ROUTED_CTX);
+
+      expect(stub.requests).toEqual(["anthropic", "formlabs"]);
+      expect(result.items.map((item) => item.source_job_id)).toEqual([
+        "anthropic:1",
+        "formlabs:1",
+        "formlabs:2",
+      ]);
+      expect(result.items).toHaveLength(3);
+    } finally {
+      vi.unstubAllGlobals();
+      store.close();
+    }
+  });
+
+  it("never runs Tier 2 when expand_cross_industry is false", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    const stub = stubGreenhouse({ anthropic: 1, formlabs: 5, deliveroo: 5 });
+    vi.stubGlobal("fetch", stub.fetchMock);
+    try {
+      const runtime = runtimeWith(store, {
+        tenantRouting: {
+          preferred_industries: ["ai_llm"],
+          expand_cross_industry: false,
+          budget: 10,
+        },
+      });
+      const adapter = runtime.registry.get("ats_greenhouse")!;
+
+      const result = await adapter.fetch(routedInput({ max_results: 3 }), ROUTED_CTX);
+
+      expect(stub.requests).toEqual(["anthropic"]);
+      expect(result.items.map((item) => item.source_job_id)).toEqual(["anthropic:1"]);
+      // No Tier 2 slice => raw adapter cursor passthrough (not composite).
+      expect(result.cursor).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      store.close();
+    }
+  });
+
+  it("keeps raw adapter cursor unchanged when the budget slice has no Tier 2", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    const stub = stubGreenhouse({ anthropic: 5, formlabs: 5 });
+    vi.stubGlobal("fetch", stub.fetchMock);
+    try {
+      const runtime = runtimeWith(store, {
+        tenantRouting: {
+          preferred_industries: ["ai_llm"],
+          expand_cross_industry: true,
+          // Budget 1 slice = [anthropic] only, even though Tier 2 exists later.
+          budget: 1,
+        },
+      });
+      const adapter = runtime.registry.get("ats_greenhouse")!;
+
+      const partial = await adapter.fetch(routedInput({ max_results: 3 }), {
+        ...ROUTED_CTX,
+        deadline_at: Date.now() - 1,
+      });
+
+      expect(partial.status).toBe("partial");
+      expect(partial.items).toHaveLength(0);
+      expect(stub.requests).toEqual([]);
+      expect(typeof partial.cursor).toBe("string");
+      expect(partial.cursor!.startsWith("tiered-v1:")).toBe(false);
+      const rawCursor = JSON.parse(partial.cursor!) as { v: number; tenants: Array<{ slug: string }> };
+      expect(rawCursor.v).toBe(1);
+      expect(rawCursor.tenants[0].slug).toBe("anthropic");
+    } finally {
+      vi.unstubAllGlobals();
+      store.close();
+    }
+  });
+
+  it("composes a cursor across a Tier 1 run, later Tier 2 underfill, and preserves Tier 2 cursor when deferred", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    const jobCounts: Record<string, number> = {
+      anthropic: 1,
+      formlabs: 5,
+      deliveroo: 5,
+      cloudflare: 5,
+    };
+    const ctx: AcquisitionRunContext = { ...ROUTED_CTX };
+    const stub = stubGreenhouse(jobCounts, {
+      onRequest: (slug) => {
+        // Force Tier 2's first paginated run (inside stage 2) to stop at the
+        // deadline after emitting one formlabs item, producing a real Tier 2 cursor.
+        if (slug === "formlabs" && jobCounts.anthropic === 1) {
+          ctx.deadline_at = Date.now() - 1;
+        }
+      },
+    });
+    vi.stubGlobal("fetch", stub.fetchMock);
+    try {
+      const runtime = runtimeWith(store, {
+        tenantRouting: {
+          preferred_industries: ["ai_llm"],
+          expand_cross_industry: true,
+          budget: 10,
+        },
+      });
+      const adapter = runtime.registry.get("ats_greenhouse")!;
+
+      // Run 1: Tier 1 underfills (1 job); Tier 2 emits one job then times out,
+      // returning a composite cursor carrying a non-empty Tier 2 raw cursor.
+      const first = await adapter.fetch(routedInput({ max_results: 5 }), ctx);
+      expect(first.status).toBe("partial");
+      expect(first.items.map((item) => item.source_job_id)).toEqual(["anthropic:1", "formlabs:1"]);
+      const firstCursor = decodeTestTierCursor(first.cursor);
+      expect(firstCursor.t2).not.toBeNull();
+
+      // Run 2: Tier 1 now has enough unseen jobs and satisfies max_results=3,
+      // so Tier 2 is deferred; the composite cursor must retain its Tier 2 cursor.
+      jobCounts.anthropic = 5;
+      const knownRun2 = new Set(["anthropic:1", "formlabs:1"]);
+      const requestsBeforeRun2 = stub.requests.length;
+      const second = await adapter.fetch(routedInput({ max_results: 3, cursor: first.cursor }), {
+        ...ROUTED_CTX,
+        known_keys: knownRun2,
+      });
+      expect(second.items.map((item) => item.source_job_id)).toEqual(["anthropic:2", "anthropic:3", "anthropic:4"]);
+      expect(second.items.every((item) => item.company === "Anthropic")).toBe(true);
+      const run2Requests = stub.requests.slice(requestsBeforeRun2);
+      expect(run2Requests).toEqual(["anthropic"]);
+      const secondCursor = decodeTestTierCursor(second.cursor);
+      expect(secondCursor.t2).toBe(firstCursor.t2);
+
+      // Run 3: Tier 1 has no unseen jobs; Tier 2 resumes from its preserved
+      // raw cursor row (formlabs row 1 => formlabs:2, not formlabs:1).
+      const knownRun3 = new Set(["anthropic:1", "anthropic:2", "anthropic:3", "anthropic:4", "anthropic:5"]);
+      const third = await adapter.fetch(routedInput({ max_results: 2, cursor: second.cursor }), {
+        ...ROUTED_CTX,
+        known_keys: knownRun3,
+      });
+      expect(third.items.map((item) => item.source_job_id)).toEqual(["formlabs:2", "deliveroo:1"]);
+      expect(third.items.map((item) => item.company)).toEqual(["Formlabs", "Deliveroo"]);
+    } finally {
+      vi.unstubAllGlobals();
+      store.close();
+    }
+  });
+
+  it("serializes concurrent routed fetches per wrapper so stage tenant lists never mix", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    const stub = stubGreenhouse({ anthropic: 1, formlabs: 5, deliveroo: 5 }, { delayMs: 15 });
+    vi.stubGlobal("fetch", stub.fetchMock);
+    try {
+      const runtime = runtimeWith(store, {
+        tenantRouting: {
+          preferred_industries: ["ai_llm"],
+          expand_cross_industry: true,
+          budget: 10,
+        },
+      });
+      const adapter = runtime.registry.get("ats_greenhouse")!;
+
+      const [left, right] = await Promise.all([
+        adapter.fetch(routedInput({ max_results: 2 }), ROUTED_CTX),
+        adapter.fetch(routedInput({ max_results: 2 }), ROUTED_CTX),
+      ]);
+
+      expect(stub.maxInFlight()).toBe(1);
+      for (const result of [left, right]) {
+        expect(result.items.map((item) => item.source_job_id)).toEqual(["anthropic:1", "formlabs:1"]);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      store.close();
+    }
+  });
+
+  it("skips Tier 2 when the run deadline is already exhausted", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    const stub = stubGreenhouse({ anthropic: 1, formlabs: 5, deliveroo: 5 });
+    vi.stubGlobal("fetch", stub.fetchMock);
+    try {
+      const runtime = runtimeWith(store, {
+        tenantRouting: {
+          preferred_industries: ["ai_llm"],
+          expand_cross_industry: true,
+          budget: 10,
+        },
+      });
+      const adapter = runtime.registry.get("ats_greenhouse")!;
+
+      const result = await adapter.fetch(routedInput({ max_results: 3 }), {
+        ...ROUTED_CTX,
+        deadline_at: Date.now() - 1,
+      });
+
+      expect(result.status).toBe("partial");
+      expect(result.items).toHaveLength(0);
+      expect(stub.requests).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
       store.close();

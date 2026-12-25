@@ -8,8 +8,12 @@ import {
   AcquisitionService,
   AcquisitionSourceRegistry,
   routeTenantTiers,
+  type AcquisitionRunContext,
   type AcquisitionSource,
   type AcquisitionSourceId,
+  type ActionRequired,
+  type AdapterFetchInput,
+  type AdapterFetchResult,
   type CoreStore,
   type JobAcquisitionFetcher,
   type JobSourceAdapter,
@@ -351,6 +355,72 @@ function routingCursorFor(
   return null;
 }
 
+// Composite cursor used ONLY while tier routing is active with a Tier 2 slice
+// in the current tenant budget window. It preserves each stage's raw adapter
+// cursor independently so a deferred Tier 2 never loses pagination progress
+// when Tier 1 satisfies max_results on an earlier run.
+const ROUTED_CURSOR_PREFIX = "tiered-v1:";
+
+interface RoutedCursorState {
+  t1: string | null;
+  t2: string | null;
+}
+
+function encodeRoutedCursor(state: RoutedCursorState): string {
+  const payload = JSON.stringify({ v: 1, t1: state.t1, t2: state.t2 });
+  return `${ROUTED_CURSOR_PREFIX}${Buffer.from(payload, "utf8").toString("base64url")}`;
+}
+
+function decodeRoutedCursor(raw: string | null | undefined): RoutedCursorState | null {
+  if (typeof raw !== "string" || !raw.startsWith(ROUTED_CURSOR_PREFIX)) return null;
+  const encoded = raw.slice(ROUTED_CURSOR_PREFIX.length);
+  if (!encoded) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    const t1 = typeof record.t1 === "string" && record.t1.length > 0 ? record.t1 : null;
+    const t2 = typeof record.t2 === "string" && record.t2.length > 0 ? record.t2 : null;
+    return { t1, t2 };
+  } catch {
+    return null;
+  }
+}
+
+function deadlineReached(ctx: AcquisitionRunContext): boolean {
+  const deadline = ctx.deadline_at;
+  return typeof deadline === "number" && Number.isFinite(deadline) && Date.now() >= deadline;
+}
+
+function listActions(value: AdapterFetchResult["action_required"]): ActionRequired[] {
+  if (!value) return [];
+  return Array.isArray(value) ? value : [value];
+}
+
+function mergeActions(first: ActionRequired[], second: ActionRequired[]): ActionRequired[] {
+  const out: ActionRequired[] = [];
+  const seen = new Set<string>();
+  for (const action of [...first, ...second]) {
+    if (!action || typeof action !== "object") continue;
+    const key = `${action.source}\u0000${action.kind}\u0000${action.message}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(action);
+  }
+  return out;
+}
+
+function mergeStageStatus(
+  first: AdapterFetchResult["status"] | null,
+  second: AdapterFetchResult["status"],
+): AdapterFetchResult["status"] {
+  if (!first) return second;
+  if (first === "failed" && second === "failed") return "failed";
+  if (first === "waiting_user_action" || second === "waiting_user_action") return "waiting_user_action";
+  if (first === "failed" || second === "failed" || first === "partial" || second === "partial") return "partial";
+  return "completed";
+}
+
 export function createAcquisitionRuntime(options: AcquisitionRuntimeOptions): AcquisitionRuntime {
   const routeFor = (sourceId: AcquisitionSourceId, cursorOverride?: string | null): TierRoutingResult<RoutedTenant> => {
     const { configured, config } = readRoutingConfig(options);
@@ -385,22 +455,178 @@ export function createAcquisitionRuntime(options: AcquisitionRuntimeOptions): Ac
       cursor: routingCursorFor(sourceId, config, cursorOverride),
     });
   };
-  const providerFor = <T>(sourceId: AcquisitionSourceId): (() => T[]) => () =>
-    routeFor(sourceId).ordered.map((entry) => entry.tenant as T);
+  /**
+   * Wrap a tenant-routed adapter with two-stage dispatch. Tier 1 tenants from
+   * the current budget slice always run first; Tier 2 tenants are staged only
+   * when Tier 1 underfills `max_results` and a deadline/signal still permits.
+   * The shared stage list is safe because `fetch` calls are serialized per
+   * wrapper; a dynamic provider still resolves normally outside a fetch.
+   */
+  const createTenantRoutedAdapter = <T>(
+    sourceId: AcquisitionSourceId,
+    build: (tenants: () => T[]) => JobSourceAdapter,
+  ): JobSourceAdapter => {
+    let stageTenants: LooseTenant[] | null = null;
+    const defaultTenants = (): T[] =>
+      routeFor(sourceId).ordered.map((entry) => entry.tenant as unknown as T);
+    const tenants = (): T[] =>
+      stageTenants !== null ? (stageTenants as unknown as T[]) : defaultTenants();
+    const inner = build(tenants);
+    let queue: Promise<void> = Promise.resolve();
+
+    const fetchRouted = async (
+      input: AdapterFetchInput,
+      ctx: AcquisitionRunContext,
+    ): Promise<AdapterFetchResult> => {
+      const route = routeFor(sourceId);
+      const tier1Keys = new Set(route.tier1.map((entry) => entry.key));
+      const orderedTier1 = route.ordered.filter((entry) => tier1Keys.has(entry.key));
+      const orderedTier2 = route.ordered.filter((entry) => !tier1Keys.has(entry.key));
+      const decodedInput = decodeRoutedCursor(input.cursor);
+
+      if (orderedTier2.length === 0) {
+        // No Tier 2 in this run slice (routing unconfigured, expansion off, or
+        // budget slice only covers Tier 1): keep the legacy raw adapter cursor
+        // passthrough and never stage a second call.
+        stageTenants = route.ordered.map((entry) => entry.tenant);
+        try {
+          return await inner.fetch({
+            ...input,
+            cursor: decodedInput ? decodedInput.t1 : input.cursor,
+          }, ctx);
+        } finally {
+          stageTenants = null;
+        }
+      }
+
+      const decoded: RoutedCursorState = decodedInput ?? {
+        t1: typeof input.cursor === "string" && input.cursor.length > 0 ? input.cursor : null,
+        t2: null,
+      };
+      const rawMax = Number(input.max_results);
+      const maxResults = Number.isFinite(rawMax) ? Math.max(0, Math.floor(rawMax)) : 0;
+
+      let tier1Ran = false;
+      let tier1Result: AdapterFetchResult;
+      if (orderedTier1.length > 0) {
+        stageTenants = orderedTier1.map((entry) => entry.tenant);
+        try {
+          tier1Result = await inner.fetch({
+            ...input,
+            max_results: maxResults,
+            cursor: decoded.t1,
+          }, ctx);
+        } finally {
+          stageTenants = null;
+        }
+        tier1Ran = true;
+      } else {
+        // Budget slice starts inside Tier 2; Tier 1 progress is untouched.
+        tier1Result = { items: [], status: "completed", warnings: [], cursor: decoded.t1 };
+      }
+
+      const tier1Items = Array.isArray(tier1Result.items) ? tier1Result.items.slice(0, maxResults) : [];
+      const remaining = Math.max(0, maxResults - tier1Items.length);
+      const signalAborted = Boolean(input.signal?.aborted || ctx.signal?.aborted);
+      let tier2Result: AdapterFetchResult | null = null;
+      if (remaining > 0 && !signalAborted && !deadlineReached(ctx)) {
+        stageTenants = orderedTier2.map((entry) => entry.tenant);
+        try {
+          tier2Result = await inner.fetch({
+            ...input,
+            max_results: remaining,
+            cursor: decoded.t2,
+          }, ctx);
+        } finally {
+          stageTenants = null;
+        }
+      }
+
+      const tier1Cursor = typeof tier1Result.cursor === "string" && tier1Result.cursor.length > 0
+        ? tier1Result.cursor
+        : null;
+      if (!tier2Result) {
+        return {
+          ...tier1Result,
+          items: tier1Items,
+          cursor: encodeRoutedCursor({ t1: tier1Cursor, t2: decoded.t2 }),
+        };
+      }
+
+      const tier2Items = Array.isArray(tier2Result.items) ? tier2Result.items.slice(0, remaining) : [];
+      const items = [...tier1Items, ...tier2Items].slice(0, maxResults);
+      const status = mergeStageStatus(tier1Ran ? tier1Result.status : null, tier2Result.status);
+      const warnings: string[] = [];
+      const warningSeen = new Set<string>();
+      for (const warning of [...(tier1Result.warnings ?? []), ...(tier2Result.warnings ?? [])]) {
+        if (typeof warning !== "string" || warningSeen.has(warning)) continue;
+        warningSeen.add(warning);
+        warnings.push(warning);
+      }
+      const errors = [tier1Ran ? tier1Result.error : "", tier2Result.error]
+        .filter((value): value is string => typeof value === "string" && value.length > 0);
+      let error: string | undefined;
+      if (status === "failed") {
+        error = errors.join("；") || undefined;
+      } else {
+        // A failed stage alongside a yielding stage degrades to partial; keep
+        // its error visible as a warning instead of failing the merged run.
+        for (const item of errors) {
+          if (warningSeen.has(item)) continue;
+          warningSeen.add(item);
+          warnings.push(item);
+        }
+      }
+      const actions = mergeActions(listActions(tier1Result.action_required), listActions(tier2Result.action_required));
+      const hasMoreDefined = (tier1Ran && tier1Result.has_more !== undefined) || tier2Result.has_more !== undefined;
+      const hasMore = Boolean((tier1Ran && tier1Result.has_more) || tier2Result.has_more);
+      const tier2Cursor = typeof tier2Result.cursor === "string" && tier2Result.cursor.length > 0
+        ? tier2Result.cursor
+        : null;
+      return {
+        items,
+        status,
+        cursor: encodeRoutedCursor({ t1: tier1Cursor, t2: tier2Cursor }),
+        warnings,
+        ...(error ? { error } : {}),
+        ...(actions.length > 0 ? { action_required: actions.length === 1 ? actions[0] : actions } : {}),
+        ...(hasMoreDefined ? { has_more: hasMore } : {}),
+      };
+    };
+
+    return {
+      id: inner.id,
+      label: inner.label,
+      capabilities: inner.capabilities,
+      ready: () => (typeof inner.ready === "function" ? inner.ready() : true),
+      fetch: async (input, ctx) => {
+        const previous = queue;
+        let release!: () => void;
+        queue = new Promise<void>((resolve) => { release = resolve; });
+        await previous.catch(() => undefined);
+        try {
+          return await fetchRouted(input, ctx);
+        } finally {
+          release();
+        }
+      },
+    };
+  };
 
   const registry = new AcquisitionSourceRegistry();
   if (options.fetcher) registry.register(new ShixisengAdapter(options.fetcher));
-  registry.register(new BeisenAdapter({ tenants: providerFor<BeisenTenant>("beisen") }));
-  registry.register(new MokaAdapter({ tenants: providerFor<MokaTenant>("moka") }));
-  registry.register(new FeishuAdapter({
-    tenants: providerFor<FeishuTenant>("feishu"),
-    browserPool: sharedBrowserPool(),
-  }));
+  registry.register(createTenantRoutedAdapter<BeisenTenant>("beisen", (tenants) =>
+    new BeisenAdapter({ tenants })));
+  registry.register(createTenantRoutedAdapter<MokaTenant>("moka", (tenants) =>
+    new MokaAdapter({ tenants })));
+  registry.register(createTenantRoutedAdapter<FeishuTenant>("feishu", (tenants) =>
+    new FeishuAdapter({ tenants, browserPool: sharedBrowserPool() })));
   for (const platform of ATS_PLATFORMS) {
-    registry.register(new AtsAdapter(platform, {
-      tenants: providerFor<AtsTenant>(platform),
-      ...(platform === "ats_workday" ? { browserPool: sharedBrowserPool() } : {}),
-    }));
+    registry.register(createTenantRoutedAdapter<AtsTenant>(platform, (tenants) =>
+      new AtsAdapter(platform, {
+        tenants,
+        ...(platform === "ats_workday" ? { browserPool: sharedBrowserPool() } : {}),
+      })));
   }
   const dataDir = options.dataDir ?? process.env.OFFERU_DATA_DIR ?? defaultDataRoot();
   const sidecar = options.boardSidecar ?? new BoardBrowserSidecar(dataDir, {
