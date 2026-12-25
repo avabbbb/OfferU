@@ -190,6 +190,15 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
       additionalProperties: false,
       properties: {
         job_id: { description: "要执行岗位情报对标研究的目标岗位 id", minimum: 1, title: "Job Id", type: "integer" },
+        extra_samples: {
+          anyOf: [
+            { items: { type: "string" }, maxItems: 5, type: "array" },
+            { type: "null" },
+          ],
+          default: null,
+          description: "可选：用户粘贴的 1–5 条高阶同行 JD 原文（每条 40–12000 字），无搜索 Key 时补充 +1/+2 对照",
+          title: "Extra Samples",
+        },
       },
       required: ["job_id"],
       title: "RunRoleIntelligenceIn",
@@ -816,7 +825,12 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
     Number(a.job_id),
     llmClientToReasoningEngine(d.llm),
     d.ctx,
-    { search: d.search ?? null, fetch: d.fetch ?? null },
+    {
+      search: d.search ?? null,
+      fetch: d.fetch ?? null,
+      spaRender: d.spaRender ?? null,
+      extra_samples: Array.isArray(a.extra_samples) ? a.extra_samples as string[] : (a.extra_samples as null | undefined),
+    },
   ),
   tailor_resume_grounded: async (a, d) => {
     const result = await runGroundedResumeWorkflow(
@@ -827,6 +841,7 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
       {
         search: d.search ?? null,
         fetch: d.fetch ?? null,
+        spaRender: d.spaRender ?? null,
         refreshRoleIntelligence: Boolean(a.refresh_role_intelligence),
         skills: parseSkillOverride(a.skills),
       },

@@ -96,7 +96,7 @@ async function findOfficialPosting(deps: ToolDeps, name: string): Promise<[strin
   for (const [, url] of ranked.slice(0, 4)) {
     let page: FetchPageResult;
     try {
-      page = await fetchPage(deps.fetch, url);
+      page = await fetchPage(deps.fetch, url, { spaRender: deps.spaRender ?? null });
     } catch {
       tried.push(hostOf(url) || url);
       continue;
@@ -146,7 +146,7 @@ export async function addJob(deps: ToolDeps, rawText: string, sourceUrl?: string
   let guardInfo: GuardCounts | null;
   let warn: string | null;
   if (url) {
-    page = page ?? await fetchPage(deps.fetch, url);
+    page = page ?? await fetchPage(deps.fetch, url, { spaRender: deps.spaRender ?? null });
     fetchedAt = ctx.now;
     if (page.text.length < 200) throw new CoreError("这个页面要登录或靠 JS 渲染，抓不到正文，没存。用插件「存为岗位」，或者把 JD 文字贴进来");
     source = `${page.title}\n${page.text}`;
