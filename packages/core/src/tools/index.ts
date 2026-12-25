@@ -646,10 +646,10 @@ function saveWarning(args: Record<string, unknown>, actor: string): string | nul
 export * from "./catalog";
 export * from "./preflight";
 export { TOOL_INSTRUCTIONS, TOOL_SPECS } from "./specs";
-export { cleanHtml, cleanText, guard as guardPosting, guardCounts, guardWarning, unescapeHtml } from "./posting-guard";
+export { cleanHtml, cleanText, guard as guardPosting, guardCounts, guardWarning, stripPageChromeHtml, unescapeHtml } from "./posting-guard";
 export type { GuardCounts, GuardFindings } from "./posting-guard";
-export { createSearchClient, fetchPage, webSearch, NO_SEARCH, PASTE_ONLY_DOMAINS, RESTRICTED_DOMAINS } from "./net";
-export type { FetchPageResult, HttpFetch, SearchClient, SearchKeys, SearchResult } from "./net";
+export { createSearchClient, fetchPage, isPublicHttpUrl, webSearch, NO_SEARCH, PASTE_ONLY_DOMAINS, RESTRICTED_DOMAINS } from "./net";
+export type { FetchPageOptions, FetchPageResult, HttpFetch, SearchClient, SearchKeys, SearchResult, SpaRenderer } from "./net";
 export { autoTags, extractIntake, guessIntake, hireFromUrl, normalizeIntake, postingOf } from "./job-intake";
 export { findViaApi, parseWant, splitName } from "./job-sources";
 export { addJob, enrichJobs } from "./jobs";
@@ -748,7 +748,7 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
   },
   changes: (a, d) => changesView(d.store, num(a.limit) ?? 20),
   web_search: (a, d) => webSearch(d.search, String(a.query), num(a.limit) ?? 8),
-  fetch_page: (a, d) => fetchPage(d.fetch, String(a.url)),
+  fetch_page: (a, d) => fetchPage(d.fetch, String(a.url), { spaRender: d.spaRender ?? null }),
   split_resume: (a, d) => splitResume(d, a.text as string | null | undefined, a.path as string | null | undefined),
   add_job: (a, d) => addJob(d, String(a.text), a.source_url as string | null | undefined, {
     discovered_at: a.discovered_at as string | null | undefined,
