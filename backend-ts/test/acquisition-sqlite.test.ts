@@ -88,6 +88,7 @@ describe("SQLite job indexes", () => {
       company: "美团",
       location: "北京",
       url: "https://www.shixiseng.com/intern/inn_sqlite1",
+      jd: "负责数据平台开发与维护，熟悉 SQL 与 TypeScript。",
     };
     const registry = new AcquisitionSourceRegistry().register({
       id: "shixiseng",

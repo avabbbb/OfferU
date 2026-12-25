@@ -61,6 +61,7 @@ describe("ShixisengAdapter", () => {
         company: "小红书",
         location: "上海",
         url: "https://www.shixiseng.com/intern/inn_front1",
+        jd: "负责前端页面开发与性能优化，要求熟悉 React 与 TypeScript。",
       },
     ])));
     const service = new AcquisitionService({
