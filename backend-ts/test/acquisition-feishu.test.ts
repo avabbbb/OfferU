@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { AcquisitionSourceRegistry, type AcquisitionRunContext, type AdapterFetchInput } from "@offeru/core";
+import { AcquisitionSourceRegistry, type AcquisitionRunContext, type AdapterFetchInput, type TenantHealth } from "@offeru/core";
 
 import { FeishuAdapter } from "../src/routes/companion/acquisition/adapters/feishu";
 import { loadFeishuTenants } from "../src/routes/companion/acquisition/catalogs/feishu";
@@ -187,5 +187,190 @@ describe("FeishuAdapter", () => {
     ]);
     expect(loadFeishuTenants("bad slug:x")).toEqual([]);
     expect(loadFeishuTenants("")).toHaveLength(4);
+  });
+
+  it("resolves dynamic tenant providers per fetch and keeps ready() safe", async () => {
+    let tenants = [{ slug: "alpha", name: "Alpha" }];
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      const slug = new URL(String(url)).hostname.split(".")[0];
+      return response(payload([job(`${slug}-1`, "算法工程师")], 1));
+    });
+    const adapter = new FeishuAdapter({
+      tenants: () => tenants,
+      fetch: fetchImpl as typeof fetch,
+      sleep: async () => undefined,
+      pageSize: 50,
+      maxPagesPerTenant: 1,
+      requestIntervalMs: 0,
+    });
+    expect(adapter.ready()).toBe(true);
+    expect((await adapter.fetch(input({ max_results: 5 }), ctx)).items.map((item) => item.company)).toEqual(["Alpha"]);
+
+    tenants = [{ slug: "beta", name: "Beta" }];
+    expect((await adapter.fetch(input({ max_results: 5 }), ctx)).items.map((item) => item.company)).toEqual(["Beta"]);
+
+    tenants = [];
+    expect(adapter.ready()).toBe(false);
+    const throwing = new FeishuAdapter({
+      tenants: () => { throw new Error("catalog down"); },
+      fetch: fetchImpl as typeof fetch,
+    });
+    expect(throwing.ready()).toBe(false);
+  });
+
+  it("round-robins across four healthy tenants and redistributes leftover slots", async () => {
+    const tenants = [
+      { slug: "t1", name: "T1" },
+      { slug: "t2", name: "T2" },
+      { slug: "t3", name: "T3" },
+      { slug: "t4", name: "T4" },
+    ];
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      const slug = new URL(String(url)).hostname.split(".")[0];
+      const count = slug === "t1" ? 1 : 3;
+      return response(payload(
+        Array.from({ length: count }, (_, index) => job(`${slug}-${index}`, `算法工程师${index}`)),
+        count,
+      ));
+    });
+    const adapter = new FeishuAdapter({
+      tenants,
+      fetch: fetchImpl as typeof fetch,
+      sleep: async () => undefined,
+      pageSize: 50,
+      maxPagesPerTenant: 1,
+      requestIntervalMs: 0,
+    });
+
+    const result = await adapter.fetch(input({ max_results: 7 }), ctx);
+    expect(result.status).toBe("completed");
+    expect(result.items).toHaveLength(7);
+    const counts = new Map<string, number>();
+    for (const item of result.items) counts.set(item.company, (counts.get(item.company) ?? 0) + 1);
+    expect(counts.size).toBe(4);
+    for (const tenant of tenants) expect(counts.get(tenant.name) ?? 0).toBeGreaterThanOrEqual(1);
+    expect(counts.get("T1")).toBe(1);
+    expect(counts.get("T2")).toBe(2);
+    expect(counts.get("T3")).toBe(2);
+    expect(counts.get("T4")).toBe(2);
+  });
+
+  it("warns explicitly when a tenant returns 0 rows", async () => {
+    const tenants = [
+      { slug: "empty", name: "EmptyCo" },
+      { slug: "ok", name: "GoodCo" },
+    ];
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      const slug = new URL(String(url)).hostname.split(".")[0];
+      if (slug === "empty") return response(payload([], 0));
+      return response(payload([job("1", "算法工程师")], 1));
+    });
+    const adapter = new FeishuAdapter({
+      tenants,
+      fetch: fetchImpl as typeof fetch,
+      sleep: async () => undefined,
+      pageSize: 50,
+      maxPagesPerTenant: 1,
+      requestIntervalMs: 0,
+    });
+
+    const result = await adapter.fetch(input({ max_results: 5 }), ctx);
+    expect(result.items).toHaveLength(1);
+    expect(result.warnings?.join("\n")).toContain("EmptyCo（empty）返回 0 条岗位");
+  });
+
+  it("returns partial results with a resumable cursor at deadline", async () => {
+    const tenants = [
+      { slug: "a", name: "A" },
+      { slug: "b", name: "B" },
+    ];
+    const calls: string[] = [];
+    const makeFetch = (onFirst?: () => void) => vi.fn(async (url: string | URL | Request) => {
+      const slug = new URL(String(url)).hostname.split(".")[0];
+      calls.push(slug);
+      const result = response(payload(
+        [1, 2, 3].map((n) => job(`${slug}${n}`, `算法工程师${n}`)),
+        3,
+      ));
+      onFirst?.();
+      return result;
+    });
+    const liveCtx: AcquisitionRunContext = { ...ctx };
+    let mutated = false;
+    const first = new FeishuAdapter({
+      tenants,
+      fetch: makeFetch(() => {
+        if (mutated) return;
+        mutated = true;
+        liveCtx.deadline_at = Date.now() - 1;
+      }) as unknown as typeof fetch,
+      sleep: async () => undefined,
+      pageSize: 50,
+      maxPagesPerTenant: 1,
+      requestIntervalMs: 0,
+    });
+
+    const partial = await first.fetch(input({ max_results: 5 }), liveCtx);
+    expect(partial.status).toBe("partial");
+    expect(partial.items.map((item) => item.source_job_id)).toEqual(["a:a1"]);
+    expect(partial.cursor).toBeTruthy();
+    expect(JSON.parse(partial.cursor ?? "{}")).toBeTruthy();
+    expect(partial.warnings?.join("")).toMatch(/超时|时间上限/);
+
+    const resumeFetch = makeFetch();
+    const second = new FeishuAdapter({
+      tenants,
+      fetch: resumeFetch as unknown as typeof fetch,
+      sleep: async () => undefined,
+      pageSize: 50,
+      maxPagesPerTenant: 1,
+      requestIntervalMs: 0,
+    });
+    const resumed = await second.fetch(input({ max_results: 20, cursor: partial.cursor }), ctx);
+    expect(resumed.status).toBe("completed");
+    expect(resumed.items.map((item) => item.source_job_id)).toEqual(["a:a2", "b:b1", "a:a3", "b:b2", "b:b3"]);
+  });
+
+  it("pauses only the rate-limited tenant and skips it during cooldown", async () => {
+    const map = new Map<string, TenantHealth>();
+    const tenantHealth = {
+      get: async (key: string) => map.get(key) ?? null,
+      put: async (health: TenantHealth) => { map.set(health.key, health); },
+    };
+    const tenants = [
+      { slug: "rate", name: "RateCo" },
+      { slug: "ok", name: "OkCo" },
+    ];
+    let rateCalls = 0;
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      const slug = new URL(String(url)).hostname.split(".")[0];
+      if (slug === "rate") {
+        rateCalls += 1;
+        return response({}, 429);
+      }
+      return response(payload([job("1", "算法工程师")], 1));
+    });
+    const adapter = new FeishuAdapter({
+      tenants,
+      fetch: fetchImpl as typeof fetch,
+      sleep: async () => undefined,
+      pageSize: 50,
+      maxPagesPerTenant: 1,
+      requestIntervalMs: 0,
+    });
+    const liveCtx: AcquisitionRunContext = { ...ctx, tenant_health: tenantHealth };
+
+    const first = await adapter.fetch(input({ max_results: 3 }), liveCtx);
+    expect(first.items.map((item) => item.company)).toEqual(["OkCo"]);
+    expect(first.warnings?.join("\n")).toContain("RateCo");
+    const health = map.get("feishu:rate");
+    expect(health?.failures).toBe(1);
+    expect(Date.parse(health?.cooldown_until ?? "")).toBeGreaterThan(Date.now());
+    const callsAfterFirst = rateCalls;
+
+    const second = await adapter.fetch(input({ max_results: 3 }), liveCtx);
+    expect(second.items.map((item) => item.company)).toEqual(["OkCo"]);
+    expect(rateCalls).toBe(callsAfterFirst);
+    expect(second.warnings?.join("\n")).toContain("冷却");
   });
 });
