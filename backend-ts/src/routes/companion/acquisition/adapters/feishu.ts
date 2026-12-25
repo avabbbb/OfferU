@@ -354,6 +354,10 @@ export class FeishuAdapter implements JobSourceAdapter {
         has_more: true,
       };
     }
+    if (cursor && attempted === 0 && states.length > 0
+      && states.every((state) => state.listDone && !state.failed && !state.skipped)) {
+      return { status: "completed", items: [], warnings, cursor: null };
+    }
     if (!attempted) {
       return {
         status: "failed",
@@ -485,6 +489,14 @@ export class FeishuAdapter implements JobSourceAdapter {
       v: 1,
       source: "feishu",
       tenants: states.map((state) => {
+        if (state.failed || state.skipped) {
+          return {
+            index: state.index,
+            slug: state.tenant.slug,
+            page: state.page,
+            row: state.pageLoaded ? state.rowIndex : state.resumeRow,
+          };
+        }
         if (state.listDone) {
           return { index: state.index, slug: state.tenant.slug, done: true };
         }

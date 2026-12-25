@@ -633,7 +633,40 @@ describe("MokaAdapter", () => {
     expect(map.get("moka:good/2")).toBeUndefined();
   });
 
-  it("returns partial results with a resumable cursor at deadline", async () => {
+  it("returns partial results with a resumable cursor at deadline and handles all-done resume", async () => {
+    const singleCtx: AcquisitionRunContext = { ...ctx };
+    let singleMutated = false;
+    const singleFetch = vi.fn(async () => {
+      const result = envelope({
+        code: 0,
+        success: true,
+        data: { jobStats: { total: 1 }, jobs: [job("only", "算法工程师")] },
+      });
+      if (!singleMutated) {
+        singleMutated = true;
+        singleCtx.deadline_at = Date.now() - 1;
+      }
+      return result;
+    });
+    const single = new MokaAdapter({
+      tenants: [{ org: "high-flyer", siteId: "140576", name: "DeepSeek", site: "social" }],
+      fetch: singleFetch as unknown as typeof fetch,
+      sleep: async () => undefined,
+      pageSize: 50,
+      maxPagesPerTenant: 1,
+      requestIntervalMs: 0,
+      maxDetails: 0,
+    });
+    const allDonePartial = await single.fetch(input({ max_results: 5 }), singleCtx);
+    expect(allDonePartial.status).toBe("partial");
+    expect(allDonePartial.items.map((item) => item.source_job_id)).toEqual(["high-flyer:140576:only"]);
+    const allDoneCursor = JSON.parse(allDonePartial.cursor ?? "{}") as { tenants?: Array<{ done?: boolean }> };
+    expect(allDoneCursor.tenants?.[0]?.done).toBe(true);
+    const allDoneResumed = await single.fetch(input({ max_results: 5, cursor: allDonePartial.cursor }), ctx);
+    expect(allDoneResumed.status).toBe("completed");
+    expect(allDoneResumed.items).toEqual([]);
+    expect(allDoneResumed.cursor).toBeNull();
+
     const liveCtx: AcquisitionRunContext = { ...ctx };
     const listJobs = [1, 2, 3].map((n) => job(`j${n}`, `算法工程师${n}`));
     let mutated = false;
@@ -680,4 +713,5 @@ describe("MokaAdapter", () => {
     const resumed = await second.fetch(input({ max_results: 10, cursor: partial.cursor }), ctx);
     expect(resumed.items.map((item) => item.source_job_id)).toEqual(["high-flyer:140576:j2", "high-flyer:140576:j3"]);
   });
+
 });

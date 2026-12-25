@@ -438,6 +438,10 @@ export class AtsAdapter implements JobSourceAdapter {
         has_more: true,
       };
     }
+    if (cursor && attempted === 0 && states.length > 0
+      && states.every((state) => state.listDone && !state.failed && !state.skipped)) {
+      return { status: "completed", items: [], warnings, cursor: null };
+    }
     if (!attempted) {
       return {
         status: "failed",
@@ -510,8 +514,9 @@ export class AtsAdapter implements JobSourceAdapter {
       }
       state.hadSuccess = true;
       state.rawRows = loaded.rawRows;
-      state.simpleJobs = loaded.jobs.filter((job) =>
-        this.prefilterJob(job, params.input, params.keywords, params.ctx, params.skippedCities));
+      // Keep the mapped list unfiltered so the cursor row stays stable across
+      // runs even when previously emitted jobs enter ctx.known_keys.
+      state.simpleJobs = loaded.jobs;
       state.simpleIndex = Math.min(state.simpleResumeRow, state.simpleJobs.length);
       state.simpleResumeRow = 0;
       state.simpleLoaded = true;
@@ -519,6 +524,7 @@ export class AtsAdapter implements JobSourceAdapter {
     while (state.simpleIndex < state.simpleJobs.length) {
       const job = state.simpleJobs[state.simpleIndex];
       state.simpleIndex += 1;
+      if (!this.prefilterJob(job, params.input, params.keywords, params.ctx, params.skippedCities)) continue;
       const key = job.source_job_id ?? `${state.tenant.slug}:${job.url}`;
       if (params.seen.has(key)) continue;
       params.seen.add(key);
@@ -832,6 +838,21 @@ export class AtsAdapter implements JobSourceAdapter {
       v: 1,
       source: this.id,
       tenants: states.map((state) => {
+        if (state.failed || state.skipped) {
+          if (simple) {
+            return {
+              index: state.index,
+              slug: state.tenant.slug,
+              row: state.simpleLoaded ? state.simpleIndex : state.simpleResumeRow,
+            };
+          }
+          return {
+            index: state.index,
+            slug: state.tenant.slug,
+            page: state.page,
+            row: state.pageLoaded ? state.rowIndex : state.resumeRow,
+          };
+        }
         if (state.listDone) {
           return { index: state.index, slug: state.tenant.slug, done: true };
         }

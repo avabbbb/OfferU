@@ -331,6 +331,39 @@ describe("FeishuAdapter", () => {
     expect(resumed.items.map((item) => item.source_job_id)).toEqual(["a:a2", "b:b1", "a:a3", "b:b2", "b:b3"]);
   });
 
+  it("resumes an all-done timeout cursor as completed and clears it", async () => {
+    const liveCtx: AcquisitionRunContext = { ...ctx };
+    let mutated = false;
+    const fetchImpl = vi.fn(async () => {
+      const result = response(payload([job("1", "算法工程师")], 1));
+      if (!mutated) {
+        mutated = true;
+        liveCtx.deadline_at = Date.now() - 1;
+      }
+      return result;
+    });
+    const adapter = new FeishuAdapter({
+      tenants: [{ slug: "x", name: "X" }],
+      fetch: fetchImpl as unknown as typeof fetch,
+      sleep: async () => undefined,
+      pageSize: 50,
+      maxPagesPerTenant: 1,
+      requestIntervalMs: 0,
+    });
+
+    const partial = await adapter.fetch(input({ max_results: 5 }), liveCtx);
+    expect(partial.status).toBe("partial");
+    expect(partial.items.map((item) => item.source_job_id)).toEqual(["x:1"]);
+    expect(partial.cursor).toBeTruthy();
+    const parsed = JSON.parse(partial.cursor ?? "{}") as { tenants?: Array<{ done?: boolean }> };
+    expect(parsed.tenants?.[0]?.done).toBe(true);
+
+    const resumed = await adapter.fetch(input({ max_results: 5, cursor: partial.cursor }), ctx);
+    expect(resumed.status).toBe("completed");
+    expect(resumed.items).toEqual([]);
+    expect(resumed.cursor).toBeNull();
+  });
+
   it("pauses only the rate-limited tenant and skips it during cooldown", async () => {
     const map = new Map<string, TenantHealth>();
     const tenantHealth = {

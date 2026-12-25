@@ -426,6 +426,10 @@ export class MokaAdapter implements JobSourceAdapter {
         has_more: true,
       };
     }
+    if (cursor && attempted === 0 && states.length > 0
+      && states.every((state) => state.listDone && !state.failed && !state.skipped)) {
+      return { status: "completed", items: [], warnings, cursor: null };
+    }
     if (!attempted) {
       return {
         status: "failed",
@@ -636,6 +640,16 @@ export class MokaAdapter implements JobSourceAdapter {
       v: 1,
       source: "moka",
       tenants: states.map((state) => {
+        if (state.failed || state.skipped) {
+          return {
+            index: state.index,
+            org: state.tenant.org,
+            siteId: state.tenant.siteId,
+            keyword: state.keywordIndex,
+            page: state.page,
+            row: state.pageLoaded ? state.rowIndex : state.resumeRow,
+          };
+        }
         if (state.listDone) {
           return { index: state.index, org: state.tenant.org, siteId: state.tenant.siteId, done: true };
         }

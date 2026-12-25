@@ -968,4 +968,186 @@ describe("international ATS adapters", () => {
     }).fetch(input({ max_results: 5, cursor: partial.cursor }), ctx);
     expect(resumed.items.map((item) => item.source_job_id)).toEqual(["x:2", "x:3"]);
   });
+
+  it("simple-platform cursor resume stays aligned when emitted items enter known_keys", async () => {
+    const liveCtx: AcquisitionRunContext = { ...ctx };
+    let mutated = false;
+    const makeFetch = (onFirst?: () => void) => vi.fn(async () => {
+      const result = response({
+        jobs: [1, 2, 3].map((n) => ({
+          id: n,
+          title: `工程师${n}`,
+          content: "岗位职责：负责后端系统开发与维护，要求熟悉 TypeScript 和 Node.js。",
+          absolute_url: `https://boards.greenhouse.io/x/jobs/${n}`,
+          location: { name: "Remote" },
+        })),
+      });
+      onFirst?.();
+      return result;
+    });
+    const first = new AtsAdapter("ats_greenhouse", {
+      tenants: [{ platform: "ats_greenhouse", slug: "x", name: "X" }],
+      fetch: makeFetch(() => {
+        if (mutated) return;
+        mutated = true;
+        liveCtx.deadline_at = Date.now() - 1;
+      }) as unknown as typeof fetch,
+      sleep: async () => undefined,
+      requestIntervalMs: 0,
+    });
+
+    const partial = await first.fetch(input({ max_results: 5 }), liveCtx);
+    expect(partial.status).toBe("partial");
+    expect(partial.items.map((item) => item.source_job_id)).toEqual(["x:1"]);
+    expect(JSON.parse(partial.cursor ?? "{}")).toMatchObject({
+      tenants: [{ slug: "x", row: 1 }],
+    });
+
+    const resumed = await new AtsAdapter("ats_greenhouse", {
+      tenants: [{ platform: "ats_greenhouse", slug: "x", name: "X" }],
+      fetch: makeFetch() as unknown as typeof fetch,
+      sleep: async () => undefined,
+      requestIntervalMs: 0,
+    }).fetch(input({ max_results: 5, cursor: partial.cursor }), {
+      ...ctx,
+      known_keys: new Set([
+        jobUrlKey("https://boards.greenhouse.io/x/jobs/1"),
+        "x:1",
+        "ats_greenhouse:x:1",
+      ]),
+    });
+    expect(resumed.status).toBe("completed");
+    expect(resumed.items.map((item) => item.source_job_id)).toEqual(["x:2", "x:3"]);
+  });
+
+  it("resumes an all-done simple ATS cursor as completed and clears it", async () => {
+    const liveCtx: AcquisitionRunContext = { ...ctx };
+    let mutated = false;
+    const fetchImpl = vi.fn(async () => {
+      const result = response({
+        jobs: [{
+          id: 1,
+          title: "工程师",
+          content: "岗位职责：负责后端系统开发与维护，要求熟悉 TypeScript 和 Node.js。",
+          absolute_url: "https://boards.greenhouse.io/x/jobs/1",
+          location: { name: "Remote" },
+        }],
+      });
+      if (!mutated) {
+        mutated = true;
+        liveCtx.deadline_at = Date.now() - 1;
+      }
+      return result;
+    });
+    const adapter = new AtsAdapter("ats_greenhouse", {
+      tenants: [{ platform: "ats_greenhouse", slug: "x", name: "X" }],
+      fetch: fetchImpl as unknown as typeof fetch,
+      sleep: async () => undefined,
+      requestIntervalMs: 0,
+    });
+
+    const partial = await adapter.fetch(input({ max_results: 5 }), liveCtx);
+    expect(partial.status).toBe("partial");
+    expect(partial.items.map((item) => item.source_job_id)).toEqual(["x:1"]);
+    expect(partial.cursor).toBeTruthy();
+
+    const resumed = await adapter.fetch(input({ max_results: 5, cursor: partial.cursor }), ctx);
+    expect(resumed.status).toBe("completed");
+    expect(resumed.items).toEqual([]);
+    expect(resumed.cursor).toBeNull();
+  });
+
+  it("resumes an all-done Workday cursor as completed and clears it", async () => {
+    const tenant = { platform: "ats_workday" as const, slug: "x", name: "X", host: "x.wd1.myworkdayjobs.com", site: "External" };
+    const liveCtx: AcquisitionRunContext = { ...ctx };
+    let mutated = false;
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).endsWith("/jobs")) {
+        return response({
+          total: 1,
+          jobPostings: [{ title: "工程师", externalPath: "/job/1", locationsText: "Santa Clara", postedOn: "Posted Today" }],
+        });
+      }
+      const result = response({
+        jobPostingInfo: {
+          jobDescription: "岗位职责：负责系统开发与维护，要求熟悉 TypeScript 和 Node.js。",
+          location: "Santa Clara",
+          startDate: "2026-06-01",
+        },
+      });
+      if (!mutated) {
+        mutated = true;
+        liveCtx.deadline_at = Date.now() - 1;
+      }
+      return result;
+    });
+    const adapter = new AtsAdapter("ats_workday", {
+      tenants: [tenant],
+      fetch: fetchImpl as typeof fetch,
+      sleep: async () => undefined,
+      maxPagesPerTenant: 1,
+      requestIntervalMs: 0,
+    });
+
+    const partial = await adapter.fetch(input({ keywords: ["工程师"], max_results: 5 }), liveCtx);
+    expect(partial.status).toBe("partial");
+    expect(partial.items.map((item) => item.source_job_id)).toEqual(["x:/job/1"]);
+    const parsed = JSON.parse(partial.cursor ?? "{}") as { tenants?: Array<{ done?: boolean }> };
+    expect(parsed.tenants?.[0]?.done).toBe(true);
+
+    const resumed = await adapter.fetch(input({ keywords: ["工程师"], max_results: 5, cursor: partial.cursor }), ctx);
+    expect(resumed.status).toBe("completed");
+    expect(resumed.items).toEqual([]);
+    expect(resumed.cursor).toBeNull();
+  });
+
+  it("resumes an all-done SmartRecruiters cursor as completed and clears it", async () => {
+    const tenant = { platform: "ats_smartrecruiters" as const, slug: "x", name: "X" };
+    const liveCtx: AcquisitionRunContext = { ...ctx };
+    let mutated = false;
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).includes("/postings/")) {
+        const result = response({
+          jobAd: {
+            sections: {
+              jobDescription: { text: "岗位职责：负责系统设计，要求熟悉 TypeScript 和分布式系统。" },
+            },
+          },
+        });
+        if (!mutated) {
+          mutated = true;
+          liveCtx.deadline_at = Date.now() - 1;
+        }
+        return result;
+      }
+      return response({
+        totalFound: 1,
+        content: [{
+          id: "1",
+          name: "工程师",
+          location: { fullLocation: "Remote" },
+          ref: "https://api.smartrecruiters.com/v1/companies/x/postings/1",
+        }],
+      });
+    });
+    const adapter = new AtsAdapter("ats_smartrecruiters", {
+      tenants: [tenant],
+      fetch: fetchImpl as typeof fetch,
+      sleep: async () => undefined,
+      pageSize: 50,
+      maxPagesPerTenant: 1,
+      requestIntervalMs: 0,
+    });
+
+    const partial = await adapter.fetch(input({ max_results: 5 }), liveCtx);
+    expect(partial.status).toBe("partial");
+    expect(partial.items.map((item) => item.source_job_id)).toEqual(["x:1"]);
+    const parsed = JSON.parse(partial.cursor ?? "{}") as { tenants?: Array<{ done?: boolean }> };
+    expect(parsed.tenants?.[0]?.done).toBe(true);
+
+    const resumed = await adapter.fetch(input({ max_results: 5, cursor: partial.cursor }), ctx);
+    expect(resumed.status).toBe("completed");
+    expect(resumed.items).toEqual([]);
+    expect(resumed.cursor).toBeNull();
+  });
 });
