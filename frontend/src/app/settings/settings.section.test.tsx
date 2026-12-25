@@ -358,58 +358,49 @@ describe("Settings A07 / A09 / A13 regressions", () => {
     expect(screen.getAllByText(/deepseek-v4\.1-flash/).length).toBeGreaterThanOrEqual(1);
   });
 
-  it("A09 / P2-A5-09: ExtensionInstallPrompt sits top-center at toast layer without overlapping Sidebar, ContextRail composer, or ReviewDock", () => {
+  it("A09 / P2-A5-09: ExtensionInstallPrompt renders as a slim in-flow banner inside main (no fixed/z-index) and respects isLocalWebRuntime", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const providersSrc = readFileSync(resolve(process.cwd(), "src/app/providers.tsx"), "utf8");
+    const shellSrc = readFileSync(resolve(process.cwd(), "src/components/workbench/WorkbenchShell.tsx"), "utf8");
+    expect(providersSrc).not.toContain("ExtensionInstallPrompt");
+    expect(shellSrc).toContain("<ExtensionInstallPrompt />");
+    expect((shellSrc.match(/<DemoModeBar \/>\s*<ExtensionInstallPrompt \/>/g) ?? []).length).toBe(2);
+
     const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
       x: 0, y: 0, top: 0, left: 0, bottom: 900, right: 1200, width: 1200, height: 900,
       toJSON: () => ({}),
     } as DOMRect);
-    const overlaps = (a: { left: number; right: number; top: number; bottom: number }, b: { left: number; right: number; top: number; bottom: number }) =>
-      a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-    const toastRectFromClasses = (className: string, vw: number, vh: number) => {
-      const tokens = className.split(/\s+/);
-      const widthMatch = className.match(/\bw-\[(\d+)px\]/);
-      const width = widthMatch ? Math.min(Number(widthMatch[1]), vw - 32) : 320;
-      const height = 180;
-      const left = tokens.includes("left-1/2") && tokens.includes("-translate-x-1/2")
-        ? (vw - width) / 2
-        : tokens.includes("right-4")
-          ? vw - 16 - width
-          : 16;
-      const top = tokens.includes("top-4") ? 16 : vh - 16 - height;
-      return { left, right: left + width, top, bottom: top + height };
-    };
     try {
       const { rerender } = render(
         <MemoryRouter initialEntries={["/settings?section=about"]}>
-          <SettingsPage />
-          <ExtensionInstallPrompt />
+          <main>
+            <ExtensionInstallPrompt />
+            <SettingsPage />
+          </main>
         </MemoryRouter>,
       );
 
+      const main = screen.getByRole("main");
       const toast = screen.getByTestId("extension-install-prompt");
+      const settingsRoot = main.querySelector(".ou-settings") as HTMLElement;
+      expect(main).toContainElement(toast);
+      expect(toast.compareDocumentPosition(settingsRoot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
       const tokens = toast.className.split(/\s+/);
-      expect(tokens).toContain("fixed");
-      expect(tokens).toContain("top-4");
-      expect(tokens).toContain("left-1/2");
-      expect(tokens).toContain("-translate-x-1/2");
-      expect(tokens).not.toContain("left-4");
+      expect(tokens).not.toContain("fixed");
+      expect(tokens.some((t) => /^z-/.test(t))).toBe(false);
+      expect(tokens).not.toContain("top-4");
       expect(tokens).not.toContain("bottom-4");
+      expect(tokens).not.toContain("left-4");
       expect(tokens).not.toContain("right-4");
-      expect(toast.className).toContain("z-[var(--ou-layer-toast)]");
-      expect(toast.className).not.toContain("z-[" + "55]");
+      expect(tokens).not.toContain("left-1/2");
+      expect(tokens).not.toContain("-translate-x-1/2");
 
-      const toastRect1440 = toastRectFromClasses(toast.className, 1440, 900);
-      const sidebarNav = { left: 0, right: 240, top: 700, bottom: 880 };
-      const contextRailComposer = { left: 1048, right: 1428, top: 700, bottom: 888 };
-      const reviewDock = { left: 1104, right: 1424, top: 740, bottom: 884 };
-      expect(overlaps(toastRect1440, sidebarNav)).toBe(false);
-      expect(overlaps(toastRect1440, contextRailComposer)).toBe(false);
-      expect(overlaps(toastRect1440, reviewDock)).toBe(false);
-
-      const toastRect1280 = toastRectFromClasses(toast.className, 1280, 800);
-      expect(overlaps(toastRect1280, { left: 0, right: 240, top: 600, bottom: 780 })).toBe(false);
-      expect(overlaps(toastRect1280, { left: 888, right: 1268, top: 600, bottom: 788 })).toBe(false);
-      expect(overlaps(toastRect1280, { left: 944, right: 1264, top: 640, bottom: 784 })).toBe(false);
+      expect(toast).toHaveAttribute("role", "status");
+      expect(screen.getByRole("link", { name: "查看安装方法" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "稍后" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "不再提醒" })).toBeInTheDocument();
 
       const aboutNav = screen.getByRole("button", { name: /关于/ });
       const feedbackNav = screen.getByRole("button", { name: /报告问题/ });
