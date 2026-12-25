@@ -53,7 +53,7 @@ function ExtensionInstallPromptView() {
           role="status"
           aria-live="polite"
           data-testid="extension-install-prompt"
-          className="fixed bottom-4 right-4 z-[var(--ou-layer-toast)] w-[320px] max-w-[calc(100vw-2rem)] rounded-lg border border-[var(--border)] bg-[var(--surface-opaque)] p-4 text-sm shadow-lg"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-[var(--ou-layer-toast)] w-[360px] max-w-[calc(100vw-2rem)] rounded-[var(--ou-radius-card)] border border-[var(--ou-line-separator)] bg-[var(--ou-bg-surface-solid)] p-4 text-sm shadow-lg"
         >
           <p className="font-medium text-[var(--foreground)]">
             {view.trigger === "quota" ? "共享转发通道今天已满" : "安装 OfferU 浏览器扩展，模型请求直连"}

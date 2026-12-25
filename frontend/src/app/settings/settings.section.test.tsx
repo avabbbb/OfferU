@@ -358,11 +358,26 @@ describe("Settings A07 / A09 / A13 regressions", () => {
     expect(screen.getAllByText(/deepseek-v4\.1-flash/).length).toBeGreaterThanOrEqual(1);
   });
 
-  it("A09 / P2-A5-09: ExtensionInstallPrompt uses bottom-4 right-4, toast layer token, and respects isLocalWebRuntime", () => {
+  it("A09 / P2-A5-09: ExtensionInstallPrompt sits top-center at toast layer without overlapping Sidebar, ContextRail composer, or ReviewDock", () => {
     const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
       x: 0, y: 0, top: 0, left: 0, bottom: 900, right: 1200, width: 1200, height: 900,
       toJSON: () => ({}),
     } as DOMRect);
+    const overlaps = (a: { left: number; right: number; top: number; bottom: number }, b: { left: number; right: number; top: number; bottom: number }) =>
+      a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    const toastRectFromClasses = (className: string, vw: number, vh: number) => {
+      const tokens = className.split(/\s+/);
+      const widthMatch = className.match(/\bw-\[(\d+)px\]/);
+      const width = widthMatch ? Math.min(Number(widthMatch[1]), vw - 32) : 320;
+      const height = 180;
+      const left = tokens.includes("left-1/2") && tokens.includes("-translate-x-1/2")
+        ? (vw - width) / 2
+        : tokens.includes("right-4")
+          ? vw - 16 - width
+          : 16;
+      const top = tokens.includes("top-4") ? 16 : vh - 16 - height;
+      return { left, right: left + width, top, bottom: top + height };
+    };
     try {
       const { rerender } = render(
         <MemoryRouter initialEntries={["/settings?section=about"]}>
@@ -372,11 +387,29 @@ describe("Settings A07 / A09 / A13 regressions", () => {
       );
 
       const toast = screen.getByTestId("extension-install-prompt");
-      expect(toast.className).toContain("bottom-4");
-      expect(toast.className).toContain("right-4");
-      expect(toast.className).not.toContain("left-4");
-      expect(toast.className).toContain("var(--ou-layer-toast)");
+      const tokens = toast.className.split(/\s+/);
+      expect(tokens).toContain("fixed");
+      expect(tokens).toContain("top-4");
+      expect(tokens).toContain("left-1/2");
+      expect(tokens).toContain("-translate-x-1/2");
+      expect(tokens).not.toContain("left-4");
+      expect(tokens).not.toContain("bottom-4");
+      expect(tokens).not.toContain("right-4");
+      expect(toast.className).toContain("z-[var(--ou-layer-toast)]");
       expect(toast.className).not.toContain("z-[" + "55]");
+
+      const toastRect1440 = toastRectFromClasses(toast.className, 1440, 900);
+      const sidebarNav = { left: 0, right: 240, top: 700, bottom: 880 };
+      const contextRailComposer = { left: 1048, right: 1428, top: 700, bottom: 888 };
+      const reviewDock = { left: 1104, right: 1424, top: 740, bottom: 884 };
+      expect(overlaps(toastRect1440, sidebarNav)).toBe(false);
+      expect(overlaps(toastRect1440, contextRailComposer)).toBe(false);
+      expect(overlaps(toastRect1440, reviewDock)).toBe(false);
+
+      const toastRect1280 = toastRectFromClasses(toast.className, 1280, 800);
+      expect(overlaps(toastRect1280, { left: 0, right: 240, top: 600, bottom: 780 })).toBe(false);
+      expect(overlaps(toastRect1280, { left: 888, right: 1268, top: 600, bottom: 788 })).toBe(false);
+      expect(overlaps(toastRect1280, { left: 944, right: 1264, top: 640, bottom: 784 })).toBe(false);
 
       const aboutNav = screen.getByRole("button", { name: /关于/ });
       const feedbackNav = screen.getByRole("button", { name: /报告问题/ });
