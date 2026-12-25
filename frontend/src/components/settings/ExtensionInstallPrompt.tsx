@@ -6,7 +6,7 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import { Button } from "@/components/ui";
 import { useConfig } from "@/lib/configApi";
-import { LOCAL_WEB } from "@/lib/local/mode";
+import { isLocalWebRuntime } from "@/lib/local/mode";
 import { getExtensionPromptStore } from "@/lib/local/llmTransport";
 import {
   baseUrlNeedsRelay,
@@ -37,7 +37,7 @@ function ConfiguredProviderWatcher() {
 }
 
 export function ExtensionInstallPrompt() {
-  if (!LOCAL_WEB) return null;
+  if (!isLocalWebRuntime()) return null;
   return <ExtensionInstallPromptView />;
 }
 
@@ -53,7 +53,7 @@ function ExtensionInstallPromptView() {
           role="status"
           aria-live="polite"
           data-testid="extension-install-prompt"
-          className="fixed bottom-4 left-4 z-[55] w-[320px] max-w-[calc(100vw-2rem)] rounded-lg border border-[var(--border)] bg-[var(--surface-opaque)] p-4 text-sm shadow-lg"
+          className="fixed bottom-4 right-4 z-[var(--ou-layer-toast)] w-[320px] max-w-[calc(100vw-2rem)] rounded-lg border border-[var(--border)] bg-[var(--surface-opaque)] p-4 text-sm shadow-lg"
         >
           <p className="font-medium text-[var(--foreground)]">
             {view.trigger === "quota" ? "共享转发通道今天已满" : "安装 OfferU 浏览器扩展，模型请求直连"}

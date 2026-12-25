@@ -36,7 +36,7 @@ import {
   Wand2,
 } from "lucide-react";
 import { isLocalLlm, maskKey, normalizeProviderId } from "@offeru/core";
-import { displayNameForModel, initialDisplayName, providerIdForNewConfig } from "@/components/settings/modelConfigIdentity";
+import { displayNameForModel, formatModelTitle, initialDisplayName, isSameModelIdentity, providerIdForNewConfig } from "@/components/settings/modelConfigIdentity";
 import {
   dataSafetyApi,
   diagnosticsApi,
@@ -49,7 +49,7 @@ import {
 import { downloadUserDataExport } from "@/lib/dataExport";
 import { StoragePersistenceCard } from "@/components/settings/StoragePersistenceCard";
 import { DataExportCard } from "@/components/settings/DataExportCard";
-import { APP_VERSION, LOCAL_WEB } from "@/lib/local/mode";
+import { APP_VERSION, isLocalWebRuntime } from "@/lib/local/mode";
 import { getBridgeState, subscribeBridge } from "@/lib/bridge";
 import { useLlmTransportMode } from "@/lib/local/llmTransport";
 import { safeClientErrorMessage } from "@/lib/safe-error";
@@ -93,6 +93,18 @@ const SECTIONS: Array<{ key: SectionKey; title: string; group: string; icon: Rea
   { key: "about", title: "关于", group: "支持", icon: <Info size={16} />, description: "版本、运行身份与界面提示。" },
   { key: "feedback", title: "报告问题", group: "支持", icon: <LifeBuoy size={16} />, description: "生成一份本地诊断包，发给我们排查。" },
 ];
+
+const SECTION_ALIASES: Record<string, SectionKey> = {
+  sources: "accounts",
+  sync: "data",
+};
+
+function resolveSettingsSection(raw: string | null, available: typeof SECTIONS): SectionKey | null {
+  const normalized = (raw || "").trim().toLowerCase();
+  if (!normalized) return null;
+  const key = SECTION_ALIASES[normalized] ?? normalized;
+  return available.find((item) => item.key === key)?.key ?? null;
+}
 
 /** 宽于这个值（容器宽，约 720px）就用双栏。 */
 const SPLIT_MIN_WIDTH = 720;
@@ -240,6 +252,29 @@ function AgentConcurrencySetting({ value, onSave }: { value: number; onSave: (ne
   );
 }
 
+function AdvancedPerformanceDisclosure({ value, onSave }: { value: number; onSave: (next: number) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div data-testid="advanced-performance-settings">
+      <div className="px-4 py-1">
+        <button
+          type="button"
+          className="ou-text-button ou-disclosure-trigger -ml-2"
+          aria-expanded={open}
+          aria-controls="agent-advanced-performance"
+          onClick={() => setOpen((prev) => !prev)}
+        >
+          进阶性能设置
+          <ChevronRight size={14} aria-hidden="true" className="ou-disclosure-chevron" />
+        </button>
+      </div>
+      <DisclosurePanel open={open} id="agent-advanced-performance">
+        <AgentConcurrencySetting value={value} onSave={onSave} />
+      </DisclosurePanel>
+    </div>
+  );
+}
+
 function AgentFallbackSetting({ enabled, onSave }: { enabled: boolean; onSave: (next: boolean) => Promise<void> }) {
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
@@ -359,6 +394,8 @@ function TestLlmButton() {
 }
 
 function LocalDataSafetyCard() {
+  const bridgeState = useSyncExternalStore(subscribeBridge, getBridgeState, getBridgeState);
+  const unbridgedLocalWeb = isLocalWebRuntime() && !bridgeState.active;
   const [exporting, setExporting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [action, setAction] = useState<"" | "integrity" | "backup" | "restore" | "cancel" | "reset_demo" | "privacy_scrub" | "privacy_purge_synthetic">("");
@@ -419,7 +456,9 @@ function LocalDataSafetyCard() {
       setIntegrity(report);
       setFeedback({
         type: report.status === "ok" ? "success" : "error",
-        message: report.status === "ok" ? "数据库与外键完整性检查通过。" : "数据库完整性检查未通过，请先不要恢复或升级。",
+        message: report.status === "ok"
+          ? (unbridgedLocalWeb ? "浏览器存储（IndexedDB）与外键完整性检查通过。" : "数据库与外键完整性检查通过。")
+          : (unbridgedLocalWeb ? "浏览器存储（IndexedDB）完整性检查未通过，请先导出备份。" : "数据库完整性检查未通过，请先不要恢复或升级。"),
       });
     } catch (cause) {
       setFeedback({ type: "error", message: safeClientErrorMessage(cause, "完整性检查失败") });
@@ -569,14 +608,20 @@ function LocalDataSafetyCard() {
       <SettingsGroup
         label="备份与恢复"
         testId="local-data-safety"
-        note="一致性备份包含 SQLite、上传文件和受管产物；恢复只会先暂存，下次启动前校验并替换。导出的 JSON 不含 Provider 密钥、邮箱凭据或浏览器会话。"
+        note={unbridgedLocalWeb
+          ? "当前数据保存在浏览器 IndexedDB 中；一致性备份会保存为浏览器本地快照，恢复只影响当前浏览器。导出的 JSON 不含 Provider 密钥、邮箱凭据或浏览器会话。"
+          : "一致性备份包含 SQLite、上传文件和受管产物；恢复只会先暂存，下次启动前校验并替换。导出的 JSON 不含 Provider 密钥、邮箱凭据或浏览器会话。"}
         action={
           <button type="button" className="ou-text-button" onClick={() => void load()} disabled={loading}>
             {loading ? "读取中…" : "刷新"}
           </button>
         }
       >
-        <SettingsItem icon={<Database size={16} />} label="数据库" description={status?.database.filename || "读取中…"}>
+        <SettingsItem
+          icon={<Database size={16} />}
+          label={unbridgedLocalWeb ? "存储" : "数据库"}
+          description={unbridgedLocalWeb ? "浏览器本地存储（IndexedDB）" : status?.database.filename || "读取中…"}
+        >
           <span className="ou-settings-item-value">{status ? `${status.backup_count} 份备份` : "—"}</span>
           <Pill tone={status?.pending_restore ? "yellow" : "green"}>{status?.pending_restore ? "等待重启恢复" : "无待恢复任务"}</Pill>
         </SettingsItem>
@@ -718,7 +763,9 @@ function LocalDataSafetyCard() {
         open={isOpen}
         onClose={onClose}
         title="确认恢复本地数据"
-        warning="当前运行中的数据不会立刻改变。OfferU 会校验并暂存备份；下次启动前先创建恢复前备份，再替换 SQLite 与受管资产。恢复失败会自动回滚并停止启动。"
+        warning={unbridgedLocalWeb
+          ? "当前运行中的数据不会立刻改变。OfferU 会校验并暂存该浏览器本地快照；恢复仅影响当前浏览器 IndexedDB 数据。"
+          : "当前运行中的数据不会立刻改变。OfferU 会校验并暂存备份；下次启动前先创建恢复前备份，再替换 SQLite 与受管资产。恢复失败会自动回滚并停止启动。"}
         detail={`备份：${selectedBackup?.backup_id ?? ""}`}
         phrase="恢复"
         value={confirmationText}
@@ -862,7 +909,7 @@ function LocalFeedbackCard() {
         current_page: window.location.hash || "#/",
         app_version: `frontend@${APP_VERSION}`,
         build_mode: import.meta.env.MODE || "unknown",
-        runtime_mode: SHOWCASE ? "showcase" : LOCAL_WEB ? "local-web" : "local",
+        runtime_mode: SHOWCASE ? "showcase" : isLocalWebRuntime() ? "local-web" : "local",
         user_note: safeNote,
         note_redacted: safeNote !== trimmed,
         diagnostics: {
@@ -940,7 +987,7 @@ export default function SettingsPage() {
   const rootRef = useRef<HTMLDivElement>(null);
   const wide = useContainerWide(rootRef, SPLIT_MIN_WIDTH);
   const sections = SECTIONS.filter((item) => !(SHOWCASE && (item.key === "collect" || item.key === "skills")));
-  const requested = sections.find((item) => item.key === searchParams.get("section"))?.key ?? null;
+  const requested = resolveSettingsSection(searchParams.get("section"), sections);
   // 宽屏总有一项在右侧打开（默认第一项）；窄屏没有选中就是目录。
   const active: SectionKey | null = requested ?? (wide ? sections[0].key : null);
   const pushed = useRef(false);
@@ -967,19 +1014,22 @@ export default function SettingsPage() {
   const mailSummary = useMailSummary();
   const agentState = useAgentConnection();
   const bridgeState = useSyncExternalStore(subscribeBridge, getBridgeState, getBridgeState);
+  const localWeb = isLocalWebRuntime();
   const agentStatus = agentState.connection?.connection_verified && agentState.connection.status === "ready"
     ? agentState.connection.name + " · 已验证"
-    : LOCAL_WEB && bridgeState.active
+    : localWeb && bridgeState.active
       ? "已连接本机"
       : "未连接";
-  const llmTransport = useLlmTransportMode(LOCAL_WEB);
+  const llmTransport = useLlmTransportMode(localWeb);
   const modelStatus = config?.active_llm_summary?.model
-    ? [config.active_llm_summary.service_name, config.active_llm_summary.model].filter(Boolean).join(" · ")
+    ? formatModelTitle(config.active_llm_summary.service_name, config.active_llm_summary.model)
     : "未配置";
 
   const [apiSaving, setApiSaving] = useState(false);
+  const [apiTesting, setApiTesting] = useState(false);
   const [apiSaved, setApiSaved] = useState(false);
   const [apiSaveError, setApiSaveError] = useState("");
+  const [editorTestError, setEditorTestError] = useState("");
   const [apiDirty, setApiDirty] = useState(false);
 
 
@@ -998,6 +1048,7 @@ export default function SettingsPage() {
   const onDeleteClose = () => setDeleteOpen(false);
 
   const [editingConfigId, setEditingConfigId] = useState<string | null>(null);
+  const [editorSessionKey, setEditorSessionKey] = useState("new");
   const [formProviderChoice, setFormProviderChoice] = useState<string>("");
   // 显示名称锁定为当前模型（有服务商返回的显示名就用显示名，否则用模型 ID），不单独编辑。
   const [formCustomServiceName, setFormCustomServiceName] = useState("");
@@ -1130,6 +1181,7 @@ export default function SettingsPage() {
     if (!defaultPreset) return;
 
     setEditingConfigId(null);
+    setEditorSessionKey(`new-${createConfigId()}`);
     setFormProviderChoice(defaultPreset.id);
     setFormCustomServiceName("");
     setFormCustomModel("");
@@ -1138,12 +1190,14 @@ export default function SettingsPage() {
     setFormIsActive(apiConfigs.length === 0);
     setShowFormApiKey(false);
     setFormErrors({});
+    setEditorTestError("");
     setListFeedback(null);
     onEditorOpen();
   };
 
   const openEditEditor = (configItem: LlmApiConfig) => {
     setEditingConfigId(configItem.id);
+    setEditorSessionKey(configItem.id);
     setFormProviderChoice(
       configItem.api_format === "anthropic"
         ? "anthropic-compatible"
@@ -1158,6 +1212,7 @@ export default function SettingsPage() {
     setFormIsActive(configItem.is_active);
     setShowFormApiKey(false);
     setFormErrors({});
+    setEditorTestError("");
     setListFeedback(null);
     onEditorOpen();
   };
@@ -1169,7 +1224,10 @@ export default function SettingsPage() {
     setListFeedback({ type: "success", message: "已切换激活配置，请点击“保存模型配置”提交" });
   };
 
+  const willEditorConnect = formIsActive || !apiConfigs.some((item) => item.is_active && item.id !== editingConfigId);
+
   const handleSubmitEditor = async () => {
+    setEditorTestError("");
     const errors = validateEditorForm();
     setFormErrors(errors);
     if (Object.keys(errors).length > 0) {
@@ -1202,10 +1260,37 @@ export default function SettingsPage() {
     let next = editingConfigId
       ? apiConfigs.map((item) => item.id === editingConfigId ? nextConfig : item)
       : [...apiConfigs, nextConfig];
-    if (nextConfig.is_active || !next.some((item) => item.is_active)) {
+    const shouldTestConnection = nextConfig.is_active || !next.some((item) => item.is_active);
+    if (shouldTestConnection) {
       next = next.map((item) => ({ ...item, is_active: item.id === nextConfig.id }));
     }
-    if (await handleSaveApiSettings(next)) onEditorClose();
+    const savedOk = await handleSaveApiSettings(next);
+    if (!savedOk) return;
+    if (!shouldTestConnection) {
+      onEditorClose();
+      return;
+    }
+    setEditingConfigId(nextConfig.id);
+    setApiTesting(true);
+    try {
+      const result = await testLlmConfig();
+      const detail = safeClientErrorMessage(result.message, result.success ? "模型连接测试完成" : "连接测试失败");
+      if (result.success) {
+        setEditorTestError("");
+        setListFeedback({ type: "success", message: `已保存并连接：${detail}` });
+        onEditorClose();
+      } else {
+        const message = `配置已保存，但连接测试失败：${detail}`;
+        setEditorTestError(message);
+        setListFeedback({ type: "error", message });
+      }
+    } catch (error) {
+      const message = `配置已保存，但连接测试失败：${safeClientErrorMessage(error, "请稍后重试")}`;
+      setEditorTestError(message);
+      setListFeedback({ type: "error", message });
+    } finally {
+      setApiTesting(false);
+    }
   };
 
   const handleDeleteConfig = () => {
@@ -1312,7 +1397,7 @@ export default function SettingsPage() {
         note={
           <>
             {apiDirty ? "配置有未保存的修改。" : keyStorageNote(config?.vault_status?.backend)}
-            {LOCAL_WEB && (
+            {localWeb && (
               <span data-testid="llm-transport-mode" title={llmTransport === "extension" ? "不支持跨域的模型服务由 OfferU 浏览器扩展直接请求" : "不支持跨域的模型服务经 OfferU 服务器转发（不保存内容）；安装 OfferU 浏览器扩展可直连"}>
                 {" "}跨域通道：{llmTransport === "extension" ? "直连（扩展）" : "代理"}
               </span>
@@ -1335,7 +1420,11 @@ export default function SettingsPage() {
                 {disabledProviders.includes(item.provider_id) && <Pill tone="red">已禁用</Pill>}
               </span>
             }
-            description={<span className="break-all">{item.model} · {item.base_url}</span>}
+            description={
+              <span className="break-all">
+                {isSameModelIdentity(item.service_name, item.model) ? item.base_url : `${item.model} · ${item.base_url}`}
+              </span>
+            }
           >
             {!item.is_active && <button type="button" className="ou-text-button" onClick={() => handleActivateConfig(item.id)}>使用</button>}
             <button type="button" className="ou-text-button" onClick={() => openEditEditor(item)}>编辑</button>
@@ -1343,7 +1432,7 @@ export default function SettingsPage() {
           </SettingsItem>
         ))}
         {config?.active_llm_summary?.model && (
-          <SettingsItem label="已保存" description={`${config.active_llm_summary.service_name} · ${config.active_llm_summary.model}`}>
+          <SettingsItem label="已保存" description={formatModelTitle(config.active_llm_summary.service_name, config.active_llm_summary.model)}>
             <TestLlmButton />
           </SettingsItem>
         )}
@@ -1368,13 +1457,6 @@ export default function SettingsPage() {
       </SettingsGroup>
 
       <SettingsGroup label="运行">
-        <AgentConcurrencySetting
-          value={config?.max_concurrent_agent_runs ?? 3}
-          onSave={async (next) => {
-            await updateConfig({ max_concurrent_agent_runs: next });
-            await mutate();
-          }}
-        />
         <AgentDefaultPermissionSetting
           value={config?.agent_default_permission_mode ?? "edit"}
           onSave={async (next) => {
@@ -1386,6 +1468,13 @@ export default function SettingsPage() {
           enabled={config?.llm_fallback_to_agent ?? false}
           onSave={async (next) => {
             await updateConfig({ llm_fallback_to_agent: next });
+            await mutate();
+          }}
+        />
+        <AdvancedPerformanceDisclosure
+          value={config?.max_concurrent_agent_runs ?? 3}
+          onSave={async (next) => {
+            await updateConfig({ max_concurrent_agent_runs: next });
             await mutate();
           }}
         />
@@ -1424,7 +1513,7 @@ export default function SettingsPage() {
       case "data":
         return (
           <>
-            {(LOCAL_WEB || SHOWCASE) && <StoragePersistenceCard />}
+            {(localWeb || SHOWCASE) && <StoragePersistenceCard />}
             <SyncSettingsPanel />
             <LocalDataSafetyCard />
             {!SHOWCASE && <DataExportCard />}
@@ -1534,15 +1623,15 @@ export default function SettingsPage() {
 
       <Dialog
         open={isEditorOpen}
-        onOpenChange={(next) => { if (!next) onEditorClose(); }}
+        onOpenChange={(next) => { if (!next) { setEditorTestError(""); onEditorClose(); } }}
         title={editingConfigId ? "编辑模型配置" : "新增模型配置"}
         description="填写接口地址和密钥后，选择自动获取的模型；服务不提供列表时，可手动填写模型 ID。"
         className="ou-settings-editor"
         footer={
           <>
-            <Button variant="ghost" onClick={onEditorClose}>取消</Button>
-            <Button variant="primary" disabled={apiSaving} onClick={() => void handleSubmitEditor()}>
-              {apiSaving ? "连接中…" : "保存并连接"}
+            <Button variant="ghost" disabled={apiSaving || apiTesting} onClick={() => { setEditorTestError(""); onEditorClose(); }}>取消</Button>
+            <Button variant="primary" disabled={apiSaving || apiTesting} onClick={() => void handleSubmitEditor()}>
+              {apiSaving ? "保存中…" : apiTesting ? "连接中…" : willEditorConnect ? "保存并连接" : "保存"}
             </Button>
           </>
         }
@@ -1577,7 +1666,7 @@ export default function SettingsPage() {
             )}
           </Field>
 
-          <ModelPicker key={editingConfigId || "new"} baseUrl={formBaseUrl} apiKey={formApiKey} apiFormat={currentFormPreset?.api_format || ""} configId={editingConfigId || ""} value={formCustomModel}
+          <ModelPicker key={editorSessionKey} baseUrl={formBaseUrl} apiKey={formApiKey} apiFormat={currentFormPreset?.api_format || ""} configId={editingConfigId || ""} value={formCustomModel}
             onChange={(nextModel, nextName) => {
               setFormCustomModel(nextModel);
               setFormCustomServiceName(displayNameForModel(nextModel, nextName));
@@ -1613,6 +1702,7 @@ export default function SettingsPage() {
             <Switch checked={formIsActive} onCheckedChange={setFormIsActive} aria-label="设为当前激活配置" />
           </label>
           {apiSaveError && <p role="alert" className="ou-settings-error">{apiSaveError}</p>}
+          {editorTestError && <p role="alert" className="ou-settings-error">{editorTestError}</p>}
         </div>
       </Dialog>
 
