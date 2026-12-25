@@ -853,10 +853,13 @@ describe("Hark+ Career OS core & HTTP routes", () => {
       return new Response(html, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } });
     };
 
+    let bytedanceSampleId = "S3";
     const superAgent = fakeSuperAgent((prompt) => {
       if (prompt.includes("岗位情报与职级对标")) {
+        const matched = /^-\s*\[(S\d+)\][^\n]*字节跳动/m.exec(prompt);
+        if (matched?.[1]) bytedanceSampleId = matched[1];
         return JSON.stringify({
-          common_ground: [{ skill: "Agent 工作流编排", evidence_note: "S1/S2/S4 完整 JD 均要求" }],
+          common_ground: [{ skill: "Agent 工作流编排", evidence_note: `S1/${bytedanceSampleId} 完整 JD 均要求` }],
           role_delta: [{ skill: "Eval 自动化评测与幻觉拦截", why_differentiating: "高阶与飞书岗位重点强调", is_inference: true }],
           senior_benchmark: [{ level: "+1", capability: "端到端评测基准建设", authentic_phrasing: "搭建多 Agent 编排与自动化 Eval 评测体系" }],
           evidence_gaps: [{ requirement: "线上留存或任务完成率指标", priority: "high", mining_question: "你的 32 题 Eval 流水线上线后把任务通过率提升了多少？" }],
@@ -865,7 +868,7 @@ describe("Hark+ Career OS core & HTTP routes", () => {
             peer_frequency: "2/2",
             senior_frequency: "2/2",
             tier_signal: "common_ground",
-            citations: [{ sample_id: "S2", quote: "负责字节跳动多 Agent 编排框架与工具调用协议规划" }],
+            citations: [{ sample_id: bytedanceSampleId, quote: "负责字节跳动多 Agent 编排框架与工具调用协议规划" }],
           }],
         });
       }
@@ -915,7 +918,7 @@ describe("Hark+ Career OS core & HTTP routes", () => {
     expect(out.role_intelligence.sample_quality.plus1_count).toBeGreaterThanOrEqual(1);
     expect(out.role_intelligence.sample_quality.plus2_count).toBeGreaterThanOrEqual(1);
     expect(out.role_intelligence.confidence).toBe("high");
-    expect(out.role_intelligence.capability_matrix[0].citations[0].sample_id).toBe("S2");
+    expect(out.role_intelligence.capability_matrix[0].citations[0].sample_id).toBe(bytedanceSampleId);
     expect(out.resume_doc_id).toBeGreaterThan(0);
     const resumeDoc = await store.get("doc", out.resume_doc_id!);
     expect(resumeDoc?.kind).toBe("resume");

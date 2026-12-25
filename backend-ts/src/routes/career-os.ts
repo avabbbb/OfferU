@@ -716,12 +716,15 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
   app.post("/api/agent/jobs/:id/role-intelligence", async (c) => {
     const deps = c.get("deps");
     const id = positiveIdParam(c.req.param("id"), "job_id");
+    const body = await jsonBody(c).catch(() => ({})) as Json;
     const policy = await currentAutonomyPolicy(deps);
     const engine = resolveReasoningEngine(deps, policy);
     const ctx = { actor: AGENT_ACTOR, now: nowIso(), today: todayIso() };
     return c.json(await runRoleIntelligence(deps.store, id, engine, ctx, {
       search: deps.search?.() ?? null,
       fetch: deps.fetch ?? null,
+      spaRender: deps.spaRender ?? null,
+      extra_samples: body.extra_samples as string[] | null | undefined,
     }));
   });
 
@@ -735,6 +738,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const result = await runGroundedResumeWorkflow(deps.store, id, engine, ctx, {
       search: deps.search?.() ?? null,
       fetch: deps.fetch ?? null,
+      spaRender: deps.spaRender ?? null,
       refreshRoleIntelligence: Boolean(body.refresh_role_intelligence),
     });
     // Unify with official Resume Editor doc (doc kind=resume) so users edit & export PDF from the single official pipeline

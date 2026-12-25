@@ -14,13 +14,15 @@ import { streamOrChat, type LlmClient, type LlmMessage } from "../llm";
 import { postingBlock } from "../research/job-eval";
 import { saveRecordInTx } from "../operations";
 import type { CoreContext, CoreStore, Json, StoredRecord } from "../types";
-import type { HttpFetch, SearchClient } from "../tools/net";
+import type { HttpFetch, SearchClient, SpaRenderer } from "../tools/net";
 import type { ReasoningEngine } from "../agent/autonomy";
 import {
   AI_FLUFF_PATTERNS,
   formatRoleIntelligenceForTailor,
+  latestFreshRoleIntelligence,
   runRoleIntelligence,
   type RoleIntelligenceSpec,
+  type SeniorBenchmarkMode,
 } from "../agent/role-intelligence";
 import { NO_MODEL_HINT } from "../llm-runtime";
 import { classifyLlmError, isFatalLlmError } from "../llm-error-kind";
@@ -67,6 +69,9 @@ export type TailorRoleIntelligenceSummary = {
   confidence: "high" | "medium" | "low";
   common_ground: string[];
   role_delta: string[];
+  senior_benchmark_mode?: SeniorBenchmarkMode;
+  plus1_count?: number;
+  plus2_count?: number;
 };
 export type TailorGroundedRubric = {
   ai_fluff_hits: string[];
@@ -126,6 +131,8 @@ export interface TailorDeps {
   /** Optional web search & fetch for automatic Role Intelligence precondition. */
   search?: SearchClient | null;
   fetch?: HttpFetch | null;
+  /** Companion SPA renderer fallback for JS-heavy public JD pages. */
+  spaRender?: SpaRenderer | null;
   /** Optional unified reasoning engine for Role Intelligence (falls back to wrapping `llm`). */
   engine?: ReasoningEngine | null;
   /** Run Role Intelligence automatically before drafting when no fresh (<=14d) research doc exists. */
@@ -202,18 +209,11 @@ function jdBlock(job: StoredRecord): string {
   return `## 岗位：${label(job)}\n### 拆好的要求和关键词\n${block}\n\n### JD 原文\n${cut(jd, 4000)}`;
 }
 
-/** 最新的有效 Role Intelligence 文档（14 天内）；没有返回 null。 */
-async function latestRoleIntelligence(store: CoreStore, jobId: number, nowIsoStr?: string): Promise<{ doc_id: number; spec: RoleIntelligenceSpec } | null> {
-  const docs = (await store.all("doc", jobId)).sort((a, b) => b.id - a.id);
+/** 最新的有效 Role Intelligence 文档（14 天内，NaN 安全，generated_at 缺失时回退 updated_at）；没有返回 null。 */
+async function latestRoleIntelligence(store: CoreStore, jobId: number, nowIsoStr?: string) {
   const nowMs = nowIsoStr ? Date.parse(nowIsoStr) : Date.now();
-  for (const d of docs) {
-    if (d.kind !== "research" || !d.role_intelligence || typeof d.role_intelligence !== "object") continue;
-    const spec = d.role_intelligence as RoleIntelligenceSpec;
-    const genAt = Date.parse(String(spec.generated_at ?? ""));
-    if (Number.isFinite(genAt) && Number.isFinite(nowMs) && (nowMs - genAt) > 14 * 86_400_000) continue;
-    return { doc_id: d.id, spec };
-  }
-  return null;
+  const fresh = await latestFreshRoleIntelligence(store, jobId, nowMs);
+  return fresh ? { doc_id: fresh.doc_id, spec: fresh.spec } : null;
 }
 
 function summarizeRi(docId: number, spec: RoleIntelligenceSpec, reused: boolean): TailorRoleIntelligenceSummary {
@@ -225,6 +225,9 @@ function summarizeRi(docId: number, spec: RoleIntelligenceSpec, reused: boolean)
     confidence: spec.confidence,
     common_ground: spec.common_ground.slice(0, 5).map((x) => x.skill),
     role_delta: spec.role_delta.slice(0, 4).map((x) => x.skill),
+    ...(spec.senior_benchmark_mode ? { senior_benchmark_mode: spec.senior_benchmark_mode } : {}),
+    plus1_count: spec.sample_quality?.plus1_count ?? 0,
+    plus2_count: spec.sample_quality?.plus2_count ?? 0,
   };
 }
 
@@ -571,6 +574,7 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
           const generated = await runRoleIntelligence(store, job.id, riEngine, ctxNow, {
             search: deps.search ?? null,
             fetch: deps.fetch ?? null,
+            spaRender: deps.spaRender ?? null,
           });
           activeRi = { doc_id: generated.doc_id, spec: generated.spec };
           riReused = false;
