@@ -21,7 +21,7 @@ import {
   type RawJob,
 } from "@offeru/core";
 
-import type { BoardBrowserSidecar, BoardPage } from "./sidecar";
+import type { BoardBrowserSidecar, BoardPage, BoardResponse } from "./sidecar";
 import {
   BOARD_ACTIVE_HOURS,
   BOARD_FAILURE_BACKOFF_MINUTES,
@@ -291,31 +291,56 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
         };
 
         // ── Stage 1: list pages, round-robin across ALL keywords ──
-        const candidates: RawJob[] = [];
+        const pools: RawJob[][] = keywords.map(() => []);
+        const poolCap = Math.max(1, input.max_results);
         const seen = new Set<string>();
+        let pooledCount = 0;
         const active = keywords.map(() => true);
         const start = this.decodeCursor(input);
+        const listStartCursor = this.encodeCursor(input, start.page, start.keywordIndex);
         let pageNo = start.page;
         let keywordIndex = start.keywordIndex;
         let listStopped: { page: number; keywordIndex: number; reason: string } | null = null;
         let listCursor: string | null = null;
 
-        const addCandidate = (item: RawJob): boolean => {
+        // Fair round-robin selection across keyword pools so no keyword is starved.
+        const selectCandidates = (): RawJob[] => {
+          const selected: RawJob[] = [];
+          const offsets = pools.map(() => 0);
+          while (selected.length < input.max_results) {
+            let progressed = false;
+            for (let index = 0; index < pools.length && selected.length < input.max_results; index += 1) {
+              const pool = pools[index];
+              const offset = offsets[index];
+              if (offset >= pool.length) continue;
+              selected.push(pool[offset]);
+              offsets[index] = offset + 1;
+              progressed = true;
+            }
+            if (!progressed) break;
+          }
+          return selected;
+        };
+
+        const addCandidate = (item: RawJob, keywordSlot: number): boolean => {
+          const pool = pools[keywordSlot];
+          if (!pool || pool.length >= poolCap) return false;
           const key = item.source_job_id ? `${source}:${item.source_job_id}` : item.url;
           if (!key || seen.has(key)) return false;
           if (this.isKnown(item, ctx)) return false;
           if (!this.matches(item, input)) return false;
           seen.add(key);
-          candidates.push(pendingOnly ? { ...item, list_summary_only: true } : item);
+          pool.push(pendingOnly ? { ...item, list_summary_only: true } : item);
+          pooledCount += 1;
           return true;
         };
 
         listLoop: while (pageNo <= this.profile.max_pages) {
           if (!active.some(Boolean)) break;
+          const fullCycle = keywordIndex === 0;
           for (let i = keywordIndex; i < keywords.length; i += 1) {
             if (!active[i]) continue;
             if (ctx.signal?.aborted) throw new Error("采集已取消");
-            if (candidates.length >= input.max_results) break listLoop;
 
             const blocked = await prepareNavigation();
             if (blocked) {
@@ -336,9 +361,10 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
             try {
               await page.goto(url, { waitUntil: "domcontentloaded", timeout: this.pageTimeoutMs });
             } catch {
+              const collected = selectCandidates();
               const classified = await this.classifyPage(page);
               if (classified) {
-                return (await classifiedResult(classified, candidates, this.encodeCursor(input, pageNo, i)))!;
+                return (await classifiedResult(classified, collected, this.encodeCursor(input, pageNo, i)))!;
               }
               const prior = ctx.source_state?.consecutive_failures ?? 0;
               const minutes = loginFailureBackoffMinutes(prior);
@@ -346,7 +372,7 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
               return {
                 status: "failed",
                 error: message,
-                items: candidates,
+                items: collected,
                 action_required: [{ source, kind: "risk_locked", message, cooldown_minutes: minutes }],
                 warnings: [...warnings, message],
                 cursor: this.encodeCursor(input, pageNo, i),
@@ -360,22 +386,17 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
             if (!response) {
               const classified = await this.classifyPage(page);
               if (classified) {
-                return (await classifiedResult(classified, candidates, this.encodeCursor(input, pageNo, i)))!;
+                return (await classifiedResult(classified, selectCandidates(), this.encodeCursor(input, pageNo, i)))!;
               }
               if (this.profile.field_map.parse_html) {
                 const html = await page.content().catch(() => "");
                 try {
                   const parsed = this.profile.field_map.parse_html(html, { pageUrl: page.url(), keyword });
                   for (const item of parsed.items) {
-                    addCandidate(item);
-                    if (candidates.length >= input.max_results) break;
+                    addCandidate(item, i);
                   }
                   active[i] = parsed.has_more && parsed.items.length > 0;
                   if (parsed.items.length > 0) {
-                    if (candidates.length >= input.max_results) {
-                      listCursor = this.progressCursor(input, pageNo, i + 1, active);
-                      break listLoop;
-                    }
                     continue;
                   }
                 } catch {
@@ -384,7 +405,7 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
               }
               return {
                 status: "partial",
-                items: candidates,
+                items: selectCandidates(),
                 warnings: [...warnings, "没有等到列表响应，可能被验证页拦截"],
                 cursor: this.encodeCursor(input, pageNo, i),
               };
@@ -392,7 +413,7 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
 
             const risk = await this.risk(response, page);
             if (risk) {
-              return await riskResult(risk, candidates, this.encodeCursor(input, pageNo, i));
+              return await riskResult(risk, selectCandidates(), this.encodeCursor(input, pageNo, i));
             }
 
             let payload: unknown;
@@ -401,28 +422,29 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
             } catch {
               return {
                 status: "partial",
-                items: candidates,
+                items: selectCandidates(),
                 warnings: [...warnings, "列表响应不是 JSON"],
                 cursor: this.encodeCursor(input, pageNo, i),
               };
             }
             const parsed = this.profile.field_map.parse_list(payload, { pageUrl: response.url(), keyword });
             for (const item of parsed.items) {
-              addCandidate(item);
-              if (candidates.length >= input.max_results) break;
+              addCandidate(item, i);
             }
             active[i] = parsed.has_more && parsed.items.length > 0;
-            if (candidates.length >= input.max_results) {
-              listCursor = this.progressCursor(input, pageNo, i + 1, active);
-              break listLoop;
-            }
           }
           if (!active.some(Boolean)) break;
+          if (fullCycle && pooledCount >= input.max_results) {
+            // Every keyword got its page-1 share; stop paging once enough candidates are pooled.
+            listCursor = this.encodeCursor(input, pageNo + 1, 0);
+            break;
+          }
           pageNo += 1;
           keywordIndex = 0;
         }
 
-        if (!listStopped && listCursor === null && active.some(Boolean) && candidates.length < input.max_results) {
+        const candidates = selectCandidates();
+        if (!listStopped && listCursor === null && active.some(Boolean) && pooledCount < input.max_results) {
           // Page ceiling reached while some keyword still reports more pages.
           listCursor = this.encodeCursor(input, pageNo, 0);
         }
@@ -464,6 +486,7 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
         let closedCount = 0;
         let failedCount = 0;
         let riskAbort: AdapterFetchResult | null = null;
+        const detailState: { lastUrl: string | null } = { lastUrl: null };
 
         for (let index = 0; index < candidates.length; index += 1) {
           const candidate = candidates[index];
@@ -484,7 +507,7 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
             }
             break;
           }
-          const detail = await this.fetchDetail(page, candidate);
+          const detail = await this.fetchDetail(page, candidate, detailState);
           if (detail.risk && detail.action) {
             if (detail.action.kind === "verification_required" || detail.action.kind === "risk_locked") {
               await putTraffic(true);
@@ -494,7 +517,7 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
               items: resultItems,
               action_required: [detail.action],
               warnings: [...warnings],
-              cursor: this.encodeCursor(input, Math.min(pageNo, this.profile.max_pages), 0),
+              cursor: listStartCursor,
             };
             break;
           }
@@ -518,14 +541,14 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
 
         if (stage2PartialReason) {
           detailWarnings.push(stage2PartialReason);
-          const cursor = listStopped
-            ? this.encodeCursor(input, listStopped.page, listStopped.keywordIndex)
-            : listCursor ?? this.encodeCursor(input, Math.min(pageNo, this.profile.max_pages), 0);
+          // Unprocessed candidates remain: keep the cursor anchored at the list start
+          // so the next run re-fetches list pages, skips persisted known_keys, and
+          // enriches the remaining candidates instead of skipping them forever.
           return {
             status: "partial",
             items: resultItems,
             warnings: [...warnings, ...detailWarnings],
-            cursor,
+            cursor: listStartCursor,
           };
         }
 
@@ -664,19 +687,48 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
     return out;
   }
 
-  private async fetchDetail(page: BoardPage, candidate: RawJob): Promise<DetailFetchResult> {
+  private async fetchDetail(
+    page: BoardPage,
+    candidate: RawJob,
+    detailState: { lastUrl: string | null },
+  ): Promise<DetailFetchResult> {
     if (!candidate.url) return {};
-    const responsePromise = page.waitForResponse(
-      (response) => this.profile.detail_url_pattern.test(response.url()),
-      { timeout: Math.min(this.pageTimeoutMs, 4_000) },
-    ).catch(() => null);
+    const predicate = (response: BoardResponse): boolean => this.profile.detail_url_pattern.test(response.url());
+    const responseTimeout = Math.min(this.pageTimeoutMs, 4_000);
+    const urlBefore = (() => {
+      try { return page.url(); } catch { return ""; }
+    })();
+    let navigationStarted = false;
+    let settledEarly = false;
+    let earlyResponse: BoardResponse | null = null;
+    const firstPromise = page.waitForResponse(predicate, { timeout: responseTimeout }).catch(() => null);
+    firstPromise.then((response) => {
+      if (!navigationStarted) {
+        settledEarly = true;
+        earlyResponse = response;
+      }
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    // Some drivers resolve waitForResponse synchronously from the page already
+    // loaded before goto. A detail response for the previous detail page must not
+    // be attributed to the candidate we are about to open.
+    const wasOnPreviousDetail = detailState.lastUrl !== null && urlBefore === detailState.lastUrl;
+    const staleBeforeNavigation = settledEarly && earlyResponse !== null && wasOnPreviousDetail;
     try {
       await page.goto(candidate.url, { waitUntil: "domcontentloaded", timeout: this.pageTimeoutMs });
+      navigationStarted = true;
+      const landed = (() => {
+        try { return page.url(); } catch { return ""; }
+      })();
+      detailState.lastUrl = landed === candidate.url ? landed : null;
     } catch {
-      // Detail navigation failed: keep the list candidate with a warning downstream.
+      navigationStarted = true;
       return {};
     }
-    const response = await responsePromise;
+    const response = staleBeforeNavigation
+      ? await page.waitForResponse(predicate, { timeout: responseTimeout }).catch(() => null)
+      : await firstPromise;
     if (response && this.profile.detail_url_pattern.test(response.url())) {
       const status = typeof response.status === "function" ? response.status() : 200;
       if (this.profile.risk_codes.http_statuses.includes(status)) {

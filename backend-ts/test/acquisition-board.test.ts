@@ -385,6 +385,152 @@ const boardCtx: AcquisitionRunContext = {
 };
 
 describe("login-state-board traffic guard and Stage-2", () => {
+  it("queries and fairly represents all keywords when each page has 20-30 cards and max_results=30", async () => {
+    const keywords = ["AI产品经理", "大模型PM", "产品实习"];
+    const { page, gotoUrls } = routePage({
+      list: (url, keyword) => ({
+        code: 0,
+        zpData: {
+          jobList: Array.from({ length: 25 }, (_, index) => ({
+            encryptJobId: `${keyword}_${index}`,
+            jobName: `${keyword}岗位${index}`,
+            brandName: `公司${index}`,
+            cityName: "北京",
+            salaryDesc: "面议",
+            lid: "lid",
+            securityId: "sec",
+          })),
+          hasMore: false,
+        },
+      }),
+      detail: (id) => bossDetailPayload(id, {
+        jobName: `${id}详情`,
+        jobDescription: `岗位职责：${id} 负责产品规划与落地，要求本科及以上学历，每周到岗四天，具备良好沟通能力。`,
+      }),
+    });
+    const adapter = new LoginStateBoardAdapter(BOSS_SITE_PROFILE, {
+      sidecar: spySidecar(page).sidecar,
+      sleep: async () => undefined,
+      random: () => 0,
+    });
+    const result = await adapter.fetch({
+      keywords,
+      location: "北京",
+      max_results: 30,
+      hire_type: "any",
+    }, boardCtx);
+
+    const queried = new Set(
+      gotoUrls
+        .filter((url) => /web\/geek\/job\?/.test(url))
+        .map((url) => new URL(url).searchParams.get("query")),
+    );
+    for (const keyword of keywords) expect(queried.has(keyword)).toBe(true);
+    expect(gotoUrls.filter((url) => /web\/geek\/job\?/.test(url))).toHaveLength(3);
+
+    expect(result.items).toHaveLength(30);
+    for (const keyword of keywords) {
+      const keywordItems = result.items.filter((item) => (item.source_job_id ?? "").startsWith(`${keyword}_`));
+      expect(keywordItems, keyword).toHaveLength(10);
+      const fullJd = keywordItems.filter((item) => (item.jd ?? "").length >= 15);
+      expect(fullJd.length, `${keyword} full JD`).toBeGreaterThanOrEqual(1);
+    }
+    expect(result.status).toBe("partial");
+    expect(result.cursor).toBeTruthy();
+  });
+
+  it("anchors the cursor at the list start and resumes unprocessed BOSS candidates on the next run", async () => {
+    const keyword = "AI产品经理";
+    const detailCalls: string[] = [];
+    const { page, gotoUrls } = routePage({
+      list: () => ({
+        code: 0,
+        zpData: {
+          jobList: Array.from({ length: 30 }, (_, index) => ({
+            encryptJobId: `job_${index}`,
+            jobName: `${keyword}${index}`,
+            brandName: `公司${index}`,
+            cityName: "北京",
+            salaryDesc: "面议",
+            lid: "lid",
+            securityId: "sec",
+          })),
+          hasMore: false,
+        },
+      }),
+      detail: (id) => {
+        detailCalls.push(id);
+        return bossDetailPayload(id, {
+          jobName: `${keyword}${id}`,
+          jobDescription: `岗位职责：${id} 负责AI产品相关工作，要求本科及以上学历，每周到岗四天，具备良好沟通能力。`,
+        });
+      },
+    });
+    const store = trafficStore(null);
+    const adapter = new LoginStateBoardAdapter(BOSS_SITE_PROFILE, {
+      sidecar: spySidecar(page).sidecar,
+      sleep: async () => undefined,
+    });
+
+    const first = await adapter.fetch({
+      keywords: [keyword],
+      location: "北京",
+      max_results: 30,
+      hire_type: "any",
+    }, {
+      ...boardCtx,
+      board_traffic: store as unknown as AcquisitionRunContext["board_traffic"],
+    });
+
+    expect(first.status).toBe("partial");
+    expect(first.cursor).toBeTruthy();
+    const cursor = JSON.parse(first.cursor!) as { p?: number; k?: number };
+    expect(cursor.p).toBe(1);
+    expect(cursor.k).toBe(0);
+    const firstFull = first.items.filter((item) => (item.jd ?? "").trim().length >= 15);
+    expect(firstFull).toHaveLength(15);
+    expect(detailCalls).toHaveLength(15);
+    expect(first.items).toHaveLength(30);
+    expect(store.snapshot()?.daily_ops).toBe(16);
+
+    const knownKeys = new Set<string>();
+    for (const item of firstFull) {
+      knownKeys.add(`boss:${item.source_job_id}`);
+      knownKeys.add(String(item.source_job_id));
+      knownKeys.add(jobUrlKey(item.url));
+    }
+
+    const gotoCountBeforeSecond = gotoUrls.length;
+    const second = await adapter.fetch({
+      keywords: [keyword],
+      location: "北京",
+      max_results: 30,
+      hire_type: "any",
+      cursor: first.cursor,
+    }, {
+      ...boardCtx,
+      known_keys: knownKeys,
+      board_traffic: store as unknown as AcquisitionRunContext["board_traffic"],
+    });
+
+    expect(second.status).toBe("completed");
+    expect(second.cursor).toBeNull();
+    expect(second.items).toHaveLength(15);
+    expect(second.items.every((item) => (item.jd ?? "").trim().length >= 15)).toBe(true);
+    expect(detailCalls).toHaveLength(30);
+    expect(new Set(detailCalls).size).toBe(30);
+    expect(detailCalls.slice(0, 15).every((id) => !detailCalls.slice(15).includes(id))).toBe(true);
+
+    const secondDetailGotos = gotoUrls.slice(gotoCountBeforeSecond).filter((url) => /job_detail\//.test(url));
+    expect(secondDetailGotos).toHaveLength(15);
+    const recovered = new Set([
+      ...firstFull.map((item) => item.source_job_id),
+      ...second.items.map((item) => item.source_job_id),
+    ]);
+    expect(recovered.size).toBe(30);
+    expect(store.snapshot()?.daily_ops).toBe(32);
+  });
+
   it("queries all keywords round-robin, enriches BOSS details, marks PUA salary and drops closed jobs", async () => {
     const detailCalls: string[] = [];
     const { page, gotoUrls } = routePage({
