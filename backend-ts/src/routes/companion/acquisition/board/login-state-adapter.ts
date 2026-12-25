@@ -302,15 +302,12 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
         const login = await this.loginState(page);
         if (login) return { ...login, warnings: [...warnings, ...(login.warnings ?? [])] };
 
-        const riskResult = async (
+        const riskOutcome = async (
           kind: "login_required" | "verification_required" | "risk_locked",
-          items: RawJob[],
-          cursor: string | null,
-        ): Promise<AdapterFetchResult> => {
+        ): Promise<{ status: "waiting_user_action"; action_required: ActionRequired[] }> => {
           if (kind === "verification_required" || kind === "risk_locked") await putTraffic(true);
           return {
             status: "waiting_user_action",
-            items,
             action_required: [{
               source,
               kind,
@@ -322,6 +319,19 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
                 ? { cooldown_minutes: this.profile.pacing.risk_cooldown_minutes }
                 : {}),
             }],
+          };
+        };
+
+        const riskResult = async (
+          kind: "login_required" | "verification_required" | "risk_locked",
+          items: RawJob[],
+          cursor: string | null,
+        ): Promise<AdapterFetchResult> => {
+          const outcome = await riskOutcome(kind);
+          return {
+            status: outcome.status,
+            items,
+            action_required: outcome.action_required,
             warnings: [...warnings],
             cursor,
           };
@@ -558,7 +568,6 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
         let batchComplete = false;
         let riskAbort: AdapterFetchResult | null = null;
         const resultItems: RawJob[] = [];
-        const detailWarnings: string[] = [];
         const detailState: { lastUrl: string | null } = { lastUrl: null };
         let closedCount = 0;
         let failedCount = 0;
@@ -591,6 +600,51 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
             cursorRotation = (picked + 1) % queues.length;
           }
           return out;
+        };
+        // Single finalize/emit invariant for every return path in the verified
+        // loop: already-detailed items are always emitted (bounded with pending
+        // previews to max_results), detail warnings never drop, and the cursor
+        // snapshot matches the queues after the shifts that actually happened.
+        const detailCountWarnings = (): string[] => {
+          const out: string[] = [];
+          if (closedCount > 0) out.push(`已跳过 ${closedCount} 条已关闭岗位`);
+          if (failedCount > 0) out.push(`detail_fetch_failed：${failedCount} 条岗位详情未取到，保留列表摘要`);
+          return out;
+        };
+        const finalizeVerified = (options: {
+          status: AdapterFetchResult["status"];
+          error?: string;
+          action_required?: ActionRequired[];
+          extraWarnings?: string[];
+          cursorOverride?: string | null;
+        }): AdapterFetchResult => {
+          const pendingItems = previewPending(Math.max(0, input.max_results - resultItems.length));
+          return {
+            status: options.status,
+            items: [...resultItems, ...pendingItems],
+            warnings: [...warnings, ...detailCountWarnings(), ...(options.extraWarnings ?? [])],
+            ...(options.error !== undefined ? { error: options.error } : {}),
+            ...(options.action_required && options.action_required.length
+              ? { action_required: options.action_required }
+              : {}),
+            cursor: options.cursorOverride !== undefined ? options.cursorOverride : snapshotCursor(),
+          };
+        };
+        const finalizeClassified = async (classified: AdapterFetchResult): Promise<AdapterFetchResult> => {
+          const rawAction = classified.action_required;
+          const actionList = rawAction === undefined
+            ? undefined
+            : Array.isArray(rawAction) ? rawAction : [rawAction];
+          const action = actionList?.[0];
+          if (action && (action.kind === "verification_required" || action.kind === "risk_locked")) {
+            await putTraffic(true);
+          }
+          return finalizeVerified({
+            status: classified.status,
+            error: classified.error,
+            action_required: actionList,
+            extraWarnings: classified.warnings,
+          });
         };
         const pickPendingSlot = (): number => {
           for (let offset = 0; offset < queues.length; offset += 1) {
@@ -677,19 +731,17 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
             } catch {
               const classified = await this.classifyPage(page);
               if (classified) {
-                return (await classifiedResult(classified, previewPending(input.max_results), snapshotCursor()))!;
+                return await finalizeClassified(classified);
               }
               const prior = ctx.source_state?.consecutive_failures ?? 0;
               const minutes = loginFailureBackoffMinutes(prior);
               const message = `${label}页面打开失败，临时退避 ${minutes} 分钟`;
-              return {
+              return finalizeVerified({
                 status: "failed",
                 error: message,
-                items: previewPending(input.max_results),
                 action_required: [{ source, kind: "risk_locked", message, cooldown_minutes: minutes }],
-                warnings: [...warnings, message],
-                cursor: snapshotCursor(),
-              };
+                extraWarnings: [message],
+              });
             }
             const response = this.profile.list_mode === "xhr_json"
               ? await responsePromise
@@ -697,7 +749,7 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
             if (!response) {
               const classified = await this.classifyPage(page);
               if (classified) {
-                return (await classifiedResult(classified, previewPending(input.max_results), snapshotCursor()))!;
+                return await finalizeClassified(classified);
               }
               if (this.profile.field_map.parse_html) {
                 const html = await page.content().catch(() => "");
@@ -712,27 +764,23 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
                   // Fall through to the partial warning below.
                 }
               }
-              return {
+              return finalizeVerified({
                 status: "partial",
-                items: previewPending(input.max_results),
-                warnings: [...warnings, "没有等到列表响应，可能被验证页拦截"],
-                cursor: snapshotCursor(),
-              };
+                extraWarnings: ["没有等到列表响应，可能被验证页拦截"],
+              });
             }
             const risk = await this.risk(response, page);
             if (risk) {
-              return await riskResult(risk, previewPending(input.max_results), snapshotCursor());
+              return finalizeVerified(await riskOutcome(risk));
             }
             let payload: unknown;
             try {
               payload = await response.json();
             } catch {
-              return {
+              return finalizeVerified({
                 status: "partial",
-                items: previewPending(input.max_results),
-                warnings: [...warnings, "列表响应不是 JSON"],
-                cursor: snapshotCursor(),
-              };
+                extraWarnings: ["列表响应不是 JSON"],
+              });
             }
             const parsed = this.profile.field_map.parse_list(payload, { pageUrl: response.url(), keyword });
             for (const item of parsed.items) addQueuedCandidate(item, fetchSlot);
@@ -753,23 +801,21 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
               stopReason = opBlocked;
               break;
             }
-            queues[pickedSlot].shift();
-            rotation = (pickedSlot + 1) % queues.length;
             const detail = await this.fetchDetail(page, candidate, detailState);
             if (detail.risk && detail.action) {
-              queues[pickedSlot].unshift(candidate);
+              // The candidate stays at the head of its queue so the cursor
+              // snapshot after this return still carries it for the resume.
               if (detail.action.kind === "verification_required" || detail.action.kind === "risk_locked") {
                 await putTraffic(true);
               }
-              riskAbort = {
+              riskAbort = finalizeVerified({
                 status: "waiting_user_action",
-                items: resultItems,
                 action_required: [detail.action],
-                warnings: [...warnings],
-                cursor: snapshotCursor(),
-              };
+              });
               break;
             }
+            queues[pickedSlot].shift();
+            rotation = (pickedSlot + 1) % queues.length;
             if (detail.patch && detail.hasContent) {
               const merged = this.mergeDetail(candidate, detail.patch);
               if (merged.closed === true) {
@@ -794,43 +840,24 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
 
         if (riskAbort) return riskAbort;
         if (store) await putTraffic(false);
-        if (closedCount > 0) detailWarnings.push(`已跳过 ${closedCount} 条已关闭岗位`);
-        if (failedCount > 0) detailWarnings.push(`detail_fetch_failed：${failedCount} 条岗位详情未取到，保留列表摘要`);
-
-        const pendingItems = previewPending(Math.max(0, input.max_results - resultItems.length));
-        const emitted = [...resultItems, ...pendingItems];
 
         if (stopReason) {
-          return {
+          return finalizeVerified({
             status: "partial",
-            items: emitted,
-            warnings: [...warnings, ...detailWarnings, stopReason],
-            cursor: snapshotCursor(),
-          };
+            extraWarnings: [stopReason],
+          });
         }
         if (batchComplete) {
-          return {
-            status: "completed",
-            items: emitted,
-            warnings: [...warnings, ...detailWarnings],
-            cursor: snapshotCursor(),
-          };
+          return finalizeVerified({ status: "completed" });
         }
         if (listCeilingReached) {
           // Preserve the legacy page-ceiling cursor behaviour (logged P2-B3-3).
-          return {
+          return finalizeVerified({
             status: "completed",
-            items: emitted,
-            warnings: [...warnings, ...detailWarnings],
-            cursor: this.encodeCursor(input, pageNo, 0),
-          };
+            cursorOverride: this.encodeCursor(input, pageNo, 0),
+          });
         }
-        return {
-          status: "completed",
-          items: emitted,
-          warnings: [...warnings, ...detailWarnings],
-          cursor: null,
-        };
+        return finalizeVerified({ status: "completed", cursorOverride: null });
       }, { cookieNames: this.profile.login_check.cookie_names, signal: ctx.signal });
     } catch (cause) {
       const message = errorMessage(cause);

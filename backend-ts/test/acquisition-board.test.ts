@@ -287,27 +287,35 @@ function trafficStore(initial: Record<string, unknown> | null = null) {
 function routePage(options: {
   cookies?: Array<{ name: string; value: string }>;
   list: (url: URL, keyword: string) => unknown;
+  listNonJson?: (url: URL) => boolean;
   detail?: (id: string, url: string) => unknown;
   html?: (url: string) => string;
   onGoto?: (url: string) => void;
   gotoError?: (url: string) => Error | null;
+  resolveUrl?: (url: string) => string;
 }): { page: BoardPage; gotoUrls: string[] } {
   let currentUrl = "about:blank";
   const gotoUrls: string[] = [];
   const waiters: Array<{ predicate: (response: BoardResponse) => boolean; resolve: (response: BoardResponse) => void; reject: (error: Error) => void }> = [];
-  const makeResponse = (url: string, body: unknown): BoardResponse => ({
+  const makeResponse = (url: string, body: unknown, nonJson = false): BoardResponse => ({
     url: () => url,
     status: () => 200,
-    json: async () => body,
-    text: async () => JSON.stringify(body),
+    json: async () => {
+      if (nonJson) throw new SyntaxError("Unexpected token");
+      return body;
+    },
+    text: async () => (nonJson ? "not json" : JSON.stringify(body)),
   });
   const candidatesForCurrent = (): BoardResponse[] => {
     if (/zhipin\.com\/web\/geek\/job/.test(currentUrl)) {
       const parsed = new URL(currentUrl, "https://www.zhipin.com");
       const keyword = parsed.searchParams.get("query") ?? "";
+      const body = options.list(parsed, keyword);
+      if (body === undefined || body === null) return [];
       return [makeResponse(
         `https://www.zhipin.com/wapi/zpgeek/search/joblist.json?page=${parsed.searchParams.get("page") ?? "1"}`,
-        options.list(parsed, keyword),
+        body,
+        options.listNonJson?.(parsed) === true,
       )];
     }
     if (/job_detail\//.test(currentUrl)) {
@@ -336,7 +344,7 @@ function routePage(options: {
       const error = options.gotoError?.(url) ?? null;
       if (error) throw error;
       options.onGoto?.(url);
-      currentUrl = url;
+      currentUrl = options.resolveUrl?.(url) ?? url;
       gotoUrls.push(url);
       flushWaiters();
     }),
@@ -638,6 +646,317 @@ describe("login-state-board traffic guard and Stage-2", () => {
     expect([...recoveredIds].every((id) => validIds.has(id))).toBe(true);
     expect(detailCalls).toHaveLength(closedIds.size + failingIds.size + validIds.size);
     expect(new Set(detailCalls).size).toBe(detailCalls.length);
+  });
+
+  function stage2ReproFixture(options: {
+    firstPageDetail?: (id: string) => "full" | "closed" | "fail";
+    pendingDetail?: (id: string) => "full" | "closed" | "fail";
+    page2Mode?: { kind: "none" | "data" | "throw" | "login" | "verify-dom" | "non-json" | "risk"; code?: number };
+  } = {}) {
+    const detailCalls: string[] = [];
+    const page1Cards = Array.from({ length: 30 }, (_, index) => ({
+      encryptJobId: `p1_${index}`,
+      jobName: `AI产品经理一页岗位${index}`,
+      brandName: `一页公司${index}`,
+      cityName: "北京",
+      salaryDesc: "面议",
+      lid: "lid",
+      securityId: "sec",
+    }));
+    const page2Cards = Array.from({ length: 10 }, (_, index) => ({
+      encryptJobId: `p2_${index}`,
+      jobName: `AI产品经理二页岗位${index}`,
+      brandName: `二页公司${index}`,
+      cityName: "北京",
+      salaryDesc: "面议",
+      lid: "lid",
+      securityId: "sec",
+    }));
+    const isListPage2 = (url: URL | string): boolean => {
+      const text = typeof url === "string" ? url : url.href;
+      return /\/web\/geek\/job\?/.test(text) && /[?&]page=2(?:&|$)/.test(text);
+    };
+    const page2Mode = options.page2Mode ?? { kind: "none" as const };
+    const statusOf = (id: string): "full" | "closed" | "fail" => {
+      const match = /^p1_(\d+)$/.exec(id);
+      if (!match) return "full";
+      const index = Number(match[1]);
+      return (index < 15 ? options.firstPageDetail?.(id) : options.pendingDetail?.(id)) ?? "full";
+    };
+    const route = routePage({
+      list: (url) => {
+        const pageNo = Number(url.searchParams.get("page") ?? "1");
+        if (pageNo >= 2) {
+          if (page2Mode.kind === "data" || page2Mode.kind === "non-json") {
+            return { code: 0, zpData: { jobList: page2Cards, hasMore: false } };
+          }
+          if (page2Mode.kind === "risk") return { code: page2Mode.code ?? 37 };
+          return undefined;
+        }
+        return { code: 0, zpData: { jobList: page1Cards, hasMore: true } };
+      },
+      listNonJson: (url) => page2Mode.kind === "non-json" && isListPage2(url),
+      detail: (id) => {
+        detailCalls.push(id);
+        const status = statusOf(id);
+        if (status === "fail") return undefined;
+        if (status === "closed") return bossDetailPayload(id, { jobName: "已关闭岗位", jobStatus: 0, jobDescription: "" });
+        return bossDetailPayload(id, {
+          jobName: id,
+          jobDescription: `岗位职责：${id} 负责产品规划与落地，要求本科及以上学历，每周到岗四天，具备良好沟通能力。`,
+        });
+      },
+      html: (url) => {
+        if (page2Mode.kind === "login" && /\/web\/user\/\?ka=header-login/.test(url)) {
+          return '<div class="boss-login">请登录</div>';
+        }
+        if (page2Mode.kind === "verify-dom" && isListPage2(url)) {
+          return '<div class="geetest_panel"></div>';
+        }
+        return "<html></html>";
+      },
+      gotoError: (url) => (page2Mode.kind === "throw" && isListPage2(url) ? new Error("page2 network error") : null),
+      resolveUrl: (url) => (page2Mode.kind === "login" && isListPage2(url)
+        ? "https://www.zhipin.com/web/user/?ka=header-login"
+        : url),
+    });
+    return { ...route, detailCalls, page1Cards, page2Cards };
+  }
+
+  function addKnownItems(knownKeys: Set<string>, items: AdapterFetchResult["items"]): void {
+    for (const item of items) {
+      if (!item.source_job_id) continue;
+      knownKeys.add(`boss:${item.source_job_id}`);
+      knownKeys.add(item.source_job_id);
+      knownKeys.add(jobUrlKey(item.url));
+    }
+  }
+
+  it("keeps already-detailed items when a resumed run times out on the next list page", async () => {
+    const fixture = stage2ReproFixture({
+      firstPageDetail: (id) => {
+        const index = Number(id.slice(3));
+        if (index === 3) return "closed";
+        if (index === 7) return "fail";
+        return "full";
+      },
+      pendingDetail: () => "full",
+      page2Mode: { kind: "none" },
+    });
+    const store = trafficStore(null);
+    const adapter = new LoginStateBoardAdapter(BOSS_SITE_PROFILE, {
+      sidecar: spySidecar(fixture.page).sidecar,
+      sleep: async () => undefined,
+      random: () => 0,
+    });
+
+    const first = await adapter.fetch({
+      keywords: ["AI产品经理"],
+      location: "北京",
+      max_results: 30,
+      hire_type: "any",
+    }, {
+      ...boardCtx,
+      board_traffic: store as unknown as AcquisitionRunContext["board_traffic"],
+    });
+    expect(first.status).toBe("partial");
+    expect(fixture.detailCalls).toHaveLength(15);
+    const firstCursor = JSON.parse(first.cursor!) as { p?: number; k?: number; pending?: unknown[][] };
+    expect(firstCursor.p).toBe(2);
+    expect(firstCursor.k).toBe(0);
+    expect(firstCursor.pending?.[0]).toHaveLength(15);
+    const firstWarnings = first.warnings?.join("\n") ?? "";
+    expect(firstWarnings).toContain("已跳过 1 条已关闭岗位");
+    expect(firstWarnings).toContain("detail_fetch_failed：1 条岗位详情未取到，保留列表摘要");
+    expect(first.items.some((item) => item.source_job_id === "p1_3")).toBe(false);
+    expect(first.items).toHaveLength(29);
+
+    const knownKeys = new Set<string>();
+    addKnownItems(knownKeys, first.items);
+
+    const second = await adapter.fetch({
+      keywords: ["AI产品经理"],
+      location: "北京",
+      max_results: 30,
+      hire_type: "any",
+      cursor: first.cursor,
+    }, {
+      ...boardCtx,
+      known_keys: knownKeys,
+      board_traffic: store as unknown as AcquisitionRunContext["board_traffic"],
+    });
+    expect(second.status).toBe("partial");
+    expect(second.warnings?.join("\n") ?? "").toContain("没有等到列表响应");
+    expect(second.items).toHaveLength(15);
+    expect(second.items.every((item) => (item.jd ?? "").trim().length >= 15)).toBe(true);
+    expect(new Set(second.items.map((item) => item.source_job_id))).toEqual(
+      new Set(Array.from({ length: 15 }, (_, index) => `p1_${15 + index}`)),
+    );
+    expect(fixture.detailCalls).toHaveLength(30);
+    const secondCursor = JSON.parse(second.cursor!) as { p?: number; k?: number; a?: number[]; pending?: unknown };
+    expect(secondCursor).toMatchObject({ p: 2, k: 0, a: [1] });
+    expect(secondCursor.pending).toBeUndefined();
+    addKnownItems(knownKeys, second.items);
+
+    const page2Fixture = stage2ReproFixture({ page2Mode: { kind: "data" } });
+    const page2Adapter = new LoginStateBoardAdapter(BOSS_SITE_PROFILE, {
+      sidecar: spySidecar(page2Fixture.page).sidecar,
+      sleep: async () => undefined,
+      random: () => 0,
+    });
+    const third = await page2Adapter.fetch({
+      keywords: ["AI产品经理"],
+      location: "北京",
+      max_results: 30,
+      hire_type: "any",
+      cursor: second.cursor,
+    }, {
+      ...boardCtx,
+      known_keys: knownKeys,
+      board_traffic: store as unknown as AcquisitionRunContext["board_traffic"],
+    });
+    expect(third.status).toBe("completed");
+    expect(third.cursor).toBeNull();
+    expect(third.items).toHaveLength(10);
+    expect(third.items.every((item) => (item.jd ?? "").trim().length >= 15)).toBe(true);
+    expect(page2Fixture.detailCalls.every((id) => id.startsWith("p2_"))).toBe(true);
+    expect(page2Fixture.detailCalls).toHaveLength(10);
+
+    const recoveredIds = new Set(
+      [...first.items, ...second.items, ...third.items].map((item) => item.source_job_id),
+    );
+    const expectedIds = new Set([
+      ...Array.from({ length: 30 }, (_, index) => `p1_${index}`).filter((id) => id !== "p1_3"),
+      ...Array.from({ length: 10 }, (_, index) => `p2_${index}`),
+    ]);
+    expect(recoveredIds).toEqual(expectedIds);
+    expect(recoveredIds.has("p1_3")).toBe(false);
+    const fullJdIds = new Set(
+      [...first.items, ...second.items, ...third.items]
+        .filter((item) => (item.jd ?? "").trim().length >= 15)
+        .map((item) => item.source_job_id),
+    );
+    expect(fullJdIds.size).toBe(38);
+  });
+
+  it.each([
+    {
+      name: "goto throws",
+      page2Mode: { kind: "throw" as const },
+      expectedStatus: "failed",
+      expectedAction: "risk_locked",
+      expectedWarning: "页面打开失败",
+      expectManualHold: false,
+    },
+    {
+      name: "goto lands on a classified login page",
+      page2Mode: { kind: "login" as const },
+      expectedStatus: "waiting_user_action",
+      expectedAction: "login_required",
+      expectedWarning: null,
+      expectManualHold: false,
+    },
+    {
+      name: "no response timeout classified as verification challenge",
+      page2Mode: { kind: "verify-dom" as const },
+      expectedStatus: "waiting_user_action",
+      expectedAction: "verification_required",
+      expectedWarning: null,
+      expectManualHold: true,
+    },
+    {
+      name: "non-JSON list response",
+      page2Mode: { kind: "non-json" as const },
+      expectedStatus: "partial",
+      expectedAction: null,
+      expectedWarning: "列表响应不是 JSON",
+      expectManualHold: false,
+    },
+    {
+      name: "risk payload code 37",
+      page2Mode: { kind: "risk" as const, code: 37 },
+      expectedStatus: "waiting_user_action",
+      expectedAction: "risk_locked",
+      expectedWarning: null,
+      expectManualHold: true,
+    },
+    {
+      name: "risk payload code 36",
+      page2Mode: { kind: "risk" as const, code: 36 },
+      expectedStatus: "waiting_user_action",
+      expectedAction: "verification_required",
+      expectedWarning: null,
+      expectManualHold: true,
+    },
+  ])("keeps already-detailed items and detail warnings on list early return: $name", async ({
+    page2Mode,
+    expectedStatus,
+    expectedAction,
+    expectedWarning,
+    expectManualHold,
+  }) => {
+    const fixture = stage2ReproFixture({
+      pendingDetail: (id) => {
+        const index = Number(id.slice(3));
+        if (index === 18) return "closed";
+        if (index === 22) return "fail";
+        return "full";
+      },
+      page2Mode,
+    });
+    const store = trafficStore(null);
+    const adapter = new LoginStateBoardAdapter(BOSS_SITE_PROFILE, {
+      sidecar: spySidecar(fixture.page).sidecar,
+      sleep: async () => undefined,
+      random: () => 0,
+    });
+    const first = await adapter.fetch({
+      keywords: ["AI产品经理"],
+      location: "北京",
+      max_results: 30,
+      hire_type: "any",
+    }, {
+      ...boardCtx,
+      board_traffic: store as unknown as AcquisitionRunContext["board_traffic"],
+    });
+    expect(first.status).toBe("partial");
+    expect(first.items).toHaveLength(30);
+    expect(JSON.parse(first.cursor!).pending[0]).toHaveLength(15);
+
+    const second = await adapter.fetch({
+      keywords: ["AI产品经理"],
+      location: "北京",
+      max_results: 30,
+      hire_type: "any",
+      cursor: first.cursor,
+    }, {
+      ...boardCtx,
+      board_traffic: store as unknown as AcquisitionRunContext["board_traffic"],
+    });
+    expect(second.status).toBe(expectedStatus);
+    const emittedIds = second.items.map((item) => item.source_job_id);
+    const expectedIds = Array.from({ length: 15 }, (_, index) => `p1_${15 + index}`)
+      .filter((id) => id !== "p1_18");
+    expect(new Set(emittedIds)).toEqual(new Set(expectedIds));
+    expect(second.items.find((item) => item.source_job_id === "p1_18")).toBeUndefined();
+    expect(second.items.find((item) => item.source_job_id === "p1_22")).toBeDefined();
+    const fullJd = second.items.filter((item) => (item.jd ?? "").trim().length >= 15);
+    expect(fullJd).toHaveLength(13);
+
+    const warnings = second.warnings?.join("\n") ?? "";
+    expect(warnings).toContain("已跳过 1 条已关闭岗位");
+    expect(warnings).toContain("detail_fetch_failed：1 条岗位详情未取到，保留列表摘要");
+    if (expectedWarning) expect(warnings).toContain(expectedWarning);
+    if (expectedAction) {
+      expect(actionsOf(second)[0]).toMatchObject({ source: "boss", kind: expectedAction });
+    } else {
+      expect(second.action_required).toBeUndefined();
+    }
+    expect(store.snapshot()?.manual_resume_required).toBe(expectManualHold);
+
+    const cursor = JSON.parse(second.cursor!) as { p?: number; k?: number; a?: number[]; pending?: unknown };
+    expect(cursor).toMatchObject({ p: 2, k: 0, a: [1] });
+    expect(cursor.pending).toBeUndefined();
   });
 
   it("queries all keywords round-robin, enriches BOSS details, marks PUA salary and drops closed jobs", async () => {
