@@ -26,14 +26,18 @@ const ROOT = resolve(__dirname, "../../..");
 describe("relay allowlist", () => {
   it("matches the Worker: PROVIDER_PRESETS https hosts + Anthropic, OpenCode by path", () => {
     const presets = readFileSync(resolve(ROOT, "packages/core/src/llm-presets.ts"), "utf8");
+    const pathHosts = new Set(Object.keys(LLM_RELAY_PATH_HOSTS));
     const hosts = new Set(["api.anthropic.com"]);
     for (const match of presets.matchAll(/"default_base_url":\s*"([^"]*)"/g)) {
-      if (match[1].startsWith("https://")) hosts.add(new URL(match[1]).hostname);
+      if (match[1].startsWith("https://")) {
+        const hostname = new URL(match[1]).hostname.toLowerCase();
+        if (!pathHosts.has(hostname)) hosts.add(hostname);
+      }
     }
     expect(new Set(LLM_RELAY_HOSTS)).toEqual(hosts);
 
-    const worker = readFileSync(resolve(ROOT, "backend-ts/src/worker.ts"), "utf8");
-    expect(worker).toContain('"opencode.ai": ["/zen/", "/inference/"]');
+    const policy = readFileSync(resolve(ROOT, "packages/core/src/llm-proxy-policy.ts"), "utf8");
+    expect(policy).toContain('"opencode.ai": ["/zen/", "/inference/"]');
     expect(LLM_RELAY_PATH_HOSTS).toEqual({ "opencode.ai": ["/zen/", "/inference/"] });
   });
 

@@ -104,6 +104,7 @@ function firstHeader(value: string | string[] | undefined): string {
 }
 
 function sendProxyJson(res: ServerResponse, status: number, body: unknown): void {
+  if (res.destroyed || res.writableEnded) return;
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json; charset=utf-8");
   res.setHeader("Cache-Control", "no-store");
@@ -139,96 +140,105 @@ function devLlmProxyPlugin(env: Record<string, string>) {
           return;
         }
         void (async () => {
-          if ((process.env.LLM_PROXY ?? env.LLM_PROXY) === "off") {
-            sendProxyJson(res, 404, { detail: "模型转发已关闭", code: "unsupported" });
-            return;
-          }
-          const method = (req.method || "").toUpperCase();
-          if (method !== "POST" && method !== "GET") {
-            sendProxyJson(res, 405, { detail: "只支持 POST / GET", code: "invalid" });
-            return;
-          }
-          const origin = firstHeader(req.headers.origin);
-          const host = firstHeader(req.headers.host);
-          const proto = (req.socket as { encrypted?: boolean } | undefined)?.encrypted ? "https:" : "http:";
-          const self = host ? `${proto}//${host}` : "";
-          if (origin && (!self || origin !== self)) {
-            sendProxyJson(res, 403, { detail: "只转发本站页面的请求", code: "forbidden" });
-            return;
-          }
-          const extraHosts = process.env.LLM_PROXY_EXTRA_HOSTS ?? env.LLM_PROXY_EXTRA_HOSTS ?? "";
-          const check = validateLlmProxyTarget(
-            firstHeader(req.headers["x-offeru-llm-url"]),
-            method,
-            extraHosts,
-            { allowLoopbackHttp: true },
-          );
-          if (!check.ok) {
-            sendProxyJson(res, check.status, { detail: check.detail, code: check.code });
-            return;
-          }
-          const contentLength = Number(firstHeader(req.headers["content-length"]) || 0);
-          if (contentLength > LLM_PROXY_MAX_BODY_BYTES) {
-            sendProxyJson(res, 413, { detail: "请求体太大", code: "invalid" });
-            return;
-          }
-          let body: Uint8Array | undefined;
-          if (method === "POST") {
-            const raw = await readProxyBody(req, LLM_PROXY_MAX_BODY_BYTES);
-            if (raw === null) {
+          try {
+            if ((process.env.LLM_PROXY ?? env.LLM_PROXY) === "off") {
+              sendProxyJson(res, 404, { detail: "模型转发已关闭", code: "unsupported" });
+              return;
+            }
+            const method = (req.method || "").toUpperCase();
+            if (method !== "POST" && method !== "GET") {
+              sendProxyJson(res, 405, { detail: "只支持 POST / GET", code: "invalid" });
+              return;
+            }
+            const origin = firstHeader(req.headers.origin);
+            const host = firstHeader(req.headers.host);
+            const proto = (req.socket as { encrypted?: boolean } | undefined)?.encrypted ? "https:" : "http:";
+            const self = host ? `${proto}//${host}` : "";
+            if (origin && (!self || origin !== self)) {
+              sendProxyJson(res, 403, { detail: "只转发本站页面的请求", code: "forbidden" });
+              return;
+            }
+            const extraHosts = process.env.LLM_PROXY_EXTRA_HOSTS ?? env.LLM_PROXY_EXTRA_HOSTS ?? "";
+            const check = validateLlmProxyTarget(
+              firstHeader(req.headers["x-offeru-llm-url"]),
+              method,
+              extraHosts,
+              { allowLoopbackHttp: true },
+            );
+            if (!check.ok) {
+              sendProxyJson(res, check.status, { detail: check.detail, code: check.code });
+              return;
+            }
+            const contentLength = Number(firstHeader(req.headers["content-length"]) || 0);
+            if (contentLength > LLM_PROXY_MAX_BODY_BYTES) {
               sendProxyJson(res, 413, { detail: "请求体太大", code: "invalid" });
               return;
             }
-            body = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
-          }
+            let body: Uint8Array | undefined;
+            if (method === "POST") {
+              const raw = await readProxyBody(req, LLM_PROXY_MAX_BODY_BYTES);
+              if (raw === null) {
+                sendProxyJson(res, 413, { detail: "请求体太大", code: "invalid" });
+                return;
+              }
+              body = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+            }
 
-          const headers = new Headers();
-          for (const name of FORWARD_REQUEST_HEADERS) {
-            const value = firstHeader(req.headers[name]);
-            if (value) headers.set(name, value);
-          }
-          const controller = new AbortController();
-          const onClose = () => {
-            if (!res.writableEnded) controller.abort();
-          };
-          res.once("close", onClose);
-          try {
-            const upstream = await fetch(check.target.toString(), {
-              method,
-              headers,
-              body: body as BodyInit | undefined,
-              redirect: "manual",
-              signal: controller.signal,
-            });
-            res.statusCode = upstream.status;
-            res.setHeader("Cache-Control", "no-store");
-            res.setHeader("X-Accel-Buffering", "no");
-            for (const name of FORWARD_RESPONSE_HEADERS) {
-              const value = upstream.headers.get(name);
-              if (value) res.setHeader(name, value);
+            const headers = new Headers();
+            for (const name of FORWARD_REQUEST_HEADERS) {
+              const value = firstHeader(req.headers[name]);
+              if (value) headers.set(name, value);
             }
-            if (!upstream.body) {
-              res.end();
-              return;
-            }
-            const reader = upstream.body.getReader();
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              if (value) res.write(Buffer.from(value));
-            }
-            res.end();
-          } catch (cause) {
-            if (!res.headersSent) {
-              sendProxyJson(res, 502, {
-                detail: `模型转发失败：${cause instanceof Error ? cause.message : String(cause)}`,
-                code: "upstream_error",
+            const controller = new AbortController();
+            const onClose = () => {
+              if (!res.writableEnded) controller.abort();
+            };
+            res.once("close", onClose);
+            try {
+              const upstream = await fetch(check.target.toString(), {
+                method,
+                headers,
+                body: body as BodyInit | undefined,
+                redirect: "manual",
+                signal: controller.signal,
               });
-            } else {
+              if (res.destroyed || res.writableEnded) return;
+              res.statusCode = upstream.status;
+              res.setHeader("Cache-Control", "no-store");
+              res.setHeader("X-Accel-Buffering", "no");
+              for (const name of FORWARD_RESPONSE_HEADERS) {
+                const value = upstream.headers.get(name);
+                if (value) res.setHeader(name, value);
+              }
+              if (!upstream.body) {
+                if (!res.destroyed && !res.writableEnded) res.end();
+                return;
+              }
+              const reader = upstream.body.getReader();
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done || res.destroyed || res.writableEnded) break;
+                if (value) res.write(Buffer.from(value));
+              }
+              if (!res.destroyed && !res.writableEnded) res.end();
+            } catch (cause) {
+              if (!res.headersSent) {
+                sendProxyJson(res, 502, {
+                  detail: `模型转发失败：${cause instanceof Error ? cause.message : String(cause)}`,
+                  code: "upstream_error",
+                });
+              } else if (!res.destroyed && !res.writableEnded) {
+                res.end();
+              }
+            } finally {
+              res.removeListener("close", onClose);
+            }
+          } catch {
+            if (!req.destroyed && !res.destroyed && !res.writableEnded && !res.headersSent) {
+              sendProxyJson(res, 400, { detail: "读取请求体失败", code: "invalid" });
+            } else if (!res.destroyed && !res.writableEnded) {
               res.end();
             }
-          } finally {
-            res.removeListener("close", onClose);
           }
         })();
       });

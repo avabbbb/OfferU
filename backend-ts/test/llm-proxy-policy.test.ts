@@ -296,6 +296,43 @@ describe("Vite dev /llm-proxy middleware", () => {
         body: "x".repeat(LLM_PROXY_MAX_BODY_BYTES + 1),
       });
       expect(tooBigRes.status).toBe(413);
+
+      // Aborted mid-body POST upload must NOT crash the Vite dev server (unhandled rejection regression).
+      await new Promise<void>((done) => {
+        const abortedReq = http.request({
+          hostname: "127.0.0.1",
+          port: devPort,
+          path: "/llm-proxy",
+          method: "POST",
+          headers: {
+            Origin: devOrigin,
+            "X-OfferU-LLM-URL": `http://127.0.0.1:${fake.port}/v1/chat/completions`,
+            "Content-Type": "application/json",
+            "Content-Length": "1024",
+          },
+        });
+        abortedReq.on("error", () => { /* expected client abort */ });
+        abortedReq.write('{"partial":');
+        setTimeout(() => {
+          abortedReq.destroy();
+          done();
+        }, 50);
+      });
+      await new Promise((r) => setTimeout(r, 300));
+      expect(child.exitCode).toBeNull();
+
+      const afterAbortRes = await fetch(`${devOrigin}/llm-proxy`, {
+        method: "POST",
+        headers: {
+          Origin: devOrigin,
+          "X-OfferU-LLM-URL": `http://127.0.0.1:${fake.port}/v1/chat/completions`,
+          Authorization: "Bearer sk-vite-test",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ model: "deepseek-v4.1-flash", messages: [{ role: "user", content: "after abort" }] }),
+      });
+      expect(afterAbortRes.status).toBe(200);
+      expect(await afterAbortRes.json()).toMatchObject({ id: "cmpl-1" });
     } finally {
       await stopChild(child);
       await fake.close();
