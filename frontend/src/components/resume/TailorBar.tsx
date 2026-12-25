@@ -282,8 +282,15 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
       )}
       {skillsUsed.length > 0 && <p className="tb-message tb-skills-used" role="status" data-testid="tailor-skills-used">{describeSkillsUsed(skillsUsed)}</p>}
       {roleIntelligence && (
-        <p className="tb-message" role="status">
-          岗位对标（原汤化原食）：参考 {roleIntelligence.sample_count} 份样本（有效完整 JD {roleIntelligence.valid_full_jd_count} 份 · 置信度 {roleIntelligence.confidence}）
+        <p className="tb-message" role="status" data-testid="tailor-role-intel-summary">
+          岗位对标（原汤化原食）：参考 {roleIntelligence.sample_count} 份样本（有效完整 JD {roleIntelligence.valid_full_jd_count} 份 · 置信度 {roleIntelligence.confidence}
+          {roleIntelligence.senior_benchmark_mode === "grounded"
+            ? ` · 高阶实证 +1 ${roleIntelligence.plus1_count ?? 0} / +2 ${roleIntelligence.plus2_count ?? 0}`
+            : roleIntelligence.senior_benchmark_mode === "snippet_only"
+              ? " · 高阶仅摘要参考"
+              : roleIntelligence.senior_benchmark_mode === "inferred_without_samples"
+                ? " · 无实证高阶样本 · 行业常规推断"
+                : ""}）
           {roleIntelligence.common_ground.length > 0 ? ` · 核心共性：${roleIntelligence.common_ground.join(" / ")}` : ""}
         </p>
       )}

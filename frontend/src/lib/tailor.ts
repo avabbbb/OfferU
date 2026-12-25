@@ -22,6 +22,9 @@ export type TailorRoleIntelligenceSummary = {
   confidence: "high" | "medium" | "low";
   common_ground: string[];
   role_delta: string[];
+  senior_benchmark_mode?: "grounded" | "snippet_only" | "inferred_without_samples";
+  plus1_count?: number;
+  plus2_count?: number;
 };
 export type TailorGroundedRubric = {
   ai_fluff_hits: string[];

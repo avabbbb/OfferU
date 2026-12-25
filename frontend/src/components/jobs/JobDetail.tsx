@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { motion } from "framer-motion";
 import {
   CalendarClock, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, ExternalLink, FileText, Gauge, Maximize2, MessageSquareText,
-  Link2, ListChecks, NotebookPen, ScrollText, Send, ShieldCheck, Telescope,
+  Link2, ListChecks, NotebookPen, ScrollText, Send, ShieldCheck, Target, Telescope,
 } from "lucide-react";
 
 import { AddEvent, EventRow } from "@/components/core/EventList";
@@ -25,6 +25,7 @@ import { exportResume } from "@/lib/resumeExport";
 
 import { JobEvidenceSignature, hasEvidenceSignature } from "./JobEvidenceCard";
 import { JobTag, StatusPicker } from "./JobPickers";
+import { RoleIntelligencePanel, splitResearchDocs } from "./RoleIntelligencePanel";
 import { GroundedResume, InterviewPrep, LeadBadges, LeadSource, PendingConfirm, discoveredLabel, groundedResumeOf, interviewNoteOf, mergeGroundedRows } from "./LeadPanels";
 import { ResumeJobCheck } from "./ResumeJobCheck";
 import { STAGE_TONE } from "./stage";
@@ -34,7 +35,7 @@ import "@/styles/jobs.css";
 // 评估、要求、JD、事项、材料、投递助手、备注都收进分组卡片里的披露行，点开再看。
 // 同一个组件给 /jobs/:id 整页、宽屏列表右侧详情、窄屏推入详情用。
 
-type SectionKey = "lead" | "evaluation" | "posting" | "jd" | "grounded" | "interview" | "events" | "docs" | "assist" | "notes" | "research";
+type SectionKey = "lead" | "evaluation" | "posting" | "jd" | "role-intel" | "grounded" | "interview" | "events" | "docs" | "assist" | "notes" | "research";
 type Detail = { record: Job; events: Event[]; docs: Doc[] };
 
 const SPRING = { type: "spring", stiffness: 420, damping: 40 } as const;
@@ -431,7 +432,14 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
   const router = useRouter();
   const job = data.record;
   const evaluation = data.docs.find((d) => d.kind === "evaluation");
-  const research = data.docs.filter((d) => d.kind === "research");
+  // Research docs partition: Role Intelligence docs live ONLY in 岗位三维标尺; plain research stays in 公司调研.
+  const { riDocs, companyResearch } = splitResearchDocs(data.docs);
+  const latestRiSpec = riDocs.slice().sort((a, b) => b.id - a.id)[0]?.role_intelligence;
+  const riSummary = latestRiSpec
+    ? latestRiSpec.senior_benchmark_mode === "inferred_without_samples"
+      ? `无实证高阶样本 · 置信度 ${latestRiSpec.confidence}`
+      : `置信度 ${latestRiSpec.confidence} · 完整 JD ${latestRiSpec.sample_quality?.valid_full_jd_count ?? 0} 份`
+    : "还没生成";
   const resumes = data.docs.filter((d) => d.kind === "resume");
   const emailDoc = data.docs.find((d) => d.kind === "email") as EmailDoc | undefined;
   const mailPending = Boolean(emailDoc?.draft && !emailDoc.sent_at);
@@ -623,9 +631,14 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
               <LongText job={job} field="jd" label="岗位描述" placeholder="贴岗位 JD，Agent 改简历、写网申都会用到" textareaRef={jdRef} />
             </Section>
           </div>
-          {research.length > 0 && (
-            <Section id="research" icon={<Telescope size={16} />} title="公司调研" summary={`${research.length} 份`} open={open.includes("research")} onToggle={toggle}>
-              {research.map((d) => <ResearchCard key={d.id} docId={d.id} />)}
+          <div ref={sectionRef("role-intel")}>
+            <Section id="role-intel" icon={<Target size={16} />} title="岗位三维标尺" summary={riSummary} open={open.includes("role-intel")} onToggle={toggle} testId="job-section-role-intel">
+              <RoleIntelligencePanel job={job} docs={riDocs} />
+            </Section>
+          </div>
+          {companyResearch.length > 0 && (
+            <Section id="research" icon={<Telescope size={16} />} title="公司调研" summary={`${companyResearch.length} 份`} open={open.includes("research")} onToggle={toggle}>
+              {companyResearch.map((d) => <ResearchCard key={d.id} docId={d.id} />)}
             </Section>
           )}
         </div>

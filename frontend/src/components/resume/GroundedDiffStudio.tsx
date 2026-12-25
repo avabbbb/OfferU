@@ -185,6 +185,19 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
           <Sparkles size={14} aria-hidden className="shrink-0 text-[var(--ou-text-secondary)]" />
           <strong className="text-sm font-semibold text-[var(--ou-text-primary)]">逐句对照改写</strong>
+          {preview && (
+            <Pill
+              tone={preview.role_intelligence.source_mode === "verified_ri" ? "green" : "gray"}
+              data-testid="diff-ri-source-badge"
+              title={preview.role_intelligence.source_mode === "verified_ri"
+                ? `来自 14 天内真实岗位三维标尺（${preview.role_intelligence.sample_count ?? 0} 份样本 · 置信度 ${preview.role_intelligence.confidence ?? "—"}）`
+                : "快速预估：未接入 14 天内真实岗位三维标尺，仅按目标 JD 关键词估算"}
+            >
+              {preview.role_intelligence.source_mode === "verified_ri"
+                ? `已接入实证三维标尺${preview.role_intelligence.valid_full_jd_count != null ? ` · ${preview.role_intelligence.valid_full_jd_count} 份完整 JD` : ""}${preview.role_intelligence.confidence ? ` · 置信度 ${preview.role_intelligence.confidence}` : ""}`
+                : "快速预估 · 未联网对标"}
+            </Pill>
+          )}
           {preview ? (
             <span className="font-semibold tabular-nums text-[var(--ou-text-secondary)]" data-testid="diff-score-live">
               匹配分 {preview.score_before} → {currentScore}
@@ -346,8 +359,8 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
                 {intelTab === "peer" && (
                   <div className="space-y-1.5" role="tabpanel">
                     <span className="ou-nb-tape ou-nb-tape-sky">同级共性 · 过筛基本盘</span>
-                    {preview.role_intelligence.common_ground.slice(0, 2).map((cg) => (
-                      <div key={cg.skill} className="text-xs leading-relaxed">
+                    {preview.role_intelligence.common_ground.slice(0, 5).map((cg, idx) => (
+                      <div key={`${cg.skill}-${idx}`} className="text-xs leading-relaxed" data-testid={`diff-peer-item-${idx}`}>
                         <p className="font-semibold text-[var(--ou-text-primary)]">{cg.skill}</p>
                         <p className="text-[var(--ou-text-secondary)]">{cg.why}</p>
                       </div>
@@ -357,11 +370,29 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
 
                 {intelTab === "senior" && (
                   <div className="space-y-1.5" role="tabpanel">
-                    <span className="ou-nb-tape ou-nb-tape-butter">+1 / +2 资深标尺 · 面试官加分点</span>
-                    {preview.role_intelligence.senior_plus_one.slice(0, 2).map((sp) => (
-                      <div key={sp.capability} className="text-xs leading-relaxed">
-                        <p className="font-semibold text-[var(--ou-text-primary)]">{sp.level} · {sp.capability}</p>
-                        <p className="text-[var(--ou-text-secondary)]">推荐表达：{sp.phrasing}</p>
+                    <span className="ou-nb-tape ou-nb-tape-butter">
+                      {preview.role_intelligence.senior_benchmark_mode === "grounded"
+                        ? "+1 / +2 实证资深标尺 · 面试官加分点"
+                        : preview.role_intelligence.senior_benchmark_mode === "snippet_only"
+                          ? "+1 / +2 资深标尺 · 仅有摘要参考（推断）"
+                          : "+1 / +2 资深标尺 · 行业常规推断"}
+                    </span>
+                    {(preview.role_intelligence.senior_benchmark_mode === "inferred_without_samples"
+                      || preview.role_intelligence.senior_plus_one.some((sp) => sp.inferred_without_samples)) && (
+                      <div className="ou-canvas-well space-y-1 p-2 text-xs" role="note" data-testid="diff-senior-inferred-banner">
+                        <span className="ou-nb-tape ou-nb-tape-coral">无实证高阶样本 · 行业常规推断</span>
+                        <p className="text-[var(--ou-text-secondary)]">当前没有可用的 +1/+2 完整 JD 或搜索摘要，以下高阶能力仅作行业常规参考，不代表真实高阶岗位原文要求。</p>
+                      </div>
+                    )}
+                    {preview.role_intelligence.senior_plus_one.slice(0, 5).map((sp, idx) => (
+                      <div key={`${sp.capability}-${idx}`} className="text-xs leading-relaxed" data-testid={`diff-senior-item-${idx}`}>
+                        <p className="font-semibold text-[var(--ou-text-primary)]">
+                          {sp.level} · {sp.capability}
+                          {sp.inferred_without_samples ? <span className="ou-tag ml-1">推断</span> : null}
+                        </p>
+                        <p className="text-[var(--ou-text-secondary)]">
+                          {preview.role_intelligence.source_mode === "verified_ri" ? "推荐表达" : "参考表达"}：{sp.phrasing}
+                        </p>
                       </div>
                     ))}
                   </div>
@@ -370,8 +401,8 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
                 {intelTab === "gaps" && (
                   <div className="space-y-1.5" role="tabpanel">
                     <span className="ou-nb-tape ou-nb-tape-coral">诚实证据缺口 · 绝不胡编</span>
-                    {preview.role_intelligence.evidence_gaps.slice(0, 2).map((gap) => (
-                      <div key={gap.requirement} className="text-xs leading-relaxed">
+                    {preview.role_intelligence.evidence_gaps.slice(0, 5).map((gap, idx) => (
+                      <div key={`${gap.requirement}-${idx}`} className="text-xs leading-relaxed" data-testid={`diff-gap-item-${idx}`}>
                         <p className="font-semibold text-[var(--ou-text-primary)]">{gap.requirement}</p>
                         <p className="text-[var(--ou-text-secondary)]">{gap.honest_question}</p>
                       </div>

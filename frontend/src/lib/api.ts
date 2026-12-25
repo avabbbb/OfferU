@@ -1342,10 +1342,10 @@ export const careerOsApi = {
     }),
   triage: (dailyFocusLimit = 1) =>
     request<DailyTriageReportView>(`/api/agent/triage?daily_focus_limit=${dailyFocusLimit}`),
-  roleIntelligence: (jobId: number) =>
+  roleIntelligence: (jobId: number, opts?: { extra_samples?: string[] }) =>
     request<{ doc_id: number; spec: RoleIntelligenceSpecView; duration_ms: number }>(`/api/agent/jobs/${jobId}/role-intelligence`, {
       method: "POST",
-      body: JSON.stringify({}),
+      body: JSON.stringify(opts?.extra_samples?.length ? { extra_samples: opts.extra_samples } : {}),
     }),
   tailorGrounded: (jobId: number, refreshRoleIntelligence = false) =>
     request<GroundedTailoringResultView>(`/api/agent/jobs/${jobId}/tailor-grounded`, {
@@ -1532,8 +1532,17 @@ export interface ResumeDiffHunkView {
 
 export interface RoleIntelBriefCardView {
   common_ground: Array<{ skill: string; why: string }>;
-  senior_plus_one: Array<{ level: "+1" | "+2"; capability: string; phrasing: string }>;
+  senior_plus_one: Array<{ level: "+1" | "+2"; capability: string; phrasing: string; inferred_without_samples?: boolean }>;
   evidence_gaps: Array<{ requirement: string; honest_question: string }>;
+  source_mode?: "verified_ri" | "heuristic_fallback";
+  sample_count?: number;
+  valid_full_jd_count?: number;
+  confidence?: "high" | "medium" | "low";
+  senior_benchmark_mode?: "grounded" | "snippet_only" | "inferred_without_samples";
+  peer_benchmark_mode?: "grounded" | "snippet_only" | "target_jd_only";
+  doc_id?: number;
+  citations?: Array<{ sample_id: string; label: string; url?: string; quote: string; is_target_jd?: boolean }>;
+  role_delta?: Array<{ skill: string; why_differentiating: string; is_inference: boolean }>;
 }
 
 export interface ResumeDiffPreviewView {
@@ -1840,16 +1849,59 @@ export interface DailyTriageReportView {
   summary: string;
 }
 
+export interface RoleIntelligenceSampleQualityView {
+  valid_full_jd_count: number;
+  snippet_only_count: number;
+  excluded_sample_count: number;
+  peer_count: number;
+  plus1_count: number;
+  plus2_count: number;
+  web_search_used: boolean;
+  backfill_rounds: number;
+  confidence_reasons: string[];
+}
+
+export interface RoleIntelligenceSampleView {
+  sample_id: string;
+  label: string;
+  kind: "target_jd" | "local_peer_jd" | "public_full_jd" | "public_search_snippet" | "user_pasted_jd";
+  tier: "target" | "peer" | "+1" | "+2";
+  url?: string;
+  date?: string;
+  source_verified: boolean;
+  full_jd_fetched: boolean;
+  expired: boolean;
+  role_relevance_score: number;
+  excluded_reason?: string;
+  excerpt: string;
+}
+
+export interface CapabilityCitationItemView {
+  capability: string;
+  peer_frequency: string;
+  senior_frequency: string;
+  tier_signal: "common_ground" | "role_delta" | "senior_benchmark";
+  citations: Array<{ sample_id: string; label: string; url?: string; quote: string; is_target_jd?: boolean }>;
+}
+
 export interface RoleIntelligenceSpecView {
-  version: 1;
+  version: 1 | 2;
   job_id: number;
   target_role: string;
   sample_count: number;
   confidence: "high" | "medium" | "low";
+  sources?: Array<{ label: string; kind: string; url?: string; date?: string; tier?: string; full_jd_fetched?: boolean }>;
+  samples?: RoleIntelligenceSampleView[];
+  sample_quality?: RoleIntelligenceSampleQualityView;
+  capability_matrix?: CapabilityCitationItemView[];
   common_ground: Array<{ skill: string; evidence_note: string }>;
   role_delta: Array<{ skill: string; why_differentiating: string; is_inference: boolean }>;
-  senior_benchmark: Array<{ level: "+1" | "+2"; capability: string; authentic_phrasing: string }>;
+  senior_benchmark: Array<{ level: "+1" | "+2"; capability: string; authentic_phrasing: string; inferred_without_samples?: boolean }>;
   evidence_gaps: Array<{ requirement: string; priority: "high" | "normal"; mining_question: string }>;
+  senior_benchmark_mode?: "grounded" | "snippet_only" | "inferred_without_samples";
+  peer_benchmark_mode?: "grounded" | "snippet_only" | "target_jd_only";
+  generated_at?: string;
+  executor?: string;
 }
 
 export interface GroundedTailoringResultView {
