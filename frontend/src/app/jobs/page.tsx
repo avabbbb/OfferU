@@ -11,11 +11,13 @@ import { JobsList, ModeTrack } from "@/components/jobs/JobsList";
 import { ViewBar } from "@/components/jobs/ViewBar";
 import { DisclosurePanel } from "@/components/settings/SettingsLayout";
 import { JobBoard, createJob } from "@/components/today/JobBoard";
-import { Plus } from "lucide-react";
-import { liveJobEvents } from "@offeru/core";
+import { Plus, Radar } from "lucide-react";
+import { liveJobEvents, sourceLabel } from "@offeru/core";
 import { type Event, type Job, refreshAll, useTool, write } from "@/lib/core";
 import { AddJob } from "@/components/jobs/AddJob";
+import { AcquisitionLaunchDrawer } from "@/components/jobs/AcquisitionLaunchDrawer";
 import { careerOsApi, type JobAcquisitionTaskView } from "@/lib/api";
+import { Pill } from "@/components/ui";
 import { evaluateJobs } from "@/lib/evaluate";
 import { boardColumns, boardGroupField, groupPatch, hiddenCardFields } from "@/lib/jobBoard";
 import { JOBS_MODES, type JobsMode, applyView, resolveJobsMode, defaultState, defaultView, loadViews, saveViews, type ViewConfig, type ViewKind, type ViewState } from "@/lib/jobView";
@@ -23,6 +25,146 @@ import { JOBS_MODES, type JobsMode, applyView, resolveJobsMode, defaultState, de
 type Mode = JobsMode;
 const MODE_KEY = "offeru.jobs.mode.v1";
 const MODES = JOBS_MODES;
+const ACQ_DISMISS_KEY = "offeru.jobs.acquisition.dismissed.v1";
+
+type AcquisitionTaskCounters = JobAcquisitionTaskView & {
+  skipped_missing_jd?: number;
+  skipped_closed?: number;
+  result?: { skipped_missing_jd?: number; skipped_closed?: number } | null;
+};
+
+type AcquisitionBannerTone = "blue" | "yellow" | "green" | "red" | "gray";
+
+interface AcquisitionBannerMeta {
+  label: string;
+  tone: AcquisitionBannerTone;
+  headline: string;
+  hint: string;
+}
+
+function readDismissedAcqId(): string {
+  try {
+    return typeof window === "undefined" ? "" : window.localStorage.getItem(ACQ_DISMISS_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function isActiveAcquisitionTask(task: JobAcquisitionTaskView): boolean {
+  return task.status === "queued" || task.status === "running";
+}
+
+function pickAcquisitionTask(
+  sortedTasks: JobAcquisitionTaskView[],
+  dismissedId: string,
+): { task: JobAcquisitionTaskView | null; clearDismissalFor?: string } {
+  const active = sortedTasks.find(isActiveAcquisitionTask);
+  if (active) {
+    return {
+      task: active,
+      clearDismissalFor: dismissedId && dismissedId === active.task_id ? active.task_id : undefined,
+    };
+  }
+  // Newest non-dismissed task wins: a stale waiting task must never hide a newer
+  // finished task, and a dismissed task must never mask another task's summary.
+  const task = sortedTasks.find((item) => item.task_id !== dismissedId) ?? null;
+  return { task };
+}
+
+function acquisitionSourceNames(task: JobAcquisitionTaskView): string {
+  const ids = Array.isArray(task.source_ids) ? task.source_ids.filter((id): id is string => typeof id === "string" && id.trim().length > 0) : [];
+  if (!ids.length) return "多来源";
+  return ids.map((id) => sourceLabel(id)).join("、");
+}
+
+function acquisitionTaskWarnings(task: JobAcquisitionTaskView): string[] {
+  const warnings = Array.isArray(task.warnings)
+    ? task.warnings.filter((warning): warning is string => typeof warning === "string" && warning.trim().length > 0)
+    : [];
+  const counters = task as AcquisitionTaskCounters;
+  const skippedMissingJd = counters.skipped_missing_jd ?? counters.result?.skipped_missing_jd;
+  if (
+    typeof skippedMissingJd === "number"
+    && skippedMissingJd > 0
+    && !warnings.some((warning) => /skipped_missing_jd|缺少完整\s*JD|缺少 JD|正文缺失|过短/i.test(warning))
+  ) {
+    warnings.push(`skipped_missing_jd：已跳过 ${skippedMissingJd} 条缺少完整 JD 的岗位`);
+  }
+  const skippedClosed = counters.skipped_closed ?? counters.result?.skipped_closed;
+  if (
+    typeof skippedClosed === "number"
+    && skippedClosed > 0
+    && !warnings.some((warning) => /skipped_closed|已关闭岗位/i.test(warning))
+  ) {
+    warnings.push(`已跳过 ${skippedClosed} 条已关闭岗位`);
+  }
+  return warnings;
+}
+
+function acquisitionBannerMeta(task: JobAcquisitionTaskView): AcquisitionBannerMeta {
+  const outcome = task.outcome_status || "";
+  if (task.status === "queued") {
+    return { label: "排队中", tone: "yellow", headline: "正在采集", hint: "" };
+  }
+  if (task.status === "running") {
+    return { label: "采集中", tone: "blue", headline: "正在采集", hint: "" };
+  }
+  if (task.status === "waiting_user_action" || outcome === "waiting_user_action") {
+    return {
+      label: "等待你处理",
+      tone: "yellow",
+      headline: "采集已暂停",
+      hint: "检测到限流或验证，请先到「设置 › 账号与来源」点「已处理，恢复采集」，再回来查看进度。",
+    };
+  }
+  if (task.status === "failed" || outcome === "failed") {
+    return {
+      label: "采集失败",
+      tone: "red",
+      headline: "采集失败",
+      hint: task.error ? "" : "采集未完成，可调整关键词或来源后重新发起。",
+    };
+  }
+  if (outcome === "partial") {
+    return {
+      label: "部分完成",
+      tone: "yellow",
+      headline: "采集部分完成",
+      hint: "部分来源未返回完整结果，可查看下方提示或重新发起。",
+    };
+  }
+  if (task.status === "completed") {
+    return { label: "采集完成", tone: "green", headline: "采集完成", hint: "" };
+  }
+  if (task.status === "paused") {
+    return {
+      label: "已暂停",
+      tone: "yellow",
+      headline: "采集已暂停",
+      hint: task.error ? "" : "任务已暂停，可在后台任务中恢复。",
+    };
+  }
+  if (task.status === "waiting_approval") {
+    return { label: "等待确认", tone: "yellow", headline: "采集等待确认", hint: "确认后才会开始采集。" };
+  }
+  if (task.status === "cancelled") {
+    return { label: "已取消", tone: "gray", headline: "采集已取消", hint: "" };
+  }
+  return {
+    label: task.status || "采集状态",
+    tone: "gray",
+    headline: `采集状态：${task.status || "未知"}`,
+    hint: "",
+  };
+}
+
+function acquisitionTaskCounts(task: JobAcquisitionTaskView): string {
+  const total = Number(task.total_fetched) || 0;
+  const created = Number(task.created_count) || 0;
+  const skipped = Number(task.skipped_count) || 0;
+  if (!total && !created && !skipped) return "";
+  return `抓取 ${total} 条 · 新增 ${created} 条 · 跳过 ${skipped} 条`;
+}
 
 // 岗位：默认是「列表」（搜索 + 阶段 chip + 排序，宽屏列表 + 详情双栏，窄屏推入详情）；
 // 表格 / 看板 / 甘特 / 日历是多维表视图，各自记住筛选、分组、排序、字段（存在本机浏览器），收在同一条视图分段里。
@@ -44,32 +186,75 @@ export default function JobsPage() {
   const [ranking, setRanking] = useState(false);
   const [rankProgress, setRankProgress] = useState("");
   const [error, setError] = useState("");
-  const [acquisitionTasks, setAcquisitionTasks] = useState<JobAcquisitionTaskView[]>([]);
+  const [acquisitionTask, setAcquisitionTask] = useState<JobAcquisitionTaskView | null>(null);
+  const [acquisitionActiveCount, setAcquisitionActiveCount] = useState(0);
+  const [acqPollNonce, setAcqPollNonce] = useState(0);
+  const [dismissedAcqId, setDismissedAcqId] = useState<string>(() => readDismissedAcqId());
+  const dismissedAcqIdRef = useRef(dismissedAcqId);
+  const [launchOpen, setLaunchOpen] = useState(false);
+  const [launchNotice, setLaunchNotice] = useState("");
   const activeAcquisitionRef = useRef<Set<string>>(new Set());
 
+  // Poll every 3s only while a task is queued/running; once it reaches a terminal or
+  // waiting state, keep the final summary on screen and stop the timer. After a launch,
+  // allow two short follow-up polls in case the new task is not listed on the first read.
   useEffect(() => {
     let cancelled = false;
-    const poll = async () => {
+    let timer: number | undefined;
+    let lastHadActive = false;
+    const tick = async (followUpsLeft: number) => {
+      if (cancelled) return;
       try {
         const result = await careerOsApi.backgroundTasks({ kind: "job_acquisition", limit: 20 });
         if (cancelled) return;
-        const active = result.tasks.filter((task) => task.status === "queued" || task.status === "running");
-        setAcquisitionTasks(active);
-        const next = new Set(active.map((task) => task.task_id));
-        const had = activeAcquisitionRef.current.size > 0;
-        activeAcquisitionRef.current = next;
-        if (had && next.size === 0) void refreshAll();
+        const tasks = Array.isArray(result?.tasks) ? result.tasks : [];
+        const sorted = [...tasks].sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
+        const activeTasks = sorted.filter(isActiveAcquisitionTask);
+        const activeSet = new Set(activeTasks.map((task) => task.task_id));
+        const hadActive = activeAcquisitionRef.current.size > 0;
+        activeAcquisitionRef.current = activeSet;
+        if (hadActive && activeSet.size === 0) void refreshAll();
+        const picked = pickAcquisitionTask(sorted, dismissedAcqIdRef.current);
+        if (picked.clearDismissalFor) {
+          dismissedAcqIdRef.current = "";
+          try { window.localStorage.removeItem(ACQ_DISMISS_KEY); } catch { /* 忽略 */ }
+          setDismissedAcqId("");
+        }
+        setAcquisitionTask(picked.task);
+        setAcquisitionActiveCount(activeTasks.length);
+        lastHadActive = activeTasks.length > 0;
+        if (lastHadActive) {
+          timer = window.setTimeout(() => { void tick(0); }, 3000);
+        } else if (followUpsLeft > 0) {
+          timer = window.setTimeout(() => { void tick(followUpsLeft - 1); }, 1500);
+        }
       } catch {
-        // Jobs remain usable if the companion is offline.
+        // Jobs remain usable if the companion is offline. Keep polling if a task was active.
+        if (cancelled) return;
+        if (lastHadActive) {
+          timer = window.setTimeout(() => { void tick(0); }, 3000);
+        } else if (followUpsLeft > 0) {
+          timer = window.setTimeout(() => { void tick(followUpsLeft - 1); }, 1500);
+        }
       }
     };
-    void poll();
-    const timer = window.setInterval(() => { void poll(); }, 3000);
+    void tick(acqPollNonce > 0 ? 2 : 0);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, []);
+  }, [acqPollNonce]);
+
+  const dismissAcquisitionBanner = () => {
+    if (!acquisitionTask || isActiveAcquisitionTask(acquisitionTask)) return;
+    dismissedAcqIdRef.current = acquisitionTask.task_id;
+    setDismissedAcqId(acquisitionTask.task_id);
+    try {
+      window.localStorage.setItem(ACQ_DISMISS_KEY, acquisitionTask.task_id);
+    } catch {
+      // 忽略存储失败
+    }
+  };
 
   useEffect(() => {
     const saved = loadViews();
@@ -139,6 +324,15 @@ export default function JobsPage() {
     }
   };
 
+  const visibleAcquisitionTask = acquisitionTask
+    && (isActiveAcquisitionTask(acquisitionTask) || acquisitionTask.task_id !== dismissedAcqId)
+    ? acquisitionTask
+    : null;
+  const acqBannerMeta = visibleAcquisitionTask ? acquisitionBannerMeta(visibleAcquisitionTask) : null;
+  const acqBannerWarnings = visibleAcquisitionTask ? acquisitionTaskWarnings(visibleAcquisitionTask) : [];
+  const acqBannerCounts = visibleAcquisitionTask ? acquisitionTaskCounts(visibleAcquisitionTask) : "";
+  const acqBannerActive = visibleAcquisitionTask ? isActiveAcquisitionTask(visibleAcquisitionTask) : false;
+
   const active = jobs.filter((j) => j.status === "applied" || j.status === "test" || j.status === "interview").length;
   const header = ({ inkAdd }: { inkAdd: boolean }) => (
     <div className="flex flex-col gap-4">
@@ -158,20 +352,82 @@ export default function JobsPage() {
         <div className="jb-head-actions">
           {adding
             ? <button type="button" onClick={() => setAdding(false)} className="jb-text" data-testid="jobs-add-toggle">收起</button>
+            : null}
+          <button type="button" className="jb-secondary" data-testid="jobs-acquisition-launch" onClick={() => setLaunchOpen(true)}>
+            <Radar size={16} aria-hidden="true" />批量采集
+          </button>
+          {adding
+            ? null
             : <button type="button" onClick={() => setAdding(true)} className={inkAdd ? "jb-primary" : "jb-secondary"} data-testid="jobs-add-toggle"><Plus size={16} aria-hidden="true" />添加岗位</button>}
         </div>
       </header>
       <DisclosurePanel open={adding}><AddJob /></DisclosurePanel>
-      {acquisitionTasks.length > 0 && (
-        <div role="status" className="rounded-xl border border-[var(--ou-line)] bg-[var(--ou-surface)] px-3 py-2 text-[length:var(--ou-type-xs)] text-[var(--ou-text-secondary)]">
-          正在采集{acquisitionTasks[0].source_ids?.includes("shixiseng") ? "实习僧" : ""}：
-          {acquisitionTasks[0].keywords?.length ? `关键词 ${acquisitionTasks[0].keywords.join("、")}` : "岗位"}
-          {acquisitionTasks[0].location ? ` · ${acquisitionTasks[0].location}` : ""}
-          {" · "}
-          {acquisitionTasks[0].status === "queued" ? "排队中" : "采集中"}
-          {acquisitionTasks.length > 1 ? ` · ${acquisitionTasks.length} 个任务` : ""}
+      {launchNotice && (
+        <p
+          role="status"
+          data-testid="jobs-acquisition-launch-notice"
+          className="rounded-[var(--ou-radius-card)] bg-[var(--ou-tone-green-bg)] px-3 py-2 text-[length:var(--ou-type-xs)] text-[var(--ou-tone-green-text)]"
+        >
+          {launchNotice}
+        </p>
+      )}
+      {visibleAcquisitionTask && acqBannerMeta && (
+        <div
+          role="status"
+          data-testid="jobs-acquisition-banner"
+          data-task-status={visibleAcquisitionTask.status}
+          data-outcome-status={visibleAcquisitionTask.outcome_status ?? ""}
+          className="flex flex-col gap-1 rounded-[var(--ou-radius-card)] bg-[var(--ou-bg-control)] px-3 py-2 text-[length:var(--ou-type-xs)] text-[var(--ou-text-secondary)]"
+        >
+          <div className="flex flex-wrap items-start gap-x-2 gap-y-1">
+            <Pill tone={acqBannerMeta.tone}>{acqBannerMeta.label}</Pill>
+            <span className="min-w-0 flex-1">
+              {acqBannerMeta.headline}：{acquisitionSourceNames(visibleAcquisitionTask)}：
+              {visibleAcquisitionTask.keywords?.length ? `关键词 ${visibleAcquisitionTask.keywords.join("、")}` : "岗位"}
+              {visibleAcquisitionTask.location ? ` · ${visibleAcquisitionTask.location}` : ""}
+              {acqBannerActive && acquisitionActiveCount > 1 ? ` · 共 ${acquisitionActiveCount} 个进行中` : ""}
+              {acqBannerCounts ? ` · ${acqBannerCounts}` : ""}
+            </span>
+            {!acqBannerActive && (
+              <button
+                type="button"
+                className="jb-text"
+                data-size="sm"
+                data-testid="jobs-acquisition-dismiss"
+                aria-label="关闭采集提示"
+                onClick={dismissAcquisitionBanner}
+              >
+                关闭
+              </button>
+            )}
+          </div>
+          {visibleAcquisitionTask.error && (
+            <p className="text-[var(--ou-tone-red-text)]" data-testid="jobs-acquisition-error">
+              {visibleAcquisitionTask.error}
+            </p>
+          )}
+          {acqBannerMeta.hint && (
+            <p className="text-[var(--ou-text-secondary)]" data-testid="jobs-acquisition-hint">
+              {acqBannerMeta.hint}
+            </p>
+          )}
+          {acqBannerWarnings.length > 0 && (
+            <ul className="flex flex-col gap-0.5 text-[var(--ou-tone-yellow-text)]" data-testid="jobs-acquisition-warnings">
+              {acqBannerWarnings.map((warning) => (
+                <li key={warning}>· {warning}</li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
+      <AcquisitionLaunchDrawer
+        open={launchOpen}
+        onOpenChange={setLaunchOpen}
+        onLaunched={(message) => {
+          setLaunchNotice(message);
+          setAcqPollNonce((value) => value + 1);
+        }}
+      />
       <div className="jb-bar">
         <div className="jb-modes"><ModeTrack label="视图" value={mode} options={MODES} onChange={switchMode} testId="jobs-mode" /></div>
       </div>
