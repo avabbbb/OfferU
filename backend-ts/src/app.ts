@@ -94,8 +94,8 @@ function needsPairingDetail(host?: string): string {
 
 export function createApp(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
-  // Transparent L1 hot-memory cache for both SQLite (Node) and IndexedDB (Browser); skipped on stateless Worker.
-  if (deps.storage !== "none" && deps.store) {
+  // Transparent L1 hot-memory cache for SQLite (Node); skipped for IndexedDB (single source in BrowserDemoStore) and stateless Worker.
+  if (deps.storage !== "none" && deps.storage !== "indexeddb" && deps.store) {
     deps.store = withHotCache(deps.store);
   }
   if (deps.storage !== "none") {
