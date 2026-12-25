@@ -54,10 +54,21 @@ function isActiveAcquisitionTask(task: JobAcquisitionTaskView): boolean {
   return task.status === "queued" || task.status === "running";
 }
 
-function pickAcquisitionTask(tasks: JobAcquisitionTaskView[], activeTasks: JobAcquisitionTaskView[]): JobAcquisitionTaskView | null {
-  if (activeTasks.length > 0) return activeTasks[0];
-  const waiting = tasks.find((task) => task.status === "waiting_user_action" || task.outcome_status === "waiting_user_action");
-  return waiting ?? tasks[0] ?? null;
+function pickAcquisitionTask(
+  sortedTasks: JobAcquisitionTaskView[],
+  dismissedId: string,
+): { task: JobAcquisitionTaskView | null; clearDismissalFor?: string } {
+  const active = sortedTasks.find(isActiveAcquisitionTask);
+  if (active) {
+    return {
+      task: active,
+      clearDismissalFor: dismissedId && dismissedId === active.task_id ? active.task_id : undefined,
+    };
+  }
+  // Newest non-dismissed task wins: a stale waiting task must never hide a newer
+  // finished task, and a dismissed task must never mask another task's summary.
+  const task = sortedTasks.find((item) => item.task_id !== dismissedId) ?? null;
+  return { task };
 }
 
 function acquisitionSourceNames(task: JobAcquisitionTaskView): string {
@@ -203,13 +214,13 @@ export default function JobsPage() {
         const hadActive = activeAcquisitionRef.current.size > 0;
         activeAcquisitionRef.current = activeSet;
         if (hadActive && activeSet.size === 0) void refreshAll();
-        const picked = pickAcquisitionTask(sorted, activeTasks);
-        if (picked && isActiveAcquisitionTask(picked) && dismissedAcqIdRef.current === picked.task_id) {
+        const picked = pickAcquisitionTask(sorted, dismissedAcqIdRef.current);
+        if (picked.clearDismissalFor) {
           dismissedAcqIdRef.current = "";
           try { window.localStorage.removeItem(ACQ_DISMISS_KEY); } catch { /* 忽略 */ }
           setDismissedAcqId("");
         }
-        setAcquisitionTask(picked);
+        setAcquisitionTask(picked.task);
         setAcquisitionActiveCount(activeTasks.length);
         lastHadActive = activeTasks.length > 0;
         if (lastHadActive) {

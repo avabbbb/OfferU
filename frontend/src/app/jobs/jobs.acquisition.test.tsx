@@ -385,6 +385,116 @@ describe("/jobs acquisition launcher and progress banner", () => {
     expect(window.localStorage.getItem("offeru.jobs.acquisition.dismissed.v1")).toBeNull();
   });
 
+  it("prefers a newer terminal task over an older waiting_user_action task", async () => {
+    const olderWaiting = makeTask({
+      task_id: "task_wait_old",
+      status: "waiting_user_action",
+      outcome_status: "waiting_user_action",
+      source_ids: ["zhilian"],
+      keywords: ["前端实习"],
+      updated_at: "2026-12-25T09:00:00.000Z",
+      warnings: ["智联招聘因触发限流/验证已暂停采集，需要手动恢复采集后才能继续。"],
+    });
+    const newerCompleted = makeTask({
+      task_id: "task_done_new",
+      status: "completed",
+      outcome_status: "partial",
+      source_ids: ["beisen", "moka"],
+      keywords: ["AI产品经理"],
+      updated_at: "2026-12-25T10:00:00.000Z",
+      total_fetched: 7,
+      created_count: 5,
+      skipped_count: 2,
+      warnings: ["有 2 条岗位正文缺失或过短（<15 字），已跳过未入库。"],
+    });
+    apiMocks.backgroundTasks.mockResolvedValue({
+      tasks: [newerCompleted, olderWaiting],
+      has_pending: true,
+      pending_task_ids: [olderWaiting.task_id],
+      latest_notification_failure: null,
+    });
+    renderPage();
+    const banner = await screen.findByTestId("jobs-acquisition-banner");
+    expect(banner.getAttribute("data-task-status")).toBe("completed");
+    expect(banner.getAttribute("data-outcome-status")).toBe("partial");
+    expect(banner.textContent).toContain("部分完成");
+    expect(banner.textContent).toContain("采集部分完成：北森、Moka");
+    expect(banner.textContent).toContain("抓取 7 条 · 新增 5 条 · 跳过 2 条");
+    expect(banner.textContent).toContain("有 2 条岗位正文缺失或过短（<15 字），已跳过未入库。");
+    expect(banner.textContent).not.toContain("等待你处理");
+    expect(banner.textContent).not.toContain("智联招聘因触发限流");
+    expect(banner.textContent).not.toContain("实习僧");
+  });
+
+  it("does not let a previously dismissed waiting task hide a newer completed task", async () => {
+    window.localStorage.setItem("offeru.jobs.acquisition.dismissed.v1", "task_wait_masked");
+    const olderWaiting = makeTask({
+      task_id: "task_wait_masked",
+      status: "waiting_user_action",
+      outcome_status: "waiting_user_action",
+      source_ids: ["zhilian"],
+      updated_at: "2026-12-25T09:00:00.000Z",
+      warnings: ["旧任务的限流提示"],
+    });
+    const newerCompleted = makeTask({
+      task_id: "task_done_visible",
+      status: "completed",
+      outcome_status: "completed",
+      source_ids: ["feishu"],
+      keywords: ["产品经理"],
+      updated_at: "2026-12-25T10:00:00.000Z",
+      warnings: ["飞书招聘部分关键词无结果"],
+    });
+    apiMocks.backgroundTasks.mockResolvedValue({
+      tasks: [newerCompleted, olderWaiting],
+      has_pending: false,
+      pending_task_ids: [],
+      latest_notification_failure: null,
+    });
+    renderPage();
+    const banner = await screen.findByTestId("jobs-acquisition-banner");
+    expect(banner.getAttribute("data-task-status")).toBe("completed");
+    expect(banner.textContent).toContain("采集完成：飞书招聘");
+    expect(banner.textContent).toContain("飞书招聘部分关键词无结果");
+    expect(banner.textContent).not.toContain("旧任务的限流提示");
+    expect(banner.textContent).not.toContain("等待你处理");
+    expect(banner.textContent).not.toContain("实习僧");
+  });
+
+  it("still shows a newer waiting task over an older completed task", async () => {
+    const olderCompleted = makeTask({
+      task_id: "task_done_old",
+      status: "completed",
+      outcome_status: "completed",
+      source_ids: ["beisen"],
+      updated_at: "2026-12-25T09:00:00.000Z",
+      warnings: ["旧任务的完成提示"],
+    });
+    const newerWaiting = makeTask({
+      task_id: "task_wait_new",
+      status: "waiting_user_action",
+      outcome_status: "waiting_user_action",
+      source_ids: ["liepin"],
+      keywords: ["算法实习"],
+      updated_at: "2026-12-25T10:00:00.000Z",
+      warnings: ["猎聘因触发限流/验证已暂停采集，需要手动恢复采集后才能继续。"],
+    });
+    apiMocks.backgroundTasks.mockResolvedValue({
+      tasks: [newerWaiting, olderCompleted],
+      has_pending: true,
+      pending_task_ids: [newerWaiting.task_id],
+      latest_notification_failure: null,
+    });
+    renderPage();
+    const banner = await screen.findByTestId("jobs-acquisition-banner");
+    expect(banner.getAttribute("data-task-status")).toBe("waiting_user_action");
+    expect(banner.textContent).toContain("等待你处理");
+    expect(banner.textContent).toContain("采集已暂停：猎聘");
+    expect(banner.textContent).toContain("猎聘因触发限流/验证已暂停采集");
+    expect(banner.textContent).not.toContain("旧任务的完成提示");
+    expect(banner.textContent).not.toContain("实习僧");
+  });
+
   it("renders failed terminal tasks with the real error", async () => {
     const failed = makeTask({
       status: "failed",
