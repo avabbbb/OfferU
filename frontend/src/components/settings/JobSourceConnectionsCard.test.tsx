@@ -95,6 +95,7 @@ const INDUSTRIES = [
 function makeConfig(options: {
   consentAgreed?: boolean;
   bossHold?: boolean;
+  bossEnabled?: boolean;
   jdPendingBadgeOverride?: boolean;
 } = {}): AcquisitionConfig {
   const consentAgreed = Boolean(options.consentAgreed);
@@ -104,7 +105,7 @@ function makeConfig(options: {
     return {
       id,
       label,
-      enabled: id === "shixiseng" || id === "feishu" || (boss && options.bossHold === true),
+      enabled: id === "shixiseng" || id === "feishu" || (boss && (options.bossHold === true || options.bossEnabled === true)),
       default_enabled: !login,
       requires_login: login,
       ready: true,
@@ -280,6 +281,34 @@ describe("JobSourceConnectionsCard acquisition config", () => {
     fireEvent.click(zhilian);
     await waitFor(() => expect(apiMocks.setSource).toHaveBeenCalledWith("zhilian", true));
     expect(await screen.findByRole("alert")).toHaveTextContent("需先同意登录态采集条款");
+  });
+
+  it("allows disabling an already-enabled login board when consent is absent, but still blocks enabling it", async () => {
+    let current = makeConfig({ bossEnabled: true, consentAgreed: false });
+    apiMocks.config.mockImplementation(async () => current);
+    apiMocks.setSource.mockImplementation(async (id: string, enabled: boolean) => {
+      current = {
+        ...current,
+        sources: current.sources.map((source) => (source.id === id ? { ...source, enabled } : source)),
+      };
+      return { ok: true };
+    });
+    renderCard();
+    const boss = (await screen.findByTestId("acq-source-toggle-boss")) as HTMLButtonElement;
+    expect(boss.getAttribute("aria-checked")).toBe("true");
+    expect(boss.disabled).toBe(false);
+    const row = screen.getByTestId("acq-source-row-boss");
+    expect(within(row).getByText(/可关闭该来源/)).toBeTruthy();
+
+    fireEvent.click(boss);
+    await waitFor(() => expect(apiMocks.setSource).toHaveBeenCalledWith("boss", false));
+    await waitFor(() => expect(boss.getAttribute("aria-checked")).toBe("false"));
+    expect(await screen.findByText("BOSS 直聘已关闭")).toBeTruthy();
+    expect(boss.disabled).toBe(true);
+
+    fireEvent.click(boss);
+    expect(apiMocks.setSource).toHaveBeenCalledTimes(1);
+    expect(within(screen.getByTestId("acq-source-row-boss")).getByText(/需先同意登录态采集条款/)).toBeTruthy();
   });
 
   it("saves preferred industries and cross-industry expansion immediately", async () => {

@@ -210,7 +210,9 @@ export function JobSourceConnectionsCard() {
   };
 
   const toggleSource = async (source: AcquisitionConfigSource, enabled: boolean) => {
-    if (config && isLoginBlocked(source, config)) {
+    // Consent gates enabling a login board; turning an already-enabled board off must
+    // always work (e.g. after consent is withdrawn/expired or enabled via env override).
+    if (enabled && config && isLoginBlocked(source, config)) {
       setAcqNotice("");
       setAcqError("需先同意登录态采集条款");
       return;
@@ -417,7 +419,11 @@ export function JobSourceConnectionsCard() {
                               </span>
                             )}
                             {loginBlocked && (
-                              <span className="block">需先同意登录态采集条款后才能开启该来源。</span>
+                              <span className="block">
+                                {source.enabled
+                                  ? "登录态采集条款未同意或已失效；可关闭该来源，重新开启前需先同意条款。"
+                                  : "需先同意登录态采集条款后才能开启该来源。"}
+                              </span>
                             )}
                             {(showQuota || source.manual_resume_required || loginBlocked) && (
                               <span className="flex flex-wrap items-center gap-2 pt-0.5">
