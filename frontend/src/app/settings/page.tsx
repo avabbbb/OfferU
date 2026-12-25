@@ -35,7 +35,7 @@ import {
   UserRound,
   Wand2,
 } from "lucide-react";
-import { isLocalLlm, maskKey, normalizeProviderId } from "@offeru/core";
+import { isLocalLlm, maskKey, normalizeProviderId, PROVIDER_PRESETS, type LlmProviderPreset } from "@offeru/core";
 import { displayNameForModel, formatModelTitle, initialDisplayName, isSameModelIdentity, providerIdForNewConfig } from "@/components/settings/modelConfigIdentity";
 import {
   dataSafetyApi,
@@ -189,6 +189,7 @@ interface SettingsConfigPayload {
   agent_default_permission_mode?: "read_only" | "edit" | "full";
   llm_fallback_to_agent?: boolean;
   provider_presets?: ProviderPreset[];
+  quick_presets?: LlmProviderPreset[];
 
   active_llm_summary?: {
     provider_id: string;
@@ -1176,6 +1177,26 @@ export default function SettingsPage() {
     setApiSaveError("");
   };
 
+  const applyQuickPreset = (preset: LlmProviderPreset) => {
+    const defaultModel = preset.tiers?.fast || preset.models?.[0]?.id || "";
+    setFormProviderChoice("openai-compatible");
+    setFormBaseUrl(preset.default_base_url || "");
+    setFormCustomModel(defaultModel);
+    setFormCustomServiceName(preset.name || defaultModel);
+    setFormErrors({});
+    setEditorTestError("");
+  };
+
+  const quickPresets = useMemo(() => {
+    const source = Array.isArray(config?.quick_presets) && config.quick_presets.length
+      ? config.quick_presets
+      : PROVIDER_PRESETS;
+    const preferredOrder = ["opencode-go", "deepseek", "openai", "gemini", "ollama"];
+    const byId = new Map(source.filter((preset) => preset.id !== "custom" && preset.default_base_url).map((preset) => [preset.id, preset]));
+    const picked = preferredOrder.map((id) => byId.get(id)).filter((preset): preset is LlmProviderPreset => Boolean(preset));
+    return picked.length ? picked : [...byId.values()].slice(0, 5);
+  }, [config?.quick_presets]);
+
   const openCreateEditor = () => {
     const defaultPreset = providerPresets[0];
     if (!defaultPreset) return;
@@ -1637,6 +1658,24 @@ export default function SettingsPage() {
         }
       >
         <div className="mt-5 flex flex-col gap-4">
+          {!editingConfigId && quickPresets.length > 0 && (
+            <div className="flex flex-col gap-2" data-testid="llm-quick-presets">
+              <span className="text-xs font-medium text-[var(--ou-text-secondary)]">快捷预设（点击自动填入）</span>
+              <div className="flex flex-wrap gap-1.5">
+                {quickPresets.map((preset) => (
+                  <Button
+                    key={preset.id}
+                    variant={formBaseUrl === preset.default_base_url ? "primary" : "secondary"}
+                    size="sm"
+                    data-testid={`quick-preset-${preset.id}`}
+                    onClick={() => applyQuickPreset(preset)}
+                  >
+                    {preset.name}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
           <Field label="接口地址" error={formErrors.base_url}>
             {(id) => <Input id={id} value={formBaseUrl} onChange={(event) => setFormBaseUrl(event.target.value)} placeholder="https://你的服务地址/v1" type="url" autoComplete="off" spellCheck={false} aria-invalid={Boolean(formErrors.base_url)} />}
           </Field>

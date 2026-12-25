@@ -281,6 +281,31 @@ describe("companion detection and loopback apiBase continuity", () => {
       globalThis.fetch = prevFetch;
     }
   });
+
+  it("LOCAL_WEB=false standard builds still route to same-origin SQLite when companion probe succeeds and keep :8766 when probe fails", async () => {
+    vi.resetModules();
+    vi.stubEnv("VITE_OFFERU_MODE", "");
+    try {
+      const modeMod = await import("@/lib/local/mode");
+      const apiBaseMod = await import("@/lib/apiBase");
+      const liteMod = await import("@/lib/liteSession");
+
+      expect(modeMod.LOCAL_WEB).toBe(false);
+      modeMod.setCompanionServedRuntime(false);
+      expect(apiBaseMod.resolveApiBase()).toBe("http://127.0.0.1:8766");
+      expect(liteMod.isLiteRuntime()).toBe(false);
+
+      modeMod.setCompanionServedRuntime(true);
+      expect(modeMod.isCompanionServedRuntime()).toBe(true);
+      expect(modeMod.isLocalWebRuntime()).toBe(false);
+      expect(apiBaseMod.resolveApiBase()).toBe("");
+      expect(liteMod.isLiteRuntime()).toBe(true);
+      modeMod.setCompanionServedRuntime(false);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
 });
 
 describe("model fetch from the page", () => {

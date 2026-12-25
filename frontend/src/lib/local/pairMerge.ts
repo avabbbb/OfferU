@@ -274,6 +274,7 @@ const STRIP_KEYS = new Set([
   "updated_at",
   "label",
   "applied_resume_id",
+  "source_resume_id",
   "previous_job_id",
   "also_seen_on",
   "sample_pack",

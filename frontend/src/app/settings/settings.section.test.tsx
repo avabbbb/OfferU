@@ -491,4 +491,17 @@ describe("Settings A07 / A09 / A13 regressions", () => {
     renderSettings("/settings?section=models");
     expect(screen.queryByTestId("llm-transport-mode")).toBeNull();
   });
+
+  it("A08: clicking OpenCode Go quick preset fills URL, model, and openai-compatible protocol", async () => {
+    renderSettings("/settings?section=models");
+    fireEvent.click(await screen.findByRole("button", { name: /添加模型服务/ }));
+    const presetBtn = await screen.findByTestId("quick-preset-opencode-go");
+    expect(presetBtn).toHaveTextContent("OpenCode Go");
+    fireEvent.click(presetBtn);
+
+    expect(screen.getByLabelText("接口地址")).toHaveValue("https://opencode.ai/inference/go/openai/v1");
+    expect(screen.getByLabelText("选择模型")).toHaveValue("deepseek-v4.1-flash");
+    fireEvent.click(screen.getByRole("button", { name: /接口协议与显示名称/ }));
+    expect(screen.getByLabelText("显示名称")).toHaveValue("OpenCode Go");
+  });
 });

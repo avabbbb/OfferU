@@ -278,13 +278,26 @@ export class BrowserDemoStore implements CoreStore {
       this.applyLoaded(saved);
       return;
     }
-    const init: PersistedDemoState = {
-      ...this.initialState(),
-      storageRevision: 0,
-      lastWriterId: this.writerId,
+    const seedOrAdopt = async () => {
+      const again = await this.storage.getItem<PersistedDemoState>(STATE_KEY);
+      if (isValidState(again)) {
+        this.applyLoaded(again);
+        return;
+      }
+      const init: PersistedDemoState = {
+        ...this.initialState(),
+        storageRevision: 0,
+        lastWriterId: this.writerId,
+      };
+      this.applyLoaded(init);
+      await this.storage.setItem(STATE_KEY, cloneEnvelope(init));
     };
-    this.applyLoaded(init);
-    await this.storage.setItem(STATE_KEY, cloneEnvelope(init));
+    const lockManager = getLockManager();
+    if (lockManager) {
+      await lockManager.request(`offeru-idb:${this.database}`, seedOrAdopt);
+    } else {
+      await seedOrAdopt();
+    }
   }
 
   /** Reload latest state from IndexedDB and always bump version/epoch so derived caches invalidate. */

@@ -262,13 +262,14 @@ export function promptWithContext(goal: string, contextMessages: Array<{ role: s
  * 每轮结束时的上下文用量（前端用量环读它）。窗口和压缩线用这次 Run 真实的（按模型 / 设置算出的）窗口，
  * 不是固定 256K；没有服务端 usage 时按和压缩同一口径估算：系统提示词 + 工具说明 + 消息（中文按 0.7 token / 字）。
  */
-function contextUsage(event: Extract<LoopEvent, { type: "turn_end" }>, contextWindow = CONTEXT_WINDOW_TOKENS): Json {
+function contextUsage(event: Extract<LoopEvent, { type: "turn_end" }>, contextWindow = CONTEXT_WINDOW_TOKENS): Json | null {
   const window = event.windowTokens ?? contextWindow;
   const compactAt = event.compactAt ?? window - compactionPolicyFor(window).reserveTokens;
   const usage = event.usage;
-  if (usage && usage.input_tokens > 0 && !usage.estimated) {
+  if (usage && (usage.input_tokens > 0 || usage.output_tokens > 0) && !usage.estimated) {
     return { used: usage.input_tokens + usage.output_tokens, window, compact_at: compactAt, estimated: false };
   }
+  if (event.failed) return null;
   const used = Math.max(1, (event.fixedTokens ?? 0) + estimateMessages(event.messages));
   return { used, window, compact_at: compactAt, estimated: true };
 }
@@ -1446,8 +1447,10 @@ export class AgentHost {
               return persistWorkerEvent("runtime.agent_started", {}, "kernel.agent_start");
             case "turn_start":
               return persistWorkerEvent("runtime.turn_started", {}, "kernel.turn_start");
-            case "turn_end":
-              return persistWorkerEvent("runtime.turn_completed", { context_usage: contextUsage(event, contextWindow) }, "kernel.turn_end");
+            case "turn_end": {
+              const usagePayload = contextUsage(event, contextWindow);
+              return persistWorkerEvent("runtime.turn_completed", usagePayload ? { context_usage: usagePayload } : {}, "kernel.turn_end");
+            }
             case "agent_end":
               return persistWorkerEvent("runtime.agent_settled", {}, "kernel.agent_end");
             case "stream_retry":
