@@ -200,20 +200,24 @@ export function GroundedResume({ job, docs }: { job: Job; docs: Doc[] }) {
 }
 
 export type QuestionDetail = { question: string; source?: string; evidence_jd: string | null; memory_ids: number[]; memory_titles?: string[] };
-type NoteDoc = Doc & { interview_questions?: QuestionDetail[] };
+export type ResumeQuestionItem = { claim: string; kind?: string; question: string; metric_family?: string };
+type NoteDoc = Doc & { interview_questions?: QuestionDetail[]; resume_questions?: ResumeQuestionItem[] };
 
 /** 岗位下最新一份「面试题」笔记（带 interview_questions 的 note）。 */
 export function interviewNoteOf(docs: Doc[]): NoteDoc | undefined {
   return [...docs].filter((d) => d.kind === "note" && Array.isArray((d as NoteDoc).interview_questions)).sort((a, b) => b.id - a.id)[0] as NoteDoc | undefined;
 }
 
-/** 三道题的笔记正文（Markdown），证据逐题写明。 */
-export function questionsMarkdown(items: QuestionDetail[]): string {
-  return items.map((q, i) => [
+/** 三道题的笔记正文（Markdown），证据逐题写明；可选简历深挖题一并写入。 */
+export function questionsMarkdown(items: QuestionDetail[], resumeQuestions: ResumeQuestionItem[] = []): string {
+  const questionLines = items.map((q, i) => [
     `${i + 1}. ${q.question}`,
     `   - JD 原文：${q.evidence_jd ?? "（没有对应的 JD 原文）"}`,
     `   - 可用经历：${q.memory_titles?.length ? q.memory_titles.join("、") : q.memory_ids.length ? q.memory_ids.map((id) => `记忆 #${id}`).join("、") : "（档案里还没有，面试前补）"}`,
   ].join("\n")).join("\n");
+  if (!resumeQuestions.length) return questionLines;
+  const resumeLines = resumeQuestions.map((q, i) => `${i + 1}. ${q.question}\n   - 简历原句：${q.claim}`).join("\n");
+  return `${questionLines}\n\n## 简历深挖题\n${resumeLines}`;
 }
 
 export function InterviewPrep({ job, docs }: { job: Job; docs: Doc[] }) {
@@ -221,16 +225,18 @@ export function InterviewPrep({ job, docs }: { job: Job; docs: Doc[] }) {
   const [err, setErr] = useState("");
   const note = interviewNoteOf(docs);
   const items = note?.interview_questions ?? [];
+  const resumeQuestions = note?.resume_questions ?? [];
   const run = async () => {
     setBusy(true); setErr("");
     try {
-      const plan = await tool<{ likely_questions_detail?: QuestionDetail[] }>("prepare_interview", { job_id: job.id });
+      const plan = await tool<{ likely_questions_detail?: QuestionDetail[]; resume_questions?: ResumeQuestionItem[] }>("prepare_interview", { job_id: job.id });
       const top = (plan.likely_questions_detail ?? []).slice(0, 3);
       if (!top.length) throw new Error("没出题：先评估岗位或贴好 JD");
+      const resume = Array.isArray(plan.resume_questions) ? plan.resume_questions : [];
       await write("save", {
         type: "doc",
         ...(note ? { id: note.id } : {}),
-        data: { kind: "note", job_id: job.id, title: `面试题（${top.length} 道）`, body: questionsMarkdown(top), interview_questions: top },
+        data: { kind: "note", job_id: job.id, title: `面试题（${top.length} 道）`, body: questionsMarkdown(top, resume), interview_questions: top, resume_questions: resume },
       });
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -251,6 +257,19 @@ export function InterviewPrep({ job, docs }: { job: Job; docs: Doc[] }) {
           ))}
         </ol>
       ) : <p>还没出题。按评估报告和 JD 出 3 道，每道题写明对应的 JD 原文和你能讲的经历，存到这个岗位的材料里。</p>}
+      {resumeQuestions.length > 0 && (
+        <div className="jb-block" data-testid="job-resume-questions">
+          <h4 className="jb-subhead">简历深挖题</h4>
+          <ol className="jb-list" aria-label="简历深挖题">
+            {resumeQuestions.map((q, index) => (
+              <li key={index}>
+                {q.question}
+                <span className="jb-list-note">简历原句：{q.claim}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
       <div className="jb-actions">
         <button type="button" className="jb-text" disabled={busy} onClick={() => void run()} data-testid="job-interview-generate">
           {busy ? "正在出题…" : items.length ? "重新出题" : "出 3 道面试题"}

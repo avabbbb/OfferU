@@ -10,12 +10,14 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowRight, Mic, Plus, Square, Trash2, Upload, X } from "lucide-react";
+import { ArrowRight, Mic, Plus, Sparkles, Square, Trash2, Upload, X } from "lucide-react";
 import { motion } from "framer-motion";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { DatePicker } from "@/components/ui";
 import { Disclosure, Reveal, SPRING, Segmented } from "../kit";
 import { safeClientErrorMessage } from "@/lib/safe-error";
+import { careerOsApi, type InterviewDebriefView } from "@/lib/api";
+import { useTool, type Memory } from "@/lib/core";
 import {
   createReview,
   deleteReview,
@@ -304,7 +306,154 @@ function Editor({ review, onChange, onDelete }: { review: InterviewReview; onCha
         <Field label="整体感受" value={review.summary} onChange={(v) => set("summary", v)} placeholder="这一轮整体怎么样，下次最想改的一件事" className="mt-2" />
         <SaveToMemory review={review} />
       </section>
+
+      <DebriefPanel reviewId={review.id} />
     </article>
+  );
+}
+
+/** 四维深度复盘：表达短板 / 证据缺口 / 真实能力差距 / 外部因素 + 待确认事实一键入档。 */
+function DebriefPanel({ reviewId }: { reviewId: number }) {
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const [result, setResult] = useState<InterviewDebriefView | null>(null);
+  const [confirmed, setConfirmed] = useState<Set<number>>(new Set());
+  const { data: memoryData, mutate: mutateMemories } = useTool<{ items: Memory[] }>("list", { type: "memory", full: true, limit: 500 });
+  const memories = memoryData?.items ?? [];
+
+  useEffect(() => {
+    setResult(null);
+    setConfirmed(new Set());
+    setError("");
+    setFeedback("");
+  }, [reviewId]);
+
+  const runDebrief = async () => {
+    setBusy(true);
+    setError("");
+    setFeedback("");
+    try {
+      const next = await careerOsApi.debriefEvolve(reviewId);
+      setResult(next);
+      setFeedback("四维复盘已生成；待确认事实仍需你点头后才会进入档案。");
+    } catch (cause) {
+      setError(safeClientErrorMessage(cause, "四维复盘失败"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmFact = async (id: number) => {
+    setConfirming(id);
+    setError("");
+    try {
+      await careerOsApi.confirmMemory(id);
+      setConfirmed((prev) => new Set(prev).add(id));
+      setFeedback(`已确认事实 #${id} 进入档案（可撤销）。`);
+      void mutateMemories();
+    } catch (cause) {
+      setError(safeClientErrorMessage(cause, "确认事实失败"));
+    } finally {
+      setConfirming(null);
+    }
+  };
+
+  return (
+    <section className="iv-card mt-8 space-y-4" data-testid="review-debrief-panel">
+      <div className="iv-row">
+        <div className="min-w-0">
+          <h2 className="iv-h3">四维深度复盘</h2>
+          <p className="iv-muted mt-1">把这一场面试按表达短板、证据缺口、真实能力差距、外部因素四类拆开，并把可用的新事实挂成待确认草稿。</p>
+        </div>
+        <button type="button" className="iv-primary shrink-0" disabled={busy} onClick={() => void runDebrief()} data-testid="review-debrief-run">
+          <Sparkles size={15} aria-hidden="true" />
+          {busy ? "正在复盘…" : result ? "重新四维复盘" : "一键四维复盘"}
+        </button>
+      </div>
+      {error && <p role="alert" className="iv-alert">{error}</p>}
+      {feedback && <p role="status" className="iv-muted text-[length:var(--ou-type-sm)]">{feedback}</p>}
+      {result && (
+        <div className="space-y-4" data-testid="review-debrief-result">
+          <div className="grid gap-3 md:grid-cols-2">
+            <section className="iv-card-flat space-y-2 p-3" data-testid="debrief-expression-gaps">
+              <h3 className="iv-h3">表达短板</h3>
+              {result.expression_gaps.length ? result.expression_gaps.map((gap, index) => (
+                <div key={`${gap.topic}-${index}`} className="space-y-0.5 text-[length:var(--ou-type-sm)]">
+                  <p className="font-medium text-[var(--ou-text-primary)]">{gap.topic}</p>
+                  <p className="text-[var(--ou-text-secondary)]">{gap.observation}</p>
+                  <p className="iv-meta">练法：{gap.drill}</p>
+                </div>
+              )) : <p className="iv-meta">本轮没有明显表达短板。</p>}
+            </section>
+            <section className="iv-card-flat space-y-2 p-3" data-testid="debrief-evidence-gaps">
+              <h3 className="iv-h3">证据缺口</h3>
+              {result.evidence_gaps.length ? result.evidence_gaps.map((gap, index) => (
+                <div key={`${gap.requirement}-${index}`} className="space-y-0.5 text-[length:var(--ou-type-sm)]">
+                  <p className="font-medium text-[var(--ou-text-primary)]">{gap.requirement}</p>
+                  <p className="text-[var(--ou-text-secondary)]">{gap.missing_proof}</p>
+                  <p className="iv-meta">追问：{gap.question_for_candidate}</p>
+                </div>
+              )) : <p className="iv-meta">本轮没有新的证据缺口。</p>}
+            </section>
+            <section className="iv-card-flat space-y-2 p-3" data-testid="debrief-skill-gaps">
+              <h3 className="iv-h3">真实能力差距</h3>
+              {result.skill_gaps.length ? result.skill_gaps.map((gap, index) => (
+                <div key={`${gap.skill}-${index}`} className="space-y-0.5 text-[length:var(--ou-type-sm)]">
+                  <p className="font-medium text-[var(--ou-text-primary)]">{gap.skill} <span className="iv-meta">{gap.severity === "high" ? "高优先" : "常规"}</span></p>
+                  <p className="text-[var(--ou-text-secondary)]">{gap.learning_action}</p>
+                </div>
+              )) : <p className="iv-meta">本轮没有识别出真实能力差距。</p>}
+            </section>
+            <section className="iv-card-flat space-y-2 p-3" data-testid="debrief-external-factors">
+              <h3 className="iv-h3">外部因素</h3>
+              {result.external_factors.length ? (
+                <ul className="list-disc space-y-1 pl-5 text-[length:var(--ou-type-sm)] text-[var(--ou-text-secondary)]">
+                  {result.external_factors.map((factor, index) => <li key={index}>{factor}</li>)}
+                </ul>
+              ) : <p className="iv-meta">本轮没有外部招聘因素记录。</p>}
+            </section>
+          </div>
+
+          {result.added_learning_tasks.length > 0 && (
+            <section className="iv-card-flat space-y-1 p-3" data-testid="debrief-learning-tasks">
+              <h3 className="iv-h3">已加入职业目标的学习任务</h3>
+              <ul className="list-disc space-y-1 pl-5 text-[length:var(--ou-type-sm)] text-[var(--ou-text-secondary)]">
+                {result.added_learning_tasks.map((task, index) => <li key={index}>{task}</li>)}
+              </ul>
+            </section>
+          )}
+
+          {result.proposed_fact_memory_ids.length > 0 && (
+            <section className="iv-card-flat space-y-2 p-3" data-testid="debrief-candidate-facts">
+              <h3 className="iv-h3">待确认事实（确认后才进档案）</h3>
+              <ul className="space-y-2">
+                {result.proposed_fact_memory_ids.map((id) => {
+                  const memory = memories.find((item) => item.id === id);
+                  const done = confirmed.has(id);
+                  return (
+                    <li key={id} className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[length:var(--ou-type-sm)] font-medium text-[var(--ou-text-primary)]">{memory?.title || `候选事实 #${id}`}</p>
+                        {memory?.body && <p className="iv-muted text-[length:var(--ou-type-xs)]">{memory.body}</p>}
+                      </div>
+                      {done ? (
+                        <span className="iv-meta shrink-0">已确认</span>
+                      ) : (
+                        <button type="button" className="iv-secondary shrink-0" disabled={confirming !== null} onClick={() => void confirmFact(id)} data-testid={`debrief-confirm-${id}`}>
+                          {confirming === id ? "确认中…" : "确认写入档案"}
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 

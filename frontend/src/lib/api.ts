@@ -1224,6 +1224,19 @@ export const careerOsApi = {
   memoryLayers: () => request<LayeredMemorySummary>("/api/agent/memory/layers"),
   promoteMemory: (id: number) =>
     request<{ record: Record<string, unknown>; change_id: number | null }>(`/api/agent/memory/${id}/promote`, { method: "POST" }),
+  confirmMemory: (
+    id: number,
+    input: { title?: string; body?: string; start?: string; end?: string; mode?: string; promote_global?: boolean } = {},
+  ) =>
+    request<{ record: Record<string, unknown>; change_id: number | null }>(`/api/agent/memories/${id}/confirm-fact`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  debriefEvolve: (id: number) =>
+    request<InterviewDebriefView>(`/api/agent/interviews/${id}/debrief-evolve`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
   panels: (tag?: string, panelId?: number) => {
     const query = buildQuery({ tag, panel_id: panelId });
     return request<{ panels: EvaluatedDynamicPanel[] }>(query ? `/api/agent/panels?${query}` : "/api/agent/panels");
@@ -1459,6 +1472,18 @@ export const careerOsApi = {
       body: JSON.stringify({ action_ids: actionIds }),
     }),
 };
+
+export interface InterviewDebriefView {
+  review_id: number;
+  job_id: number | null;
+  expression_gaps: Array<{ topic: string; observation: string; drill: string }>;
+  evidence_gaps: Array<{ requirement: string; missing_proof: string; question_for_candidate: string }>;
+  skill_gaps: Array<{ skill: string; severity: "high" | "normal"; learning_action: string }>;
+  external_factors: string[];
+  proposed_fact_memory_ids: number[];
+  added_learning_tasks: string[];
+  executor: string;
+}
 
 export interface ProductDreamActionView {
   id: string;

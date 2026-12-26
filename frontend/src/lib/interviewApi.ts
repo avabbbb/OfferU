@@ -296,8 +296,10 @@ export interface AIInterviewAnswerResult {
   completed?: boolean;
   report?: AIInterviewReport;
   adaptive_follow_up?: {
+    triggered: boolean;
     required: boolean;
     reason: string;
+    question: string;
     evidence_refs: string[];
   } | null;
 }
