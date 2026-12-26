@@ -544,9 +544,10 @@ describe("Hark+ Career OS core & HTTP routes", () => {
 
     // 4. P4 Career Vault: lossless export -> edit -> import + sub-second base_hash conflict guard
     const vaultExp = await (await app.request("/api/data/vault/export")).json() as { files: Array<{ path: string; content: string }> };
-    const b1File = vaultExp.files.find((f) => f.path.includes(`/${b1.record.id}-`) && f.path.endsWith("/job.md"))!;
+    const b1File = vaultExp.files.find((f) => f.path.endsWith("/岗位.md") && f.content.includes("字节跳动") && f.content.includes("AI Agent 产品实习生"))!;
     expect(b1File).toBeTruthy();
-    const edited = b1File.content.replace('status: "saved"', 'status: "applied"');
+    expect(b1File.content).toContain("base_hash:");
+    const edited = b1File.content.replace(/^status: saved$/m, "status: applied");
     const agentVaultImp = await app.request("/api/data/vault/import", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-offeru-actor": "Agent" },
@@ -561,7 +562,7 @@ describe("Hark+ Career OS core & HTTP routes", () => {
     expect(userVaultImp.updated_records).toBe(1);
     expect((await store.get("job", b1.record.id))?.status).toBe("applied");
     // Re-importing the stale b1File with another edit MUST trigger base_hash conflict protection!
-    const staleEdit = b1File.content.replace('status: "saved"', 'status: "closed"');
+    const staleEdit = b1File.content.replace(/^status: saved$/m, "status: closed");
     const conflictRes = await (await app.request("/api/data/vault/import", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -674,10 +675,11 @@ describe("Hark+ Career OS core & HTTP routes", () => {
       data: { kind: "project", title: "可清空正文测试", body: "旧正文内容", job_id: jobForDraft.record.id, confirmed: true },
     }, ctx);
     const vaultExp = await (await app.request("/api/data/vault/export")).json() as { files: Array<{ path: string; content: string }> };
-    const memFile = vaultExp.files.find((f) => f.path.startsWith(`Memory/project-${memWithJob.record.id}-`))!;
+    const memFile = vaultExp.files.find((f) => f.path.startsWith("记忆/") && f.content.includes("可清空正文测试"))!;
     expect(memFile).toBeTruthy();
     const clearedFile = memFile.content
-      .replace(`job_id: ${jobForDraft.record.id}`, "job_id: null")
+      .replace(/^job: .*\n/m, "")
+      .replace(/^job_uid: .*\n/m, "")
       .replace("旧正文内容", "");
     const impClear = await (await app.request("/api/data/vault/import", {
       method: "POST",

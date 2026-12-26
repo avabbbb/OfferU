@@ -3,9 +3,97 @@
 // from Job Project Memory (job_id !== null, scoped to one role, promotable to global),
 // with provenance tracking (source / quote / said_at / confirmed) and conflict detection.
 
-import { MEMORY_KIND, label } from "../labels";
-import { saveRecord } from "../operations";
+import { MEMORY_KIND, USER_ACTOR, label } from "../labels";
+import { saveRecord, saveRecordInTx } from "../operations";
 import { CoreError, type CoreContext, type CoreStore, type MemoryKind, type StoredRecord } from "../types";
+
+export type ConfirmableFactMemoryLike = {
+  kind?: string;
+  tags?: readonly string[];
+  source?: string | null;
+};
+
+const NON_FACT_MEMORY_KINDS = new Set(["preference", "practice", "hypothesis", "inference"]);
+
+/**
+ * Whether a memory may be confirmed as a career fact. Permissive structural signature:
+ * accepts StoredRecord, frontend Memory, and AgentMemoryPanelItem without casts.
+ */
+export function isConfirmableFactMemory(memory: ConfirmableFactMemoryLike | null | undefined): boolean;
+export function isConfirmableFactMemory(memory: object | null | undefined): boolean;
+export function isConfirmableFactMemory(memory: object | null | undefined): boolean {
+  if (!memory) return false;
+  const candidate = memory as ConfirmableFactMemoryLike;
+  if (NON_FACT_MEMORY_KINDS.has(String(candidate.kind ?? ""))) return false;
+  if (String(candidate.source ?? "") === "mock_interview") return false;
+  const tags = candidate.tags;
+  if (tags && Array.from(tags).some((tag) => String(tag).toLowerCase() === "practice")) return false;
+  return true;
+}
+
+const DEBRIEF_FACT_SUFFIX = /\s*（源自面试复盘 #\d+，待本人核实确认）\s*/g;
+
+export function stripDebriefFactSuffix(body: string): string {
+  return String(body ?? "").replace(DEBRIEF_FACT_SUFFIX, "").trim();
+}
+
+export interface SaveAndConfirmMemoryInput {
+  id: number;
+  title?: string;
+  body?: string;
+  start?: string;
+  end?: string;
+  mode?: string;
+  promote_global?: boolean;
+}
+
+/**
+ * User-only atomic memory confirmation: edits + confirmed=true (+ optional promote_global)
+ * commit in ONE transaction and ONE undoable change row. Existing job_id is preserved
+ * unless promote_global is true.
+ */
+export async function saveAndConfirmMemory(
+  store: CoreStore,
+  input: SaveAndConfirmMemoryInput,
+  ctx: CoreContext,
+): Promise<{ record: StoredRecord; change_id: number | null }> {
+  if (ctx.actor !== USER_ACTOR) {
+    throw new CoreError("只有用户本人能确认新事实写入长期档案。", "forbidden");
+  }
+  const id = Number(input.id);
+  if (!Number.isSafeInteger(id) || id <= 0) throw new CoreError("memory 需要正整数 id", "invalid");
+  let saved: { record: StoredRecord; change_id: number | null } = { record: null as unknown as StoredRecord, change_id: null };
+  await store.transaction(async () => {
+    const existing = await store.get("memory", id);
+    if (!existing) throw new CoreError(`记忆 #${id} 不存在`, "not_found");
+    if (!isConfirmableFactMemory(existing)) {
+      throw new CoreError("模拟面试练习回答、推断或偏好记录不能直接确认为职业事实。", "forbidden");
+    }
+    const data: Record<string, unknown> = { confirmed: true };
+    if (input.title !== undefined) {
+      if (typeof input.title !== "string") throw new CoreError("title 必须是字符串", "invalid");
+      data.title = input.title;
+    }
+    if (input.body !== undefined) {
+      if (typeof input.body !== "string") throw new CoreError("body 必须是字符串", "invalid");
+      data.body = stripDebriefFactSuffix(input.body);
+    } else {
+      const currentBody = String(existing.body ?? "");
+      const cleaned = stripDebriefFactSuffix(currentBody);
+      if (cleaned !== currentBody) data.body = cleaned;
+    }
+    for (const field of ["start", "end", "mode"] as const) {
+      const value = input[field];
+      if (value === undefined) continue;
+      if (typeof value !== "string") throw new CoreError(`${field} 必须是字符串`, "invalid");
+      data[field] = value;
+    }
+    if (input.promote_global === true) data.job_id = null;
+    const result = await saveRecordInTx(store, { type: "memory", id, data }, ctx);
+    saved = { record: result.record, change_id: result.change_id ?? null };
+  });
+  return saved;
+}
 
 export interface MemoryConflictHint {
   id: string;
@@ -268,6 +356,7 @@ export function selectMemorySupplementIds(
   activeJobId: number | null,
   queryTexts: readonly string[],
   maxExtra = 12,
+  includeUnconfirmed = false,
 ): { idsKey: string; records: StoredRecord[] } {
   if (!memories.length) return { idsKey: "", records: [] };
   const index = getMemoryInvertedIndex(memories);
@@ -317,6 +406,7 @@ export function selectMemorySupplementIds(
     scores[idx] = 0; // Reset scratch buffer immediately
     const m = index.sorted[idx];
     if (shownMemoryIds.has(m.id)) continue;
+    if (!includeUnconfirmed && m.confirmed === false) continue;
     candidates.push({ idx, score: sc + (m.confirmed !== false ? 0.5 : 0) });
   }
   if (!candidates.length) return { idsKey: "", records: [] };
@@ -361,10 +451,17 @@ export async function hierarchicalMemoryIndex(
   maxLines = 60,
   maxChars = 3200,
   queryTexts?: readonly string[],
+  includeUnconfirmed = false,
 ): Promise<string> {
   const [memories, jobs] = await Promise.all([store.all("memory"), store.all("job")]);
   if (!memories.length) return "（还没有记忆）";
-  const index = getMemoryInvertedIndex(memories);
+  const unconfirmedCount = memories.filter((m) => m.confirmed === false).length;
+  const visibleMemories = includeUnconfirmed ? memories : memories.filter((m) => m.confirmed !== false);
+  const unconfirmedFooter = !includeUnconfirmed && unconfirmedCount > 0
+    ? `（另有 ${unconfirmedCount} 条待确认经历暂未纳入事实索引，待用户确认后自动生效）`
+    : "";
+  if (!visibleMemories.length) return unconfirmedFooter || "（还没有记忆）";
+  const index = getMemoryInvertedIndex(visibleMemories);
 
   const jobLabels: Record<number, string> = {};
   for (const job of jobs) jobLabels[job.id] = label(job);
@@ -413,5 +510,6 @@ export async function hierarchicalMemoryIndex(
   if (index.sorted.length > shownCount) {
     lines.push(`……还有 ${index.sorted.length - shownCount} 条更早的没列出，要找就 search`);
   }
+  if (unconfirmedFooter) lines.push(unconfirmedFooter);
   return lines.join("\n");
 }

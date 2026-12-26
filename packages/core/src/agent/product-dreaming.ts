@@ -7,9 +7,11 @@
 //   2. Honest NOOP: when the user's career archive is already tidy, emit status="NOOP" and touch 0 records.
 //   3. Every applied consolidation writes through saveRecord / deleteRecord with real undoable change_ids.
 
-import { deleteRecord, saveRecord } from "../operations";
+import { deleteRecordInTx, saveRecordInTx } from "../operations";
 import { CoreError, type CoreContext, type CoreStore, type StoredRecord } from "../types";
 import { todayIso } from "../labels";
+import { newBatchId } from "../job-identity";
+import { isConfirmableFactMemory } from "./memory-layer";
 
 export type ProductDreamOp = "MERGE" | "CORRECT" | "PROMOTE";
 
@@ -103,6 +105,97 @@ function memoryText(m: StoredRecord): string {
   return `${String(m.title ?? "")} ${String(m.body ?? "")} ${Array.isArray(m.tags) ? m.tags.join(" ") : ""}`.trim();
 }
 
+/** Normalize a company name for exact matching (case, punctuation, common corporate suffixes). */
+export function normalizeCompanyMatchKey(name: unknown): string {
+  let key = String(name ?? "")
+    .toLowerCase()
+    .replace(/\s+/g, "")
+    .replace(/[（）()【】\[\]·•.,，。:：\-_/／\\]/g, "");
+  for (let i = 0; i < 4; i += 1) {
+    const next = key.replace(/(?:网络科技有限公司|科技有限公司|有限责任公司|股份有限公司|有限公司|公司|集团|网络科技|信息技术|inc\.?|ltd\.?|corp\.?|limited|llc)$/i, "");
+    if (next === key) break;
+    key = next;
+  }
+  return key;
+}
+
+const COMPANY_CONTEXT_WORDS = /(?:面试|笔试|简历|投递|岗位|职位|邀约|通知|提醒|备忘|进度|一面|二面|三面|终面|HR面|以及|或者|和|与|或|的)/gi;
+
+function companyScanText(text: string): string {
+  return String(text ?? "")
+    .replace(COMPANY_CONTEXT_WORDS, "§")
+    .replace(/[\s（）()【】\[\]·•.,，。:：\-_/／\\!！?？;；"'“”‘’]/g, "§")
+    .split("§")
+    .map((part) => normalizeCompanyMatchKey(part))
+    .filter(Boolean)
+    .join("§");
+}
+
+/** Full normalized company boundary match: "腾讯音乐" never matches a bare "腾讯" and vice versa. */
+function mentionsCompany(text: string, company: unknown): boolean {
+  const key = normalizeCompanyMatchKey(company);
+  if (!key) return false;
+  for (const segment of companyScanText(text).split("§")) {
+    if (!segment) continue;
+    let from = 0;
+    while (from <= segment.length - key.length) {
+      const idx = segment.indexOf(key, from);
+      if (idx < 0) break;
+      const before = idx > 0 ? segment[idx - 1] : "";
+      const after = idx + key.length < segment.length ? segment[idx + key.length] : "";
+      const asciiWord = /[a-z0-9]/;
+      const beforeOk = !(before && asciiWord.test(before));
+      const afterOk = !after || !(/[\u4e00-\u9fff]/.test(after) || asciiWord.test(after));
+      if (beforeOk && afterOk) return true;
+      from = idx + 1;
+    }
+  }
+  return false;
+}
+
+function matchJobForMemory(memory: StoredRecord, jobs: readonly StoredRecord[]): StoredRecord | null {
+  if (memory.job_id != null) {
+    const byId = jobs.find((job) => job.id === memory.job_id);
+    if (byId) return byId;
+  }
+  const text = `${String(memory.title ?? "")}\n${String(memory.body ?? "")}`;
+  return jobs.find((job) => mentionsCompany(text, job.company)) ?? null;
+}
+
+function normalizeSentenceForCompare(text: string): string {
+  return String(text ?? "").replace(/\s+/g, "").replace(/[，。；：、,.!?！？：;（）()"“”‘’]/g, "").toLowerCase();
+}
+
+function splitSentences(text: string): string[] {
+  return String(text ?? "")
+    .split(/(?<=[。！？!?；;\n])/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+}
+
+/** Append only sentences from the dropped draft that are not already present in the canonical body. */
+function mergeBodiesPreservingUnique(canonBody: string, candBody: string, extraMetrics: string[]): string {
+  const canonNorm = normalizeSentenceForCompare(canonBody);
+  const kept: string[] = [];
+  for (const sentence of splitSentences(candBody)) {
+    const norm = normalizeSentenceForCompare(sentence);
+    if (!norm) continue;
+    if (canonNorm.includes(norm)) continue;
+    if (kept.some((prev) => {
+      const prevNorm = normalizeSentenceForCompare(prev);
+      return prevNorm.includes(norm) || norm.includes(prevNorm);
+    })) continue;
+    kept.push(sentence);
+  }
+  const supplement = kept.join(" ");
+  const missingMetrics = extraMetrics.filter((metric) => !`${canonBody}${supplement}`.includes(metric));
+  if (!supplement && !missingMetrics.length) return canonBody.trim();
+  const addition = supplement
+    ? `（合并补充：${supplement}${missingMetrics.length ? `；补充指标：${missingMetrics.join("、")}` : ""}）`
+    : `（补充指标：${missingMetrics.join("、")}）`;
+  return `${canonBody.trim()}${addition}`;
+}
+
 /**
  * Inspect the user's private local workspace (IndexedDB / SQLite) and compute deterministic
  * 0-Token Product Dreaming consolidation proposals without modifying any record yet.
@@ -143,9 +236,7 @@ export async function previewProductDreaming(store: CoreStore): Promise<ProductD
       const candBody = String(cand.body ?? "").trim();
       const canonMetrics = extractMetrics(canonBody);
       const extraMetrics = extractMetrics(candBody).filter((m) => !canonMetrics.includes(m));
-      const nextBody = extraMetrics.length > 0 && candBody
-        ? `${canonBody}（合并补充：${shortText(candBody, 90)}）`
-        : canonBody;
+      const nextBody = mergeBodiesPreservingUnique(canonBody, candBody, extraMetrics);
 
       actions.push({
         id: `merge-${cand.id}-into-${bestCanon.id}`,
@@ -173,11 +264,8 @@ export async function previewProductDreaming(store: CoreStore): Promise<ProductD
     const combined = `${title} ${body}`;
     if (!STALE_FUTURE_RE.test(combined)) continue;
 
-    // Match referenced job by job_id or company name substring
-    const matchedJob = jobs.find(
-      (j) => (m.job_id != null && j.id === m.job_id)
-        || (String(j.company ?? "").trim().length >= 2 && combined.includes(String(j.company ?? "").trim().slice(0, 2))),
-    );
+    // Match referenced job by exact job_id or full normalized company name boundary
+    const matchedJob = matchJobForMemory(m, jobs);
     const hasPastEvent = matchedJob
       ? events.some((e) => e.job_id === matchedJob.id && (Boolean(e.done) || String(e.at ?? "").slice(0, 10) < today))
       : false;
@@ -223,6 +311,7 @@ export async function previewProductDreaming(store: CoreStore): Promise<ProductD
   // 3. PROMOTE_VERIFIED_EVIDENCE: Surface unconfirmed high-value memories with concrete metrics for explicit user confirmation
   for (const cand of pending) {
     if (claimedIds.has(cand.id)) continue;
+    if (!isConfirmableFactMemory(cand)) continue;
     const title = String(cand.title ?? "").trim();
     const body = String(cand.body ?? "").trim();
     const metrics = extractMetrics(`${title} ${body}`);
@@ -289,43 +378,46 @@ export async function applyProductDreamActions(
 
   const changeIds: number[] = [];
   let applied = 0;
+  const batchCtx: CoreContext = { ...ctx, op: newBatchId("dream") };
 
-  for (const act of selected) {
-    const m = act.mutation;
-    if (m.kind === "merge_into") {
-      const keep = await store.get("memory", m.keep_id);
-      const drop = await store.get("memory", m.drop_id);
-      if (!keep || !drop) continue;
-      if (String(keep.body ?? "") !== m.next_body) {
-        const saved = await saveRecord(store, { type: "memory", id: keep.id, data: { body: m.next_body, confirmed: true } }, ctx);
+  await store.transaction(async () => {
+    for (const act of selected) {
+      const m = act.mutation;
+      if (m.kind === "merge_into") {
+        const keep = await store.get("memory", m.keep_id);
+        const drop = await store.get("memory", m.drop_id);
+        if (!keep || !drop) continue;
+        if (String(keep.body ?? "") !== m.next_body) {
+          const saved = await saveRecordInTx(store, { type: "memory", id: keep.id, data: { body: m.next_body, confirmed: true } }, batchCtx);
+          if (saved.change_id != null) changeIds.push(saved.change_id);
+        }
+        const del = await deleteRecordInTx(store, { type: "memory", id: drop.id }, batchCtx);
+        if (del.change_id != null) changeIds.push(del.change_id);
+        applied += 1;
+      } else if (m.kind === "correct_memory") {
+        const rec = await store.get("memory", m.id);
+        if (!rec) continue;
+        const saved = await saveRecordInTx(
+          store,
+          { type: "memory", id: rec.id, data: { title: m.next_title, body: m.next_body, confirmed: m.confirm } },
+          batchCtx,
+        );
         if (saved.change_id != null) changeIds.push(saved.change_id);
+        applied += 1;
+      } else if (m.kind === "promote_memory") {
+        const rec = await store.get("memory", m.id);
+        if (!rec || !isConfirmableFactMemory(rec)) continue;
+        const cleanTitle = String(rec.title ?? "").replace(/^待确认经历[:：]\s*/, "").trim() || String(rec.title ?? "");
+        const saved = await saveRecordInTx(
+          store,
+          { type: "memory", id: rec.id, data: { title: cleanTitle, confirmed: true } },
+          batchCtx,
+        );
+        if (saved.change_id != null) changeIds.push(saved.change_id);
+        applied += 1;
       }
-      const del = await deleteRecord(store, { type: "memory", id: drop.id }, ctx);
-      if (del.change_id != null) changeIds.push(del.change_id);
-      applied += 1;
-    } else if (m.kind === "correct_memory") {
-      const rec = await store.get("memory", m.id);
-      if (!rec) continue;
-      const saved = await saveRecord(
-        store,
-        { type: "memory", id: rec.id, data: { title: m.next_title, body: m.next_body, confirmed: m.confirm } },
-        ctx,
-      );
-      if (saved.change_id != null) changeIds.push(saved.change_id);
-      applied += 1;
-    } else if (m.kind === "promote_memory") {
-      const rec = await store.get("memory", m.id);
-      if (!rec) continue;
-      const cleanTitle = String(rec.title ?? "").replace(/^待确认经历[:：]\s*/, "").trim() || String(rec.title ?? "");
-      const saved = await saveRecord(
-        store,
-        { type: "memory", id: rec.id, data: { title: cleanTitle, confirmed: true } },
-        ctx,
-      );
-      if (saved.change_id != null) changeIds.push(saved.change_id);
-      applied += 1;
     }
-  }
+  });
 
   const after = await previewProductDreaming(store);
   return {

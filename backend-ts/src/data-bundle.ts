@@ -300,7 +300,8 @@ export async function importBundle(
     }
   }
 
-  const records = await importVault(deps.store, files.flatMap((file) => (file.path.endsWith(".md") ? [{ path: file.path, content: text(file.content) }] : [])), ctx, { dryRun: options.dryRun });
+  // Full-bundle restore is authoritative over existing records: bypass per-file base_hash conflict guards.
+  const records = await importVault(deps.store, files.flatMap((file) => (file.path.endsWith(".md") ? [{ path: file.path, content: text(file.content) }] : [])), ctx, { dryRun: options.dryRun, force: true });
   const report: BundleImportReport = {
     ...records,
     restored: { config: [], attachments: 0, exported_pdfs: 0, agent_attachments: 0, backups: 0, conversations: 0, agent_runs: 0 },
