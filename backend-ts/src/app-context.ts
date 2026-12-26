@@ -37,6 +37,8 @@ import {
   type ToolDeps,
 } from "@offeru/core";
 
+import type { SyncConflictItem } from "@offeru/sync";
+
 import type { ToolRuntime } from "./tools";
 
 /** Shared, runtime-agnostic login-window contract (no companion imports). */
@@ -158,6 +160,8 @@ export type SyncStatusView = {
   pending: number | null;
   last_result: unknown;
   last_error: { code: string; message: string; at: string } | null;
+  /** Field-level conflicts awaiting explicit user resolution (optional for Wave-2 backward compatibility). */
+  unresolved_conflicts?: SyncConflictItem[];
 };
 
 /** The stored sync settings, secrets included: only 「导出全部数据」 reads them (into the sealed secrets file). */
@@ -181,6 +185,16 @@ export interface SyncController {
   exportSettings?(): Promise<SyncSettings | null>;
   /** Restore from an export as-is (no bucket check: the import may run offline). The next sync checks the passphrase. */
   importSettings?(settings: Record<string, unknown>): Promise<void>;
+  /** Resolve one persisted field-level conflict by adopting local or remote. */
+  resolveConflict?(uid: string, choice: "local" | "remote"): Promise<unknown>;
+  /** Real OPTIONS preflight CORS diagnosis + copyable R2/AWS templates. */
+  diagnoseCors?(input: Record<string, unknown>): Promise<unknown>;
+  /** Companion auto-sync: debounced notification after committed local mutations. */
+  notifyRecordChange?(): void;
+  /** True while a sync run is in flight (loop prevention for auto-sync hooks). */
+  isSyncing?(): boolean;
+  /** Clear pending debounce timers on server shutdown. */
+  stop?(): void;
 }
 
 export interface SuperAgentHealth {

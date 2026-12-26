@@ -1,12 +1,13 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { CoreStore } from "@offeru/core";
+import type { ChangeRow, CoreStore, DataRows, Json, PutOptions, RecordType, StoredRecord } from "@offeru/core";
 import {
   RemoteRepo,
   S3BlobStore,
   SyncEngine,
   SyncError,
+  diagnoseS3Cors,
   isSyncError,
   pairingUrl,
   sealPairing,
@@ -79,15 +80,18 @@ export class CompanionSync implements SyncController {
   private engine: { key: string; engine: SyncEngine } | null = null;
   private lastResult: SyncResult | null = null;
   private lastError: SyncStatusView["last_error"] = null;
+  private syncTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly notifyDelayMs: number;
 
   constructor(
     private readonly store: CoreStore,
     dir: string,
-    private readonly options: { fetch?: FetchLike; kdfIterations?: number } = {},
+    private readonly options: { fetch?: FetchLike; kdfIterations?: number; notifyDebounceMs?: number } = {},
   ) {
     mkdirSync(dir, { recursive: true });
     this.configPath = join(dir, "sync.json");
     this.state = new FileStateStore(join(dir, "sync-state.json"));
+    this.notifyDelayMs = Math.max(10, options.notifyDebounceMs ?? 3000);
   }
 
   private readConfig(): StoredConfig | null {
@@ -153,12 +157,59 @@ export class CompanionSync implements SyncController {
       pending,
       last_result: this.lastResult,
       last_error: this.lastError,
+      unresolved_conflicts: state?.unresolved_conflicts ?? [],
     };
+  }
+
+  /** Debounced auto-sync after committed local mutations; never fires while a sync is running. */
+  notifyRecordChange(): void {
+    if (this.syncTimer) clearTimeout(this.syncTimer);
+    this.syncTimer = setTimeout(() => {
+      this.syncTimer = null;
+      if (this.running || !existsSync(this.configPath)) return;
+      void this.syncNow().catch(() => undefined);
+    }, this.notifyDelayMs);
+    if (typeof this.syncTimer.unref === "function") this.syncTimer.unref();
+  }
+
+  isSyncing(): boolean {
+    return Boolean(this.running);
+  }
+
+  stop(): void {
+    if (this.syncTimer) {
+      clearTimeout(this.syncTimer);
+      this.syncTimer = null;
+    }
+  }
+
+  async resolveConflict(uid: string, choice: "local" | "remote"): Promise<unknown> {
+    const config = this.readConfig();
+    if (!config) throw new SyncError("config", "还没有设置同步：先填存储桶和口令");
+    const resolved = await this.engineFor(config).resolveConflict(uid, choice);
+    return { ...resolved, status: await this.status() };
+  }
+
+  async diagnoseCors(input: Record<string, unknown> = {}): Promise<unknown> {
+    let config: StoredConfig | null = null;
+    try {
+      config = this.readConfig();
+    } catch {
+      config = null;
+    }
+    const endpoint = text(input.endpoint) || config?.endpoint || "";
+    const bucket = text(input.bucket) || config?.bucket || "";
+    const region = text(input.region) || config?.region || "auto";
+    const prefix = config?.prefix ?? (text(input.prefix) || "offeru");
+    const pathStyle = typeof input.pathStyle === "boolean" ? input.pathStyle : config?.pathStyle;
+    const origin = text(input.origin);
+    return diagnoseS3Cors({ endpoint, bucket, region, prefix, pathStyle }, origin, this.options.fetch);
   }
 
   /** Validates by opening the repo (initializes an empty bucket, checks the passphrase on an existing one). */
   async configure(input: Record<string, unknown>): Promise<SyncStatusView> {
     if (input.clear === true) {
+      this.stop();
       rmSync(this.configPath, { force: true });
       this.engine = null;
       this.lastError = null;
@@ -232,5 +283,98 @@ export class CompanionSync implements SyncController {
     const result = this.lastResult;
     this.running = null;
     return { result, status: await this.status() };
+  }
+}
+
+/**
+ * Wraps the raw CoreStore so committed mutations (put/remove/replaceAll) notify the
+ * companion auto-sync hook exactly once after commit. Wrapped INSIDE withHotCache so the
+ * outer HotCachedCoreStore keeps a single identity + epoch coherence.
+ */
+export class SyncNotifyingStore implements CoreStore {
+  private txDepth = 0;
+  private txDirty = false;
+  externalVersion?: () => number;
+  replaceAll?: (rows: DataRows) => Promise<void>;
+  datasetId?: () => Promise<string>;
+  checkIntegrity?: () => Promise<{ integrity_check: string[]; foreign_key_violations: unknown[][]; user_version: number }>;
+  dumpAll?: () => Promise<DataRows>;
+  changeStats?: (actor: string, since: string) => Promise<{ count: number; last: string | null }>;
+  version?: () => number;
+
+  constructor(
+    private readonly inner: CoreStore,
+    private readonly onMutation: () => void,
+  ) {
+    if (inner.externalVersion) this.externalVersion = () => inner.externalVersion!();
+    if (inner.datasetId) this.datasetId = () => inner.datasetId!();
+    if (inner.checkIntegrity) this.checkIntegrity = () => inner.checkIntegrity!();
+    if (inner.dumpAll) this.dumpAll = () => inner.dumpAll!();
+    if (inner.changeStats) this.changeStats = (actor, since) => inner.changeStats!(actor, since);
+    if (inner.version) this.version = () => inner.version!();
+    if (inner.replaceAll) {
+      this.replaceAll = async (rows: DataRows) => {
+        await inner.replaceAll!(rows);
+        this.markDirty();
+      };
+    }
+  }
+
+  private markDirty(): void {
+    if (this.txDepth > 0) {
+      this.txDirty = true;
+      return;
+    }
+    this.onMutation();
+  }
+
+  all(type: RecordType, jobId?: number | null): Promise<StoredRecord[]> {
+    return this.inner.all(type, jobId);
+  }
+  get(type: RecordType, id: number): Promise<StoredRecord | null> {
+    return this.inner.get(type, id);
+  }
+  first(type: RecordType): Promise<StoredRecord | null> {
+    return this.inner.first(type);
+  }
+  async put(type: RecordType, data: Json, options: PutOptions): Promise<StoredRecord> {
+    const record = await this.inner.put(type, data, options);
+    this.markDirty();
+    return record;
+  }
+  async remove(type: RecordType, id: number): Promise<void> {
+    await this.inner.remove(type, id);
+    this.markDirty();
+  }
+  changes(limit: number): Promise<ChangeRow[]> {
+    return this.inner.changes(limit);
+  }
+  getChange(id: number): Promise<ChangeRow | null> {
+    return this.inner.getChange(id);
+  }
+  lastChange(): Promise<ChangeRow | null> {
+    return this.inner.lastChange();
+  }
+  addChange(row: Omit<ChangeRow, "id" | "undone_at">): Promise<number> {
+    return this.inner.addChange(row);
+  }
+  updateChange(id: number, patch: Partial<Pick<ChangeRow, "at" | "after" | "undone_at">>): Promise<void> {
+    return this.inner.updateChange(id, patch);
+  }
+  async transaction<T>(fn: () => Promise<T>): Promise<T> {
+    this.txDepth += 1;
+    let ok = false;
+    try {
+      const result = await this.inner.transaction(fn);
+      ok = true;
+      return result;
+    } finally {
+      this.txDepth -= 1;
+      if (this.txDepth === 0) {
+        const dirty = this.txDirty;
+        this.txDirty = false;
+        if (ok && dirty) this.onMutation();
+      }
+    }
   }
 }

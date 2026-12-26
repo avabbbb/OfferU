@@ -12,13 +12,13 @@
 //      write the index, CAS refs/latest (If-Match). Lost the race -> back to 2
 //   5. release the lock, save state (new base = merged snapshot)
 
-import { type CoreStore, INITIAL_DATASET_ID, type Json, type RecordType, type StoredRecord, TYPE_LABEL, label, plain } from "../../core/src/index";
+import { type CoreStore, INITIAL_DATASET_ID, type Json, type RecordType, type StoredRecord, TYPE_LABEL, USER_ACTOR, label, plain } from "../../core/src/index";
 
 import { canonicalJson, fromUtf8, randomId, utf8 } from "./bytes";
 import type { BlobStore } from "./blobstore";
 import { type ChunkParams, DEFAULT_CHUNKS, chunk } from "./chunker";
 import { SyncError } from "./errors";
-import { type MergeOutcome, type Side, type SyncRecord, type Tomb, contentOf, isLive, isTombSide, mergeRecord } from "./merge";
+import { type MergeOutcome, type Side, type SyncConflictItem, type SyncRecord, type Tomb, contentOf, isLive, isTombSide, mergeRecord } from "./merge";
 import { type IndexEntry, RemoteRepo, type SnapshotIndex, isTomb } from "./repo";
 import { type BaseEntry, type SyncState, type SyncStateStore, emptyState } from "./state";
 
@@ -55,6 +55,8 @@ export type SyncResult = {
   conflicts: number;
   resurrected: number;
   attempts: number;
+  /** Field-level conflicts still awaiting explicit user resolution. */
+  unresolved_conflicts: SyncConflictItem[];
 };
 
 export type SyncStatus = {
@@ -150,6 +152,7 @@ export class SyncEngine {
     const result: SyncResult = {
       at: "", index: null, initialized, pulled: 0, pushed: 0,
       uploaded: { objects: 0, bytes: 0 }, downloaded: { objects: 0 }, conflicts: 0, resurrected: 0, attempts: 0,
+      unresolved_conflicts: state.unresolved_conflicts ?? [],
     };
     try {
       const maxAttempts = this.options.maxAttempts ?? 4;
@@ -158,6 +161,7 @@ export class SyncEngine {
         const done = await this.attempt(repo, state, result);
         state = done.state;
         await this.options.state.save(state);
+        result.unresolved_conflicts = state.unresolved_conflicts ?? [];
         if (done.committed) {
           result.at = state.last_sync_at!;
           result.index = state.last_index;
@@ -177,6 +181,7 @@ export class SyncEngine {
     const remote = await this.readRemote(repo, state, remoteIndex, result);
 
     // Merge + apply locally in one transaction so concurrent local writes queue behind us.
+    const newConflicts: SyncConflictItem[] = [];
     const applied = await this.options.store.transaction(async () => {
       const local = await this.readLocal(state, remote.sides, state.last_index === null);
       const merged = new Map<string, SyncRecord | Tomb>();
@@ -187,12 +192,26 @@ export class SyncEngine {
         outcomes.set(uid, outcome);
         if (outcome.value) merged.set(uid, outcome.value);
       }
-      for (const outcome of outcomes.values()) {
+      for (const [uid, outcome] of outcomes) {
         if (outcome.resurrected) result.resurrected += 1;
         if (!outcome.conflict) continue;
         result.conflicts += 1;
         const copy = this.conflictCopy(outcome.conflict.loser, outcome.conflict.fields, outcome.conflict.winner, nowIso);
         merged.set(copy.uid, copy);
+        const localSide = local.sides.get(uid);
+        const remoteSide = remote.sides.get(uid);
+        const conflictType = outcome.value && isLive(outcome.value)
+          ? outcome.value.type
+          : isLive(localSide) ? localSide.type : isLive(remoteSide) ? remoteSide.type : "doc";
+        newConflicts.push({
+          uid,
+          type: conflictType,
+          fields: outcome.conflict.fields,
+          winner: outcome.conflict.winner,
+          at: nowIso,
+          local: isLive(localSide) ? localSide : null,
+          remote: isLive(remoteSide) ? remoteSide : null,
+        });
       }
       result.pulled += await this.apply(local, merged, nowIso);
       return { merged, uids: local.uids, idOf: local.idOf };
@@ -201,7 +220,8 @@ export class SyncEngine {
     // Local store now holds the merged snapshot. Persist the id map right away and a
     // base that already accounts for what we took from remote, so a crash or a lost
     // CAS never makes remote changes look like local edits next time.
-    const working: SyncState = { ...state, uids: applied.uids, base: retryBase(state.base, remote.entries, remote.sides, applied.merged) };
+    const unresolved = mergeConflictList(state.unresolved_conflicts ?? [], newConflicts);
+    const working: SyncState = { ...state, uids: applied.uids, base: retryBase(state.base, remote.entries, remote.sides, applied.merged), unresolved_conflicts: unresolved };
 
     const records: Record<string, IndexEntry> = {};
     const uploads = new Map<string, Uint8Array>();
@@ -267,6 +287,65 @@ export class SyncEngine {
       return { committed: false, state: working };
     }
     return { committed: true, state: { ...working, base: committedBase(), last_index: indexId, last_sync_at: nowIso } };
+  }
+
+  /**
+   * Resolve one persisted conflict by adopting the local or remote side. Writes through the
+   * store in ONE transaction with a monotonic updated_at and an undoable USER_ACTOR change row,
+   * then drops the conflict from state so the next sync pushes the chosen version.
+   */
+  async resolveConflict(uidRaw: string, choice: "local" | "remote"): Promise<{
+    resolved: SyncConflictItem;
+    choice: "local" | "remote";
+    record: StoredRecord;
+    change_id: number;
+    unresolved_conflicts: SyncConflictItem[];
+  }> {
+    const uid = String(uidRaw ?? "").trim();
+    if (!uid) throw new SyncError("conflict", "缺少冲突 uid");
+    if (choice !== "local" && choice !== "remote") throw new SyncError("conflict", "choice 只能是 local 或 remote");
+    const state = await this.options.state.load();
+    if (!state) throw new SyncError("conflict", "还没有同步状态，无法解决冲突");
+    const unresolved = state.unresolved_conflicts ?? [];
+    const item = unresolved.find((conflict) => conflict.uid === uid);
+    if (!item) throw new SyncError("conflict", "这条同步冲突已处理或不存在");
+    const chosen = choice === "local" ? item.local : item.remote;
+    if (!chosen) throw new SyncError("conflict", "所选版本的记录不存在，无法采用");
+    const store = this.options.store;
+    const result = await store.transaction(async () => {
+      const local = await this.readLocal(state, new Map(), false);
+      const previous = local.rows.get(uid) ?? null;
+      const previousId = local.idOf.get(uid);
+      const linkedJob = chosen.job ? local.idOf.get(chosen.job) ?? null : null;
+      const stampCandidates = [this.now().getTime(), Date.parse(item.at) + 1, Date.parse(chosen.updated_at) + 1, previous ? Date.parse(previous.updated_at) + 1 : 0]
+        .filter((value) => Number.isFinite(value));
+      const updatedAt = new Date(Math.max(...stampCandidates)).toISOString();
+      const restore = !previous && previousId !== undefined && !(await this.idTaken(previousId));
+      const saved = await store.put(chosen.type, chosen.data, {
+        id: previous ? previous.id : restore ? previousId : undefined,
+        jobId: linkedJob,
+        now: updatedAt,
+        createdAt: chosen.created_at,
+        replace: true,
+        restore,
+      });
+      local.rows.set(uid, saved);
+      local.idOf.set(uid, saved.id);
+      local.uids[String(saved.id)] = uid;
+      const changeId = await store.addChange({
+        at: this.now().toISOString(),
+        actor: USER_ACTOR,
+        summary: `解决同步冲突：采用${choice === "local" ? "本机" : "云端"}版本（${TYPE_LABEL[chosen.type]}「${label(saved)}」）`,
+        type: chosen.type,
+        record_id: saved.id,
+        before: plain(previous),
+        after: plain(saved),
+      });
+      const remaining = unresolved.filter((conflict) => conflict.uid !== uid);
+      await this.options.state.save({ ...state, uids: local.uids, unresolved_conflicts: remaining });
+      return { resolved: item, choice, record: saved, change_id: changeId, unresolved_conflicts: remaining };
+    });
+    return result;
   }
 
   private async loadState(repo: RemoteRepo | null): Promise<SyncState> {
@@ -495,6 +574,13 @@ export class SyncEngine {
     for (const type of RECORD_TYPES) if (await this.options.store.get(type, id)) return true;
     return false;
   }
+}
+
+function mergeConflictList(existing: readonly SyncConflictItem[], incoming: readonly SyncConflictItem[]): SyncConflictItem[] {
+  const byUid = new Map<string, SyncConflictItem>();
+  for (const item of existing) byUid.set(item.uid, item);
+  for (const item of incoming) byUid.set(item.uid, item);
+  return [...byUid.values()];
 }
 
 /**

@@ -23,6 +23,7 @@ import {
   buildInfraTelemetrySnapshot,
   buildInterviewPrepPlan,
   buildRsiCompoundingLedger,
+  catchUpCareerSchedules,
   clearSampleCareerWorkspace,
   confirmCandidateFactMemory,
   curateRsiFeedback,
@@ -45,6 +46,7 @@ import {
   listCareerSchedules,
   listDistilledSkills,
   listEvaluatedPanels,
+  listUnifiedSkills,
   listProactiveInsights,
   listRsiFeedback,
   llmClientToReasoningEngine,
@@ -784,8 +786,19 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
 
   app.post("/api/agent/memories/:id/confirm-fact", async (c) => {
     const id = positiveIdParam(c.req.param("id"), "memory_id");
+    const body = await jsonBody(c).catch(() => ({})) as Json;
     const ctx = requestContext(c);
-    return c.json(await confirmCandidateFactMemory(c.get("deps").store, id, ctx));
+    const input: { title?: string; body?: string; start?: string; end?: string; mode?: string; promote_global?: boolean } = {};
+    for (const key of ["title", "body", "start", "end", "mode"] as const) {
+      if (typeof body[key] === "string") input[key] = body[key] as string;
+    }
+    if (body.promote_global === true) input.promote_global = true;
+    return c.json(await confirmCandidateFactMemory(c.get("deps").store, id, ctx, input));
+  });
+
+  app.get("/api/agent/skills/unified", async (c) => {
+    const skills = await listUnifiedSkills(c.get("deps").store);
+    return c.json({ skills, total: skills.length });
   });
 
   // ---- 11. P6 Open Agent Skills Standard Export / Import ----
@@ -882,6 +895,11 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     return c.json(await deleteCareerSchedule(c.get("deps").store, id, ctx));
   });
 
+  app.post("/api/agent/schedules/catch-up", async (c) => {
+    const ctx = requestContext(c);
+    return c.json(await catchUpCareerSchedules(c.get("deps").store, ctx));
+  });
+
   // ---- 13. BYOA (Bring Your Own Agent) Protocol: 1-Shot Context Pack, Parallel Batch, Failover Status & Specialty Sync ----
 
   app.get("/api/agent/byoa/context", async (c) => {
@@ -904,8 +922,16 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
 
   app.get("/api/agent/byoa/status", async (c) => {
     const deps = c.get("deps");
-    const executors = deps.superAgent?.listExecutors() ?? [];
-    const failoverChain = executors.filter((e) => e.available && !e.health?.circuit_open).map((e) => e.id);
+    const service = deps.superAgent;
+    const executors = service
+      ? (service.probeExecutors ? await service.probeExecutors() : service.listExecutors())
+      : [];
+    const failoverChain = executors
+      .filter((e) => e.available
+        && e.headless_supported !== false
+        && e.auth_status !== "unauthenticated"
+        && !e.health?.circuit_open)
+      .map((e) => e.id);
     // SECURITY (C2): only user-activated (`active`) specialties are eligible for external Agent sync.
     const specialties = (await listDistilledSkills(deps.store)).filter((s) => s.spec.status === "active");
     return c.json({

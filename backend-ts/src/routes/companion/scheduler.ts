@@ -18,9 +18,11 @@ import {
   discoverPublicOpportunities,
   distillPersonalSkill,
   draftEmail,
+  isZeroLlmSchedule,
   label,
   listCareerSchedules,
   nowIso,
+  recordCareerScheduleFailure,
   runCareerScheduleNow,
   runProactiveReasoningLoop,
   saveRecord,
@@ -87,8 +89,6 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
   private lastCompletedFingerprint = "";
   /** 连续几次因模型失败（429 / 5xx / 超时）结束的任务；成功一次清零。到 MODEL_FAILURE_BREAKER 次就暂停。 */
   private modelFailureStreak = 0;
-  /** schedule:<id>:<next_run_at> already handed to the ledger by this process (a failed run is not retried every minute). */
-  private firedScheduleKeys = new Set<string>();
 
   constructor(private readonly deps: AutonomySchedulerDeps) {
     this.ledger = new BackgroundTaskLedger(deps.taskStore, () => nowIso());
@@ -180,21 +180,23 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
    * The user's career schedules whose next_run_at (user-zone wall clock, YYYY-MM-DDTHH:mm) has come:
    * one ledger task per due time (dedup schedule:<id>:<next_run_at>), so a missed time runs once, not N times.
    */
-  private async enqueueDueSchedules(): Promise<BackgroundTask[]> {
+  private async enqueueDueSchedules(policy: AutonomyPolicy): Promise<BackgroundTask[]> {
     const now = nowIso().slice(0, 16);
     const enqueued: BackgroundTask[] = [];
     for (const schedule of await listCareerSchedules(this.deps.store)) {
       const due = schedule.spec.next_run_at;
       if (!schedule.spec.enabled || !due || due > now) continue;
-      const dedupKey = `schedule:${schedule.id}:${due}`;
-      if (this.firedScheduleKeys.has(dedupKey)) continue;
-      this.firedScheduleKeys.add(dedupKey);
+      const zeroLlm = isZeroLlmSchedule(schedule.spec);
+      if (policy.level === "L0" && !zeroLlm) continue;
+      if (schedule.spec.retry_after && schedule.spec.retry_after > now) continue;
+      const failures = Math.max(0, schedule.spec.consecutive_failures ?? 0);
+      const dedupKey = failures > 0 ? `schedule:${schedule.id}:${due}:retry:${failures}` : `schedule:${schedule.id}:${due}`;
       const { task, deduplicated } = await this.ledger.enqueue({
         kind: "career_schedule",
         title: `定时任务：${schedule.title}`,
         trigger: "schedule",
         dedup_key: dedupKey,
-        payload: { schedule_id: schedule.id, due_at: due },
+        payload: { schedule_id: schedule.id, due_at: due, ...(zeroLlm ? { zero_llm: true } : {}) },
       });
       if (!deduplicated) enqueued.push(task);
     }
@@ -204,8 +206,11 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
   private async tickInternal(options: { manualTrigger?: boolean; forceReasoning?: boolean } = {}): Promise<{ processed: BackgroundTask[]; enqueued: BackgroundTask[]; skipped_reason?: string }> {
     const policy = await this.deps.getPolicy().catch(() => defaultAutonomyPolicy());
     await syncUserTimeZoneFromStore(this.deps.store); // 后台巡检不经 HTTP，也按档案时区算「今天」和定时任务的到点时间
+    const isZeroLlmTask = (task: BackgroundTask) => task.kind === "career_schedule"
+      && (task.payload as Json | undefined)?.zero_llm === true;
     // Schedules are checked on every heartbeat (60s), not only every tick_minutes: 9:00 means 9:00.
-    const dueSchedules = policy.enabled && policy.level !== "L0" ? await this.enqueueDueSchedules() : [];
+    // 0-LLM schedules run even at L0 (daily briefing / triage focus / interview countdown / weekly review).
+    const dueSchedules = policy.enabled ? await this.enqueueDueSchedules(policy) : [];
     if (!options.manualTrigger) {
       const intervalMs = Math.max(1, policy.tick_minutes) * 60_000;
       if (this.lastScheduledTickMs > 0 && Date.now() - this.lastScheduledTickMs < intervalMs) {
@@ -218,7 +223,9 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
     const usage = await this.deps.taskStore.getDailyUsage(today);
     const budget = checkAutonomyBudget(policy, usage, { manualTrigger: options.manualTrigger, requiresWrite: true });
     if (!budget.allowed) {
-      return { processed: [], enqueued: dueSchedules, skipped_reason: budget.reason };
+      // L0 / exhausted budget: still drain explicit zero-LLM schedule tasks.
+      const processed = await this.drainQueued(policy, today, options, isZeroLlmTask);
+      return { processed, enqueued: dueSchedules, skipped_reason: budget.reason };
     }
 
     const enqueued: BackgroundTask[] = [...dueSchedules];
@@ -267,12 +274,15 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
     const queued = (await this.deps.taskStore.listTasksByStatus(["queued"], 1000)).reverse().filter(only);
     const processed: BackgroundTask[] = [];
     for (const task of queued) {
-      if (this.activeIds.size >= policy.max_concurrent_background) break;
+      if (this.activeIds.size >= Math.max(1, policy.max_concurrent_background)) break;
+      const zeroLlmExempt = task.kind === "career_schedule" && (task.payload as Json | undefined)?.zero_llm === true;
       const latestUsage = await this.deps.taskStore.getDailyUsage(today);
-      const check = checkAutonomyBudget(policy, latestUsage, {
-        manualTrigger: options.manualTrigger,
-        requiresWrite: WRITE_TASK_KINDS.has(task.kind),
-      });
+      const check = zeroLlmExempt
+        ? { allowed: true }
+        : checkAutonomyBudget(policy, latestUsage, {
+          manualTrigger: options.manualTrigger,
+          requiresWrite: WRITE_TASK_KINDS.has(task.kind),
+        });
       if (!check.allowed) break;
       processed.push(await this.runTaskById(task.id, { manualTrigger: options.manualTrigger }));
     }
@@ -292,10 +302,14 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
     this.activeIds.add(id);
     try {
       const engine = this.deps.resolveEngine(policy);
-      const budget = checkAutonomyBudget(policy, usage, {
-        manualTrigger: options.manualTrigger,
-        requiresWrite: WRITE_TASK_KINDS.has(claimed.kind),
-      });
+      const zeroLlmExempt = claimed.kind === "career_schedule"
+        && (claimed.payload as Json | undefined)?.zero_llm === true;
+      const budget = zeroLlmExempt
+        ? { allowed: true, reason: undefined }
+        : checkAutonomyBudget(policy, usage, {
+          manualTrigger: options.manualTrigger,
+          requiresWrite: WRITE_TASK_KINDS.has(claimed.kind),
+        });
       if (!budget.allowed) {
         return this.ledger.transition(id, "paused", { error: budget.reason || "超出预算上限" });
       }
@@ -305,7 +319,7 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
       const ctx = { actor: AGENT_ACTOR, now: nowIso(), today };
       const outcome = await this.executeTaskBody(prepared, engine, policy, usage, ctx, Boolean(options.manualTrigger));
       this.modelFailureStreak = 0;
-      if (outcome.counted_run !== false) {
+      if (outcome.counted_run !== false && !zeroLlmExempt) {
         await this.deps.taskStore.addDailyUsage(today, 1, outcome.tokens_used);
       }
       if (claimed.kind === "proactive_reasoning" && typeof claimed.payload?.fingerprint === "string") {
@@ -357,6 +371,13 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
       return terminal;
     } catch (cause) {
       const msg = cause instanceof Error ? cause.message : String(cause);
+      if (claimed.kind === "career_schedule" && typeof claimed.payload?.schedule_id === "number") {
+        await recordCareerScheduleFailure(this.deps.store, Number(claimed.payload.schedule_id), msg, {
+          actor: AGENT_ACTOR,
+          now: nowIso(),
+          today,
+        }).catch(() => null);
+      }
       // 失败也算一次运行，计入每日上限：Key 坏了不会每 15 分钟无限重跑。
       await this.deps.taskStore.addDailyUsage(today, 1, 0).catch(() => undefined);
       const current = await this.deps.taskStore.getTask(id);
