@@ -725,6 +725,21 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     }));
   });
 
+  // Canonical command alias named by the interview 501 notices.
+  app.post("/api/agent/role-intelligence/run", async (c) => {
+    const deps = c.get("deps");
+    const body = await jsonBody(c).catch(() => ({})) as Json;
+    const rawJobId = body.job_id ?? body.id;
+    const id = positiveIdParam(typeof rawJobId === "number" || typeof rawJobId === "string" ? String(rawJobId) : undefined, "job_id");
+    const policy = await currentAutonomyPolicy(deps);
+    const engine = resolveReasoningEngine(deps, policy);
+    const ctx = { actor: AGENT_ACTOR, now: nowIso(), today: todayIso() };
+    return c.json(await runRoleIntelligence(deps.store, id, engine, ctx, {
+      search: deps.search?.() ?? null,
+      fetch: deps.fetch ?? null,
+    }));
+  });
+
   app.post("/api/agent/jobs/:id/tailor-grounded", async (c) => {
     const deps = c.get("deps");
     const id = positiveIdParam(c.req.param("id"), "job_id");
@@ -747,6 +762,10 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
   // ---- 10.5. P3 Self-Evolving Interview System (Prep Reuse -> Debrief -> User Confirm Fact) ----
 
   app.get("/api/agent/jobs/:id/interview-prep", async (c) => {
+    const id = positiveIdParam(c.req.param("id"), "job_id");
+    return c.json(await buildInterviewPrepPlan(c.get("deps").store, id));
+  });
+  app.post("/api/agent/jobs/:id/interview-prep", async (c) => {
     const id = positiveIdParam(c.req.param("id"), "job_id");
     return c.json(await buildInterviewPrepPlan(c.get("deps").store, id));
   });

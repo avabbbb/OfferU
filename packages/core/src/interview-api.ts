@@ -100,8 +100,8 @@ export async function revokePlatformConsent(deps: ApiDeps): Promise<Record<strin
 /** Path prefixes this module owns (for hosts that mount it). */
 export const INTERVIEW_API_PREFIXES = ["/api/interviews", "/api/interview", "/api/consent", "/api/connections"] as const;
 
-export const NOT_MIGRATED_DEBRIEF = "面试复盘问答依赖旧的自动化任务链（Career Director），新后端不再提供；请用「面试复盘」记录";
-export const NOT_MIGRATED_FOCUS_PLAN = "岗位面试重点依赖旧的岗位情报（Role Intelligence），新后端不再提供";
+export const NOT_MIGRATED_DEBRIEF = "旧版面试复盘问答接口已下线；请改用 POST /api/agent/interviews/:id/debrief-evolve 生成四维复盘归因，或保存「面试复盘」记录";
+export const NOT_MIGRATED_FOCUS_PLAN = "旧版面试重点接口已下线；请改用 POST /api/agent/role-intelligence/run 生成岗位情报，或 POST /api/agent/jobs/:id/interview-prep 生成面试准备计划";
 export const NOT_MIGRATED_SKILLS = "自定义评分规则暂不支持，当前只有内置的证据评分规则";
 
 const obj = (value: unknown): Record<string, unknown> => {

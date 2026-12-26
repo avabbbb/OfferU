@@ -106,11 +106,11 @@ function buildConsent(runtime: Runtime, modelProvider: unknown, granted: unknown
   if (provider !== runtime.provider) {
     throw new CoreError(`模型提供方已变化：页面确认的是 ${provider}，当前为 ${runtime.provider}，请重新确认`);
   }
+  if (!runtime.is_local && granted !== true) throw new CoreError("云端模型必须取得本次面试数据发送同意");
   if (!Array.isArray(categories)) throw new CoreError("consented_data_categories 必须是字符串数组");
   const set = new Set(categories.map((item) => clean(item, "consented_data_categories", 80, true)));
   const missing = required.filter((item) => !set.has(item)).sort();
   if (missing.length) throw new CoreError(`缺少数据类别同意: ${missing.join(", ")}`);
-  if (!runtime.is_local && granted !== true) throw new CoreError("云端模型必须取得本次面试数据发送同意");
   return {
     provider: runtime.provider,
     model: runtime.model,
@@ -285,7 +285,11 @@ export async function createInterview(store: CoreStore, args: Args, llm: LlmClie
   const required = ["interview_configuration", "interview_transcript"];
   if (profileId !== null) required.push("verified_profile_facts");
   if (jobId !== null) required.push("job_description", "job_research");
-  const consent = buildConsent(runtime, args.model_provider, args.data_consent, args.consented_data_categories, required);
+  const modelProvider = args.model_provider === undefined || args.model_provider === null ? runtime.provider : args.model_provider;
+  const consentedCategories = args.consented_data_categories === undefined
+    ? (runtime.is_local || args.data_consent === true ? required : args.consented_data_categories)
+    : args.consented_data_categories;
+  const consent = buildConsent(runtime, modelProvider, args.data_consent, consentedCategories, required);
   const skill = resolveScoringSkill(args.scoring_skill_id ?? DEFAULT_SCORING_SKILL.skill_id, args.scoring_skill_version);
   const context = await questionContext(store, profileId, resumeId, jobId);
   const contextJob = isObject(context.job) ? context.job : {};
@@ -491,24 +495,75 @@ function withLock<T>(id: number, fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+type AdaptiveFollowUp = {
+  triggered: true;
+  required: true;
+  reason: string;
+  question: string;
+  evidence_refs: string[];
+};
+
+type EvaluationRunRecord = {
+  status: string;
+  evaluation: ContentEvaluation;
+  adaptive_follow_up?: AdaptiveFollowUp | null;
+  next_question?: Question | null;
+  completed_at?: string;
+};
+
+function buildAdaptiveFollowUp(evaluation: ContentEvaluation, answer: string, question: string, skill: ScoringSkillDefinition): AdaptiveFollowUp {
+  const dims = Object.entries(evaluation.dimensions ?? {});
+  const missing = dims.filter(([, dim]) => dim.missing_evidence);
+  const candidates = missing.length ? missing : dims.filter(([, dim]) => !dim.not_applicable);
+  const weakest = [...candidates].sort((a, b) => a[1].score - b[1].score || a[0].localeCompare(b[0]))[0];
+  const weakKey = weakest?.[0] ?? "evidence_specificity";
+  const label = skill.dimensions.find((dim) => dim.key === weakKey)?.label ?? weakKey;
+  const shortQuestion = question.replace(/[。！？?!]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
+  const answerChars = charLength(answer);
+  const reason = missing.length
+    ? `有 ${missing.length} 个维度缺少可核查证据摘录`
+    : evaluation.content_score < 60
+      ? `内容评分 ${evaluation.content_score} 分，低于 60 分`
+      : "回答较简短，缺少具体动作与结果细节";
+  const promptQuestion = missing.length
+    ? `针对上一题「${shortQuestion}」，请围绕「${label}」补充一个你本人采取的具体动作、负责边界或可核查的数据结果？`
+    : answerChars < 35
+      ? `针对上一题「${shortQuestion}」，请围绕「${label}」补充你本人采用的具体动作、负责边界和可核查结果？`
+      : `针对上一题「${shortQuestion}」，请加强「${label}」并用一句话讲清你的判断依据与实际结果？`;
+  const refs: string[] = [];
+  for (const [, dim] of dims) {
+    for (const quote of dim.evidence ?? []) {
+      if (quote && !refs.includes(quote)) refs.push(quote);
+    }
+  }
+  if (!refs.length) {
+    for (const [key] of missing.length ? missing : dims) if (!refs.includes(key)) refs.push(key);
+  }
+  return { triggered: true, required: true, reason, question: promptQuestion, evidence_refs: refs.slice(0, 8) };
+}
+
 export async function submitAnswer(store: CoreStore, interviewId: unknown, args: Args, llm: LlmClient | null | undefined, actor?: string): Promise<Record<string, unknown>> {
   const id = positiveId(interviewId, "interview_id");
-  const index = args.question_index;
-  if (typeof index !== "number" || !Number.isInteger(index) || index < 0) throw new CoreError("question_index 必须是非负整数");
+  const rawIndex = args.question_index;
   const answer = clean(args.content, "content", 30_000, true);
   return withLock(id, async () => {
+    const session = await interviewDoc(store, id);
+    const index = rawIndex === undefined || rawIndex === null ? session.current_question_index : rawIndex;
+    if (typeof index !== "number" || !Number.isInteger(index) || index < 0) throw new CoreError("question_index 必须是非负整数");
     const inputHash = await sha256Hex(canonicalJson({ interview_id: id, question_index: index, answer }));
     const key = `answer:${id}:${index}:${inputHash}`;
-    const session = await interviewDoc(store, id);
-    const runs = isObject(session.evaluation_runs) ? session.evaluation_runs as Record<string, { status: string; evaluation: ContentEvaluation }> : {};
+    const runs = isObject(session.evaluation_runs) ? session.evaluation_runs as Record<string, EvaluationRunRecord> : {};
     if (runs[key]?.status === "completed") {
+      const savedRun = runs[key];
       return {
         success: true,
         duplicate: true,
-        evaluation: runs[key].evaluation,
+        evaluation: savedRun.evaluation,
+        next_question: savedRun.next_question ?? null,
         completed: session.status === "completed",
         report: session.report ?? null,
         progress: { current: session.current_question_index, total: session.questions.length },
+        adaptive_follow_up: savedRun.adaptive_follow_up ?? null,
       };
     }
     if (session.status !== "active") throw new CoreError("只有 active 面试可以提交回答");
@@ -518,7 +573,8 @@ export async function submitAnswer(store: CoreStore, interviewId: unknown, args:
     const current = runtimeOf(client);
     const pinned = isObject(session.model_runtime) ? session.model_runtime : {};
     const consent = isObject(session.data_consent) ? session.data_consent : {};
-    const provider = clean(args.model_provider, "model_provider", 40, true).toLowerCase();
+    const requestedProvider = args.model_provider === undefined || args.model_provider === null ? current.provider : args.model_provider;
+    const provider = clean(requestedProvider, "model_provider", 40, true).toLowerCase();
     if (provider !== current.provider || pinned.provider !== current.provider || pinned.model !== current.model) {
       throw new CoreError("模型配置在面试过程中发生变化，请新建面试并重新确认");
     }
@@ -551,7 +607,18 @@ export async function submitAnswer(store: CoreStore, interviewId: unknown, args:
         report = reportFromMessages(fresh, messages, skill);
         patch.report = report;
       }
+      const missingCount = Object.values(evaluation.dimensions ?? {}).filter((d) => d.missing_evidence).length;
+      const adaptiveFollowUp = evaluation.content_score < 60 || missingCount >= 1 || charLength(answer) < 35
+        ? buildAdaptiveFollowUp(evaluation, answer, String(question.question), skill)
+        : null;
       const freshRuns = isObject(fresh.evaluation_runs) ? fresh.evaluation_runs : {};
+      const runRecord: EvaluationRunRecord = {
+        status: "completed",
+        evaluation,
+        adaptive_follow_up: adaptiveFollowUp,
+        next_question: nextQuestion,
+        completed_at: ctx.now,
+      };
       await saveRecordInTx(store, {
         type: "doc",
         id,
@@ -559,18 +626,9 @@ export async function submitAnswer(store: CoreStore, interviewId: unknown, args:
           ...patch,
           messages,
           current_question_index: nextIndex,
-          evaluation_runs: { ...freshRuns, [key]: { status: "completed", evaluation, completed_at: ctx.now } },
+          evaluation_runs: { ...freshRuns, [key]: runRecord },
         },
       }, ctx);
-      const missingCount = Object.values(evaluation.dimensions ?? {}).filter((d) => d.missing_evidence).length;
-      const vagueAnswer = charLength(answer) < 35 || missingCount >= 2;
-      const adaptiveFollowUp = vagueAnswer
-        ? {
-            triggered: true,
-            reason: charLength(answer) < 35 ? "回答较简短，缺少具体动作与结果细节" : `有 ${missingCount} 个维度缺少可核查证据摘录`,
-            question: `针对上一题「${String(question.question).slice(0, 40)}」，能否补充一个具体的动作步骤、你本人负责的边界以及可核查结果？`,
-          }
-        : null;
       return {
         success: true,
         duplicate: false,
