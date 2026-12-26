@@ -155,14 +155,15 @@ describe("G-6 SyncSettingsPanel honest 3-mode copy, presets, CORS diagnosis & co
     mocks.mode = "local-web";
     mocks.diagnoseCors.mockResolvedValue({
       ok: true,
+      probe: "browser_get",
       origin: "http://127.0.0.1:7410",
       endpoint: "https://acc.r2.cloudflarestorage.com",
       bucket: "offeru-bucket",
       request_url: "https://acc.r2.cloudflarestorage.com/offeru-bucket",
-      status: 204,
-      allow_origin: "http://127.0.0.1:7410",
-      allow_methods: "GET, PUT",
-      allow_headers: "*",
+      status: 403,
+      allow_origin: null,
+      allow_methods: null,
+      allow_headers: null,
       error: null,
       cors: {
         cloudflare_r2: [{ AllowedOrigins: ["http://127.0.0.1:7410"], AllowedMethods: ["GET", "PUT"], AllowedHeaders: ["*"] }],
@@ -185,6 +186,8 @@ describe("G-6 SyncSettingsPanel honest 3-mode copy, presets, CORS diagnosis & co
     fireEvent.click(screen.getByTestId("sync-cors-diagnose"));
     await waitFor(() => expect(mocks.diagnoseCors).toHaveBeenCalledWith(expect.objectContaining({ bucket: "offeru-bucket", origin: window.location.origin })));
     expect(await screen.findByTestId("sync-cors-result")).toHaveTextContent("CORS 预检通过");
+    expect(screen.getByTestId("sync-cors-probe").textContent).toContain("浏览器 GET");
+    expect(screen.getByTestId("sync-cors-probe").textContent).toContain("HTTP 403");
     expect(screen.getByTestId("sync-cors-template-cloudflare_r2").textContent).toContain("127.0.0.1:7410");
     expect(screen.getByTestId("sync-cors-template-aws_s3").textContent).toContain("127.0.0.1:7410");
   });

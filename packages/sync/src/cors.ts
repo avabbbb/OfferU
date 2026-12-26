@@ -13,6 +13,8 @@ export type SyncCorsConfig = {
 
 export type SyncCorsDiagnosis = {
   ok: boolean;
+  /** Which probe produced this diagnosis: Node companion OPTIONS preflight, or browser-enforced simple GET. */
+  probe?: "options" | "browser_get";
   origin: string;
   endpoint: string;
   bucket: string;
@@ -90,6 +92,7 @@ export async function diagnoseS3Cors(
     if (!methodsOk) missing.push("Access-Control-Allow-Methods: PUT");
     return {
       ok,
+      probe: "options",
       origin,
       endpoint,
       bucket,
@@ -107,6 +110,7 @@ export async function diagnoseS3Cors(
   } catch (cause) {
     return {
       ok: false,
+      probe: "options",
       origin,
       endpoint,
       bucket,
@@ -118,6 +122,65 @@ export async function diagnoseS3Cors(
       error: cause instanceof Error ? cause.message : String(cause),
       cors: templates,
       message: "无法完成 CORS 预检请求（网络/CORS 拦截）；确认 Endpoint、桶名和下方 CORS 模板后重试。",
+    };
+  }
+}
+
+/**
+ * Browser-observable CORS probe for local-web / showcase (where no server-side fetch exists).
+ * Browsers forbid page scripts from sending a manual OPTIONS preflight with `Origin` /
+ * `Access-Control-Request-Method` (forbidden headers), and `Access-Control-Allow-Origin` is not a
+ * CORS-safelisted response header. So instead of the Node-style OPTIONS probe, issue a simple
+ * cross-origin GET with no custom headers: the browser itself enforces the bucket CORS rule and
+ * rejects the promise when this origin is not allowed. S3/R2 answer an unsigned GET with 200/403
+ * but only after applying CORS, so a resolved response proves the origin is allowed.
+ */
+export async function diagnoseBrowserCors(
+  config: SyncCorsConfig,
+  originRaw: string,
+  fetcher?: FetchLike,
+): Promise<SyncCorsDiagnosis> {
+  const origin = String(originRaw ?? "").trim();
+  if (!origin || !/^https?:\/\//i.test(origin)) throw new Error("需要合法的 origin（例如 http://127.0.0.1:7410）");
+  const bucket = String(config.bucket ?? "").trim();
+  if (!bucket) throw new Error("需要存储桶名称（bucket）");
+  const endpoint = String(config.endpoint ?? "").trim();
+  const requestUrl = corsRequestUrl({ ...config, bucket });
+  const doFetch: FetchLike = fetcher ?? ((input, init) => fetch(input, init));
+  const templates = corsTemplates(origin);
+  try {
+    const response = await doFetch(requestUrl, { method: "GET", mode: "cors", cache: "no-store" });
+    const status = Number.isFinite(Number(response.status)) ? Number(response.status) : null;
+    return {
+      ok: true,
+      probe: "browser_get",
+      origin,
+      endpoint,
+      bucket,
+      request_url: requestUrl,
+      status,
+      allow_origin: null,
+      allow_methods: null,
+      allow_headers: null,
+      error: null,
+      cors: templates,
+      message: `浏览器 CORS 探测通过：当前 origin 可读取存储桶响应（HTTP ${status ?? "-"}）；同步签名的 GET/PUT 还需模板同时允许 GET、PUT、HEAD。`,
+    };
+  } catch (cause) {
+    return {
+      ok: false,
+      probe: "browser_get",
+      origin,
+      endpoint,
+      bucket,
+      request_url: requestUrl,
+      status: null,
+      allow_origin: null,
+      allow_methods: null,
+      allow_headers: null,
+      error: cause instanceof Error ? cause.message : String(cause),
+      cors: templates,
+      message: "浏览器 CORS 探测失败：当前 origin 未被存储桶允许，或网络不可达；粘贴下方模板后重试。",
     };
   }
 }

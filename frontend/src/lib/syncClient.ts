@@ -7,7 +7,7 @@ import localforage from "localforage";
 import {
   S3BlobStore,
   SyncEngine,
-  diagnoseS3Cors,
+  diagnoseBrowserCors,
   type S3Config,
   type SyncConflictItem,
   type SyncCorsDiagnosis,
@@ -166,7 +166,7 @@ const browserSync = {
     const region = str(input.region) || config?.region || "auto";
     const prefix = config?.prefix ?? (str(input.prefix) || "offeru");
     const pathStyle = typeof input.pathStyle === "boolean" ? input.pathStyle : config?.pathStyle;
-    return diagnoseS3Cors({ endpoint, bucket, region, prefix, pathStyle }, str(input.origin));
+    return diagnoseBrowserCors({ endpoint, bucket, region, prefix, pathStyle }, str(input.origin));
   },
   async configure(form: SyncForm): Promise<SyncStatusView> {
     const { secretAccessKey, passphrase, ...config } = form;

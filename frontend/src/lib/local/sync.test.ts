@@ -72,19 +72,13 @@ describe("web build /api/sync controller", () => {
     expect((await page.changes(20)).some((row) => row.summary.includes("解决同步冲突") && row.actor === "你")).toBe(true);
   });
 
-  it("diagnoses CORS with a real OPTIONS preflight and returns origin-bound templates", async () => {
+  it("diagnoses CORS from the browser with a simple GET (no forbidden OPTIONS headers) and returns origin-bound templates", async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
     const sync = new BrowserSyncController(new MemoryCoreStore(), {
       fetch: async (url, init) => {
         calls.push({ url, init });
-        return new Response(null, {
-          status: 204,
-          headers: {
-            "Access-Control-Allow-Origin": "http://127.0.0.1:7410",
-            "Access-Control-Allow-Methods": "GET, PUT",
-            "Access-Control-Allow-Headers": "*",
-          },
-        });
+        // S3/R2 answer an unsigned bucket GET with 403 AccessDenied once CORS lets the origin read it.
+        return new Response("AccessDenied", { status: 403 });
       },
       box: memoryBox(),
     });
@@ -93,14 +87,32 @@ describe("web build /api/sync controller", () => {
       bucket: "offeru-bucket",
       origin: "http://127.0.0.1:7410",
       pathStyle: true,
-    }) as { ok: boolean; request_url: string; cors: { cloudflare_r2: unknown[]; aws_s3: unknown[] } };
+    }) as { ok: boolean; probe?: string; status: number | null; request_url: string; cors: { cloudflare_r2: unknown[]; aws_s3: unknown[] } };
     expect(result.ok).toBe(true);
+    expect(result.probe).toBe("browser_get");
+    expect(result.status).toBe(403);
     expect(result.request_url).toBe("https://acc.r2.cloudflarestorage.com/offeru-bucket");
-    expect(calls[0].init).toMatchObject({
-      method: "OPTIONS",
-      headers: { Origin: "http://127.0.0.1:7410", "Access-Control-Request-Method": "PUT" },
-    });
+    expect(calls[0].init).toMatchObject({ method: "GET", mode: "cors", cache: "no-store" });
+    expect(calls[0].init?.headers).toBeUndefined();
     expect(JSON.stringify(result.cors.cloudflare_r2)).toContain("http://127.0.0.1:7410");
     expect(JSON.stringify(result.cors.aws_s3)).toContain("http://127.0.0.1:7410");
+  });
+
+  it("reports a browser CORS/network rejection honestly as ok:false while still returning templates", async () => {
+    const sync = new BrowserSyncController(new MemoryCoreStore(), {
+      fetch: async () => { throw new TypeError("Failed to fetch"); },
+      box: memoryBox(),
+    });
+    const result = await sync.diagnoseCors({
+      endpoint: "https://acc.r2.cloudflarestorage.com",
+      bucket: "offeru-bucket",
+      origin: "http://127.0.0.1:7410",
+      pathStyle: true,
+    }) as { ok: boolean; probe?: string; status: number | null; error: string | null; cors: { cloudflare_r2: unknown[] } };
+    expect(result.ok).toBe(false);
+    expect(result.probe).toBe("browser_get");
+    expect(result.status).toBeNull();
+    expect(result.error).toBe("Failed to fetch");
+    expect(JSON.stringify(result.cors.cloudflare_r2)).toContain("http://127.0.0.1:7410");
   });
 });

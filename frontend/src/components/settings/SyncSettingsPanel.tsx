@@ -297,8 +297,10 @@ export function SyncSettingsPanel() {
         {cors && (
           <div className="space-y-2" data-testid="sync-cors-result">
             <p role="status" className={`text-xs ${cors.ok ? "text-[var(--ou-tone-green-text)]" : "text-[var(--ou-tone-red-text)]"}`}>{cors.message}</p>
-            <p className="text-xs text-[var(--ou-text-secondary)]">
-              OPTIONS {cors.request_url} → HTTP {cors.status ?? "无响应"} · Allow-Origin: {cors.allow_origin ?? "缺失"} · Allow-Methods: {cors.allow_methods ?? "缺失"}
+            <p className="text-xs text-[var(--ou-text-secondary)]" data-testid="sync-cors-probe">
+              {cors.probe === "browser_get"
+                ? `浏览器 GET ${cors.request_url} → HTTP ${cors.status ?? "无响应"} · 由浏览器强制校验 CORS（响应头不可由脚本读取）`
+                : `OPTIONS ${cors.request_url} → HTTP ${cors.status ?? "无响应"} · Allow-Origin: ${cors.allow_origin ?? "缺失"} · Allow-Methods: ${cors.allow_methods ?? "缺失"}`}
             </p>
             {(["cloudflare_r2", "aws_s3"] as const).map((kind) => (
               <div key={kind} className="space-y-1">

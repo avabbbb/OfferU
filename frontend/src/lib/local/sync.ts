@@ -11,7 +11,7 @@ import {
   S3BlobStore,
   SyncEngine,
   SyncError,
-  diagnoseS3Cors,
+  diagnoseBrowserCors,
   isSyncError,
   type FetchLike,
   type S3Config,
@@ -117,7 +117,7 @@ export class BrowserSyncController implements SyncController {
     const prefix = config?.prefix ?? (text(input.prefix) || "offeru");
     const pathStyle = typeof input.pathStyle === "boolean" ? input.pathStyle : config?.pathStyle;
     const origin = text(input.origin);
-    return diagnoseS3Cors({ endpoint, bucket, region, prefix, pathStyle }, origin, this.options.fetch);
+    return diagnoseBrowserCors({ endpoint, bucket, region, prefix, pathStyle }, origin, this.options.fetch);
   }
 
   /** Same rules as the companion: opens the repo first (initializes an empty bucket, checks the passphrase). */
