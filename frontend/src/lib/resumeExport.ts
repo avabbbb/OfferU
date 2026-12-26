@@ -1,7 +1,9 @@
 // 导出简历：有本机伴侣（装了 Chromium）就下载后端打印的 PDF/PNG；网页版没有打印机（接口回 501），
 // PDF 改用浏览器自己的打印——把和预览同一份的 HTML 放进隐藏 iframe 调 window.print()，用户「另存为 PDF」。
+import { resumeFileName } from "@offeru/core";
+
 import { bridgeHeaders } from "@/lib/bridge";
-import { apiUrl, tool, type Doc } from "@/lib/core";
+import { apiUrl, tool, type Doc, type Profile } from "@/lib/core";
 import { resolveStyle } from "@/lib/resumeStyle";
 
 export type ExportOutcome = "downloaded" | "printed";
@@ -114,11 +116,20 @@ export async function useSchoolLogo(file: string): Promise<{ name: string }> {
   return { name: body.name };
 }
 
-/** 网页版的 PDF：取简历记录，走 POST /api/resume/render（和预览、和伴侣打印的是同一份 HTML），交给浏览器打印。 */
+/** 网页版的 PDF：取简历记录和档案，走 POST /api/resume/render（和预览、和伴侣打印的是同一份 HTML），交给浏览器打印。 */
 async function printDoc(docId: number): Promise<void> {
-  const { record: doc } = await tool<{ record: Doc }>("get", { type: "doc", id: docId });
+  const [{ record: doc }, profileRes] = await Promise.all([
+    tool<{ record: Doc }>("get", { type: "doc", id: docId }),
+    tool<{ record: Profile | null }>("get", { type: "profile" }).catch(() => ({ record: null })),
+  ]);
+  const profile = profileRes?.record ?? null;
   const html = await renderResumeHtml({ resume: doc.resume ?? null, body: doc.body ?? "", style: resolveStyle(doc.style, doc.template) });
-  await printHtml(html, (doc.title || "简历").trim() || "简历");
+  // 打印对话框默认文件名和导出的 PDF 一致：档案名 + 简历名去重，缺省回退简历里的姓名。
+  const fromFile = resumeFileName(doc as unknown as Record<string, unknown>, profile as unknown as Record<string, unknown> | null)
+    .replace(/\.pdf$/i, "").trim();
+  const basicsName = ((doc.resume as { basics?: { name?: string } } | null | undefined)?.basics?.name ?? "").trim();
+  const title = fromFile && fromFile !== "简历" ? fromFile : basicsName || fromFile || "简历";
+  await printHtml(html, title);
 }
 
 /**

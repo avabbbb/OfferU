@@ -29,7 +29,7 @@ export type Posting = {
   responsibilities?: string[]; hard_reqs?: string[]; soft_reqs?: string[]; keywords?: string[]; essence?: string;
   collaborators?: string[]; evidence?: Array<{ req: string; need: string }>;
 };
-export type Job = Base & { company?: string; title?: string; status: JobStatus; url?: string; city?: string; jd?: string; notes?: string; applied_at?: string; score?: number; reasons?: string[]; greeting?: string; posting?: Posting; tags?: string[]; auto_tags?: string[]; tags_muted?: string[]; source?: string; source_job_id?: string; canonical_key?: string; also_seen_on?: number[];
+export type Job = Base & { company?: string; title?: string; status: JobStatus; url?: string; city?: string; jd?: string; notes?: string; applied_at?: string; applied_resume_id?: number | null; score?: number; reasons?: string[]; greeting?: string; posting?: Posting; tags?: string[]; auto_tags?: string[]; tags_muted?: string[]; source?: string; source_job_id?: string; canonical_key?: string; also_seen_on?: number[];
   /** 线索来源（演示闭环 M2）：发现时间、核验级别及其证据、演示种子标记、失效 / 待复核及证据、Agent 挂的待确认项。 */
   discovered_at?: string; verification?: LeadVerification; verification_evidence?: { url?: string; excerpt?: string; fetched_at?: string; source?: string };
   demo?: boolean; lead_status?: "stale" | "needs_review"; lead_evidence?: string[]; applied_reported?: string;
@@ -41,7 +41,7 @@ export const MEMORY_KIND: Record<MemoryKind, string> = {
 export type Profile = Partial<Record<"name" | "school" | "major" | "degree" | "grad_year" | "phone" | "email" | "city" | "target" | "about" | "photo", string>> & { id?: number };
 // source / confirmed 和后端 tools._provenance 一致；老记录没有 confirmed 算确认过
 export type Memory = Base & { kind: MemoryKind; title?: string; body?: string; start?: string; end?: string; mode?: string; source?: "user" | "resume" | "agent"; confirmed?: boolean };
-export type Doc = Base & { kind: string; title?: string; body?: string; resume?: unknown; template?: string; style?: import("@/lib/resumeStyle").StyleInput };
+export type Doc = Base & { kind: string; title?: string; body?: string; resume?: unknown; template?: string; style?: import("@/lib/resumeStyle").StyleInput; source_resume_id?: number | null; origin?: string };
 export type Change = { id: number; at: string; actor: string; summary: string; undone_at: string | null; type?: string; record_id?: number; created?: boolean; deleted?: boolean;
   /** 批次 id：同一次自动动作（一次邮件同步、一次 Agent 工具调用、删岗连带的事项）的改动，撤销时一起撤。 */
   batch?: string };

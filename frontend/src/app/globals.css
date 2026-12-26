@@ -2293,7 +2293,7 @@ body {
   position: absolute; top: -0.625rem; right: 0.75rem; padding: 0 0.5rem; border-radius: var(--ou-radius-pill);
   background: var(--ou-bg-surface); box-shadow: var(--ou-elev-1); color: var(--ou-text-tertiary); font-size: var(--ou-type-xs); white-space: nowrap;
 }
-.resume-shell .rp-zoom-dock { position: sticky; bottom: 1rem; z-index: var(--ou-layer-sticky); display: flex; justify-content: flex-end; margin-top: -3rem; padding: 0 1.5rem; pointer-events: none; }
+.resume-shell .rp-zoom-dock { position: sticky; bottom: 1rem; z-index: var(--ou-layer-sticky); display: flex; justify-content: flex-end; padding: 0 1.5rem; pointer-events: none; }
 .resume-shell .rp-zoom {
   pointer-events: auto; display: inline-flex; align-items: center; gap: 0.125rem; padding: 0.1875rem; border-radius: var(--ou-radius-pill);
   background: var(--ou-glass-bg); backdrop-filter: saturate(180%) blur(var(--ou-glass-blur)); -webkit-backdrop-filter: saturate(180%) blur(var(--ou-glass-blur));

@@ -430,6 +430,30 @@ type NextStep = { key: string; label: string; hint?: string; href?: string; run?
 function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "pane" | "push"; onBack?: () => void }) {
   const router = useRouter();
   const job = data.record;
+  // 投递用的简历（applied_resume_id）：只列主简历 / 本岗位定制版 / 当前已记的那份。
+  const { data: resumesData } = useTool<{ items: Doc[] }>("list", { type: "doc", kind: "resume", full: true, limit: 200 });
+  const appliedResumeOptions = (Array.isArray(resumesData?.items) ? resumesData.items : [])
+    .filter((d) => d.job_id === null || d.job_id === job.id || d.id === job.applied_resume_id)
+    .map((d) => ({
+      value: String(d.id),
+      label: (d.title ?? "").trim() || "未命名简历",
+      description: d.job_id === job.id ? "本岗位定制版" : d.job_id === null ? "主简历" : "已投此版",
+    }));
+  const [appliedBusy, setAppliedBusy] = useState(false);
+  const [appliedErr, setAppliedErr] = useState("");
+  const changeAppliedResume = async (value: string) => {
+    const next = Number(value);
+    if (!Number.isFinite(next)) return;
+    setAppliedBusy(true);
+    setAppliedErr("");
+    try {
+      await write("save", { type: "job", id: job.id, data: { applied_resume_id: next } });
+    } catch (error) {
+      setAppliedErr(error instanceof Error ? error.message : "没改成投递用的简历");
+    } finally {
+      setAppliedBusy(false);
+    }
+  };
   const evaluation = data.docs.find((d) => d.kind === "evaluation");
   const research = data.docs.filter((d) => d.kind === "research");
   const resumes = data.docs.filter((d) => d.kind === "resume");
@@ -458,7 +482,7 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
   const jdRef = useRef<HTMLTextAreaElement>(null);
   const sectionRefs = useRef<Partial<Record<SectionKey, HTMLDivElement | null>>>({});
 
-  useEffect(() => { setOpen([]); setCopied(false); }, [job.id]);
+  useEffect(() => { setOpen([]); setCopied(false); setAppliedErr(""); }, [job.id]);
   const toggle = (key: SectionKey) => setOpen((list) => (list.includes(key) ? list.filter((k) => k !== key) : [...list, key]));
   const reveal = (key: SectionKey, then?: () => void) => {
     setOpen((list) => (list.includes(key) ? list : [...list, key]));
@@ -550,6 +574,17 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
           {job.url && (
             <a href={job.url} target="_blank" rel="noreferrer" className="jb-text" title={job.url}><ExternalLink size={14} aria-hidden="true" />岗位原文</a>
           )}
+          {appliedResumeOptions.length > 0 && (
+            <span className="inline-flex items-center gap-1.5" data-testid="job-applied-resume">
+              <span className="text-[var(--ou-type-xs)] text-[var(--ou-text-tertiary)]">投递简历</span>
+              <Select size="sm" aria-label="投递用的简历" disabled={appliedBusy}
+                value={job.applied_resume_id != null ? String(job.applied_resume_id) : undefined}
+                placeholder="还没选投递用的简历"
+                onValueChange={(value) => void changeAppliedResume(value)}
+                options={appliedResumeOptions} />
+            </span>
+          )}
+          {appliedErr && <span role="alert" className="text-[var(--ou-type-xs)] text-[var(--ou-tone-red-text)]">{appliedErr}</span>}
         </div>
       </header>
 
