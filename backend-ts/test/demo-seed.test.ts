@@ -34,6 +34,14 @@ describe("demo:seed", () => {
     try {
       expect((await store.first("profile"))?.name).toBe("张测试");
       expect((await store.all("memory")).every((m) => m.confirmed === true)).toBe(true);
+      const docs = await store.all("doc");
+      const experienceDoc = docs.find((doc) => doc.kind === "note" && doc.topic === "interview_experience");
+      expect(experienceDoc).toBeTruthy();
+      expect(Array.isArray(experienceDoc!.bank_questions)).toBe(true);
+      expect((experienceDoc!.bank_questions as unknown[]).length).toBeGreaterThanOrEqual(3);
+      const reviewDoc = docs.find((doc) => doc.kind === "review");
+      expect(reviewDoc).toBeTruthy();
+      expect(reviewDoc!.outcome).toBe("passed");
     } finally {
       store.close();
     }

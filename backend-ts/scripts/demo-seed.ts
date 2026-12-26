@@ -66,6 +66,48 @@ export async function seedDemo(dir: string, options: { leads?: string[]; force?:
     await time("memories", async () => {
       for (const { key, ...data } of seed.persona.memories) memories[key] = (await saveRecord(store, { type: "memory", data }, ctx)).record.id;
     });
+    // 题库 / 面经样本：Demo Seed 后面试页不是空的（3 道题库题 + 1 篇已完成复盘）。
+    const bankQuestions = [
+      { question_text: "讲一次你做需求调研并写成 PRD 的经历", round_type: "department", category: "behavioral", difficulty: 3, frequency: 2, suggested_answer: null, created_at: ctx.now },
+      { question_text: "你怎么设计测试问题来检查大模型回答是否有出处", round_type: "department", category: "case", difficulty: 4, frequency: 1, suggested_answer: null, created_at: ctx.now },
+      { question_text: "你用 SQL / Excel 分析过什么数据，得出了什么结论", round_type: "department", category: "technical", difficulty: 2, frequency: 1, suggested_answer: null, created_at: ctx.now },
+    ];
+    const experience = await time("interview_experience", () => saveRecord(store, {
+      type: "doc",
+      data: {
+        kind: "note",
+        topic: "interview_experience",
+        title: "面经 · 阿里巴巴（演示种子） · AI Agent 产品实习生",
+        company: "阿里巴巴（演示种子）",
+        role: "AI Agent 产品实习生",
+        body: "一面先问需求调研和 PRD，再追问怎么评测大模型回答是否有出处，最后问 SQL / Excel 数据分析。",
+        raw_text: "一面先问需求调研和 PRD，再追问怎么评测大模型回答是否有出处，最后问 SQL / Excel 数据分析。",
+        source_platform: "manual",
+        source_url: null,
+        job_id: null,
+        collected_at: ctx.now,
+        interview_rounds: JSON.stringify(["一面"]),
+        bank_questions: bankQuestions,
+      },
+    }, ctx));
+    const review = await time("interview_review", () => saveRecord(store, {
+      type: "doc",
+      data: {
+        kind: "review",
+        title: "演示复盘 · 阿里巴巴（演示种子） · AI Agent 产品实习生 · 一面",
+        company: "阿里巴巴（演示种子）",
+        role: "AI Agent 产品实习生",
+        round_label: "一面",
+        at: "2026-11-20",
+        outcome: "passed",
+        body: "一面重点问了需求调研方法和 PRD 落地，提醒用 STAR 结构讲清自己的贡献。",
+        transcript: "",
+        questions: [
+          { question: "讲一次你做需求调研并写成 PRD 的经历", answer: "访谈了 20 名同学，输出需求文档和 PRD 原型。", reflection: "结果量化还可以更具体。", reaction: "面试官追问了访谈样本怎么选。" },
+          { question: "你怎么设计测试问题来检查大模型回答是否有出处", answer: "写了 30 条测试问题逐条核对回答引用。", reflection: "应该补充通过率统计。", reaction: "面试官表示认可。" },
+        ],
+      },
+    }, ctx));
     const wanted = options.leads ?? SIDE_LEADS;
     const jobs: Any[] = [];
     for (const key of wanted) {
@@ -85,6 +127,7 @@ export async function seedDemo(dir: string, options: { leads?: string[]; force?:
       db: dbFile,
       persona: seed.persona.profile.name,
       memory_ids: memories,
+      docs: { interview_experience_id: experience.record.id, review_id: review.record.id, bank_questions: bankQuestions.length },
       jobs,
       model: { provider: llm.provider, model: llm.model, mock: true },
       timings_ms: timings,

@@ -134,6 +134,59 @@ describe("/api/interviews (routes/interviews.py) with the configured model", () 
     expect((await call("GET", `/api/interviews/${id}`)).status).toBe(404);
   });
 
+  it("forgiving contract: defaults omitted provider/categories/index; 501 notices name replacement routes", async () => {
+    const { call } = setup([EVALUATION, EVALUATION]);
+    await call("PUT", "/api/config/", DEEPSEEK);
+    const wrongProvider = await call("POST", "/api/interviews/", { model_provider: "openai", data_consent: true, questions: ["Q1"] });
+    expect(wrongProvider.status).toBe(400);
+    const refused = await call("POST", "/api/interviews/", { data_consent: false, questions: ["Q1"] });
+    expect(refused).toMatchObject({ status: 400, body: { detail: "云端模型必须取得本次面试数据发送同意" } });
+    const created = await call("POST", "/api/interviews/", { title: "宽容面试", questions: ["题目一", "题目二"], data_consent: true });
+    expect(created.status).toBe(200);
+    expect(created.body.data_consent.categories).toEqual(expect.arrayContaining(["interview_configuration", "interview_transcript"]));
+    const id = created.body.id;
+    const first = await call("POST", `/api/interviews/${id}/messages`, { content: "我在项目里做过离线评测" });
+    expect(first.status).toBe(200);
+    expect(first.body.adaptive_follow_up).toMatchObject({ triggered: true, required: true });
+    expect(first.body.adaptive_follow_up.question.endsWith("？")).toBe(true);
+    expect(first.body.adaptive_follow_up.question.split(/[。！？?]/).filter(Boolean)).toHaveLength(1);
+    expect(Array.isArray(first.body.adaptive_follow_up.evidence_refs)).toBe(true);
+    const retried = await call("POST", `/api/interviews/${id}/messages`, { question_index: 0, content: "我在项目里做过离线评测", model_provider: "deepseek" });
+    expect(retried.status).toBe(200);
+    expect(retried.body.duplicate).toBe(true);
+    expect(retried.body.adaptive_follow_up).toEqual(first.body.adaptive_follow_up);
+
+    const debrief = await call("POST", "/api/interviews/debriefs", { calendar_event_id: 1, answers: ["x"] });
+    expect(debrief.status).toBe(501);
+    expect(debrief.body.detail).toContain("POST /api/agent/interviews/:id/debrief-evolve");
+    const focus = await call("GET", "/api/interviews/focus-plan");
+    expect(focus.status).toBe(501);
+    expect(focus.body.detail).toContain("POST /api/agent/role-intelligence/run");
+    expect(focus.body.detail).toContain("POST /api/agent/jobs/:id/interview-prep");
+  });
+
+  it("low content score (17.8) on a long perfunctory answer still triggers unified adaptive_follow_up", async () => {
+    const low = JSON.stringify({
+      dimensions: Object.fromEntries(DEFAULT_SCORING_SKILL.dimensions.map((dimension) => [dimension.key, {
+        score: 17.8, evidence: ["我做了测试"], missing_evidence: false, not_applicable: false, strength: "", improvement: "补充细节",
+      }])),
+      strengths: [],
+      improvements: ["补充证据"],
+      suggestion: "补充可核查的动作和结果",
+    });
+    const { call } = setup([low]);
+    await call("PUT", "/api/config/", DEEPSEEK);
+    const created = await call("POST", "/api/interviews/", { title: "低分追问", questions: ["题目一"], data_consent: true });
+    const id = created.body.id;
+    const longAnswer = "我做了测试并且看了一下结果感觉还可以，后面也做了一些调整，整体来说还行吧，没有什么特别的地方。";
+    const answered = await call("POST", `/api/interviews/${id}/messages`, { content: longAnswer });
+    expect(answered.status).toBe(200);
+    expect(answered.body.evaluation.content_score).toBeLessThan(60);
+    expect(answered.body.adaptive_follow_up).toMatchObject({ triggered: true, required: true });
+    expect(answered.body.adaptive_follow_up.reason).toContain("低于 60");
+    expect(answered.body.adaptive_follow_up.question.split(/[。！？?]/).filter(Boolean)).toHaveLength(1);
+  });
+
   it("reviews CRUD and audio transcription through the provider", async () => {
     const { call, app, provider } = setup();
     const created = await call("POST", "/api/interviews/reviews", { company: "飞书", role: "产品", round_label: "一面", questions: [{ question: "自我介绍", answer: "", reflection: "", reaction: "" }] });
