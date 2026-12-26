@@ -501,17 +501,23 @@ export class AgentHost {
   /** Hark-style client idempotency key deduplication (5 min TTL, bounded to 256 entries) + in-flight singleflight. */
   private readonly idempotencyCache = new LruCache<string, RunResult>({ maxEntries: 256, ttlMs: 5 * 60_000 });
   private readonly idempotencyInFlight = new Map<string, Promise<RunResult>>();
-  /** Shared cached tool sets per sandbox mode (avoids duplicating 30 tool schemas across 100 concurrent runs). */
-  private readonly cachedSandboxTools = new Map<SandboxMode, { tools: AgentTool[]; describe: Map<string, string>; activeToolNames: readonly string[] }>();
+  /** Shared cached tool sets per permission mode (edit and full share the writable sandbox but not the master-resume overwrite allowance). */
+  private readonly cachedSandboxTools = new Map<PermissionMode, { tools: AgentTool[]; describe: Map<string, string>; activeToolNames: readonly string[] }>();
 
   private toolSetFor(mode: PermissionMode): { tools: AgentTool[]; describe: Map<string, string>; activeToolNames: readonly string[] } {
-    const sandbox = sandboxFromPermissionMode(mode);
-    let set = this.cachedSandboxTools.get(sandbox);
+    let set = this.cachedSandboxTools.get(mode);
     if (!set) {
-      const builtTools = applyPermissionMode(this.deps.tools(), mode);
+      const baseTools = mode === "full"
+        ? this.deps.tools().map((tool) => ({
+          ...tool,
+          execute: (args: Record<string, unknown>, context: Parameters<AgentTool["execute"]>[1]) =>
+            tool.execute(args, { ...context, allowMasterResumeOverwrite: true }),
+        }))
+        : this.deps.tools();
+      const builtTools = applyPermissionMode(baseTools, mode);
       const names = [...builtTools.map((tool) => tool.name), ...(this.deps.subagents === false ? [] : ["delegate_research"]), "request_user_input"];
       set = { tools: builtTools, describe: new Map(builtTools.map((tool) => [tool.name, tool.description])), activeToolNames: Object.freeze(names) };
-      this.cachedSandboxTools.set(sandbox, set);
+      this.cachedSandboxTools.set(mode, set);
     }
     return set;
   }
@@ -1271,12 +1277,12 @@ export class AgentHost {
         onEvent: (type, payload) => persistWorkerEvent(type, payload, type),
       })];
       const allTools = [...tools, ...delegate, askTool];
-      const allToolsByMode = new Map<SandboxMode, AgentTool[]>([[sandbox, allTools]]);
+      const allToolsByMode = new Map<PermissionMode, AgentTool[]>([[permissionMode, allTools]]);
       const currentTools = () => {
-        const mode = sandboxFromPermissionMode(activeRun.permissionMode);
+        const mode = activeRun.permissionMode;
         let set = allToolsByMode.get(mode);
         if (!set) {
-          set = [...this.toolSetFor(activeRun.permissionMode).tools, ...delegate, askTool];
+          set = [...this.toolSetFor(mode).tools, ...delegate, askTool];
           allToolsByMode.set(mode, set);
         }
         return set;
@@ -1761,7 +1767,7 @@ export class AgentHost {
       conversationMode: convId ? latestConversationPermissionMode(await state.store.listConversationEntries(convId)) : null,
       isResume: true,
     });
-    const tools = applyPermissionMode(this.deps.tools(), mode);
+    const tools = this.toolSetFor(mode).tools;
     const toolsByName = new Map(tools.map((tool) => [tool.name, tool]));
     const decisions = isPlainObject(answer.decisions) ? answer.decisions : {};
     const batchCalls: ApprovalBatchCall[] = request.approval_batch?.length
@@ -1776,7 +1782,7 @@ export class AgentHost {
       }));
     const store = this.deps.store;
 
-    const executeCheckedTool = async (item: ApprovalBatchCall, args: Record<string, unknown>) => {
+    const executeCheckedTool = async (item: ApprovalBatchCall, args: Record<string, unknown>, allowMasterResumeOverwrite = false) => {
       if (item.tool === "request_user_input") {
         return {
           tool_call_id: item.tool_call_id,
@@ -1814,6 +1820,7 @@ export class AgentHost {
           runId,
           signal,
           conversationId: run.conversation_id,
+          ...(allowMasterResumeOverwrite ? { allowMasterResumeOverwrite: true } : {}),
         });
       } catch (cause) {
         const failure = classifyToolError(cause, item.tool);
@@ -1875,7 +1882,7 @@ export class AgentHost {
           });
           continue;
         }
-        results.push(await executeCheckedTool(item, args));
+        results.push(await executeCheckedTool(item, args, true));
       } else {
         if (store && mode !== "read_only") {
           const reclassified = await classifyHighRisk(store, item.tool, args);
@@ -1891,7 +1898,7 @@ export class AgentHost {
             continue;
           }
         }
-        results.push(await executeCheckedTool(item, args));
+        results.push(await executeCheckedTool(item, args, mode === "full"));
       }
     }
     return results;

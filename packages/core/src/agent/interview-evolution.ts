@@ -15,6 +15,7 @@
 
 import { USER_ACTOR, label } from "../labels";
 import { saveRecord } from "../operations";
+import { isOriginalMasterResume } from "../resume/master";
 import { CoreError, type CoreContext, type CoreStore, type StoredRecord } from "../types";
 import { extractJsonPayload, wrapUntrustedExternalContent, type ReasoningEngine } from "./autonomy";
 import { getActiveCareerGoal, upsertCareerGoal } from "./goals";
@@ -114,7 +115,7 @@ export function resumeProbeQuestions(body: string, limit = 5): ResumeQuestion[] 
 function resumeForJob(job: StoredRecord, allDocs: StoredRecord[]): StoredRecord | null {
   const resumes = allDocs.filter((doc) => doc.kind === "resume").sort((a, b) => b.id - a.id);
   const applied = typeof job.applied_resume_id === "number" ? resumes.find((doc) => doc.id === job.applied_resume_id) : undefined;
-  return applied ?? resumes.find((doc) => doc.job_id === job.id) ?? resumes.find((doc) => !doc.job_id) ?? null;
+  return applied ?? resumes.find((doc) => doc.job_id === job.id) ?? resumes.find((doc) => isOriginalMasterResume(doc)) ?? null;
 }
 
 /** Bullet lines of one `## 标题` section of a Markdown report, tags like [inference S2] stripped. */

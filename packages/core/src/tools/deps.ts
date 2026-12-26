@@ -56,6 +56,12 @@ export type ToolDeps = {
   /** Current conversation/run for tools that enqueue conversation-bound work. */
   conversationId?: string;
   runId?: string;
+  /**
+   * Internal host flag (never in any tool schema / HTTP / CLI / MCP input): the Agent host sets
+   * this for full-permission runs and user-approved high-risk cards so save may overwrite the
+   * original master resume. Raw callers leave it unset and get 403 from operations.
+   */
+  allowMasterResumeOverwrite?: boolean;
   /** Companion-only job acquisition adapter; absent = unsupported on web / Worker. */
   jobAcquisition?: JobAcquisitionToolDeps | null;
 };

@@ -106,7 +106,11 @@ export function createAgentRuntime(deps: AgentRuntimeDeps): AgentHost {
           conversationId: call.conversationId,
           runId: call.runId,
         }) ?? { store: deps.store, signal: call.signal, callId: call.callId };
-        return callCoreTool(name, args, { ...runtime, ctx }, handlers);
+        return callCoreTool(name, args, {
+          ...runtime,
+          ctx,
+          ...(call.allowMasterResumeOverwrite === true ? { allowMasterResumeOverwrite: true } : {}),
+        }, handlers);
       }, async (name, args) => {
         const spec = toolSpec(name);
         return spec ? preflightTool(spec, args, deps.store) : null;

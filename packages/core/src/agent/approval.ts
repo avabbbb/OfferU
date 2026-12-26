@@ -4,6 +4,7 @@
 import { DOC_KIND, EVENT_KIND, JOB_ORDER, JOB_STATUS, MEMORY_KIND, TYPE_LABEL, isRecordType, label } from "../labels";
 import type { CoreStore, DocKind, EventKind, JobStatus, MemoryKind, RecordType, StoredRecord } from "../types";
 import type { PermissionMode } from "./permission-mode";
+import { isOriginalMasterResume } from "../resume/master";
 import { normalizeArgs, type JsonSchema } from "../tools/schema";
 import { TOOL_SPECS } from "../tools/specs";
 
@@ -75,10 +76,6 @@ function formatJobStatusWithCode(status: unknown): string {
   return zh ? `${zh}(${status})` : status;
 }
 
-function isMasterResume(record: StoredRecord | null): record is StoredRecord {
-  return Boolean(record && record.kind === "resume" && (record.job_id === null || record.job_id === undefined));
-}
-
 async function lookupTarget(store: CoreStore, type: unknown, id: unknown): Promise<StoredRecord | null> {
   if (!isRecordType(type)) return null;
   if (hasNumericId(id)) return store.get(type, id);
@@ -97,13 +94,6 @@ function gateArgs(toolName: string, rawArgs: unknown): Record<string, unknown> {
 }
 
 const MEDIA_TOOLS = new Set(["set_resume_media", "import_media_asset"]);
-
-/** The same lock set_resume_media honours: an untailored master resume. */
-function isLockedOriginalResume(record: StoredRecord | null): record is StoredRecord {
-  return isMasterResume(record)
-    && !(typeof record.source_resume_id === "number" && record.source_resume_id > 0)
-    && record.origin !== "tailored_copy";
-}
 
 /** The record a gated call acts on, read from the store (never from the model's words). */
 async function gatedTarget(store: CoreStore, toolName: string, args: Record<string, unknown>): Promise<StoredRecord | null> {
@@ -171,7 +161,7 @@ export async function classifyHighRisk(
 
   if (MEDIA_TOOLS.has(toolName) && args.allow_original_edit === true) {
     const target = await gatedTarget(store, toolName, args);
-    return isLockedOriginalResume(target) ? { highRisk: true, rule: "main_resume", target } : { highRisk: false };
+    return isOriginalMasterResume(target) ? { highRisk: true, rule: "main_resume", target } : { highRisk: false };
   }
 
   if (toolName !== "save") {
@@ -197,7 +187,7 @@ export async function classifyHighRisk(
       return { highRisk: false };
     }
     const target = await store.get("doc", id);
-    if (!isMasterResume(target)) {
+    if (!isOriginalMasterResume(target)) {
       return { highRisk: false };
     }
     return { highRisk: true, rule: "main_resume", target };
