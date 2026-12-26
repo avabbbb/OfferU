@@ -87,7 +87,10 @@ function bossPayload(): unknown {
 
 describe("login-state board base", () => {
   it("maps BOSS list payload and keeps tenant/source-local id", async () => {
-    const p = page({ cookies: [{ name: "wt2", value: "ok" }], responses: [response("https://www.zhipin.com/wapi/zpgeek/search/joblist.json", bossPayload())] });
+    const { page: p } = routePage({
+      list: () => bossPayload(),
+      detail: (id) => bossDetailPayload(id, { jobName: "算法工程师", brandName: "某公司", salaryDesc: "30-50K" }),
+    });
     const adapter = new LoginStateBoardAdapter(BOSS_SITE_PROFILE, { sidecar: sidecar(p), sleep: async () => undefined, random: () => 0 });
     const result = await adapter.fetch(input(), ctx);
 
@@ -115,7 +118,10 @@ describe("login-state board base", () => {
 
   it("does not treat a job titled 安全验证 as a challenge", async () => {
     const body = { code: 0, zpData: { jobList: [{ encryptJobId: "safe1", jobName: "安全验证算法工程师", brandName: "安全公司", cityName: "北京" }], hasMore: false } };
-    const p = page({ cookies: [{ name: "wt2", value: "ok" }], responses: [response("https://www.zhipin.com/wapi/zpgeek/search/joblist.json", body)] });
+    const { page: p } = routePage({
+      list: () => body,
+      detail: (id) => bossDetailPayload(id, { jobName: "安全验证算法工程师", brandName: "安全公司" }),
+    });
     const result = await new LoginStateBoardAdapter(BOSS_SITE_PROFILE, { sidecar: sidecar(p), sleep: async () => undefined }).fetch(input(), ctx);
     expect(result.status).toBe("completed");
     expect(result.items[0]?.title).toBe("安全验证算法工程师");
@@ -169,12 +175,14 @@ describe("login-state board base", () => {
 
   it("uses BOSS 30–60s pacing between pages", async () => {
     const sleep = vi.fn(async () => undefined);
-    const p = page({
-      cookies: [{ name: "wt2", value: "ok" }],
-      responses: [
-        response("https://www.zhipin.com/wapi/zpgeek/search/joblist.json", { code: 0, zpData: { jobList: [{ encryptJobId: "1", jobName: "算法工程师" }], hasMore: true } }),
-        response("https://www.zhipin.com/wapi/zpgeek/search/joblist.json", { code: 0, zpData: { jobList: [{ encryptJobId: "2", jobName: "算法专家" }], hasMore: false } }),
-      ],
+    const { page: p } = routePage({
+      list: (url) => {
+        const pageNo = Number(url.searchParams.get("page") ?? "1");
+        return pageNo === 1
+          ? { code: 0, zpData: { jobList: [{ encryptJobId: "1", jobName: "算法工程师", brandName: "甲公司", cityName: "北京" }], hasMore: true } }
+          : { code: 0, zpData: { jobList: [{ encryptJobId: "2", jobName: "算法专家", brandName: "乙公司", cityName: "北京" }], hasMore: false } };
+      },
+      detail: (id) => bossDetailPayload(id, { jobName: id === "1" ? "算法工程师" : "算法专家" }),
     });
     const adapter = new LoginStateBoardAdapter(BOSS_SITE_PROFILE, { sidecar: sidecar(p), sleep, random: () => 0.5 });
     const result = await adapter.fetch(input({ max_results: 10 }), ctx);
@@ -205,7 +213,10 @@ describe("login-state board base", () => {
   });
 
   it("wraps the sidecar as a BOSS JobSourceAdapter", async () => {
-    const p = page({ cookies: [{ name: "wt2", value: "ok" }], responses: [response("https://www.zhipin.com/wapi/zpgeek/search/joblist.json", bossPayload())] });
+    const { page: p } = routePage({
+      list: () => bossPayload(),
+      detail: (id) => bossDetailPayload(id, { jobName: "算法工程师", brandName: "某公司", salaryDesc: "30-50K" }),
+    });
     const result = await new BossAdapter(sidecar(p)).fetch(input(), ctx);
     expect(result.items[0].source).toBe("boss");
   });
@@ -446,15 +457,17 @@ describe("login-state-board traffic guard and Stage-2", () => {
     for (const keyword of keywords) expect(queried.has(keyword)).toBe(true);
     expect(gotoUrls.filter((url) => /web\/geek\/job\?/.test(url))).toHaveLength(3);
 
-    expect(result.items).toHaveLength(30);
+    // Per-run cap = 16 ops (3 list pages + 13 paid detail ops) => 13 full-JD items;
+    // remaining queued candidates stay in the cursor instead of being emitted as no-JD previews.
+    expect(result.items).toHaveLength(13);
+    expect(result.items.every((item) => (item.jd ?? "").trim().length >= 15)).toBe(true);
     for (const keyword of keywords) {
       const keywordItems = result.items.filter((item) => (item.source_job_id ?? "").startsWith(`${keyword}_`));
-      expect(keywordItems, keyword).toHaveLength(10);
-      const fullJd = keywordItems.filter((item) => (item.jd ?? "").length >= 15);
-      expect(fullJd.length, `${keyword} full JD`).toBeGreaterThanOrEqual(1);
+      expect(keywordItems.length, keyword).toBeGreaterThanOrEqual(4);
     }
     expect(result.status).toBe("partial");
-    expect(result.cursor).toBeTruthy();
+    const cursor = JSON.parse(result.cursor!) as { pending?: unknown[][] };
+    expect(cursor.pending?.reduce((sum, queue) => sum + queue.length, 0)).toBeGreaterThan(0);
   });
 
   it("anchors the cursor at the list start and resumes unprocessed BOSS candidates on the next run", async () => {
@@ -502,13 +515,11 @@ describe("login-state-board traffic guard and Stage-2", () => {
 
     expect(first.status).toBe("partial");
     expect(first.cursor).toBeTruthy();
-    const cursor = JSON.parse(first.cursor!) as { p?: number; k?: number };
-    expect(cursor.p).toBe(1);
-    expect(cursor.k).toBe(0);
     const firstFull = first.items.filter((item) => (item.jd ?? "").trim().length >= 15);
     expect(firstFull).toHaveLength(15);
     expect(detailCalls).toHaveLength(15);
-    expect(first.items).toHaveLength(30);
+    expect(first.items).toHaveLength(15);
+    expect(JSON.parse(first.cursor!).pending?.[0]).toHaveLength(15);
     expect(store.snapshot()?.daily_ops).toBe(16);
 
     const knownKeys = new Set<string>();
@@ -777,9 +788,10 @@ describe("login-state-board traffic guard and Stage-2", () => {
     expect(firstCursor.pending?.[0]).toHaveLength(15);
     const firstWarnings = first.warnings?.join("\n") ?? "";
     expect(firstWarnings).toContain("已跳过 1 条已关闭岗位");
-    expect(firstWarnings).toContain("detail_fetch_failed：1 条岗位详情未取到，保留列表摘要");
+    expect(firstWarnings).toContain("detail_fetch_failed：1 条岗位详情未取到，已跳过无 JD 岗位");
     expect(first.items.some((item) => item.source_job_id === "p1_3")).toBe(false);
-    expect(first.items).toHaveLength(29);
+    expect(first.items).toHaveLength(13);
+    expect(first.items.every((item) => (item.jd ?? "").trim().length >= 15)).toBe(true);
 
     const knownKeys = new Set<string>();
     addKnownItems(knownKeys, first.items);
@@ -836,11 +848,12 @@ describe("login-state-board traffic guard and Stage-2", () => {
       [...first.items, ...second.items, ...third.items].map((item) => item.source_job_id),
     );
     const expectedIds = new Set([
-      ...Array.from({ length: 30 }, (_, index) => `p1_${index}`).filter((id) => id !== "p1_3"),
+      ...Array.from({ length: 30 }, (_, index) => `p1_${index}`).filter((id) => id !== "p1_3" && id !== "p1_7"),
       ...Array.from({ length: 10 }, (_, index) => `p2_${index}`),
     ]);
     expect(recoveredIds).toEqual(expectedIds);
     expect(recoveredIds.has("p1_3")).toBe(false);
+    expect(recoveredIds.has("p1_7")).toBe(false);
     const fullJdIds = new Set(
       [...first.items, ...second.items, ...third.items]
         .filter((item) => (item.jd ?? "").trim().length >= 15)
@@ -930,7 +943,8 @@ describe("login-state-board traffic guard and Stage-2", () => {
       board_traffic: store as unknown as AcquisitionRunContext["board_traffic"],
     });
     expect(first.status).toBe("partial");
-    expect(first.items).toHaveLength(30);
+    expect(first.items).toHaveLength(15);
+    expect(first.items.every((item) => (item.jd ?? "").trim().length >= 15)).toBe(true);
     expect(JSON.parse(first.cursor!).pending[0]).toHaveLength(15);
 
     const second = await adapter.fetch({
@@ -946,16 +960,16 @@ describe("login-state-board traffic guard and Stage-2", () => {
     expect(second.status).toBe(expectedStatus);
     const emittedIds = second.items.map((item) => item.source_job_id);
     const expectedIds = Array.from({ length: 15 }, (_, index) => `p1_${15 + index}`)
-      .filter((id) => id !== "p1_18");
+      .filter((id) => id !== "p1_18" && id !== "p1_22");
     expect(new Set(emittedIds)).toEqual(new Set(expectedIds));
     expect(second.items.find((item) => item.source_job_id === "p1_18")).toBeUndefined();
-    expect(second.items.find((item) => item.source_job_id === "p1_22")).toBeDefined();
+    expect(second.items.find((item) => item.source_job_id === "p1_22")).toBeUndefined();
     const fullJd = second.items.filter((item) => (item.jd ?? "").trim().length >= 15);
     expect(fullJd).toHaveLength(13);
 
     const warnings = second.warnings?.join("\n") ?? "";
     expect(warnings).toContain("已跳过 1 条已关闭岗位");
-    expect(warnings).toContain("detail_fetch_failed：1 条岗位详情未取到，保留列表摘要");
+    expect(warnings).toContain("detail_fetch_failed：1 条岗位详情未取到，已跳过无 JD 岗位");
     if (expectedWarning) expect(warnings).toContain(expectedWarning);
     if (expectedAction) {
       expect(actionsOf(second)[0]).toMatchObject({ source: "boss", kind: expectedAction });
@@ -1123,6 +1137,53 @@ describe("login-state-board traffic guard and Stage-2", () => {
     expect(item.salary_raw).toContain("\ue123");
   });
 
+  it("stops BOSS Stage-2 on the first detail that lands on /verify-slider or .geetest_panel", async () => {
+    const detailGotos: string[] = [];
+    const { page } = routePage({
+      list: () => ({
+        code: 0,
+        zpData: {
+          jobList: Array.from({ length: 15 }, (_, index) => ({
+            encryptJobId: `v_${index}`,
+            jobName: `AI产品经理${index}`,
+            brandName: `公司${index}`,
+            cityName: "北京",
+            salaryDesc: "面议",
+            lid: "lid",
+            securityId: "sec",
+          })),
+          hasMore: false,
+        },
+      }),
+      detail: () => undefined,
+      resolveUrl: (url) => {
+        if (/job_detail\//.test(url)) {
+          detailGotos.push(url);
+          return "https://www.zhipin.com/verify-slider?from=detail";
+        }
+        return url;
+      },
+      html: (url) => /verify-slider/.test(url) ? '<div class="geetest_panel"></div>' : "<html></html>",
+    });
+    const store = trafficStore(null);
+    const adapter = new LoginStateBoardAdapter(BOSS_SITE_PROFILE, {
+      sidecar: spySidecar(page).sidecar,
+      sleep: async () => undefined,
+      random: () => 0,
+    });
+    const result = await adapter.fetch(input({ keywords: ["AI产品经理"], location: "北京", max_results: 30 }), {
+      ...boardCtx,
+      board_traffic: store as unknown as AcquisitionRunContext["board_traffic"],
+    });
+    expect(result.status).toBe("waiting_user_action");
+    expect(actionsOf(result)[0]).toMatchObject({ source: "boss", kind: "verification_required" });
+    expect(detailGotos).toHaveLength(1);
+    expect(result.items).toHaveLength(0);
+    expect(store.snapshot()?.manual_resume_required).toBe(true);
+    expect(result.cursor).toBeTruthy();
+    expect(JSON.parse(result.cursor!).pending[0]).toHaveLength(15);
+  });
+
   it("stops with partial before ctx.deadline_at preserving collected items and cursor", async () => {
     let clock = 1_000_000;
     const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => clock);
@@ -1154,12 +1215,60 @@ describe("login-state-board traffic guard and Stage-2", () => {
       expect(result.status).toBe("partial");
       expect(result.cursor).toBeTruthy();
       expect(result.warnings?.join("\n")).toMatch(/时限/);
-      expect(result.items).toHaveLength(2);
+      expect(result.items).toHaveLength(1);
       expect(result.items[0].source_job_id).toBe("fast_1");
       expect((result.items[0].jd ?? "").length).toBeGreaterThanOrEqual(15);
-      expect(result.items[1].source_job_id).toBe("slow_2");
+      expect(JSON.parse(result.cursor!).pending).toEqual([
+        expect.arrayContaining([expect.objectContaining({ i: "slow_2" })]),
+      ]);
     } finally {
       nowSpy.mockRestore();
+    }
+  });
+
+  it("does not sleep past ctx.deadline_at and returns partial with collected results + cursor", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-25T10:00:00.000Z"));
+    try {
+      const sleep = vi.fn(async () => undefined);
+      const { page, gotoUrls } = routePage({
+        list: () => ({
+          code: 0,
+          zpData: {
+            jobList: ["p1", "p2"].map((id) => ({
+              encryptJobId: id,
+              jobName: "AI产品经理",
+              brandName: "甲公司",
+              cityName: "北京",
+              salaryDesc: "面议",
+              lid: "lid",
+              securityId: "sec",
+            })),
+            hasMore: false,
+          },
+        }),
+        detail: (id) => bossDetailPayload(id),
+      });
+      const adapter = new LoginStateBoardAdapter(BOSS_SITE_PROFILE, {
+        sidecar: spySidecar(page).sidecar,
+        sleep,
+        random: () => 0.5,
+      });
+      const result = await adapter.fetch(input({ keywords: ["AI产品经理"], location: "北京", max_results: 2 }), {
+        ...boardCtx,
+        now: "2026-12-25T18:00:00+08:00",
+        deadline_at: Date.now() + 44_000,
+      });
+      expect(result.status).toBe("partial");
+      expect(sleep).not.toHaveBeenCalled();
+      expect(result.items).toHaveLength(1);
+      expect(result.items[0].source_job_id).toBe("p1");
+      expect(result.warnings?.join("\n") ?? "").toMatch(/时限/);
+      expect(result.cursor).toBeTruthy();
+      expect(JSON.parse(result.cursor!).pending[0]).toHaveLength(1);
+      expect(gotoUrls.filter((url) => /web\/geek\/job\?/.test(url))).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
     }
   });
 
@@ -1254,7 +1363,8 @@ describe("login-state-board traffic guard and Stage-2", () => {
     });
     expect(midResult.status).toBe("partial");
     expect(midResult.warnings?.join("\n")).toContain("今日采集配额已用完（120/天）");
-    expect(midResult.items).toHaveLength(1);
+    expect(midResult.items).toHaveLength(0);
+    expect(JSON.parse(midResult.cursor!).pending[0]).toHaveLength(1);
     expect(infinite.gotoUrls).toHaveLength(1);
     expect(nearlyFull.snapshot()).toMatchObject({ daily_day: "2026-12-25", daily_ops: 120, manual_resume_required: false });
   });

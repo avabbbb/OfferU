@@ -194,6 +194,9 @@ export class PlaywrightBoardDriver implements BoardDriver {
           content: () => page.content(),
           hasSelector: async (selector) => (await page.locator(selector).count()) > 0,
           waitForSelector: async (selector, timeoutMs) => {
+            if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs <= 0)) {
+              return (await page.locator(selector).count()) > 0;
+            }
             try {
               await page.waitForSelector(selector, timeoutMs === undefined ? undefined : { timeout: timeoutMs });
               return true;

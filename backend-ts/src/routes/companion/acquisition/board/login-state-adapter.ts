@@ -63,14 +63,28 @@ function pad2(value: number): string {
 
 export interface LoginStateBoardAdapterOptions {
   sidecar: BoardBrowserSidecar;
-  sleep?: (ms: number) => Promise<void>;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   random?: () => number;
   pageTimeoutMs?: number;
   traffic?: BoardTrafficSpec;
 }
 
-function sleepDefault(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleepDefault(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 function text(value: unknown): string {
@@ -158,7 +172,7 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
   readonly label;
   readonly capabilities;
 
-  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
   private readonly random: () => number;
   private readonly pageTimeoutMs: number;
 
@@ -287,7 +301,15 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
           // follow its list immediately, later details and pages are paced.
           const firstDetail = kind === "detail" && detailNavigations === 0;
           if (navigations > 0 && !firstDetail) {
-            await this.sleep(this.delay());
+            const waitMs = this.delay();
+            const deadline = ctx.deadline_at;
+            if (typeof deadline === "number" && Number.isFinite(deadline) && Date.now() + waitMs >= deadline) {
+              return "已接近本次采集时限，提前返回已采集结果";
+            }
+            if (ctx.signal?.aborted) throw new Error("采集已取消");
+            if (ctx.signal) await this.sleep(waitMs, ctx.signal);
+            else await this.sleep(waitMs);
+            if (ctx.signal?.aborted) throw new Error("采集已取消");
             const afterSleep = budgetBlocked();
             if (afterSleep) return afterSleep;
           }
@@ -580,35 +602,15 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
           queues,
           rotation,
         });
-        const previewPending = (limit: number): RawJob[] => {
-          const out: RawJob[] = [];
-          if (limit <= 0) return out;
-          const offsets = queues.map(() => 0);
-          let cursorRotation = rotation;
-          while (out.length < limit) {
-            let picked = -1;
-            for (let offset = 0; offset < queues.length; offset += 1) {
-              const slot = (cursorRotation + offset) % queues.length;
-              if (offsets[slot] < queues[slot].length) {
-                picked = slot;
-                break;
-              }
-            }
-            if (picked < 0) break;
-            out.push(this.finalizeSalary(queues[picked][offsets[picked]]));
-            offsets[picked] += 1;
-            cursorRotation = (picked + 1) % queues.length;
-          }
-          return out;
-        };
         // Single finalize/emit invariant for every return path in the verified
-        // loop: already-detailed items are always emitted (bounded with pending
-        // previews to max_results), detail warnings never drop, and the cursor
-        // snapshot matches the queues after the shifts that actually happened.
+        // loop: only already-detailed items are emitted; queued candidates that
+        // never got a detail stay in the cursor queues (the service JD gate would
+        // drop no-JD rows anyway), and the cursor snapshot matches the queues
+        // after the shifts that actually happened.
         const detailCountWarnings = (): string[] => {
           const out: string[] = [];
           if (closedCount > 0) out.push(`已跳过 ${closedCount} 条已关闭岗位`);
-          if (failedCount > 0) out.push(`detail_fetch_failed：${failedCount} 条岗位详情未取到，保留列表摘要`);
+          if (failedCount > 0) out.push(`detail_fetch_failed：${failedCount} 条岗位详情未取到，已跳过无 JD 岗位`);
           return out;
         };
         const finalizeVerified = (options: {
@@ -618,10 +620,9 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
           extraWarnings?: string[];
           cursorOverride?: string | null;
         }): AdapterFetchResult => {
-          const pendingItems = previewPending(Math.max(0, input.max_results - resultItems.length));
           return {
             status: options.status,
-            items: [...resultItems, ...pendingItems],
+            items: [...resultItems],
             warnings: [...warnings, ...detailCountWarnings(), ...(options.extraWarnings ?? [])],
             ...(options.error !== undefined ? { error: options.error } : {}),
             ...(options.action_required && options.action_required.length
@@ -825,7 +826,6 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
               resultItems.push(this.finalizeSalary(merged));
             } else {
               failedCount += 1;
-              resultItems.push(this.finalizeSalary(candidate));
             }
             continue;
           }
@@ -1020,6 +1020,8 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
       detailState.lastUrl = landed === candidate.url ? landed : null;
     } catch {
       navigationStarted = true;
+      const classified = await this.classifyPage(page).catch(() => null);
+      if (classified) return this.detailRiskFromClassified(classified);
       return {};
     }
     const response = staleBeforeNavigation
@@ -1078,7 +1080,16 @@ export class LoginStateBoardAdapter implements JobSourceAdapter {
         // No usable detail.
       }
     }
+    const classified = await this.classifyPage(page).catch(() => null);
+    if (classified) return this.detailRiskFromClassified(classified);
     return {};
+  }
+
+  private detailRiskFromClassified(classified: AdapterFetchResult): DetailFetchResult {
+    const action = Array.isArray(classified.action_required)
+      ? classified.action_required[0]
+      : classified.action_required;
+    return action ? { risk: true, action } : {};
   }
 
   private detailRisk(kind: "login_required" | "verification_required" | "risk_locked"): DetailFetchResult {

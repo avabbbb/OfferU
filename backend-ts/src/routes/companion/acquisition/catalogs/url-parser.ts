@@ -5,6 +5,8 @@
 
 import type { AcquisitionSourceId } from "@offeru/core";
 
+import { INDUSTRY_IDS } from "./industry-directory";
+
 export interface ParsedCareerPortalTenant {
   slug?: string;
   org?: string;
@@ -29,6 +31,8 @@ const WORKDAY_SITE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const WORKDAY_LOCALE = /^[a-z]{2}(?:[-_][a-z]{2})?$/i;
 const NUMERIC_SITE_ID = /^\d{1,20}$/;
 const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+const BEISEN_SLUG = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+const WORKDAY_HOST = /^([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\.wd\d+\.myworkdayjobs\.com$/;
 
 // Infrastructure subdomains that match the subdomain pattern but are never
 // tenant boards (e.g. www.zhiye.com / api.zhiye.com).
@@ -146,6 +150,170 @@ function parseMoka(host: string, url: URL): ParsedCareerPortalUrl | null {
   if (!org || org.length > 100 || !MOKA_ORG.test(org) || RESERVED_SUBDOMAINS.has(org.toLowerCase())) return null;
   if (!NUMERIC_SITE_ID.test(siteId)) return null;
   return buildResult("moka", `${org}/${siteId}`, org, { org, siteId, site });
+}
+
+
+const SUBSCRIPTION_SOURCES = new Set<AcquisitionSourceId>([
+  "beisen", "feishu", "moka",
+  "ats_greenhouse", "ats_lever", "ats_ashby", "ats_workable", "ats_smartrecruiters", "ats_workday",
+]);
+const KNOWN_INDUSTRIES = new Set<string>(INDUSTRY_IDS);
+
+export interface ValidatedTenantSubmission {
+  fields: ParsedCareerPortalTenant;
+  name?: string;
+  industry?: string;
+}
+
+export type TenantValidationResult =
+  | { ok: true; value: ValidatedTenantSubmission }
+  | { ok: false; error: string };
+
+function hasMeaningfulValue(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  if (typeof value === "string") return value.trim().length > 0;
+  return true;
+}
+
+function rejectUnsupportedFields(input: Record<string, unknown>, fields: readonly string[], sourceId: AcquisitionSourceId): string | null {
+  for (const field of fields) {
+    if (hasMeaningfulValue(input[field])) return `${sourceId} 不接受字段 ${field}`;
+  }
+  return null;
+}
+
+function readRequiredString(input: Record<string, unknown>, field: string): { value: string } | { error: string } {
+  const raw = input[field];
+  if (typeof raw !== "string" || !raw.trim()) return { error: `缺少 ${field}` };
+  return { value: raw.trim() };
+}
+
+function validateCommonMeta(input: Record<string, unknown>): { name?: string; industry?: string } | { error: string } {
+  let name: string | undefined;
+  if (input.name !== undefined && input.name !== null) {
+    if (typeof input.name !== "string") return { error: "企业名称要是字符串" };
+    const trimmed = input.name.trim();
+    if (!trimmed) return { error: "企业名称不能为空" };
+    if (trimmed.length > 120) return { error: "企业名称不能超过 120 个字符" };
+    name = trimmed;
+  }
+  let industry: string | undefined;
+  if (input.industry !== undefined && input.industry !== null) {
+    if (typeof input.industry !== "string") return { error: "industry 要是字符串" };
+    const trimmed = input.industry.trim();
+    if (trimmed) {
+      if (!KNOWN_INDUSTRIES.has(trimmed)) return { error: `未知行业：${trimmed}` };
+      industry = trimmed;
+    }
+  }
+  return { ...(name ? { name } : {}), ...(industry ? { industry } : {}) };
+}
+
+function validateBeisenFeishu(sourceId: "beisen" | "feishu", input: Record<string, unknown>): ParsedCareerPortalTenant | string {
+  const unsupported = rejectUnsupportedFields(input, ["host", "org", "siteId", "site", "region"], sourceId);
+  if (unsupported) return unsupported;
+  const slugRaw = readRequiredString(input, "slug");
+  if ("error" in slugRaw) return slugRaw.error;
+  const slug = slugRaw.value;
+  if (slug.length > 63 || !BEISEN_SLUG.test(slug) || RESERVED_SUBDOMAINS.has(slug)) {
+    return `${sourceId} 的 slug 不合法`;
+  }
+  return { slug };
+}
+
+function validateMoka(input: Record<string, unknown>): ParsedCareerPortalTenant | string {
+  const unsupported = rejectUnsupportedFields(input, ["slug", "host", "region"], "moka");
+  if (unsupported) return unsupported;
+  const orgRaw = readRequiredString(input, "org");
+  if ("error" in orgRaw) return orgRaw.error;
+  const org = orgRaw.value;
+  if (org.length > 100 || !MOKA_ORG.test(org) || RESERVED_SUBDOMAINS.has(org.toLowerCase())) {
+    return "moka 的 org 不合法";
+  }
+  const siteIdRaw = readRequiredString(input, "siteId");
+  if ("error" in siteIdRaw) return siteIdRaw.error;
+  const siteId = siteIdRaw.value;
+  if (!NUMERIC_SITE_ID.test(siteId)) return "moka 的 siteId 不合法";
+  let site: "social" | "campus" = "social";
+  if (input.site !== undefined && input.site !== null) {
+    if (input.site !== "social" && input.site !== "campus") return "moka 的 site 只能是 social 或 campus";
+    site = input.site;
+  }
+  return { org, siteId, site };
+}
+
+function validateWorkday(input: Record<string, unknown>): ParsedCareerPortalTenant | string {
+  const unsupported = rejectUnsupportedFields(input, ["org", "siteId", "region"], "ats_workday");
+  if (unsupported) return unsupported;
+  const slugRaw = readRequiredString(input, "slug");
+  if ("error" in slugRaw) return slugRaw.error;
+  const slug = slugRaw.value;
+  if (slug.length > 63 || !BEISEN_SLUG.test(slug)) return "ats_workday 的 slug 不合法";
+  const hostRaw = readRequiredString(input, "host");
+  if ("error" in hostRaw) return hostRaw.error;
+  const host = hostRaw.value;
+  const hostMatch = WORKDAY_HOST.exec(host);
+  if (!hostMatch || hostMatch[1] !== slug) return "ats_workday 的 host 不合法";
+  const siteRaw = readRequiredString(input, "site");
+  if ("error" in siteRaw) return siteRaw.error;
+  const site = siteRaw.value;
+  if (site.length > 100 || !WORKDAY_SITE.test(site)) return "ats_workday 的 site 不合法";
+  return { slug, host, site };
+}
+
+function validateStandardAts(sourceId: "ats_greenhouse" | "ats_lever" | "ats_ashby" | "ats_workable" | "ats_smartrecruiters", input: Record<string, unknown>): ParsedCareerPortalTenant | string {
+  const unsupported = rejectUnsupportedFields(input, ["host", "org", "siteId", "site"], sourceId);
+  if (unsupported) return unsupported;
+  if (sourceId !== "ats_lever") {
+    const regionError = rejectUnsupportedFields(input, ["region"], sourceId);
+    if (regionError) return regionError;
+  }
+  const slugRaw = readRequiredString(input, "slug");
+  if ("error" in slugRaw) return slugRaw.error;
+  const slug = slugRaw.value;
+  if (!isSlug(slug)) return `${sourceId} 的 slug 不合法`;
+  if (sourceId === "ats_lever" && input.region !== undefined && input.region !== null && input.region !== "") {
+    if (input.region !== "us" && input.region !== "eu") return "ats_lever 的 region 只能是 us 或 eu";
+    return { slug, region: input.region };
+  }
+  return { slug };
+}
+
+/**
+ * Strict per-platform validation for user-submitted custom tenants (POST /tenants
+ * and runtime startup hygiene). Rejects private/internal hosts, credentials,
+ * ports, unsupported fields, reserved infrastructure names, bad industries and
+ * overlong names so a subscribed company can never become an SSRF target.
+ */
+export function validateTenantFields(sourceId: AcquisitionSourceId, input: Record<string, unknown>): TenantValidationResult {
+  if (!SUBSCRIPTION_SOURCES.has(sourceId)) return { ok: false, error: "该来源不支持订阅自定义公司" };
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { ok: false, error: "请求体要是 JSON 对象" };
+  const meta = validateCommonMeta(input);
+  if ("error" in meta) return { ok: false, error: meta.error };
+  let fields: ParsedCareerPortalTenant | string;
+  switch (sourceId) {
+    case "beisen":
+    case "feishu":
+      fields = validateBeisenFeishu(sourceId, input);
+      break;
+    case "moka":
+      fields = validateMoka(input);
+      break;
+    case "ats_workday":
+      fields = validateWorkday(input);
+      break;
+    case "ats_greenhouse":
+    case "ats_lever":
+    case "ats_ashby":
+    case "ats_workable":
+    case "ats_smartrecruiters":
+      fields = validateStandardAts(sourceId, input);
+      break;
+    default:
+      return { ok: false, error: "该来源不支持订阅自定义公司" };
+  }
+  if (typeof fields === "string") return { ok: false, error: fields };
+  return { ok: true, value: { fields, ...meta } };
 }
 
 /**

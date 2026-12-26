@@ -34,6 +34,7 @@ import { loadBeisenTenants, type BeisenTenant } from "./catalogs/beisen";
 import { loadFeishuTenants, type FeishuTenant } from "./catalogs/feishu";
 import { INDUSTRY_DIRECTORY } from "./catalogs/industry-directory";
 import { loadMokaTenants, type MokaTenant } from "./catalogs/moka";
+import { validateTenantFields } from "./catalogs/url-parser";
 import { LoginStateBoardAdapter } from "./board/login-state-adapter";
 import { BOSS_SITE_PROFILE } from "./board/profiles/boss";
 import { JOB51_SITE_PROFILE } from "./board/profiles/job51";
@@ -151,6 +152,9 @@ const PUBLIC_TENANT_SOURCES = new Set<AcquisitionSourceId>([
   ...ATS_PLATFORMS,
 ]);
 
+/** Default per-run tenant budget so a large subscribed list cannot scan forever in one run. */
+export const DEFAULT_PER_RUN_TENANT_BUDGET = 10;
+
 const DIRECTORY_INDUSTRY_BY_SOURCE_KEY = new Map<string, string>();
 for (const entry of INDUSTRY_DIRECTORY) {
   DIRECTORY_INDUSTRY_BY_SOURCE_KEY.set(`${entry.source_id}:${entry.key}`, entry.industry);
@@ -210,40 +214,61 @@ function normalizeCustomTenant(sourceId: AcquisitionSourceId, raw: TenantRouting
   const siteInput = raw.site ?? nested.site;
   const hostInput = raw.host ?? nested.host;
   const regionInput = raw.region ?? nested.region;
-  let tenant: LooseTenant;
+  const candidate: Record<string, unknown> = {};
   if (sourceId === "beisen" || sourceId === "feishu") {
-    const slug = String(slugInput ?? keyText).trim();
-    if (!slug) return null;
-    tenant = { slug, name: String(raw.name ?? slug) };
+    candidate.slug = String(slugInput ?? "").trim();
   } else if (sourceId === "moka") {
-    const org = String(orgInput ?? "").trim();
-    const siteId = String(siteIdInput ?? "").trim();
-    if (!org || !/^\d{1,20}$/.test(siteId)) return null;
-    tenant = {
-      org,
-      siteId,
-      name: String(raw.name ?? (keyText || `${org}/${siteId}`)),
-      site: siteInput === "campus" ? "campus" : "social",
-    };
+    candidate.org = String(orgInput ?? "").trim();
+    candidate.siteId = String(siteIdInput ?? "").trim();
+    if (siteInput !== undefined && siteInput !== null) candidate.site = String(siteInput).trim();
   } else if (sourceId.startsWith("ats_")) {
     const keyParts = keyText.split(":");
     const slug = String(slugInput ?? "").trim()
       || (sourceId === "ats_workday" ? (keyParts[0] ?? "").trim() : keyText);
-    if (!slug) return null;
-    tenant = {
-      platform: sourceId as AtsPlatform,
-      slug,
-      name: String(raw.name ?? slug),
-    };
-    if (hostInput) tenant.host = String(hostInput);
+    candidate.slug = slug;
+    if (hostInput !== undefined && hostInput !== null) candidate.host = String(hostInput).trim();
     if (sourceId === "ats_workday") {
       const site = String(siteInput ?? (keyParts.length > 1 ? keyParts.slice(1).join(":") : "")).trim();
-      if (site) tenant.site = site;
-      if (!tenant.host || !tenant.site) return null;
+      candidate.site = site;
     }
-    if (regionInput === "us" || regionInput === "eu") tenant.region = regionInput;
+    if (regionInput !== undefined && regionInput !== null) candidate.region = regionInput;
   } else {
     return null;
+  }
+  // Validate persisted/dirty rows with the same strict platform rules used by
+  // POST /api/acquisition/tenants; malformed SSRF-shaped tenants are dropped.
+  const validationInput: Record<string, unknown> = { ...raw, ...nested, ...candidate };
+  if (raw.name !== undefined) validationInput.name = raw.name;
+  if (raw.industry !== undefined) validationInput.industry = raw.industry;
+  const validated = validateTenantFields(sourceId, validationInput);
+  if (!validated.ok) return null;
+  const fields = validated.value.fields;
+  let tenant: LooseTenant;
+  const tenantName = validated.value.name ?? keyText ?? fields.slug ?? fields.org ?? "";
+  if (sourceId === "beisen" || sourceId === "feishu") {
+    if (!fields.slug) return null;
+    tenant = { slug: fields.slug, name: tenantName || fields.slug };
+  } else if (sourceId === "moka") {
+    if (!fields.org || !fields.siteId) return null;
+    tenant = {
+      org: fields.org,
+      siteId: fields.siteId,
+      name: tenantName || `${fields.org}/${fields.siteId}`,
+      site: fields.site === "campus" ? "campus" : "social",
+    };
+  } else {
+    if (!fields.slug) return null;
+    tenant = {
+      platform: sourceId as AtsPlatform,
+      slug: fields.slug,
+      name: tenantName || fields.slug,
+    };
+    if (sourceId === "ats_workday") {
+      if (!fields.host || !fields.site) return null;
+      tenant.host = fields.host;
+      tenant.site = fields.site;
+    }
+    if (sourceId === "ats_lever" && fields.region) tenant.region = fields.region;
   }
   const derivedKey = catalogTenantKey(sourceId, tenant);
   const key = keyText || derivedKey;
@@ -253,8 +278,8 @@ function normalizeCustomTenant(sourceId: AcquisitionSourceId, raw: TenantRouting
   return {
     key,
     source_id: sourceId,
-    name: String(raw.name ?? key),
-    ...(raw.industry ? { industry: raw.industry } : {}),
+    name: validated.value.name ?? key,
+    ...(validated.value.industry ? { industry: validated.value.industry } : {}),
     ...(custom ? { custom: true } : {}),
     ...(pinned ? { pinned: true } : {}),
     tenant,
@@ -364,10 +389,14 @@ const ROUTED_CURSOR_PREFIX = "tiered-v1:";
 interface RoutedCursorState {
   t1: string | null;
   t2: string | null;
+  /** Tier-slice cursor (tier-v1:N) to resume on the next run. */
+  r: string | null;
+  /** True when `r` was explicitly stored (including null) by a routed run. */
+  hasRoute: boolean;
 }
 
-function encodeRoutedCursor(state: RoutedCursorState): string {
-  const payload = JSON.stringify({ v: 1, t1: state.t1, t2: state.t2 });
+function encodeRoutedCursor(state: { t1: string | null; t2: string | null; r: string | null }): string {
+  const payload = JSON.stringify({ v: 1, t1: state.t1, t2: state.t2, r: state.r });
   return `${ROUTED_CURSOR_PREFIX}${Buffer.from(payload, "utf8").toString("base64url")}`;
 }
 
@@ -381,10 +410,16 @@ function decodeRoutedCursor(raw: string | null | undefined): RoutedCursorState |
     const record = parsed as Record<string, unknown>;
     const t1 = typeof record.t1 === "string" && record.t1.length > 0 ? record.t1 : null;
     const t2 = typeof record.t2 === "string" && record.t2.length > 0 ? record.t2 : null;
-    return { t1, t2 };
+    const hasRoute = Object.prototype.hasOwnProperty.call(record, "r");
+    const r = typeof record.r === "string" && record.r.length > 0 ? record.r : null;
+    return { t1, t2, r, hasRoute };
   } catch {
     return null;
   }
+}
+
+function nonEmptyCursor(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 function deadlineReached(ctx: AcquisitionRunContext): boolean {
@@ -441,7 +476,7 @@ export function createAcquisitionRuntime(options: AcquisitionRuntimeOptions): Ac
     const rawBudget = config.budget ?? config.tenant_budget;
     const budget = typeof rawBudget === "number" && Number.isFinite(rawBudget)
       ? Math.max(0, Math.floor(rawBudget))
-      : catalog.length;
+      : DEFAULT_PER_RUN_TENANT_BUDGET;
     const preferredIndustries = config.preferred_industries ?? [];
     // With no explicit expansion flag, an empty preference list (e.g. only a
     // per-run budget or disabled tenant keys configured) still includes all
@@ -478,31 +513,31 @@ export function createAcquisitionRuntime(options: AcquisitionRuntimeOptions): Ac
       input: AdapterFetchInput,
       ctx: AcquisitionRunContext,
     ): Promise<AdapterFetchResult> => {
-      const route = routeFor(sourceId);
-      const tier1Keys = new Set(route.tier1.map((entry) => entry.key));
-      const orderedTier1 = route.ordered.filter((entry) => tier1Keys.has(entry.key));
-      const orderedTier2 = route.ordered.filter((entry) => !tier1Keys.has(entry.key));
-      const decodedInput = decodeRoutedCursor(input.cursor);
-
-      if (orderedTier2.length === 0) {
-        // No Tier 2 in this run slice (routing unconfigured, expansion off, or
-        // budget slice only covers Tier 1): keep the legacy raw adapter cursor
-        // passthrough and never stage a second call.
+      const { configured, config } = readRoutingConfig(options);
+      if (!configured) {
+        // Legacy unconfigured routing: preserve the raw adapter cursor passthrough.
+        const route = routeFor(sourceId);
         stageTenants = route.ordered.map((entry) => entry.tenant);
         try {
-          return await inner.fetch({
-            ...input,
-            cursor: decodedInput ? decodedInput.t1 : input.cursor,
-          }, ctx);
+          return await inner.fetch(input, ctx);
         } finally {
           stageTenants = null;
         }
       }
 
-      const decoded: RoutedCursorState = decodedInput ?? {
-        t1: typeof input.cursor === "string" && input.cursor.length > 0 ? input.cursor : null,
-        t2: null,
-      };
+      const decodedInput = decodeRoutedCursor(input.cursor);
+      const startRouteCursor = decodedInput?.hasRoute
+        ? decodedInput.r
+        : routingCursorFor(sourceId, config);
+      const route = routeFor(sourceId, startRouteCursor);
+      const tier1Keys = new Set(route.tier1.map((entry) => entry.key));
+      const orderedTier1 = route.ordered.filter((entry) => tier1Keys.has(entry.key));
+      const orderedTier2 = route.ordered.filter((entry) => !tier1Keys.has(entry.key));
+      const decodedT1 = decodedInput
+        ? decodedInput.t1
+        : (typeof input.cursor === "string" && input.cursor.length > 0 ? input.cursor : null);
+      const decodedT2 = decodedInput ? decodedInput.t2 : null;
+
       const rawMax = Number(input.max_results);
       const maxResults = Number.isFinite(rawMax) ? Math.max(0, Math.floor(rawMax)) : 0;
 
@@ -514,7 +549,7 @@ export function createAcquisitionRuntime(options: AcquisitionRuntimeOptions): Ac
           tier1Result = await inner.fetch({
             ...input,
             max_results: maxResults,
-            cursor: decoded.t1,
+            cursor: decodedT1,
           }, ctx);
         } finally {
           stageTenants = null;
@@ -522,76 +557,110 @@ export function createAcquisitionRuntime(options: AcquisitionRuntimeOptions): Ac
         tier1Ran = true;
       } else {
         // Budget slice starts inside Tier 2; Tier 1 progress is untouched.
-        tier1Result = { items: [], status: "completed", warnings: [], cursor: decoded.t1 };
+        tier1Result = { items: [], status: "completed", warnings: [], cursor: decodedT1 };
       }
 
       const tier1Items = Array.isArray(tier1Result.items) ? tier1Result.items.slice(0, maxResults) : [];
       const remaining = Math.max(0, maxResults - tier1Items.length);
       const signalAborted = Boolean(input.signal?.aborted || ctx.signal?.aborted);
+      const deadlineHit = deadlineReached(ctx);
       let tier2Result: AdapterFetchResult | null = null;
-      if (remaining > 0 && !signalAborted && !deadlineReached(ctx)) {
-        stageTenants = orderedTier2.map((entry) => entry.tenant);
-        try {
-          tier2Result = await inner.fetch({
-            ...input,
-            max_results: remaining,
-            cursor: decoded.t2,
-          }, ctx);
-        } finally {
-          stageTenants = null;
+      let tier2Skipped = false;
+      if (remaining > 0 && orderedTier2.length > 0) {
+        if (!signalAborted && !deadlineHit) {
+          stageTenants = orderedTier2.map((entry) => entry.tenant);
+          try {
+            tier2Result = await inner.fetch({
+              ...input,
+              max_results: remaining,
+              cursor: decodedT2,
+            }, ctx);
+          } finally {
+            stageTenants = null;
+          }
+        } else {
+          tier2Skipped = true;
         }
       }
 
-      const tier1Cursor = typeof tier1Result.cursor === "string" && tier1Result.cursor.length > 0
-        ? tier1Result.cursor
-        : null;
+      const tier1Cursor = nonEmptyCursor(tier1Result.cursor);
+      const tier2Cursor = tier2Result ? nonEmptyCursor(tier2Result.cursor) : decodedT2;
+      let finalResult: AdapterFetchResult;
+
       if (!tier2Result) {
-        return {
+        finalResult = {
           ...tier1Result,
           items: tier1Items,
-          cursor: encodeRoutedCursor({ t1: tier1Cursor, t2: decoded.t2 }),
+        };
+        if (tier2Skipped) {
+          const baseStatus = tier1Result.status;
+          finalResult.status = baseStatus === "failed"
+            ? "failed"
+            : baseStatus === "waiting_user_action"
+              ? "waiting_user_action"
+              : "partial";
+          finalResult.has_more = true;
+          if (deadlineHit) {
+            const warnings = [...(finalResult.warnings ?? [])];
+            if (!warnings.some((warning) => warning.includes("已接近本次采集时限"))) {
+              warnings.push("已接近本次采集时限，提前返回已采集结果");
+            }
+            finalResult.warnings = warnings;
+          }
+        }
+      } else {
+        const tier2Items = Array.isArray(tier2Result.items) ? tier2Result.items.slice(0, remaining) : [];
+        const items = [...tier1Items, ...tier2Items].slice(0, maxResults);
+        const status = mergeStageStatus(tier1Ran ? tier1Result.status : null, tier2Result.status);
+        const warnings: string[] = [];
+        const warningSeen = new Set<string>();
+        for (const warning of [...(tier1Result.warnings ?? []), ...(tier2Result.warnings ?? [])]) {
+          if (typeof warning !== "string" || warningSeen.has(warning)) continue;
+          warningSeen.add(warning);
+          warnings.push(warning);
+        }
+        const errors = [tier1Ran ? tier1Result.error : "", tier2Result.error]
+          .filter((value): value is string => typeof value === "string" && value.length > 0);
+        let error: string | undefined;
+        if (status === "failed") {
+          error = errors.join("；") || undefined;
+        } else {
+          // A failed stage alongside a yielding stage degrades to partial; keep
+          // its error visible as a warning instead of failing the merged run.
+          for (const item of errors) {
+            if (warningSeen.has(item)) continue;
+            warningSeen.add(item);
+            warnings.push(item);
+          }
+        }
+        const actions = mergeActions(listActions(tier1Result.action_required), listActions(tier2Result.action_required));
+        const hasMoreDefined = (tier1Ran && tier1Result.has_more !== undefined) || tier2Result.has_more !== undefined;
+        const hasMore = Boolean((tier1Ran && tier1Result.has_more) || tier2Result.has_more);
+        finalResult = {
+          items,
+          status,
+          warnings,
+          ...(error ? { error } : {}),
+          ...(actions.length > 0 ? { action_required: actions.length === 1 ? actions[0] : actions } : {}),
+          ...(hasMoreDefined ? { has_more: hasMore } : {}),
         };
       }
 
-      const tier2Items = Array.isArray(tier2Result.items) ? tier2Result.items.slice(0, remaining) : [];
-      const items = [...tier1Items, ...tier2Items].slice(0, maxResults);
-      const status = mergeStageStatus(tier1Ran ? tier1Result.status : null, tier2Result.status);
-      const warnings: string[] = [];
-      const warningSeen = new Set<string>();
-      for (const warning of [...(tier1Result.warnings ?? []), ...(tier2Result.warnings ?? [])]) {
-        if (typeof warning !== "string" || warningSeen.has(warning)) continue;
-        warningSeen.add(warning);
-        warnings.push(warning);
-      }
-      const errors = [tier1Ran ? tier1Result.error : "", tier2Result.error]
-        .filter((value): value is string => typeof value === "string" && value.length > 0);
-      let error: string | undefined;
-      if (status === "failed") {
-        error = errors.join("；") || undefined;
-      } else {
-        // A failed stage alongside a yielding stage degrades to partial; keep
-        // its error visible as a warning instead of failing the merged run.
-        for (const item of errors) {
-          if (warningSeen.has(item)) continue;
-          warningSeen.add(item);
-          warnings.push(item);
-        }
-      }
-      const actions = mergeActions(listActions(tier1Result.action_required), listActions(tier2Result.action_required));
-      const hasMoreDefined = (tier1Ran && tier1Result.has_more !== undefined) || tier2Result.has_more !== undefined;
-      const hasMore = Boolean((tier1Ran && tier1Result.has_more) || tier2Result.has_more);
-      const tier2Cursor = typeof tier2Result.cursor === "string" && tier2Result.cursor.length > 0
-        ? tier2Result.cursor
+      // Tier-slice cursor persistence: stay on the current slice while stage
+      // cursors / skipped Tier 2 / waiting actions need to resume it; advance
+      // to route.next_cursor only after the slice completed. Once both tiers
+      // finish (route.next_cursor null and no stage cursors) clear the cursor.
+      const keepSlice = Boolean(tier1Cursor || tier2Cursor)
+        || tier2Skipped
+        || finalResult.status === "waiting_user_action";
+      const nextRouteCursor = keepSlice ? startRouteCursor : route.next_cursor;
+      const shouldEncode = Boolean(tier1Cursor || tier2Cursor || nextRouteCursor)
+        || tier2Skipped
+        || finalResult.status === "waiting_user_action";
+      finalResult.cursor = shouldEncode
+        ? encodeRoutedCursor({ t1: tier1Cursor, t2: tier2Cursor, r: nextRouteCursor })
         : null;
-      return {
-        items,
-        status,
-        cursor: encodeRoutedCursor({ t1: tier1Cursor, t2: tier2Cursor }),
-        warnings,
-        ...(error ? { error } : {}),
-        ...(actions.length > 0 ? { action_required: actions.length === 1 ? actions[0] : actions } : {}),
-        ...(hasMoreDefined ? { has_more: hasMore } : {}),
-      };
+      return finalResult;
     };
 
     return {

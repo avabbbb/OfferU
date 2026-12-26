@@ -8,7 +8,17 @@ import { isAcquisitionSourceId, type AcquisitionSourceId } from "@offeru/core";
 import { INDUSTRIES, listIndustryDirectory } from "./catalogs/industry-directory";
 import { parseCareerPortalUrl } from "./catalogs/url-parser";
 import type { AcquisitionCatalogProvider, SqliteAcquisitionConfigStore } from "./config-store";
-import type { TenantRoutingConfig, TenantRoutingCustomTenant } from "./index";
+import { DEFAULT_PER_RUN_TENANT_BUDGET, type TenantRoutingConfig, type TenantRoutingCustomTenant } from "./index";
+
+export const TENANT_BUDGET_ENV = "OFFERU_ACQUISITION_TENANT_BUDGET";
+
+/** Per-run tenant budget: positive integer from env, else the detected-safe default (10). */
+export function resolveNodeTenantBudget(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = String(env[TENANT_BUDGET_ENV] ?? "").trim();
+  if (!raw) return DEFAULT_PER_RUN_TENANT_BUDGET;
+  const value = Number(raw);
+  return Number.isInteger(value) && value > 0 ? value : DEFAULT_PER_RUN_TENANT_BUDGET;
+}
 
 /** Injects B-4b's 60-company directory, 9 industries, and 9-ATS URL parser into B-4a's config service. */
 export function createNodeAcquisitionCatalogProvider(): AcquisitionCatalogProvider {
@@ -43,6 +53,7 @@ export function createNodeAcquisitionCatalogProvider(): AcquisitionCatalogProvid
 /** Reads persisted preferences + tenant overrides from SQLite as runtime routing config. */
 export function readNodeTenantRoutingConfig(
   store: Pick<SqliteAcquisitionConfigStore, "getPreferences" | "listTenantRows">,
+  env: NodeJS.ProcessEnv = process.env,
 ): TenantRoutingConfig {
   const preferences = store.getPreferences();
   const custom: Partial<Record<AcquisitionSourceId, TenantRoutingCustomTenant[]>> = {};
@@ -79,6 +90,7 @@ export function readNodeTenantRoutingConfig(
   return {
     preferred_industries: preferences.preferred_industries,
     expand_cross_industry: preferences.expand_cross_industry,
+    budget: resolveNodeTenantBudget(env),
     ...(Object.keys(custom).length ? { custom_tenants: custom } : {}),
     ...(Object.keys(disabled).length ? { disabled_tenants: disabled } : {}),
   };

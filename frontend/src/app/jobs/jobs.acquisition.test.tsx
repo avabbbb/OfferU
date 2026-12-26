@@ -4,12 +4,33 @@ import { MemoryRouter } from "react-router-dom";
 
 import type { AcquisitionConfig, JobAcquisitionTaskView } from "@/lib/api";
 
+const modeState = vi.hoisted(() => ({ localWeb: false, showcase: false }));
 const apiMocks = vi.hoisted(() => ({
   backgroundTasks: vi.fn(),
   config: vi.fn(),
   enqueueAcquisition: vi.fn(),
   wakeScheduler: vi.fn(),
 }));
+
+vi.mock("@/lib/local/mode", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/local/mode")>();
+  return {
+    ...actual,
+    get LOCAL_WEB() {
+      return modeState.localWeb;
+    },
+  };
+});
+
+vi.mock("@/lib/showcase", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/showcase")>();
+  return {
+    ...actual,
+    get SHOWCASE() {
+      return modeState.showcase;
+    },
+  };
+});
 
 vi.mock("@/lib/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/core")>()),
@@ -148,6 +169,8 @@ function renderPage() {
 }
 
 beforeEach(() => {
+  modeState.localWeb = false;
+  modeState.showcase = false;
   window.localStorage.clear();
   window.location.hash = "#/jobs";
   vi.clearAllMocks();
@@ -173,6 +196,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  modeState.localWeb = false;
+  modeState.showcase = false;
   window.localStorage.clear();
   window.location.hash = "";
 });
@@ -518,5 +543,35 @@ describe("/jobs acquisition launcher and progress banner", () => {
     expect(banner.textContent).toContain("飞书招聘接口暂时不可用");
     expect(banner.textContent).not.toContain("实习僧");
     expect(screen.getByTestId("jobs-acquisition-error").textContent).toContain("所有来源采集失败：飞书招聘返回 503");
+  });
+
+  it("hides the acquisition launcher and skips acquisition API calls in local-web and showcase modes", async () => {
+    modeState.localWeb = true;
+    const first = renderPage();
+    expect(screen.queryByTestId("jobs-acquisition-launch")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("jobs-add-toggle")).toBeTruthy());
+    expect(apiMocks.backgroundTasks).not.toHaveBeenCalled();
+    expect(apiMocks.config).not.toHaveBeenCalled();
+    first.unmount();
+
+    modeState.localWeb = false;
+    modeState.showcase = true;
+    renderPage();
+    expect(screen.queryByTestId("jobs-acquisition-launch")).toBeNull();
+    expect(await screen.findByTestId("jobs-add-toggle")).toBeTruthy();
+    expect(apiMocks.backgroundTasks).not.toHaveBeenCalled();
+    expect(apiMocks.config).not.toHaveBeenCalled();
+  });
+
+  it("treats 404/501 acquisition config as an unavailable companion notice instead of a retryable error", async () => {
+    apiMocks.config.mockRejectedValueOnce(Object.assign(new Error("API Error: 501"), { status: 501 }));
+    renderPage();
+    fireEvent.click(await screen.findByTestId("jobs-acquisition-launch"));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByTestId("acq-launch-unavailable")).toBeTruthy();
+    expect(within(dialog).getByText(/只在本机伴侣可用/)).toBeTruthy();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "重试" })).toBeNull();
+    expect((within(dialog).getByTestId("acq-launch-submit") as HTMLButtonElement).disabled).toBe(true);
   });
 });

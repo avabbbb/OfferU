@@ -9,7 +9,7 @@ import {
   type TierTenant,
 } from "@offeru/core";
 
-import { createAcquisitionRuntime } from "../src/routes/companion/acquisition";
+import { createAcquisitionRuntime, DEFAULT_PER_RUN_TENANT_BUDGET } from "../src/routes/companion/acquisition";
 import { SqliteCoreStore } from "../src/store";
 
 interface TestTenant extends TierTenant {
@@ -98,12 +98,12 @@ function stubGreenhouse(
   };
 }
 
-function decodeTestTierCursor(cursor: string | null | undefined): { t1: string | null; t2: string | null } {
+function decodeTestTierCursor(cursor: string | null | undefined): { t1: string | null; t2: string | null; r: string | null } {
   expect(typeof cursor).toBe("string");
   expect(cursor!.startsWith("tiered-v1:")).toBe(true);
   return JSON.parse(
     Buffer.from(cursor!.slice("tiered-v1:".length), "base64url").toString("utf8"),
-  ) as { t1: string | null; t2: string | null };
+  ) as { t1: string | null; t2: string | null; r: string | null };
 }
 
 describe("routeAcquisitionSources (legacy source ordering)", () => {
@@ -725,7 +725,7 @@ describe("acquisition runtime tiered dispatch gating (P1 regression)", () => {
     }
   });
 
-  it("keeps raw adapter cursor unchanged when the budget slice has no Tier 2", async () => {
+  it("persists the tier slice cursor in the composite cursor even when the budget slice has no Tier 2", async () => {
     const store = new SqliteCoreStore(":memory:");
     const stub = stubGreenhouse({ anthropic: 5, formlabs: 5 });
     vi.stubGlobal("fetch", stub.fetchMock);
@@ -748,9 +748,10 @@ describe("acquisition runtime tiered dispatch gating (P1 regression)", () => {
       expect(partial.status).toBe("partial");
       expect(partial.items).toHaveLength(0);
       expect(stub.requests).toEqual([]);
-      expect(typeof partial.cursor).toBe("string");
-      expect(partial.cursor!.startsWith("tiered-v1:")).toBe(false);
-      const rawCursor = JSON.parse(partial.cursor!) as { v: number; tenants: Array<{ slug: string }> };
+      const composite = decodeTestTierCursor(partial.cursor);
+      expect(composite.r).toBeNull(); // resuming the same first slice while its adapter cursor is active
+      expect(composite.t1).toBeTruthy();
+      const rawCursor = JSON.parse(composite.t1!) as { v: number; tenants: Array<{ slug: string }> };
       expect(rawCursor.v).toBe(1);
       expect(rawCursor.tenants[0].slug).toBe("anthropic");
     } finally {
@@ -878,6 +879,137 @@ describe("acquisition runtime tiered dispatch gating (P1 regression)", () => {
       expect(result.status).toBe("partial");
       expect(result.items).toHaveLength(0);
       expect(stub.requests).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+      store.close();
+    }
+  });
+});
+
+describe("acquisition runtime tier slice budget + cursor persistence (review fix P1-4)", () => {
+  it("uses a bounded default per-run tenant budget when routing is configured without an explicit budget", () => {
+    const store = new SqliteCoreStore(":memory:");
+    try {
+      const runtime = runtimeWith(store, {
+        tenantRouting: { preferred_industries: ["ai_llm"], expand_cross_industry: true },
+      });
+      const route = runtime.tenantRoute("ats_greenhouse");
+      expect(route.total).toBeGreaterThan(DEFAULT_PER_RUN_TENANT_BUDGET);
+      expect(route.ordered).toHaveLength(DEFAULT_PER_RUN_TENANT_BUDGET);
+      expect(route.next_cursor).toBe(`tier-v1:${DEFAULT_PER_RUN_TENANT_BUDGET}`);
+    } finally {
+      store.close();
+    }
+  });
+
+  it("advances the persisted tier slice cursor across runs without duplicate tenants and clears it after both tiers finish", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    const requests: string[] = [];
+    const fetchMock = async (raw: string | URL | Request) => {
+      const url = String(raw);
+      const slug = decodeURIComponent(/\/boards\/([^/]+)\/jobs/.exec(url)?.[1] ?? "");
+      requests.push(slug);
+      return new Response(JSON.stringify({
+        jobs: [{
+          id: `${slug}-1`,
+          title: `Engineer ${slug}`,
+          location: { name: "Remote" },
+          content: `<p>Long enough job description for ${slug} engineering role.</p>`,
+          absolute_url: `https://example.com/${slug}/1`,
+          updated_at: "2026-12-25T10:00:00Z",
+        }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const runtime = runtimeWith(store, {
+        tenantRouting: { preferred_industries: ["ai_llm"], expand_cross_industry: true, budget: 2 },
+      });
+      const adapter = runtime.registry.get("ats_greenhouse")!;
+      const total = runtime.tenantRoute("ats_greenhouse").total;
+      expect(total).toBeGreaterThan(4);
+
+      let cursor: string | null = null;
+      let guard = 0;
+      let itemCount = 0;
+      while (guard < 40) {
+        guard += 1;
+        const result = await adapter.fetch(routedInput({ max_results: 5, cursor }), ROUTED_CTX);
+        itemCount += result.items.length;
+        if (!result.cursor) {
+          cursor = null;
+          break;
+        }
+        const decoded = decodeTestTierCursor(result.cursor);
+        expect(decoded.r).toBe(`tier-v1:${guard * 2}`);
+        cursor = result.cursor;
+      }
+      expect(cursor).toBeNull();
+      expect(requests).toHaveLength(total);
+      expect(new Set(requests).size).toBe(total);
+      expect(itemCount).toBe(total);
+    } finally {
+      vi.unstubAllGlobals();
+      store.close();
+    }
+  }, 20000);
+
+  it("filters dirty persisted custom tenants with the strict platform validator before routing", () => {
+    const store = new SqliteCoreStore(":memory:");
+    try {
+      const runtime = runtimeWith(store, {
+        tenantRouting: {
+          preferred_industries: ["ai_llm"],
+          expand_cross_industry: false,
+          budget: 10,
+          customTenants: {
+            ats_workday: [{
+              key: "evil:External",
+              slug: "evil",
+              host: "169.254.169.254",
+              site: "External",
+              name: "Evil",
+              industry: "ai_llm",
+            }],
+            beisen: [
+              { key: "bad", slug: "x@127.0.0.1:8766/api/health#", name: "Bad" },
+              { key: "good", slug: "good", name: "Good", industry: "ai_llm" },
+            ],
+          },
+        },
+      });
+      const workday = runtime.orderedTenants("ats_workday");
+      expect(workday.some((tenant) => tenant.slug === "evil")).toBe(false);
+      const beisen = runtime.orderedTenants("beisen");
+      expect(beisen.some((tenant) => tenant.slug === "x@127.0.0.1:8766/api/health#")).toBe(false);
+      expect(beisen.some((tenant) => tenant.slug === "good")).toBe(true);
+    } finally {
+      store.close();
+    }
+  });
+
+  it("returns partial + has_more when Tier 1 underfills but deadline skips eligible Tier 2 tenants", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    const ctx: AcquisitionRunContext = { ...ROUTED_CTX };
+    const stub = stubGreenhouse({ anthropic: 1, formlabs: 5, deliveroo: 5 }, {
+      onRequest: (slug) => {
+        if (slug === "anthropic") ctx.deadline_at = Date.now() - 1;
+      },
+    });
+    vi.stubGlobal("fetch", stub.fetchMock);
+    try {
+      const runtime = runtimeWith(store, {
+        tenantRouting: { preferred_industries: ["ai_llm"], expand_cross_industry: true, budget: 10 },
+      });
+      const adapter = runtime.registry.get("ats_greenhouse")!;
+      const result = await adapter.fetch(routedInput({ max_results: 4 }), ctx);
+      expect(result.status).toBe("partial");
+      expect(result.has_more).toBe(true);
+      expect(result.items.map((item) => item.source_job_id)).toEqual(["anthropic:1"]);
+      expect(stub.requests).toEqual(["anthropic"]);
+      expect(result.warnings?.join("\n") ?? "").toMatch(/时限/);
+      const decoded = decodeTestTierCursor(result.cursor);
+      expect(decoded.r).toBeNull(); // stay on the same slice so Tier 2 can run next time
     } finally {
       vi.unstubAllGlobals();
       store.close();

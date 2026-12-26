@@ -67,7 +67,7 @@ function readTables(data: Uint8Array): Map<string, Uint8Array> {
       if (compLength < origLength) {
         let inflated: Uint8Array;
         try {
-          inflated = new Uint8Array(inflateSync(raw));
+          inflated = new Uint8Array(inflateSync(raw, { maxOutputLength: MAX_FONT_TABLE_BYTES }));
         } catch {
           throw new Error(`WOFF 表 ${tag} 解压失败`);
         }

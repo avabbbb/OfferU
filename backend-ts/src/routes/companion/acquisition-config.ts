@@ -79,8 +79,8 @@ export function registerAcquisitionConfigCompanion(app: Hono<AppEnv>): void {
     } catch {
       throw new CoreError("招聘页链接格式不正确", "invalid");
     }
-    if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
-      throw new CoreError("招聘页链接只支持 http(s)", "invalid");
+    if (parsedUrl.protocol !== "https:") {
+      throw new CoreError("招聘页链接只支持 https", "invalid");
     }
     const parsed = config.parseUrl(url);
     if (!parsed) throw new CoreError("无法识别这个招聘页链接：目前支持主流招聘官网与 ATS 链接", "invalid");

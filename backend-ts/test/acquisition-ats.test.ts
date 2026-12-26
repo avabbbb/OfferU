@@ -171,6 +171,76 @@ describe("international ATS adapters", () => {
     });
   });
 
+  it("ignores forged SmartRecruiters detail refs outside https://api.smartrecruiters.com", async () => {
+    const forgedRefs = [
+      "https://evil.example/v1/companies/x/postings/1",
+      "http://api.smartrecruiters.com/v1/companies/x/postings/1",
+      "https://api.smartrecruiters.com:8443/v1/companies/x/postings/1",
+      "https://user:pass@api.smartrecruiters.com/v1/companies/x/postings/1",
+      "https://api.smartrecruiters.com.evil.example/v1/companies/x/postings/1",
+    ];
+    for (const ref of forgedRefs) {
+      const requested: string[] = [];
+      const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+        const href = String(url);
+        requested.push(href);
+        if (href.includes("/postings?")) {
+          return response({
+            totalFound: 1,
+            content: [{
+              id: "1",
+              name: "工程师",
+              releasedDate: "2026-04-05T00:00:00Z",
+              location: { fullLocation: "Austin, TX, United States" },
+              ref,
+            }],
+          });
+        }
+        return response({ jobAd: { sections: { jobDescription: { text: "<p>恶意详情</p>" } } } });
+      });
+      const sr = new AtsAdapter("ats_smartrecruiters", {
+        tenants: [{ platform: "ats_smartrecruiters", slug: "x", name: "X" }],
+        fetch: fetchImpl as unknown as typeof fetch,
+        sleep: async () => undefined,
+        requestIntervalMs: 0,
+      });
+      const result = await sr.fetch(input(), ctx);
+      expect(requested, ref).toEqual(["https://api.smartrecruiters.com/v1/companies/x/postings?limit=100&offset=0"]);
+      expect(result.items, ref).toHaveLength(0);
+      expect(result.warnings?.join("\n") ?? "", ref).toContain("详情补全失败");
+    }
+  });
+
+  it("percent-encodes tenant slugs in SmartRecruiters and Ashby job URLs", async () => {
+    const srFetch = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).includes("/postings?")) {
+        return response({
+          totalFound: 1,
+          content: [{ id: "7", name: "工程师", location: { fullLocation: "Paris" }, ref: "https://api.smartrecruiters.com/v1/companies/x/postings/7" }],
+        });
+      }
+      return response({ jobAd: { sections: { jobDescription: { text: "<p>Full job description here</p>" } } } });
+    });
+    const sr = await new AtsAdapter("ats_smartrecruiters", {
+      tenants: [{ platform: "ats_smartrecruiters", slug: "Acme/Co", name: "Acme" }],
+      fetch: srFetch as unknown as typeof fetch,
+      sleep: async () => undefined,
+      requestIntervalMs: 0,
+    }).fetch(input(), ctx);
+    expect(sr.items[0]?.url).toBe("https://jobs.smartrecruiters.com/Acme%2FCo/7");
+
+    const ashbyFetch = vi.fn(async () => response({
+      jobs: [{ id: "a1", title: "工程师", location: "Remote", descriptionPlain: "Build infrastructure safely here", jobUrl: "" }],
+    }));
+    const ashby = await new AtsAdapter("ats_ashby", {
+      tenants: [{ platform: "ats_ashby", slug: "Acme/Co", name: "Acme" }],
+      fetch: ashbyFetch as unknown as typeof fetch,
+      sleep: async () => undefined,
+      requestIntervalMs: 0,
+    }).fetch(input(), ctx);
+    expect(ashby.items[0]?.url).toBe("https://jobs.ashbyhq.com/Acme%2FCo/a1");
+  });
+
   it("maps Workday list + detail", async () => {
     const fetchImpl = vi.fn(async (url: string | URL | Request) => {
       if (String(url).includes("/job/1")) {

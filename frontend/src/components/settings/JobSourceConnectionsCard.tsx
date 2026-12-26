@@ -16,6 +16,7 @@ import {
   type JobSourceConnection,
 } from "@/lib/api";
 import { LOCAL_WEB } from "@/lib/local/mode";
+import { SHOWCASE } from "@/lib/showcase";
 import { safeClientErrorMessage } from "@/lib/safe-error";
 import { SettingsGroup, SettingsItem } from "./SettingsLayout";
 import { TenantDirectoryDrawer } from "./TenantDirectoryDrawer";
@@ -73,6 +74,7 @@ function isLoginBlocked(source: AcquisitionConfigSource, config: AcquisitionConf
 }
 
 export function JobSourceConnectionsCard() {
+  const companionUnavailable = LOCAL_WEB || SHOWCASE;
   const [connections, setConnections] = useState<JobSourceConnection[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -81,7 +83,7 @@ export function JobSourceConnectionsCard() {
   const [loginViews, setLoginViews] = useState<Partial<Record<BoardLoginSource, BoardLoginView>>>({});
 
   const [config, setConfig] = useState<AcquisitionConfig | null>(null);
-  const [configLoading, setConfigLoading] = useState(!LOCAL_WEB);
+  const [configLoading, setConfigLoading] = useState(!companionUnavailable);
   const [configError, setConfigError] = useState("");
   const [configUnavailable, setConfigUnavailable] = useState(false);
   const [acqNotice, setAcqNotice] = useState("");
@@ -113,7 +115,7 @@ export function JobSourceConnectionsCard() {
   };
 
   const loadConfig = useCallback(async () => {
-    if (LOCAL_WEB) {
+    if (companionUnavailable) {
       setConfig(null);
       setConfigLoading(false);
       setConfigUnavailable(true);
@@ -138,7 +140,7 @@ export function JobSourceConnectionsCard() {
     } finally {
       setConfigLoading(false);
     }
-  }, []);
+  }, [companionUnavailable]);
 
   useEffect(() => {
     void load();
@@ -348,7 +350,7 @@ export function JobSourceConnectionsCard() {
         className="flex flex-col border-t border-[var(--ou-line-separator)] pt-1"
         data-testid="acquisition-sources"
       >
-        {LOCAL_WEB || configUnavailable ? (
+        {companionUnavailable || configUnavailable ? (
           <SettingsItem
             icon={<Building2 size={16} />}
             label="批量采集与来源开关"
@@ -393,7 +395,7 @@ export function JobSourceConnectionsCard() {
                     const badges = sourceBadges(source);
                     const busy = busySource === source.id || busySource === `resume:${source.id}`;
                     const total = source.daily_limit;
-                    const showQuota = typeof total === "number" && Number.isFinite(total) && total > 0;
+                    const showQuota = source.requires_login && typeof total === "number" && Number.isFinite(total) && total > 0;
                     return (
                       <SettingsItem
                         key={source.id}
@@ -519,7 +521,7 @@ export function JobSourceConnectionsCard() {
         />
       </div>
 
-      {config && !LOCAL_WEB && (
+      {config && !companionUnavailable && (
         <TenantDirectoryDrawer
           open={directoryOpen}
           onOpenChange={setDirectoryOpen}

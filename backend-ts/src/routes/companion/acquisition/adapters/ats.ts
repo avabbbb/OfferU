@@ -41,6 +41,19 @@ type JsonObject = Record<string, unknown>;
 
 class RateLimitError extends Error {}
 
+function isAllowedSmartRecruitersRef(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:"
+      && url.hostname === "api.smartrecruiters.com"
+      && !url.username
+      && !url.password
+      && !url.port;
+  } catch {
+    return false;
+  }
+}
+
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -613,6 +626,11 @@ export class AtsAdapter implements JobSourceAdapter {
         const budgetReached = this.maxDetails !== null && params.detailState.used >= this.maxDetails;
         if (!budgetReached) {
           const ref = text(row.ref);
+          if (ref && !isAllowedSmartRecruitersRef(ref)) {
+            state.detailFailures += 1;
+            state.rowIndex += 1;
+            continue;
+          }
           if (ref) {
             if (params.deadlineReached()) return "timeout";
             if (params.ctx.signal?.aborted) throw new Error("采集已取消");
@@ -1078,7 +1096,7 @@ export class AtsAdapter implements JobSourceAdapter {
         title: text(job.title),
         company: tenant.name,
         location: text(job.location),
-        url: text(job.jobUrl) || `https://jobs.ashbyhq.com/${tenant.slug}/${id}`,
+        url: text(job.jobUrl) || `https://jobs.ashbyhq.com/${encodeURIComponent(tenant.slug)}/${id}`,
         jd: text(job.descriptionPlain) || stripHtml(job.descriptionHtml),
         posted_at: dateOf(job.publishedAt),
         employment_type: text(job.employmentType),
@@ -1141,7 +1159,7 @@ export class AtsAdapter implements JobSourceAdapter {
       title: text(row.name),
       company: tenant.name,
       location: text(location.fullLocation) || [text(location.city), text(location.region), text(location.country)].filter(Boolean).join("、"),
-      url: `https://jobs.smartrecruiters.com/${tenant.slug}/${id}`,
+      url: `https://jobs.smartrecruiters.com/${encodeURIComponent(tenant.slug)}/${id}`,
       jd: "",
       posted_at: dateOf(row.releasedDate),
       employment_type: type,

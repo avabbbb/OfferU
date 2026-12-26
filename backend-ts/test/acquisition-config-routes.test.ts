@@ -222,7 +222,7 @@ describe("GET /api/acquisition/config", () => {
       locked_until: null,
       daily_ops: 0,
       daily_day: "",
-      daily_limit: 120,
+      daily_limit: 0,
       badges: [],
     });
     expect(shixiseng.verification_status).toBeUndefined();
@@ -250,7 +250,11 @@ describe("GET /api/acquisition/config", () => {
         requires_login: true,
         verification_status: "pending_verification",
         badges: ["仅列表摘要 · 待真机校准"],
+        daily_limit: 120,
       });
+    }
+    for (const id of ["shixiseng", "beisen", "feishu", "moka", "ats_greenhouse", "ats_workday"]) {
+      expect(configSource(res.data, id).daily_limit, id).toBe(0);
     }
 
     expect(res.data.preferences).toEqual({ preferred_industries: [], expand_cross_industry: true });
@@ -648,27 +652,44 @@ describe("tenant subscriptions (POST / PATCH / DELETE /api/acquisition/tenants)"
     const sr = await api(h.app, "POST", "/api/acquisition/tenants", {
       source_id: "ats_smartrecruiters",
       name: "Visa",
-      org: "Visa",
-      siteId: "Visa",
+      slug: "Visa",
     });
     expect(sr.status).toBe(200);
     expect(sr.data.tenant).toMatchObject({
       source_id: "ats_smartrecruiters",
-      key: "Visa/Visa",
+      key: "Visa",
       custom: true,
       enabled: true,
+      slug: "Visa",
     });
-    const encodedKey = encodeURIComponent("Visa/Visa");
-    const patchedSlash = await api(h.app, "PATCH", `/api/acquisition/tenants/ats_smartrecruiters/${encodedKey}`, {
+    const moka = await api(h.app, "POST", "/api/acquisition/tenants", {
+      source_id: "moka",
+      name: "Moka Co",
+      org: "acme-org",
+      siteId: "12345",
+      site: "social",
+    });
+    expect(moka.status).toBe(200);
+    expect(moka.data.tenant).toMatchObject({
+      source_id: "moka",
+      key: "acme-org/12345",
+      custom: true,
+      enabled: true,
+      org: "acme-org",
+      siteId: "12345",
+      site: "social",
+    });
+    const encodedKey = encodeURIComponent("acme-org/12345");
+    const patchedSlash = await api(h.app, "PATCH", `/api/acquisition/tenants/moka/${encodedKey}`, {
       enabled: false,
-      name: "Visa Inc",
+      name: "Moka Inc",
     });
     expect(patchedSlash.status).toBe(200);
-    expect(patchedSlash.data.tenant).toMatchObject({ key: "Visa/Visa", name: "Visa Inc", enabled: false });
-    const deletedSlash = await api(h.app, "DELETE", `/api/acquisition/tenants/ats_smartrecruiters/${encodedKey}`);
+    expect(patchedSlash.data.tenant).toMatchObject({ key: "acme-org/12345", name: "Moka Inc", enabled: false });
+    const deletedSlash = await api(h.app, "DELETE", `/api/acquisition/tenants/moka/${encodedKey}`);
     expect(deletedSlash.status).toBe(200);
     expect(deletedSlash.data).toEqual({ ok: true });
-    expect((await api(h.app, "DELETE", `/api/acquisition/tenants/ats_smartrecruiters/${encodedKey}`)).status).toBe(404);
+    expect((await api(h.app, "DELETE", `/api/acquisition/tenants/moka/${encodedKey}`)).status).toBe(404);
 
     // PATCH custom tenant (toggle + rename), validation, and 404s.
     const renamed = await api(h.app, "PATCH", "/api/acquisition/tenants/beisen/myco", { name: "改名公司", enabled: false });
@@ -732,6 +753,76 @@ describe("tenant subscriptions (POST / PATCH / DELETE /api/acquisition/tenants)"
     expect((await api(h.app, "POST", "/api/acquisition/tenants", { source_id: "beisen", name: "无标识" })).status).toBe(400);
     expect((await api(h.app, "POST", "/api/acquisition/tenants", { source_id: "beisen", key: "k", name: 3 })).status).toBe(400);
     expect((await api(h.app, "PATCH", "/api/acquisition/tenants/nope/x", { enabled: true })).status).toBe(400);
+  });
+});
+
+describe("custom tenant SSRF/input validation (P0 hardening)", () => {
+  it("rejects private hosts, credential-shaped slugs, unsupported fields, bad metadata and invalid keys", async () => {
+    const h = createHarness({ dbPath: tempDbPath(), catalog: FAKE_CATALOG });
+    const invalidBodies: Array<Record<string, unknown>> = [
+      { source_id: "ats_workday", slug: "evil", site: "External", host: "169.254.169.254" },
+      { source_id: "ats_workday", slug: "evil", site: "External", host: "evil.wd1.myworkdayjobs.com.evil.example" },
+      { source_id: "ats_workday", slug: "evil", site: "External", host: "EVIL.WD1.MYWORKDAYJOBS.COM" },
+      { source_id: "ats_workday", slug: "other", site: "External", host: "evil.wd1.myworkdayjobs.com" },
+      { source_id: "ats_workday", slug: "evil", site: "External", host: "169.254.169.254:8766" },
+      { source_id: "beisen", slug: "x@127.0.0.1:8766/api/health#" },
+      { source_id: "feishu", slug: "x@127.0.0.1:8766/api/health#" },
+      { source_id: "beisen", key: "evil", slug: "evil", host: "127.0.0.1" },
+      { source_id: "feishu", slug: "evil", org: "acme" },
+      { source_id: "beisen", slug: "www" },
+      { source_id: "ats_greenhouse", slug: "evil", host: "127.0.0.1:8766" },
+      { source_id: "ats_greenhouse", slug: "../evil" },
+      { source_id: "ats_greenhouse", slug: "evil..co" },
+      { source_id: "ats_greenhouse", slug: "evil." },
+      { source_id: "ats_lever", slug: "good", region: "eu.evil" },
+      { source_id: "ats_smartrecruiters", slug: "good", org: "Visa", siteId: "Visa" },
+      { source_id: "moka", org: "acme", siteId: "12345", site: "evil" },
+      { source_id: "moka", org: "../evil", siteId: "12345", site: "social" },
+      { source_id: "moka", org: "acme", siteId: "12/34", site: "social" },
+      { source_id: "moka", org: "acme", siteId: "12345", site: "social", slug: "evil" },
+      { source_id: "ats_greenhouse", slug: "good", name: "x".repeat(121) },
+      { source_id: "ats_greenhouse", slug: "good", industry: "not_an_industry" },
+      { source_id: "shixiseng", slug: "good" },
+    ];
+    for (const body of invalidBodies) {
+      const res = await api(h.app, "POST", "/api/acquisition/tenants", body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect(res.data.code, JSON.stringify(body)).toBe("invalid");
+    }
+    const config = await api(h.app, "GET", "/api/acquisition/config");
+    expect(config.data.tenants.every((tenant: any) => tenant.custom !== true)).toBe(true);
+
+    // PATCH/DELETE reuse the tenant-key validator (control chars/whitespace rejected).
+    const badPatch = await api(h.app, "PATCH", "/api/acquisition/tenants/beisen/bad%20key", { enabled: true });
+    expect(badPatch.status).toBe(400);
+    const badDelete = await api(h.app, "DELETE", "/api/acquisition/tenants/beisen/bad%20key");
+    expect(badDelete.status).toBe(400);
+
+    // parse-url route rejects http before delegating.
+    const httpParse = await api(h.app, "POST", "/api/acquisition/tenants/parse-url", { url: "http://example.com/jobs" });
+    expect(httpParse.status).toBe(400);
+    expect(httpParse.data.code).toBe("invalid");
+  });
+
+  it("accepts a valid Workday custom tenant and valid standard ATS slugs", async () => {
+    const h = createHarness({ dbPath: tempDbPath(), catalog: FAKE_CATALOG });
+    const workday = await api(h.app, "POST", "/api/acquisition/tenants", {
+      source_id: "ats_workday",
+      slug: "acme",
+      site: "External_Career",
+      host: "acme.wd3.myworkdayjobs.com",
+      name: "Acme",
+    });
+    expect(workday.status).toBe(200);
+    expect(workday.data.tenant).toMatchObject({ key: "acme:External_Career", host: "acme.wd3.myworkdayjobs.com", site: "External_Career" });
+    const lever = await api(h.app, "POST", "/api/acquisition/tenants", {
+      source_id: "ats_lever",
+      slug: "Acme.Co",
+      region: "eu",
+      name: "Acme EU",
+    });
+    expect(lever.status).toBe(200);
+    expect(lever.data.tenant).toMatchObject({ key: "Acme.Co", region: "eu", slug: "Acme.Co" });
   });
 });
 

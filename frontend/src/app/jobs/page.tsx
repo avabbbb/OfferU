@@ -16,6 +16,8 @@ import { liveJobEvents, sourceLabel } from "@offeru/core";
 import { type Event, type Job, refreshAll, useTool, write } from "@/lib/core";
 import { AddJob } from "@/components/jobs/AddJob";
 import { AcquisitionLaunchDrawer } from "@/components/jobs/AcquisitionLaunchDrawer";
+import { LOCAL_WEB } from "@/lib/local/mode";
+import { SHOWCASE } from "@/lib/showcase";
 import { careerOsApi, type JobAcquisitionTaskView } from "@/lib/api";
 import { Pill } from "@/components/ui";
 import { evaluateJobs } from "@/lib/evaluate";
@@ -169,6 +171,7 @@ function acquisitionTaskCounts(task: JobAcquisitionTaskView): string {
 // 岗位：默认是「列表」（搜索 + 阶段 chip + 排序，宽屏列表 + 详情双栏，窄屏推入详情）；
 // 表格 / 看板 / 甘特 / 日历是多维表视图，各自记住筛选、分组、排序、字段（存在本机浏览器），收在同一条视图分段里。
 export default function JobsPage() {
+  const acquisitionEntryAvailable = !LOCAL_WEB && !SHOWCASE;
   const { data } = useTool<{ total: number; items: Job[] }>("list", { type: "job", limit: 500 }, 5000);
   const jobs = useMemo(() => data?.items ?? [], [data]);
   // 甘特 / 日历的节点：所有带日期的事项，含已完成（画淡）；岗位已结束或已删的不画，和今天页、插件提醒同一个谓词（liveJobEvents）。
@@ -199,6 +202,7 @@ export default function JobsPage() {
   // waiting state, keep the final summary on screen and stop the timer. After a launch,
   // allow two short follow-up polls in case the new task is not listed on the first read.
   useEffect(() => {
+    if (!acquisitionEntryAvailable) return;
     let cancelled = false;
     let timer: number | undefined;
     let lastHadActive = false;
@@ -243,7 +247,7 @@ export default function JobsPage() {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [acqPollNonce]);
+  }, [acqPollNonce, acquisitionEntryAvailable]);
 
   const dismissAcquisitionBanner = () => {
     if (!acquisitionTask || isActiveAcquisitionTask(acquisitionTask)) return;
@@ -353,9 +357,11 @@ export default function JobsPage() {
           {adding
             ? <button type="button" onClick={() => setAdding(false)} className="jb-text" data-testid="jobs-add-toggle">收起</button>
             : null}
-          <button type="button" className="jb-secondary" data-testid="jobs-acquisition-launch" onClick={() => setLaunchOpen(true)}>
-            <Radar size={16} aria-hidden="true" />批量采集
-          </button>
+          {acquisitionEntryAvailable && (
+            <button type="button" className="jb-secondary" data-testid="jobs-acquisition-launch" onClick={() => setLaunchOpen(true)}>
+              <Radar size={16} aria-hidden="true" />批量采集
+            </button>
+          )}
           {adding
             ? null
             : <button type="button" onClick={() => setAdding(true)} className={inkAdd ? "jb-primary" : "jb-secondary"} data-testid="jobs-add-toggle"><Plus size={16} aria-hidden="true" />添加岗位</button>}
@@ -420,14 +426,16 @@ export default function JobsPage() {
           )}
         </div>
       )}
-      <AcquisitionLaunchDrawer
-        open={launchOpen}
-        onOpenChange={setLaunchOpen}
-        onLaunched={(message) => {
-          setLaunchNotice(message);
-          setAcqPollNonce((value) => value + 1);
-        }}
-      />
+      {acquisitionEntryAvailable && (
+        <AcquisitionLaunchDrawer
+          open={launchOpen}
+          onOpenChange={setLaunchOpen}
+          onLaunched={(message) => {
+            setLaunchNotice(message);
+            setAcqPollNonce((value) => value + 1);
+          }}
+        />
+      )}
       <div className="jb-bar">
         <div className="jb-modes"><ModeTrack label="视图" value={mode} options={MODES} onChange={switchMode} testId="jobs-mode" /></div>
       </div>

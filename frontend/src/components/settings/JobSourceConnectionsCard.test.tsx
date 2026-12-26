@@ -5,6 +5,17 @@ import { MemoryRouter } from "react-router-dom";
 import type { AcquisitionConfig, AcquisitionConfigSource } from "@/lib/api";
 
 const modeState = vi.hoisted(() => ({ localWeb: false }));
+const showcaseState = vi.hoisted(() => ({ showcase: false }));
+
+vi.mock("@/lib/showcase", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/showcase")>();
+  return {
+    ...actual,
+    get SHOWCASE() {
+      return showcaseState.showcase;
+    },
+  };
+});
 
 vi.mock("@/lib/local/mode", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/local/mode")>();
@@ -128,7 +139,9 @@ function makeConfig(options: {
       locked_until: null,
       daily_ops: id === "zhilian" ? 3 : index,
       daily_day: "2026-12-25",
-      daily_limit: login ? 120 : 0,
+      // Real API bed returns 120 for every source; the UI must still gate the
+      // quota badge on requires_login so public boards never show 今日 0/120.
+      daily_limit: 120,
     };
   });
 
@@ -179,6 +192,7 @@ function renderCard() {
 
 beforeEach(() => {
   modeState.localWeb = false;
+  showcaseState.showcase = false;
   vi.clearAllMocks();
   if (!HTMLElement.prototype.hasPointerCapture) {
     HTMLElement.prototype.hasPointerCapture = () => false;
@@ -229,6 +243,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   modeState.localWeb = false;
+  showcaseState.showcase = false;
 });
 
 describe("JobSourceConnectionsCard acquisition config", () => {
@@ -255,6 +270,10 @@ describe("JobSourceConnectionsCard acquisition config", () => {
     const zhilian = await screen.findByTestId("acq-source-row-zhilian");
     expect(within(zhilian).getByText("仅列表摘要 · 待真机校准")).toBeTruthy();
     expect(within(zhilian).getByText("今日 3/120")).toBeTruthy();
+    for (const publicId of ["shixiseng", "beisen", "feishu", "moka", "ats_greenhouse"]) {
+      const row = screen.getByTestId(`acq-source-row-${publicId}`);
+      expect(within(row).queryByText(/今日\s*\d+\/120/), publicId).toBeNull();
+    }
     expect(within(screen.getByTestId("acq-source-row-liepin")).getByText("仅列表摘要 · 待真机校准")).toBeTruthy();
     expect(within(screen.getByTestId("acq-source-row-job51")).getByText("仅列表摘要 · 待真机校准")).toBeTruthy();
     expect(within(screen.getByTestId("acq-source-row-boss")).getByText("已验证")).toBeTruthy();
@@ -394,7 +413,7 @@ describe("JobSourceConnectionsCard acquisition config", () => {
     expect(apiMocks.addTenant).toHaveBeenCalledTimes(1);
   });
 
-  it("hides companion write controls in local-web mode and when the config route is unavailable", async () => {
+  it("hides companion write controls in local-web and showcase modes without calling the API", async () => {
     modeState.localWeb = true;
     renderCard();
     expect(await screen.findByText(/批量采集与来源开关只在本机伴侣可用/)).toBeTruthy();
@@ -406,6 +425,16 @@ describe("JobSourceConnectionsCard acquisition config", () => {
 
     cleanup();
     modeState.localWeb = false;
+    showcaseState.showcase = true;
+    renderCard();
+    expect(await screen.findByText(/批量采集与来源开关只在本机伴侣可用/)).toBeTruthy();
+    expect(screen.queryByTestId("acq-open-directory")).toBeNull();
+    expect(screen.queryAllByTestId(/^acq-source-toggle-/)).toHaveLength(0);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(apiMocks.config).not.toHaveBeenCalled();
+
+    cleanup();
+    showcaseState.showcase = false;
     apiMocks.config.mockRejectedValueOnce(Object.assign(new Error("API Error: 501"), { status: 501 }));
     renderCard();
     expect(await screen.findByText(/批量采集与来源开关只在本机伴侣可用/)).toBeTruthy();

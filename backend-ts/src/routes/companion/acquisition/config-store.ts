@@ -22,6 +22,8 @@ import {
   type ConsentStore,
 } from "@offeru/core";
 
+import { validateTenantFields } from "./catalogs/url-parser";
+
 import type {
   AcquisitionConfigService,
   AcquisitionConfigView,
@@ -529,7 +531,7 @@ export class SqliteAcquisitionConfigService implements AcquisitionConfigService 
       locked_until: state?.risk_locked_until ?? null,
       daily_ops: traffic?.daily_ops ?? 0,
       daily_day: traffic?.daily_day ?? "",
-      daily_limit: DEFAULT_BOARD_DAILY_LIMIT,
+      daily_limit: definition.requires_login ? DEFAULT_BOARD_DAILY_LIMIT : 0,
     };
   }
 
@@ -687,16 +689,28 @@ export class SqliteAcquisitionConfigService implements AcquisitionConfigService 
     const key = explicitKey || deriveTenantKey(source_id, fields);
     if (!key) throw new CoreError("缺少企业标识 key", "invalid");
     assertValidTenantKey(key);
-    const displayName = name ?? fields.slug ?? fields.org ?? key;
     if (this.catalogEntries().some((entry) => entry.source_id === source_id && entry.key === key)) {
       throw new CoreError("该企业已在目录中，直接开启即可", "conflict");
     }
     const existing = this.store.getTenantRow(source_id, key);
     if (existing && !existing.deleted) throw new CoreError("已经订阅过这个企业", "conflict");
-    const data: Record<string, unknown> = { custom: true };
+    const validationInput: Record<string, unknown> = { ...input };
     for (const field of ["industry", ...OPTIONAL_TENANT_FIELDS] as const) {
-      if (fields[field]) data[field] = fields[field];
+      if (fields[field] === undefined) delete validationInput[field];
+      else validationInput[field] = fields[field];
     }
+    if (name !== undefined) validationInput.name = name;
+    else delete validationInput.name;
+    const validated = validateTenantFields(source_id, validationInput);
+    if (!validated.ok) throw new CoreError(validated.error, "invalid");
+    const validatedFields = validated.value.fields;
+    const displayName = validated.value.name ?? validatedFields.slug ?? validatedFields.org ?? key;
+    const data: Record<string, unknown> = { custom: true };
+    for (const field of OPTIONAL_TENANT_FIELDS) {
+      const value = validatedFields[field];
+      if (value) data[field] = value;
+    }
+    if (validated.value.industry) data.industry = validated.value.industry;
     this.store.upsertTenantRow({
       source_id,
       key,
@@ -712,7 +726,7 @@ export class SqliteAcquisitionConfigService implements AcquisitionConfigService 
   async updateTenant(source_id: AcquisitionSourceId, key: string, patch: Record<string, unknown>): Promise<AcquisitionTenantView> {
     if (!isAcquisitionSourceId(source_id)) throw new CoreError("请选择有效的采集来源", "invalid");
     const tenantKey = typeof key === "string" ? key.trim() : "";
-    if (!tenantKey) throw new CoreError("缺少企业标识 key", "invalid");
+    assertValidTenantKey(tenantKey);
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
       throw new CoreError("请求体要是 JSON 对象", "invalid");
     }
@@ -726,6 +740,7 @@ export class SqliteAcquisitionConfigService implements AcquisitionConfigService 
       if (typeof patch.name !== "string") throw new CoreError("企业名称要是字符串", "invalid");
       name = patch.name.trim();
       if (!name) throw new CoreError("企业名称不能为空", "invalid");
+      if (name.length > 120) throw new CoreError("企业名称不能超过 120 个字符", "invalid");
     }
     if (enabled === undefined && name === undefined) throw new CoreError("没有可更新的字段", "invalid");
     const now = this.now();
@@ -764,7 +779,7 @@ export class SqliteAcquisitionConfigService implements AcquisitionConfigService 
   async deleteTenant(source_id: AcquisitionSourceId, key: string): Promise<void> {
     if (!isAcquisitionSourceId(source_id)) throw new CoreError("请选择有效的采集来源", "invalid");
     const tenantKey = typeof key === "string" ? key.trim() : "";
-    if (!tenantKey) throw new CoreError("缺少企业标识 key", "invalid");
+    assertValidTenantKey(tenantKey);
     const now = this.now();
     const catalogEntry = this.catalogEntries().find((entry) => entry.source_id === source_id && entry.key === tenantKey);
     const row = this.store.getTenantRow(source_id, tenantKey);

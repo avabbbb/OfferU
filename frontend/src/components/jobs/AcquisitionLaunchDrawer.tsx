@@ -80,6 +80,7 @@ export function AcquisitionLaunchDrawer({ open, onOpenChange, onLaunched }: Acqu
   const [config, setConfig] = useState<AcquisitionConfig | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const [unavailable, setUnavailable] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [keywordsInput, setKeywordsInput] = useState("");
   const [location, setLocation] = useState("");
@@ -95,6 +96,7 @@ export function AcquisitionLaunchDrawer({ open, onOpenChange, onLaunched }: Acqu
     let cancelled = false;
     setLoading(true);
     setLoadError("");
+    setUnavailable(false);
     setSubmitError("");
     setFieldErrors({});
     setConfig(null);
@@ -106,7 +108,13 @@ export function AcquisitionLaunchDrawer({ open, onOpenChange, onLaunched }: Acqu
       })
       .catch((cause) => {
         if (cancelled) return;
-        setLoadError(safeClientErrorMessage(cause, "批量采集配置加载失败"));
+        const status = (cause as { status?: number } | null)?.status;
+        if (status === 404 || status === 501) {
+          setUnavailable(true);
+          setLoadError("");
+        } else {
+          setLoadError(safeClientErrorMessage(cause, "批量采集配置加载失败"));
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -242,6 +250,10 @@ export function AcquisitionLaunchDrawer({ open, onOpenChange, onLaunched }: Acqu
         {loading ? (
           <p role="status" className="text-[length:var(--ou-type-sm)] text-[var(--ou-text-secondary)]">
             正在读取来源配置…
+          </p>
+        ) : unavailable ? (
+          <p role="status" data-testid="acq-launch-unavailable" className="text-[length:var(--ou-type-sm)] text-[var(--ou-text-secondary)]">
+            批量采集配置只在本机伴侣可用，当前环境未接入批量采集。
           </p>
         ) : loadError ? (
           <div className="flex flex-wrap items-center gap-2">

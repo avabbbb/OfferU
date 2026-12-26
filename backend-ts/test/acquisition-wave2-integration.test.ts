@@ -10,7 +10,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SqliteAcquisitionStateStore } from "../src/acquisition-state-store";
 import { createAcquisitionRuntime } from "../src/routes/companion/acquisition";
 import { createAcquisitionConfigService, SqliteAcquisitionConfigStore } from "../src/routes/companion/acquisition/config-store";
-import { createNodeAcquisitionCatalogProvider, readNodeTenantRoutingConfig } from "../src/routes/companion/acquisition/node-wiring";
+import { createNodeAcquisitionCatalogProvider, readNodeTenantRoutingConfig, resolveNodeTenantBudget, TENANT_BUDGET_ENV } from "../src/routes/companion/acquisition/node-wiring";
+import { DEFAULT_PER_RUN_TENANT_BUDGET } from "../src/routes/companion/acquisition";
+import { listIndustryDirectory } from "../src/routes/companion/acquisition/catalogs/industry-directory";
 import { createAppServer } from "../src/server";
 import { SqliteCoreStore } from "../src/store";
 
@@ -82,7 +84,11 @@ describe("Wave 2 node acquisition wiring", () => {
     await config.deleteTenant("ats_greenhouse", "anthropic");
     await config.deleteTenant("beisen", "acme");
 
+    expect(resolveNodeTenantBudget({} as NodeJS.ProcessEnv)).toBe(DEFAULT_PER_RUN_TENANT_BUDGET);
+    expect(resolveNodeTenantBudget({ [TENANT_BUDGET_ENV]: "3" } as NodeJS.ProcessEnv)).toBe(3);
+    expect(resolveNodeTenantBudget({ [TENANT_BUDGET_ENV]: "nope" } as NodeJS.ProcessEnv)).toBe(DEFAULT_PER_RUN_TENANT_BUDGET);
     const routing = readNodeTenantRoutingConfig(configStore);
+    expect(routing.budget).toBe(DEFAULT_PER_RUN_TENANT_BUDGET);
     expect(routing.preferred_industries).toEqual(["ai_llm"]);
     expect(routing.expand_cross_industry).toBe(false);
     expect(routing.custom_tenants?.ats_greenhouse?.map((tenant) => tenant.key)).toEqual(["figma"]);
@@ -165,4 +171,112 @@ describe("Wave 2 node acquisition wiring", () => {
     });
     expect(rejected.status).toBe(400);
   });
+
+  it("applies persisted preferences/custom company + per-run budget + slice cursor continuation through createAppServer", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "offeru-wave2-server-routing-"));
+    const savedEnv = {
+      OFFERU_DATA_DIR: process.env.OFFERU_DATA_DIR,
+      OFFERU_DB_PATH: process.env.OFFERU_DB_PATH,
+      [TENANT_BUDGET_ENV]: process.env[TENANT_BUDGET_ENV],
+    };
+    process.env.OFFERU_DATA_DIR = dir;
+    process.env.OFFERU_DB_PATH = join(dir, "offeru.db");
+    process.env[TENANT_BUDGET_ENV] = "2";
+    const store = new SqliteCoreStore(":memory:");
+    const originalFetch = globalThis.fetch;
+    const boardRequests: string[] = [];
+    // Install the fetch stub BEFORE createAppServer: AtsAdapter captures the
+    // global fetch function at construction time.
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith("https://boards-api.greenhouse.io/")) {
+        const slug = decodeURIComponent(/\/boards\/([^/?]+)\/jobs/.exec(url)?.[1] ?? "");
+        boardRequests.push(slug);
+        return new Response(JSON.stringify({
+          jobs: [{
+            id: `${slug}-1`,
+            title: `Engineer ${slug}`,
+            location: { name: "Remote" },
+            content: `<p>Long enough job description for ${slug} role to pass the gate.</p>`,
+            absolute_url: `https://example.com/${slug}/1`,
+            updated_at: "2026-12-25T10:00:00Z",
+          }],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return originalFetch(input as string | URL | Request, init);
+    }) as typeof fetch;
+    const server = createAppServer(store);
+    cleanup.push(async () => {
+      globalThis.fetch = originalFetch;
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      store.close();
+      if (savedEnv.OFFERU_DATA_DIR === undefined) delete process.env.OFFERU_DATA_DIR;
+      else process.env.OFFERU_DATA_DIR = savedEnv.OFFERU_DATA_DIR;
+      if (savedEnv.OFFERU_DB_PATH === undefined) delete process.env.OFFERU_DB_PATH;
+      else process.env.OFFERU_DB_PATH = savedEnv.OFFERU_DB_PATH;
+      if (savedEnv[TENANT_BUDGET_ENV] === undefined) delete process.env[TENANT_BUDGET_ENV];
+      else process.env[TENANT_BUDGET_ENV] = savedEnv[TENANT_BUDGET_ENV];
+      rmSync(dir, { recursive: true, force: true });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no port");
+    const base = `http://127.0.0.1:${address.port}`;
+
+    const prefs = await fetch(`${base}/api/acquisition/preferences`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ preferred_industries: ["ai_llm"], expand_cross_industry: true }),
+    });
+    expect(prefs.status).toBe(200);
+    const custom = await fetch(`${base}/api/acquisition/tenants`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source_id: "ats_greenhouse", slug: "zzcustom", name: "ZZ Custom", industry: "ai_llm" }),
+    });
+    expect(custom.status).toBe(200);
+
+    const runOnce = async (key: string) => {
+      const enqueued = await fetch(`${base}/api/agent/background/tasks`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "job_acquisition",
+          title: key,
+          trigger: "manual",
+          dedup_key: key,
+          payload: {
+            source_ids: ["ats_greenhouse"],
+            keywords: ["Engineer"],
+            query: "Engineer",
+            location: "",
+            max_results: 5,
+            hire_type: "any",
+            include_login_sources: false,
+            include_boss: false,
+          },
+        }),
+      });
+      expect(enqueued.status).toBe(200);
+      const { task } = await enqueued.json() as { task: { id: string } };
+      const ran = await fetch(`${base}/api/agent/background/tasks/${task.id}/run`, { method: "POST" });
+      expect(ran.status).toBe(200);
+      return await ran.json();
+    };
+
+    await runOnce("wave2-routing-1");
+    const expectedAi = listIndustryDirectory({ source_id: "ats_greenhouse", industry: "ai_llm" }).map((entry) => entry.key).sort();
+    expect(boardRequests).toHaveLength(2);
+    expect(boardRequests[0]).toBe("zzcustom");
+    expect(expectedAi).toContain(boardRequests[1]);
+
+    const firstSlice = new Set(boardRequests);
+    const beforeSecond = boardRequests.length;
+    await runOnce("wave2-routing-2");
+    const secondSlice = boardRequests.slice(beforeSecond);
+    expect(secondSlice).toHaveLength(2);
+    expect(secondSlice.every((slug) => !firstSlice.has(slug))).toBe(true);
+  }, 15000);
+
 });
