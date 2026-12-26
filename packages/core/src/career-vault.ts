@@ -5,10 +5,12 @@
 // Pure TypeScript: ZERO node:* imports so it works identically in browser local-web & Node companion.
 
 import { epochCached } from "./concurrency";
+import { recordRow } from "./data";
 import { RECORD_TYPES, USER_ACTOR } from "./labels";
 import { CoreError, type CoreContext, type CoreStore, type Json, type RecordRow, type RecordType, type StoredRecord } from "./types";
 import {
   VAULT_FORMAT,
+  VAULT_META,
   VAULT_VERSION,
   exportVault,
   importVault,
@@ -17,6 +19,7 @@ import {
   recordUid,
   vaultRecords,
   type VaultFile,
+  type VaultImportReport,
 } from "./vault";
 
 export const CAREER_VAULT_FORMAT = VAULT_FORMAT;
@@ -231,7 +234,8 @@ export function parseVaultMarkdown(content: string, path = "unknown.md"): Record
 }
 
 function looksLikeLegacyCareerVault(content: string): boolean {
-  return content.includes(LEGACY_FORMAT_MARKER);
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content.replace(/\r\n/g, "\n"));
+  return Boolean(match && new RegExp(`^${LEGACY_FORMAT_MARKER}\\s*:`, "m").test(match[1]));
 }
 
 // ---------------------------------------------------------------------------
@@ -245,12 +249,21 @@ export async function exportCareerVault(store: CoreStore, exportedAt: string): P
     const exported = exportVault(records, { now: exportedAt });
     return { record_count: records.length, files: exported.files as CareerVaultFile[] };
   });
+  const files = cached.files.map((file) => {
+    if (file.path !== VAULT_META) return file;
+    try {
+      const meta = JSON.parse(file.content) as Record<string, unknown>;
+      return { ...file, content: `${JSON.stringify({ ...meta, exported_at: exportedAt }, null, 2)}\n` };
+    } catch {
+      return file;
+    }
+  });
   return {
     format: CAREER_VAULT_FORMAT,
     version: CAREER_VAULT_VERSION,
     exported_at: exportedAt,
     record_count: cached.record_count,
-    files: cached.files,
+    files,
   };
 }
 
@@ -313,36 +326,80 @@ export async function importCareerVault(
   }
 
   const unifiedFiles: VaultFile[] = [];
-  const legacyRows: Array<{ path: string; row: RecordRow }> = [];
+  const legacyRows: Array<{ path: string; row: RecordRow; base_hash: string | null }> = [];
+  const conflicts: VaultImportSummary["conflicts"] = [];
   for (const file of files) {
     if (!file.path.endsWith(".md")) continue;
     if (file.path === "Vault-Index.md" || file.path === "OFFERU.md" || file.path === "AGENTS.md") continue;
     if (looksLikeLegacyCareerVault(file.content)) {
-      const parsed = parseVaultMarkdownWithMeta(file.content, file.path);
-      legacyRows.push({ path: file.path, row: parsed.row });
+      try {
+        const parsed = parseVaultMarkdownWithMeta(file.content, file.path);
+        legacyRows.push({ path: file.path, row: parsed.row, base_hash: parsed.base_hash });
+      } catch (cause) {
+        conflicts.push({ path: file.path, record_id: 0, reason: cause instanceof Error ? cause.message : String(cause) });
+      }
     } else {
       unifiedFiles.push({ path: file.path, content: file.content });
     }
   }
-  if (legacyRows.length) {
-    unifiedFiles.push(...await legacyRowsToUnifiedFiles(store, legacyRows));
+
+  // Legacy `offeru-vault-md` conflict semantics: compare the original legacy base_hash / updated_at
+  // against the live record BEFORE adapting to unified files (otherwise fresh hashes look stale).
+  const acceptedLegacy: Array<{ path: string; row: RecordRow }> = [];
+  for (const item of legacyRows) {
+    const existing = await store.get(item.row.type, item.row.id);
+    if (existing) {
+      const existingRow = recordRow(existing);
+      const currentHash = quickHash(stableJson(existingRow.data));
+      const diverged = Boolean((item.row.updated_at && existingRow.updated_at > item.row.updated_at) || (item.base_hash && currentHash !== item.base_hash));
+      if (diverged && !options.force) {
+        conflicts.push({
+          path: item.path,
+          record_id: item.row.id,
+          reason: `存储中记录 #${item.row.id} 已被修改（当前版本 ${existingRow.updated_at} / ${currentHash}，Vault 基线 ${item.row.updated_at} / ${item.base_hash ?? "none"}），已跳过避免静默覆盖。`,
+        });
+        continue;
+      }
+    }
+    acceptedLegacy.push({ path: item.path, row: item.row });
   }
 
-  const report = await importVault(store, unifiedFiles, ctx, { force: Boolean(options.force) });
-  const conflicts: VaultImportSummary["conflicts"] = report.stale.map((item) => ({
-    path: item.path,
-    record_id: item.record_id,
-    reason: `存储中记录 #${item.record_id} 已被修改（当前 base_hash ${item.current_hash.slice(0, 12)}… / Vault 基线 ${item.base_hash.slice(0, 12)}…），已跳过避免静默覆盖。`,
-  }));
-  for (const error of report.errors) {
-    conflicts.push({ path: error.path, record_id: 0, reason: error.error });
+  const reports: VaultImportReport[] = [];
+  if (unifiedFiles.length) {
+    reports.push(await importVault(store, unifiedFiles, ctx, { force: Boolean(options.force) }));
+  }
+  if (acceptedLegacy.length) {
+    const adapted = await legacyRowsToUnifiedFiles(store, acceptedLegacy);
+    // Legacy conflicts were already checked above; bypass the unified hash check for adapted files.
+    reports.push(await importVault(store, adapted, ctx, { force: true }));
+  }
+
+  let created = 0;
+  let updated = 0;
+  let unchanged = 0;
+  const changeIds: number[] = [];
+  for (const report of reports) {
+    created += report.created.length;
+    updated += report.updated.length;
+    unchanged += report.unchanged;
+    changeIds.push(...(report.change_ids ?? []));
+    for (const item of report.stale) {
+      conflicts.push({
+        path: item.path,
+        record_id: item.record_id,
+        reason: `存储中记录 #${item.record_id} 已被修改（当前 base_hash ${item.current_hash.slice(0, 12)}… / Vault 基线 ${item.base_hash.slice(0, 12)}…），已跳过避免静默覆盖。`,
+      });
+    }
+    for (const error of report.errors) {
+      conflicts.push({ path: error.path, record_id: 0, reason: error.error });
+    }
   }
   return {
-    imported_records: report.created.length + report.updated.length + report.unchanged,
-    updated_records: report.updated.length,
-    created_records: report.created.length,
-    unchanged_records: report.unchanged,
-    change_ids: report.change_ids ?? [],
+    imported_records: created + updated + unchanged,
+    updated_records: updated,
+    created_records: created,
+    unchanged_records: unchanged,
+    change_ids: changeIds,
     conflicts,
   };
 }

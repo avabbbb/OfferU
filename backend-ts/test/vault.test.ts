@@ -270,6 +270,32 @@ describe("unified vault protocol (G07)", () => {
     expect((await store.get("memory", memory.id))?.body).toBe("再次改的正文");
   });
 
+  it("imports edited legacy offeru-vault-md files when store is unchanged, and flags real stale legacy edits", async () => {
+    const store = new MemoryCoreStore();
+    const memory = (await saveRecord(store, {
+      type: "memory",
+      data: { kind: "project", title: "旧格式记忆", body: "旧格式正文", confirmed: true },
+    }, me())).record;
+    const legacy = [{
+      path: "Memory/project-1.md",
+      content: serializeRecordToMarkdown(recordRow(memory)),
+    }];
+    const edited = [{ ...legacy[0], content: legacy[0].content.replace("旧格式正文", "旧格式改后正文") }];
+    const first = await importCareerVault(store, edited, me());
+    expect(first.updated_records).toBe(1);
+    expect(first.conflicts).toEqual([]);
+    expect((await store.get("memory", memory.id))?.body).toBe("旧格式改后正文");
+
+    const staleEdit = [{ ...legacy[0], content: legacy[0].content.replace("旧格式正文", "旧格式再次改正文") }];
+    const stale = await importCareerVault(store, staleEdit, me());
+    expect(stale.updated_records).toBe(0);
+    expect(stale.conflicts).toHaveLength(1);
+    expect((await store.get("memory", memory.id))?.body).toBe("旧格式改后正文");
+    const forced = await importCareerVault(store, staleEdit, me(), { force: true });
+    expect(forced.updated_records).toBe(1);
+    expect((await store.get("memory", memory.id))?.body).toBe("旧格式再次改正文");
+  });
+
   it("clears an existing body to empty string (not undefined) and stays unchanged on re-import", async () => {
     const store = new MemoryCoreStore();
     const memory = (await saveRecord(store, {
