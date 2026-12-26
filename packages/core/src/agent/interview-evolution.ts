@@ -18,6 +18,7 @@ import { saveRecord } from "../operations";
 import { CoreError, type CoreContext, type CoreStore, type StoredRecord } from "../types";
 import { extractJsonPayload, wrapUntrustedExternalContent, type ReasoningEngine } from "./autonomy";
 import { getActiveCareerGoal, upsertCareerGoal } from "./goals";
+import { saveAndConfirmMemory, type SaveAndConfirmMemoryInput } from "./memory-layer";
 import { isConfirmedFactMemory, type RoleIntelligenceSpec } from "./role-intelligence";
 import { jobTarget, resolveStepSkills, SKILL_SYSTEM_RULE, skillPromptBlock, skillUsage, type SkillOverride, type SkillUsage } from "./user-skills";
 
@@ -747,28 +748,7 @@ export async function confirmCandidateFactMemory(
   store: CoreStore,
   memoryId: number,
   ctx: CoreContext,
+  input: Omit<SaveAndConfirmMemoryInput, "id"> = {},
 ): Promise<{ record: StoredRecord; change_id: number | null }> {
-  if (ctx.actor !== USER_ACTOR) {
-    throw new CoreError("只有用户本人能确认新事实写入长期档案。", "forbidden");
-  }
-  const existing = await store.get("memory", memoryId);
-  if (!existing) throw new CoreError(`记忆 #${memoryId} 不存在`, "not_found");
-  const blockedKinds = new Set(["preference", "practice", "hypothesis", "inference"]);
-  if (
-    blockedKinds.has(String(existing.kind ?? ""))
-    || String(existing.source ?? "") === "mock_interview"
-    || (Array.isArray(existing.tags) && existing.tags.some((t) => String(t).toLowerCase() === "practice"))
-  ) {
-    throw new CoreError("模拟面试练习回答、推断或偏好记录不能直接确认为职业事实。", "forbidden");
-  }
-  const currentBody = String(existing.body ?? "");
-  const cleanedBody = stripDebriefConfirmSuffix(currentBody);
-  return saveRecord(store, {
-    type: "memory",
-    id: memoryId,
-    data: {
-      confirmed: true,
-      ...(cleanedBody !== currentBody ? { body: cleanedBody } : {}),
-    },
-  }, ctx);
+  return saveAndConfirmMemory(store, { ...input, id: memoryId }, ctx);
 }
