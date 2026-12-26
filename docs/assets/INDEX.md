@@ -39,6 +39,12 @@
 
 `golden-3s-2026-12/naiwa-thinking.webp` 同时被前端页面引用（`frontend/src/app/page.tsx` 等），移动前先改代码。
 
+## 阶段验收报告（`docs/reports/`，本地证据，默认不入库）
+
+| 功能 | 版本 | 路径 | 用途 | 来源 |
+| --- | --- | --- | --- | --- |
+| Module G：面试准备/复盘、档案确认、Vault、Dreaming、策略/遥测、定时与同步 | 2026-12-26 | [wave-g-verify.html](../reports/2026-12-24-redteam-audit/wave-g-verify.html) · [assets/wave-g/](../reports/2026-12-24-redteam-audit/assets/wave-g/)（`before/` + `after/`） | 离线 Before/After 验收报告：23 项断言 `0/23 → 23/23`，含 `infra-hud-honest.png`、`profile-unified-queue.png`、`schedules-local-web.png`、`sync-conflict-ui.png`、`review-debrief.png`、`interview-debrief-flow.gif` | 真实渲染（Playwright，本地 mock LLM/S3）· 样板/合成数据 |
+
 ## 设计、评测与归档
 
 | 功能 | 版本 | 路径 | 用途 | 来源 |
