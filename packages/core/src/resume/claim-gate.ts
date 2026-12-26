@@ -42,6 +42,8 @@ export function jobKeywords(job: Record<string, unknown>): string[] {
 const LIST_PREFIX = /^(\s*(?:[-+*•·]|\d+[、.)）])\s*)/u;
 const CONTENT = /[\p{L}\p{Nd}]/u;
 const CLAUSE = /(?<=[，,；;。！!？?])/u;
+/** 同一分句里的并列小句（「460 人、满意度 4.6/5.0」「…且…」「…并…」「…与…」）；「参与」「合并」里的字不算分隔。 */
+const MIXED_SPLIT = /([、]|并且|(?<!而)且|(?<!合)(?!行)并|(?<!参给赋授)与)/u;
 const REVERT_MIN_OVERLAP = 0.4;
 
 const norm = (text: string) => text.replace(LIST_PREFIX, "").replace(/\*\*/g, "").replace(/\s+/g, "").trim();
@@ -55,11 +57,55 @@ function inflation(fragment: string, sources: string): string {
   ].filter(Boolean).join("；");
 }
 
-function unsupported(fragment: string, sources: string, keywords: readonly string[]): { kind: "number" | "keyword"; detail: string } | null {
+type Unsupported = { kind: "number" | "keyword"; detail: string };
+
+function unsupported(fragment: string, sources: string, keywords: readonly string[]): Unsupported | null {
   const number = checkResumeFacts(fragment, sources).block.find((item) => item.kind === "number");
   if (number) return { kind: "number", detail: number.detail };
   const keys = unsourcedKeywords(fragment, keywords, sources);
   return keys.length ? { kind: "keyword", detail: `岗位关键词在档案和原简历里找不到出处：${keys.join("、")}` } : null;
+}
+
+/** 无出处的分句里混着有据和无据的小句时，只删无据的部分（保留「满意度 4.6/5.0」）。 */
+function pruneMixedClause(
+  piece: string,
+  sources: string,
+  keywords: readonly string[],
+  whole: Unsupported,
+  record: (why: Unsupported, text: string) => void,
+): string {
+  const tokens = piece.split(MIXED_SPLIT);
+  const segs: string[] = [];
+  const delims: string[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (i % 2 === 0) segs.push(tokens[i]);
+    else delims.push(tokens[i]);
+  }
+  if (segs.length < 2) {
+    record(whole, piece.trim());
+    return "";
+  }
+  const contentIdx = segs.map((seg, index) => (CONTENT.test(seg) ? index : -1)).filter((index) => index >= 0);
+  const keep = segs.map((seg) => {
+    if (!CONTENT.test(seg)) return false;
+    const why = unsupported(seg, sources, keywords);
+    if (!why) return true;
+    record(why, seg.trim());
+    return false;
+  });
+  if (!contentIdx.length || contentIdx.every((index) => keep[index])) {
+    record(whole, piece.trim());
+    return "";
+  }
+  let out = "";
+  let last = -1;
+  for (let i = 0; i < segs.length; i += 1) {
+    if (!keep[i]) continue;
+    if (last >= 0) out += delims[i - 1];
+    out += segs[i].trim();
+    last = i;
+  }
+  return out;
 }
 
 /** 档案 / 原简历里和这句讲同一件事的原话（去掉列表符号），对不上返回 null。 */
@@ -147,12 +193,15 @@ export function gateResumeClaims(
     }
     if (unsupported(rest, sources, keywords)) {
       const pieces = rest.split(CLAUSE);
-      const kept = pieces.filter((piece) => {
-        const why = CONTENT.test(piece) ? unsupported(piece, sources, keywords) : null;
-        if (!why) return true;
-        result.items.push({ line: trimmed, kind: why.kind, detail: why.detail, action: "removed", text: piece.trim() });
-        result.removed.push(piece.trim());
-        return false;
+      const record = (why: Unsupported, text: string) => {
+        result.items.push({ line: trimmed, kind: why.kind, detail: why.detail, action: "removed", text });
+        result.removed.push(text);
+      };
+      const kept = pieces.map((piece) => {
+        if (!CONTENT.test(piece)) return piece;
+        const why = unsupported(piece, sources, keywords);
+        if (!why) return piece;
+        return pruneMixedClause(piece, sources, keywords, why, record);
       });
       rest = kept.join("");
     }
