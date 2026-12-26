@@ -449,7 +449,7 @@ describe("Hark for Career: Remaining Workflows, Obsidian Career Vault & Hark Spe
     expect(vaultSearchRes.status).toBe(200);
     const vaultSearch = await vaultSearchRes.json() as { hits: Array<{ path: string; wikilink: string }> };
     expect(vaultSearch.hits.length).toBeGreaterThan(0);
-    expect(vaultSearch.hits[0].wikilink).toMatch(/^\[\[Memory\//);
+    expect(vaultSearch.hits[0].wikilink).toMatch(/^\[\[记忆\//);
 
     const vaultListRes = await app.request("/api/tools/career_vault", {
       method: "POST",
@@ -457,7 +457,7 @@ describe("Hark for Career: Remaining Workflows, Obsidian Career Vault & Hark Spe
       body: JSON.stringify({ action: "list", job_id: job.record.id }),
     });
     const vaultList = await vaultListRes.json() as { files: Array<{ path: string }> };
-    const jobMd = vaultList.files.find((f) => f.path.endsWith("/job.md"));
+    const jobMd = vaultList.files.find((f) => f.path.endsWith("/岗位.md"));
     expect(jobMd).toBeTruthy();
 
     const vaultReadRes = await app.request("/api/tools/career_vault", {
@@ -468,7 +468,7 @@ describe("Hark for Career: Remaining Workflows, Obsidian Career Vault & Hark Spe
     expect(vaultReadRes.status).toBe(200);
     const vaultRead = await vaultReadRes.json() as { content: string; linked_files: Array<{ path: string }> };
     expect(vaultRead.content).toContain("长上下文与 Agent 产品设计");
-    expect(vaultRead.linked_files.some((f) => f.path.includes("review"))).toBe(true);
+    expect(vaultRead.linked_files.some((f) => f.path.includes("面试") || f.path.includes("复盘"))).toBe(true);
   });
 
   it("supports Hark Specialties natural-language create -> modify v2 -> A/B verify -> user activate -> 1-click rollback to v1", async () => {

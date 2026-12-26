@@ -1,18 +1,26 @@
-// P4 Career Vault — Obsidian-compatible Lossless Markdown Projection & Writeback (MASTER GOAL V3):
-// Single source of truth remains the 5 core record types (profile / memory / job / event / doc)
-// + undoable `changes`. Career Vault exports every record as human-readable Markdown with YAML
-// frontmatter + lossless structured payload, allows human edits in Obsidian or any editor, and
-// imports edits back via normal undoable `saveRecord` transactions with zero known data loss.
+// P4 Career Vault — Unified Obsidian-compatible Lossless Markdown Projection & Writeback:
+// One vault protocol (vault/map.ts: uid + wikilinks + SHA-256 base_hash) for Career Vault
+// queries, /api/data/vault/* and export-all/import-all. Legacy `offeru-vault-md` exports
+// remain readable through a backward-compatible fallback reader.
 // Pure TypeScript: ZERO node:* imports so it works identically in browser local-web & Node companion.
 
 import { epochCached } from "./concurrency";
-import { RECORD_TYPES, USER_ACTOR, label } from "./labels";
-import { dumpRows, recordRow } from "./data";
-import { saveRecordInTx } from "./operations";
-import { CoreError, type CoreContext, type CoreStore, type Json, type RecordRow, type RecordType } from "./types";
+import { RECORD_TYPES, USER_ACTOR } from "./labels";
+import { CoreError, type CoreContext, type CoreStore, type Json, type RecordRow, type RecordType, type StoredRecord } from "./types";
+import {
+  VAULT_FORMAT,
+  VAULT_VERSION,
+  exportVault,
+  importVault,
+  isRecordPath,
+  parseVaultFile,
+  recordUid,
+  vaultRecords,
+  type VaultFile,
+} from "./vault";
 
-export const CAREER_VAULT_FORMAT = "offeru-vault-md";
-export const CAREER_VAULT_VERSION = 1;
+export const CAREER_VAULT_FORMAT = VAULT_FORMAT;
+export const CAREER_VAULT_VERSION = VAULT_VERSION;
 
 export interface CareerVaultFile {
   path: string;
@@ -36,6 +44,10 @@ export interface VaultImportSummary {
   conflicts: Array<{ path: string; record_id: number; reason: string }>;
 }
 
+// ---------------------------------------------------------------------------
+// Legacy `offeru-vault-md` reader/writer (kept for backward-compatible imports)
+// ---------------------------------------------------------------------------
+
 const PRIMARY_BODY_FIELD: Record<RecordType, string> = {
   profile: "summary",
   memory: "body",
@@ -43,6 +55,8 @@ const PRIMARY_BODY_FIELD: Record<RecordType, string> = {
   event: "notes",
   doc: "body",
 };
+
+const LEGACY_FORMAT_MARKER = "offeru_vault_version";
 
 function safeSlug(input: unknown, fallback: string): string {
   const cleaned = String(input ?? "")
@@ -73,7 +87,6 @@ function vaultPathForRow(row: RecordRow, jobSlugById: ReadonlyMap<number, string
     }
     return `Events/event-${row.id}-${slug}.md`;
   }
-  // doc
   const kind = safeSlug(row.data.kind, "doc");
   const slug = safeSlug(row.data.title, `doc-${row.id}`);
   if (row.job_id && jobSlugById.has(row.job_id)) {
@@ -95,7 +108,16 @@ function quickHash(input: string): string {
   return (h >>> 0).toString(16).padStart(8, "0");
 }
 
-/** Serialize one RecordRow into Obsidian-friendly Markdown with lossless frontmatter. */
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(",")}}`;
+}
+
+/** Serialize one legacy RecordRow into Obsidian-friendly Markdown with lossless frontmatter. */
 export function serializeRecordToMarkdown(row: RecordRow): string {
   const bodyField = PRIMARY_BODY_FIELD[row.type];
   const bodyText = typeof row.data[bodyField] === "string" ? String(row.data[bodyField]) : "";
@@ -128,6 +150,7 @@ export function serializeRecordToMarkdown(row: RecordRow): string {
   return `${frontmatter.join("\n")}\n\n${bodyText}\n`;
 }
 
+/** Parse a legacy Career Vault Markdown file back into a RecordRow. */
 export function parseVaultMarkdownWithMeta(content: string, path = "unknown.md"): { row: RecordRow; base_hash: string | null } {
   const normalized = content.replace(/\r\n/g, "\n");
   const match = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(normalized);
@@ -177,7 +200,6 @@ export function parseVaultMarkdownWithMeta(content: string, path = "unknown.md")
     extraData = { ...(parsed as Json) };
   }
 
-  // Apply human-edited top-level frontmatter scalar overrides cleanly
   if (meta.title !== undefined) extraData.title = String(parseJsonValue(meta.title, extraData.title ?? ""));
   if (meta.company !== undefined) extraData.company = String(parseJsonValue(meta.company, extraData.company ?? ""));
   if (meta.status !== undefined) extraData.status = String(parseJsonValue(meta.status, extraData.status ?? ""));
@@ -187,7 +209,6 @@ export function parseVaultMarkdownWithMeta(content: string, path = "unknown.md")
     extraData.confirmed = parsedBool === true || String(parsedBool).toLowerCase() === "true";
   }
 
-  // Restore primary Markdown body field (always write when body_field is declared so clearing body works!)
   if (rawBody.length > 0 || meta.body_field !== undefined || bodyField in extraData) {
     extraData[bodyField] = rawBody;
   }
@@ -205,73 +226,81 @@ export function parseVaultMarkdownWithMeta(content: string, path = "unknown.md")
   };
 }
 
-/** Parse a Career Vault Markdown file back into a RecordRow, honoring human edits to YAML & body. */
 export function parseVaultMarkdown(content: string, path = "unknown.md"): RecordRow {
   return parseVaultMarkdownWithMeta(content, path).row;
 }
 
-/** Export the entire CoreStore as an Obsidian-compatible Career Vault bundle (epoch-cached per store mutation). */
+function looksLikeLegacyCareerVault(content: string): boolean {
+  return content.includes(LEGACY_FORMAT_MARKER);
+}
+
+// ---------------------------------------------------------------------------
+// Unified export / import / query
+// ---------------------------------------------------------------------------
+
+/** Export the entire CoreStore as an Obsidian-compatible unified Vault bundle (epoch-cached). */
 export async function exportCareerVault(store: CoreStore, exportedAt: string): Promise<VaultExportBundle> {
   const cached = await epochCached(store, "vault:bundle", async () => {
-    const rows = await dumpRows(store);
-    const jobSlugById = new Map<number, string>();
-    for (const row of rows.records) {
-      if (row.type === "job") {
-        const slug = `${row.id}-${safeSlug(row.data.company, "company")}-${safeSlug(row.data.title, "role")}`;
-        jobSlugById.set(row.id, slug);
-      }
-    }
-
-    const bodyFiles: CareerVaultFile[] = [];
-    const indexBodyLines: string[] = [];
-
-    for (const type of RECORD_TYPES) {
-      const ofType = rows.records.filter((r) => r.type === type);
-      if (!ofType.length) continue;
-      indexBodyLines.push(`## ${type} (${ofType.length})`);
-      for (const row of ofType) {
-        const path = vaultPathForRow(row, jobSlugById);
-        bodyFiles.push({ path, content: serializeRecordToMarkdown(row) });
-        const display = label({ id: row.id, type: row.type, job_id: row.job_id, ...row.data } as any);
-        indexBodyLines.push(`- [[${path.replace(/\.md$/, "")}|#${row.id} ${display}]]`);
-      }
-      indexBodyLines.push("");
-    }
-
-    return { record_count: rows.records.length, bodyFiles, indexBody: indexBodyLines.join("\n") };
+    const records = await vaultRecords(store);
+    const exported = exportVault(records, { now: exportedAt });
+    return { record_count: records.length, files: exported.files as CareerVaultFile[] };
   });
-
-  const indexContent = [
-    "# OfferU Career Vault",
-    `> Exported at: ${exportedAt} · Records: ${cached.record_count}`,
-    "> Single source of truth: edit Markdown bodies or frontmatter (`title`/`status`/`confirmed`), then write back into OfferU.",
-    "",
-    cached.indexBody,
-  ].join("\n");
-
   return {
     format: CAREER_VAULT_FORMAT,
     version: CAREER_VAULT_VERSION,
     exported_at: exportedAt,
     record_count: cached.record_count,
-    files: [{ path: "Vault-Index.md", content: indexContent }, ...cached.bodyFiles],
+    files: cached.files,
   };
 }
 
-function stableJson(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  const entries = Object.entries(value as Record<string, unknown>)
-    .filter(([, v]) => v !== undefined)
-    .sort(([a], [b]) => a.localeCompare(b));
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(",")}}`;
+async function legacyRowsToUnifiedFiles(
+  store: CoreStore,
+  legacyRows: Array<{ path: string; row: RecordRow }>,
+): Promise<VaultFile[]> {
+  const existing = await vaultRecords(store);
+  const existingByKey = new Map(existing.map((record) => [`${record.type}:${record.id}`, record]));
+  const legacyJobIds = new Set<number>();
+  const wantedUids = new Set<string>();
+  const synthetic: StoredRecord[] = [];
+  for (const { row } of legacyRows) {
+    const match = existingByKey.get(`${row.type}:${row.id}`);
+    const uid = match ? recordUid(match) : recordUid({ type: row.type, id: row.id, created_at: row.created_at ?? "" });
+    wantedUids.add(uid);
+    synthetic.push({
+      ...(row.data as Json),
+      id: row.id,
+      type: row.type,
+      job_id: row.job_id,
+      created_at: row.created_at ?? "",
+      updated_at: row.updated_at ?? row.created_at ?? "",
+      uid,
+    } as StoredRecord);
+    if (row.job_id !== null && !legacyRows.some((item) => item.row.type === "job" && item.row.id === row.job_id)) {
+      legacyJobIds.add(row.job_id);
+    }
+  }
+  for (const jobId of legacyJobIds) {
+    const job = await store.get("job", jobId);
+    if (job) synthetic.push(job);
+  }
+  const exported = exportVault(synthetic, { now: new Date().toISOString() });
+  return exported.files.filter((file) => {
+    if (!isRecordPath(file.path)) return false;
+    try {
+      const parsed = parseVaultFile(file.path, file.content);
+      return parsed.uid !== null && wantedUids.has(parsed.uid);
+    } catch {
+      return false;
+    }
+  });
 }
 
 /**
- * Write back edited Obsidian Vault Markdown files into CoreStore via undoable `saveRecord`.
+ * Write back Obsidian Vault Markdown files into CoreStore through the unified vault importer.
  * - User-only (`USER_ACTOR`) to preserve memory confirmation & data safety invariants.
- * - Detects optimistic concurrency conflicts if `updated_at` in store is newer than the Vault file
- *   (unless `force: true`), reporting them cleanly without silent overwrites!
+ * - Detects optimistic concurrency conflicts via base_hash (unless `force: true`).
+ * - Legacy `offeru-vault-md` exports are read through a backward-compatible adapter.
  */
 export async function importCareerVault(
   store: CoreStore,
@@ -283,68 +312,37 @@ export async function importCareerVault(
     throw new CoreError("Vault 回写会修改用户记录，只能由用户本人触发。", "forbidden");
   }
 
-  const parsedRows: Array<{ path: string; row: RecordRow; base_hash: string | null }> = [];
+  const unifiedFiles: VaultFile[] = [];
+  const legacyRows: Array<{ path: string; row: RecordRow }> = [];
   for (const file of files) {
-    if (!file.path.endsWith(".md") || file.path === "Vault-Index.md") continue;
-    const parsed = parseVaultMarkdownWithMeta(file.content, file.path);
-    parsedRows.push({ path: file.path, row: parsed.row, base_hash: parsed.base_hash });
+    if (!file.path.endsWith(".md")) continue;
+    if (file.path === "Vault-Index.md" || file.path === "OFFERU.md" || file.path === "AGENTS.md") continue;
+    if (looksLikeLegacyCareerVault(file.content)) {
+      const parsed = parseVaultMarkdownWithMeta(file.content, file.path);
+      legacyRows.push({ path: file.path, row: parsed.row });
+    } else {
+      unifiedFiles.push({ path: file.path, content: file.content });
+    }
+  }
+  if (legacyRows.length) {
+    unifiedFiles.push(...await legacyRowsToUnifiedFiles(store, legacyRows));
   }
 
-  // Import jobs & profiles first so job_id foreign keys exist before events/docs/memories
-  const order: Record<RecordType, number> = { profile: 0, job: 1, memory: 2, event: 3, doc: 4 };
-  parsedRows.sort((a, b) => order[a.row.type] - order[b.row.type] || a.row.id - b.row.id);
-
-  let updated = 0;
-  let created = 0;
-  let unchanged = 0;
-  const changeIds: number[] = [];
-  const conflicts: VaultImportSummary["conflicts"] = [];
-  const createdJobIdMap = new Map<number, number>();
-
-  // Wrap entire Vault import in one atomic transaction & remap newly created job IDs for child FKs!
-  await store.transaction(async () => {
-    for (const { path, row, base_hash } of parsedRows) {
-      const resolvedJobId = row.job_id !== null ? (createdJobIdMap.get(row.job_id) ?? row.job_id) : null;
-      const existing = await store.get(row.type, row.id);
-      const nextData: Json = { ...row.data, job_id: resolvedJobId };
-
-      if (!existing) {
-        const saved = await saveRecordInTx(store, { type: row.type, data: nextData }, ctx);
-        if (row.type === "job") createdJobIdMap.set(row.id, saved.record.id);
-        created += 1;
-        if (saved.change_id) changeIds.push(saved.change_id);
-        continue;
-      }
-
-      const existingRow = recordRow(existing);
-      if (stableJson(existingRow.data) === stableJson(row.data) && existingRow.job_id === resolvedJobId) {
-        unchanged += 1;
-        continue;
-      }
-
-      const currentHash = quickHash(stableJson(existingRow.data));
-      const diverged = (row.updated_at && existingRow.updated_at > row.updated_at) || (base_hash && currentHash !== base_hash);
-      if (!options.force && diverged) {
-        conflicts.push({
-          path,
-          record_id: row.id,
-          reason: `存储中记录 #${row.id} 已被修改（当前版本 ${existingRow.updated_at} / ${currentHash}，Vault 基线 ${row.updated_at} / ${base_hash ?? "none"}），已跳过避免静默覆盖。`,
-        });
-        continue;
-      }
-
-      const saved = await saveRecordInTx(store, { type: row.type, id: existing.id, data: nextData }, ctx);
-      updated += 1;
-      if (saved.change_id) changeIds.push(saved.change_id);
-    }
-  });
-
+  const report = await importVault(store, unifiedFiles, ctx, { force: Boolean(options.force) });
+  const conflicts: VaultImportSummary["conflicts"] = report.stale.map((item) => ({
+    path: item.path,
+    record_id: item.record_id,
+    reason: `存储中记录 #${item.record_id} 已被修改（当前 base_hash ${item.current_hash.slice(0, 12)}… / Vault 基线 ${item.base_hash.slice(0, 12)}…），已跳过避免静默覆盖。`,
+  }));
+  for (const error of report.errors) {
+    conflicts.push({ path: error.path, record_id: 0, reason: error.error });
+  }
   return {
-    imported_records: parsedRows.length,
-    updated_records: updated,
-    created_records: created,
-    unchanged_records: unchanged,
-    change_ids: changeIds,
+    imported_records: report.created.length + report.updated.length + report.unchanged,
+    updated_records: report.updated.length,
+    created_records: report.created.length,
+    unchanged_records: report.unchanged,
+    change_ids: report.change_ids ?? [],
     conflicts,
   };
 }
@@ -364,13 +362,37 @@ export type CareerVaultQueryResult =
   | { action: "search"; query: string; total: number; hits: VaultSearchHit[] }
   | { action: "read"; path: string; wikilink: string; content: string; truncated: boolean; linked_files: Array<{ path: string; wikilink: string }> };
 
-function vaultMetaFromFile(file: CareerVaultFile): { record_id: number | null; type: RecordType | "index"; job_id: number | null; title: string } {
-  if (file.path === "Vault-Index.md") return { record_id: null, type: "index", job_id: null, title: "OfferU Career Vault Index" };
+type VaultMeta = { record_id: number | null; type: RecordType | "index"; job_id: number | null; title: string };
+
+function vaultMetaFromFile(
+  file: CareerVaultFile,
+  byUid: ReadonlyMap<string, StoredRecord>,
+  byId: ReadonlyMap<number, StoredRecord>,
+): VaultMeta {
   try {
-    const { row } = parseVaultMarkdownWithMeta(file.content, file.path);
-    const title = String(row.data.title ?? (row.data.company ? `${row.data.company} · ${row.data.title ?? ""}` : row.data.name ?? file.path)).trim();
-    return { record_id: row.id, type: row.type, job_id: row.job_id, title };
+    const parsed = parseVaultFile(file.path, file.content);
+    const record = parsed.uid ? byUid.get(parsed.uid) ?? null : null;
+    const jobRecord = parsed.jobUid ? byUid.get(parsed.jobUid) ?? null : null;
+    const title = String(
+      parsed.data.title
+      ?? (parsed.data.company ? `${parsed.data.company} · ${parsed.data.title ?? ""}` : parsed.data.name ?? file.path),
+    ).trim();
+    return {
+      record_id: record?.id ?? null,
+      type: parsed.type,
+      job_id: parsed.type === "job" ? record?.id ?? null : jobRecord?.id ?? record?.job_id ?? null,
+      title,
+    };
   } catch {
+    const text = file.content.replace(/\r\n/g, "\n");
+    if (text.includes(LEGACY_FORMAT_MARKER)) {
+      try {
+        const { row } = parseVaultMarkdownWithMeta(file.content, file.path);
+        return { record_id: row.id, type: row.type, job_id: row.job_id, title: String(row.data.title ?? row.data.company ?? file.path).trim() };
+      } catch {
+        // fall through
+      }
+    }
     return { record_id: null, type: "index", job_id: null, title: file.path };
   }
 }
@@ -381,7 +403,7 @@ function toWikilink(path: string): string {
 
 /**
  * Obsidian-style Career Vault read-only query (list / plain keyword search / on-demand read + backlinks).
- * Uses plain search & on-demand file reading over the single-source CoreStore projection (zero vector DB).
+ * Reads unified vault/map.ts frontmatter (uid/type/kind/title/job_uid) and resolves ids from live records.
  */
 export async function queryCareerVault(
   store: CoreStore,
@@ -389,8 +411,17 @@ export async function queryCareerVault(
   now = new Date().toISOString().slice(0, 19),
 ): Promise<CareerVaultQueryResult> {
   const bundle = await exportCareerVault(store, now);
+  const records = await vaultRecords(store);
+  const byUid = new Map<string, StoredRecord>();
+  const byId = new Map<number, StoredRecord>();
+  for (const record of records) {
+    byUid.set(recordUid(record), record);
+    byId.set(record.id, record);
+  }
   const limit = Math.max(1, Math.min(50, Math.trunc(input.limit ?? 20)));
-  const metas = bundle.files.map((file) => ({ file, meta: vaultMetaFromFile(file) }));
+  const metas = bundle.files
+    .filter((file) => file.path !== "Vault-Index.md" && isRecordPath(file.path))
+    .map((file) => ({ file, meta: vaultMetaFromFile(file, byUid, byId) }));
 
   if (input.action === "list") {
     const filtered = typeof input.job_id === "number"
@@ -434,7 +465,6 @@ export async function queryCareerVault(
     };
   }
 
-  // Plain keyword search (supports space-separated multi-term AND/OR scoring, zero vector DB).
   const query = String(input.query ?? "").trim();
   if (!query) throw new CoreError("action=search 需要提供关键词 query", "invalid");
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
