@@ -164,7 +164,7 @@ export function resolveReasoningEngine(deps: AppDeps, policy: AutonomyPolicy, pr
   return builtin() ?? external();
 }
 
-async function currentAutonomyPolicy(deps: AppDeps): Promise<AutonomyPolicy> {
+export async function currentAutonomyPolicy(deps: AppDeps): Promise<AutonomyPolicy> {
   if (!deps.config) return defaultAutonomyPolicy();
   const cfg = await deps.config.get().catch(() => null);
   return normalizeAutonomyPolicy(cfg?.autonomy_policy);

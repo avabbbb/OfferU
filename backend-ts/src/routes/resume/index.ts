@@ -27,6 +27,7 @@ import {
 } from "@offeru/core";
 
 import { agentContext, jsonBody, type AppEnv } from "../../app-context";
+import { currentAutonomyPolicy, resolveReasoningEngine } from "../career-os";
 import { transparentLogo } from "./image";
 
 /**
@@ -151,12 +152,14 @@ export function registerResume(app: Hono<AppEnv>): void {
     const deps = c.get("deps");
     const abort = new AbortController();
     c.req.raw.signal?.addEventListener("abort", () => abort.abort());
+    const policy = await currentAutonomyPolicy(deps);
+    const engine = resolveReasoningEngine(deps, policy);
     const events = runTailor({
       store: deps.store,
       llm: deps.llm?.() ?? null,
       search: deps.search?.() ?? null,
       fetch: deps.fetch ?? null,
-      engine: deps.superAgent?.engine() ?? null,
+      engine,
       ensureRoleIntelligence: body.ensure_role_intelligence !== false,
       files: deps.files,
       measure: deps.renderer ? (html) => deps.renderer!.pageCount(html) : null,
