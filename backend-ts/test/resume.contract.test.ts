@@ -50,6 +50,39 @@ const here = dirname(fileURLToPath(import.meta.url));
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const G: any = JSON.parse(readFileSync(join(here, "fixtures/resume/golden.json"), "utf8"));
 
+// Expected deltas over the Python golden outputs: bundled sans font, wrap-safe links,
+// @page margins + @media print rules, and bare URLs in contacts becoming anchors.
+const SANS_OLD = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif';
+const SANS_NEW = '"OfferU Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif';
+const LINK_RULE_OLD = ".resume a { color: inherit; text-decoration: none; }";
+const LINK_RULE_NEW = ".resume a { color: inherit; text-decoration: none; overflow-wrap: anywhere; word-break: break-word; }\n.resume p.contact { overflow-wrap: anywhere; }";
+
+function expectedCss(oldCss: string): string {
+  return oldCss.replaceAll(SANS_OLD, SANS_NEW).replace(LINK_RULE_OLD, LINK_RULE_NEW);
+}
+
+function printRules(style: unknown): string {
+  const resolved = resolveStyle(style);
+  const paper = resolved.template === "kami" ? "#f5f4ed" : "#fff";
+  return `@media print { html, body { background: ${paper}; -webkit-print-color-adjust: exact; print-color-adjust: exact; } `
+    + `.resume { width: auto; min-height: 0; padding: 0; background: ${paper}; } `
+    + `.resume h2, .resume h3 { break-after: avoid; page-break-after: avoid; } `
+    + `.resume .item, .resume li { break-inside: avoid; page-break-inside: avoid; } }`;
+}
+
+function expectedHtml(oldHtml: string, style: unknown): string {
+  const resolved = resolveStyle(style);
+  const m = resolved.margin;
+  let html = oldHtml.replace(
+    "<style>@page { size: A4; margin: 0; } html, body { margin: 0; }",
+    `<style>@page { size: A4; margin: ${m.top}mm ${m.right}mm ${m.bottom}mm ${m.left}mm; } html, body { margin: 0; }`,
+  );
+  html = html.replaceAll(SANS_OLD, SANS_NEW).replace(LINK_RULE_OLD, LINK_RULE_NEW);
+  html = html.replace("</style>", `${printRules(style)}</style>`);
+  return html.replace(/(<p class="contact"[^>]*>)([\s\S]*?)(<\/p>)/, (_m, open: string, body: string, close: string) =>
+    open + body.replace(/(^|[^\w"'=/])(https?:\/\/[^\s<]+)/g, (_all, pre: string, url: string) => `${pre}<a href="${url}">${url}</a>`) + close);
+}
+
 const b64 = (text: string): Uint8Array => new Uint8Array(Buffer.from(text, "base64"));
 const errOf = (fn: () => unknown): string | null => {
   try {
@@ -99,8 +132,8 @@ function fakeLlm(replies: string[]): LlmClient & { calls: LlmMessage[][] } {
 }
 
 describe("resume contract: templates, markdown, normalize, style", () => {
-  it("template CSS matches Python byte-for-byte", () => {
-    for (const [name, css] of Object.entries(G.css)) expect(templateCss(name), name).toBe(css);
+  it("template CSS matches Python byte-for-byte (plus intentional deltas)", () => {
+    for (const [name, css] of Object.entries(G.css)) expect(templateCss(name), name).toBe(expectedCss(css as string));
   });
 
   it("markdown → structure → markdown", () => {
@@ -132,7 +165,7 @@ describe("resume contract: render / doc_html", () => {
     const files = goldenFiles();
     for (const c of G.render) {
       const figures = await figuresFor(resolveStyle(c.style), c.photo, files);
-      expect(renderResumeHtml(normalizeResume(c.resume), c.style, figures, c.title), JSON.stringify(c.style)).toBe(c.html);
+      expect(renderResumeHtml(normalizeResume(c.resume), c.style, figures, c.title), JSON.stringify(c.style)).toBe(expectedHtml(c.html, c.style));
     }
   });
 
@@ -142,7 +175,8 @@ describe("resume contract: render / doc_html", () => {
     const profile = await store.first("profile");
     const files = goldenFiles();
     for (const c of G.doc_html) {
-      expect(await resumeDocHtml(store, c.doc, files), JSON.stringify(c.doc).slice(0, 60)).toBe(c.html);
+      expect(await resumeDocHtml(store, c.doc, files), JSON.stringify(c.doc).slice(0, 60))
+        .toBe(expectedHtml(c.html, resolveStyle(c.doc.style, c.doc.template)));
       expect(resumeFileName(c.doc, profile)).toBe(c.file_name);
     }
     for (const [input, stem] of Object.entries(G.safe_stem)) expect(safeStem(input), input).toBe(stem);
@@ -311,9 +345,9 @@ describe("resume HTTP layer", () => {
     const { app: a } = app();
     const css = await a.request("/api/resume/templates/kami.css");
     expect(css.headers.get("content-type")).toContain("text/css");
-    expect(await css.text()).toBe(G.css.kami);
+    expect(await css.text()).toBe(expectedCss(G.css.kami));
     const res = await a.request("/api/resume/render", json({ resume: G.render[0].resume, style: G.render[0].style }));
-    expect(await res.text()).toBe(G.render[0].html);
+    expect(await res.text()).toBe(expectedHtml(G.render[0].html, G.render[0].style));
     // underline end to end (Python test_render_underline_end_to_end)
     const resume = { basics: { name: "林同学" }, sections: [{ type: "skills", title: "专业技能", items: [{ text: "熟悉 ++Python++ 和 C++、C++11" }] }] };
     const saved = (await (await a.request("/api/tools/save", json({ type: "doc", data: { kind: "resume", title: "主简历", resume } }))).json()) as { record: { resume: unknown } };

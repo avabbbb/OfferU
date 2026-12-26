@@ -82,13 +82,60 @@ export function nodeSchoolLogos(dir: string | null = schoolLogoDir()): (file: st
   };
 }
 
+// ---------- fonts ----------
+
+/** Bundled CJK subsets (Noto Sans SC 400/700 WOFF2, SIL OFL 1.1): backend-ts/assets/fonts, or OFFERU_FONT_DIR (packaged builds). */
+export function fontDir(): string | null {
+  const candidates = [process.env.OFFERU_FONT_DIR, resolve(here, "../../../assets/fonts"), resolve(here, "assets/fonts")]
+    .filter((p): p is string => Boolean(p));
+  return candidates.find((p) => existsSync(join(p, "NotoSansSC-Regular.woff2"))) ?? null;
+}
+
+const FONT_FAMILY = "OfferU Noto Sans SC";
+let fontCssCache: Promise<string> | null = null;
+
+async function loadFontCss(): Promise<string> {
+  const dir = fontDir();
+  if (!dir) return "";
+  const faces: string[] = [];
+  for (const [weight, file] of [[400, "NotoSansSC-Regular.woff2"], [700, "NotoSansSC-Bold.woff2"]] as const) {
+    try {
+      const bytes = await readFile(join(dir, file));
+      faces.push(`@font-face{font-family:"${FONT_FAMILY}";font-style:normal;font-weight:${weight};src:url(data:font/woff2;base64,${bytes.toString("base64")}) format("woff2");}`);
+    } catch {
+      // Missing optional weight falls back to system CJK fonts.
+    }
+  }
+  return faces.join("");
+}
+
+/** @font-face CSS for the bundled Noto Sans SC subsets (data URIs); cached for the process. */
+export function bundledFontCss(): Promise<string> {
+  fontCssCache ??= loadFontCss();
+  return fontCssCache;
+}
+
+function injectFontCss(html: string, css: string): string {
+  if (!css) return html;
+  const style = `<style data-offeru-fonts>${css}</style>`;
+  return html.includes("</head>") ? html.replace("</head>", `${style}</head>`) : `${style}${html}`;
+}
+
 // ---------- printing ----------
 
 type Browser = { newPage(options?: Record<string, unknown>): Promise<Page>; close(): Promise<void> };
+type ResumeElement = {
+  style: { minHeight: string; removeProperty(name: string): void };
+  scrollHeight: number;
+};
 type Page = {
   setContent(html: string, options?: Record<string, unknown>): Promise<void>;
   pdf(options: Record<string, unknown>): Promise<Uint8Array>;
-  locator(selector: string): { screenshot(options: Record<string, unknown>): Promise<Uint8Array>; evaluate(fn: string): Promise<unknown> };
+  evaluate(script: string): Promise<unknown>;
+  locator(selector: string): {
+    screenshot(options: Record<string, unknown>): Promise<Uint8Array>;
+    evaluate(fn: string | ((el: ResumeElement) => unknown)): Promise<unknown>;
+  };
 };
 type Chromium = { launch(options?: Record<string, unknown>): Promise<Browser> };
 
@@ -139,7 +186,9 @@ async function withPage<T>(viewport: Record<string, unknown> | undefined, html: 
   const browser = await launch();
   try {
     const page = await browser.newPage(viewport);
-    await page.setContent(html, { waitUntil: "load" });
+    const css = await bundledFontCss();
+    await page.setContent(injectFontCss(html, css), { waitUntil: "load" });
+    await page.evaluate("async () => { await document.fonts?.ready; }");
     return await fn(page);
   } finally {
     await browser.close();
@@ -153,7 +202,16 @@ export function playwrightRenderer(): PageRenderer {
     png: (html) => withPage({ viewport: { width: 794, height: 1123 }, deviceScaleFactor: 2 }, html,
       (page) => page.locator("main.resume").screenshot({ type: "png" })),
     pageCount: (html) => withPage({ viewport: { width: 794, height: 1123 } }, html, async (page) => {
-      const height = Number(await page.locator("main.resume").evaluate("el => el.scrollHeight"));
+      const raw = await page.locator("main.resume").evaluate((el) => {
+        const prev = el.style.minHeight;
+        el.style.minHeight = "0";
+        const height = el.scrollHeight;
+        if (prev) el.style.minHeight = prev;
+        else el.style.removeProperty("min-height");
+        return height;
+      });
+      const height = Number(raw);
+      if (!Number.isFinite(height) || height <= 0) throw new CoreError("量不出简历页面高度", "invalid");
       return Math.round((height / 1123) * 100) / 100;
     }),
   };
