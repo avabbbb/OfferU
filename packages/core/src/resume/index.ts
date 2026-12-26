@@ -9,4 +9,5 @@ export * from "./tailor";
 export * from "./doc";
 export * from "./logos";
 export * from "./logo-image";
+export * from "./master";
 export { BASE_CSS, TEMPLATE_CSS } from "./templates";

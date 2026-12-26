@@ -452,7 +452,7 @@ export async function importVault(
             if (typeof data.body === "string" && !same(derived, data.body)) delete data.resume;
             else delete data.body;
           }
-          const saved = await saveRecordInTx(store, { type: file.type, data }, ctx, { createdAt: file.createdAt ?? undefined });
+          const saved = await saveRecordInTx(store, { type: file.type, data }, ctx, { createdAt: file.createdAt ?? undefined, allowCrossJobResume: true });
           idOfUid.set(uid, saved.record.id);
           recordOfUid.set(uid, saved.record);
           report.created.push({ path: file.path, uid, type: file.type, id: saved.record.id });
@@ -473,7 +473,7 @@ export async function importVault(
           report.unchanged += 1;
           continue;
         }
-        const saved = await saveRecordInTx(store, { type: file.type, id: current.id, data: patch }, ctx);
+        const saved = await saveRecordInTx(store, { type: file.type, id: current.id, data: patch }, ctx, { allowCrossJobResume: true });
         recordOfUid.set(uid, saved.record);
         report.updated.push({ path: file.path, uid, type: file.type, id: current.id });
       } catch (cause) {
@@ -489,7 +489,7 @@ export async function importVault(
         continue;
       }
       try {
-        await saveRecordInTx(store, { type: "job", id: jobId, data: { applied_resume_id: resumeId } }, ctx);
+        await saveRecordInTx(store, { type: "job", id: jobId, data: { applied_resume_id: resumeId } }, ctx, { allowCrossJobResume: true });
       } catch (cause) {
         report.errors.push({ path: file.path, error: cause instanceof Error ? cause.message : String(cause), code: isCoreError(cause) ? cause.code : "invalid" });
       }

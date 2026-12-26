@@ -730,7 +730,8 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
   save: async (a, d) => {
     const gated = await agentJobStatusGate(a, d);
     if (gated) return gated;
-    const out = await saveRecord(d.store, a, d.ctx) as unknown as Record<string, unknown>;
+    // allowMasterResumeOverwrite 只由宿主内部经 ToolDeps 传入（full 权限 / 用户确认卡），不在工具 schema 里。
+    const out = await saveRecord(d.store, a, d.ctx, d.allowMasterResumeOverwrite === true ? { allowMasterResumeOverwrite: true } : {}) as unknown as Record<string, unknown>;
     const notes = Array.isArray(out.notes) ? out.notes as string[] : [];
     delete out.notes;
     const warning = [saveWarning(a, d.ctx.actor), ...notes].filter(Boolean).join("\n") || null;
