@@ -4,7 +4,7 @@
 // - Agent 写的未确认记忆（国家奖学金，confirmed=false）进了 evaluate_jobs 的 prompt。
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { checkResumeFacts, evaluateResumeRubricDeterministically, omittedMemories, ungroundedClaims, type LlmClient, type LlmMessage } from "@offeru/core";
+import { checkResumeFacts, evaluateResumeRubricDeterministically, omittedMemories, ungroundedClaims, unsourcedKeywords, type LlmClient, type LlmMessage } from "@offeru/core";
 
 import { createApp } from "../src/app";
 import { SqliteCoreStore } from "../src/store";
@@ -172,5 +172,27 @@ describe("omittedMemories reads any distinctive part of the title", () => {
   ];
   it("counts 宣传部 as written, but not a bare 实习", () => {
     expect(omittedMemories("## 校园经历\n- 宣传部成员：参与公众号运营\n## 实习经历", memories)).toEqual(["某公司 · 数据分析（实习）"]);
+  });
+});
+
+describe("prefix count nouns and bilingual keywords", () => {
+  it("reads 人数 / 次数 / 篇数 … as their unit only when no explicit unit follows", () => {
+    expect(ungroundedClaims("服务 460 人", "活动参与人数 460").metrics).toEqual([]);
+    expect(ungroundedClaims("参与人数 460", "覆盖 460 人").metrics).toEqual([]);
+    expect(ungroundedClaims("服务 460 人", "活动参与人数 460 万").metrics).toEqual(["460 人"]);
+    expect(ungroundedClaims("服务 5 万", "活动参与人数 5 万").metrics).toEqual([]);
+    expect(ungroundedClaims("举办 3 场活动", "活动场次 3").metrics).toEqual([]);
+    expect(ungroundedClaims("整理 20 条", "条数 20").metrics).toEqual([]);
+    expect(ungroundedClaims("撰写 2 篇", "篇数 2").metrics).toEqual([]);
+    expect(ungroundedClaims("输出 3 份", "份数 3").metrics).toEqual([]);
+    expect(ungroundedClaims("提升 35%", "服务 35 个客户").metrics).toEqual(["35%"]);
+  });
+
+  it("recognizes metric abbreviations and bilingual bracket keywords", () => {
+    expect(unsourcedKeywords("点击率（CTR）提升 20%", ["CTR"], "负责投放，点击率提升 20%")).toEqual([]);
+    expect(unsourcedKeywords("点击率提升 20%", ["CTR"], "负责投放，CTR 提升 20%")).toEqual([]);
+    expect(unsourcedKeywords("点击率提升 20%", ["点击率（CTR）"], "负责投放，点击率提升 20%")).toEqual([]);
+    expect(unsourcedKeywords("DAU 提升 20%", ["DAU"], "负责投放，日活跃用户提升 20%")).toEqual([]);
+    expect(unsourcedKeywords("点击率提升 20%", ["CTR"], "负责投放，转化率提升 20%")).toEqual(["CTR"]);
   });
 });
