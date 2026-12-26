@@ -7,6 +7,7 @@ import { useState } from "react";
 import Link from "next/link";
 import useSWR from "swr";
 
+import { isConfirmableFactMemory } from "@offeru/core";
 import { Button, Pill } from "@/components/ui";
 import { useAgentStatus } from "@/lib/agentStatus";
 import { openAgentRail } from "@/lib/agentCompose";
@@ -17,7 +18,7 @@ export function DecisionCard() {
   const { pending, asking } = useAgentStatus();
   const { data } = useTool<{ items: Memory[] }>("list", { type: "memory", full: true, limit: 500 });
   const [busy, setBusy] = useState(false);
-  const unconfirmed = (data?.items ?? []).filter((m) => m.confirmed === false);
+  const unconfirmed = (data?.items ?? []).filter((m) => m.confirmed === false).filter((m) => isConfirmableFactMemory(m));
   const memory = unconfirmed[0];
   const { data: jobData } = useTool<{ items: Job[] }>("list", { type: "job", limit: 500 }, 5000);
   const proposals = (jobData?.items ?? []).filter((j) => j.pending_confirmation && j.pending_confirmation.to !== "applied");
@@ -36,7 +37,7 @@ export function DecisionCard() {
     if (!memory) return;
     setBusy(true);
     try {
-      if (keep) await write("save", { type: "memory", id: memory.id, data: { confirmed: true } });
+      if (keep) await careerOsApi.confirmMemory(memory.id);
       else await write("delete", { type: "memory", id: memory.id });
     } finally {
       setBusy(false);

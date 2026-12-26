@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import useSWR, { mutate as globalMutate } from "swr";
 import { AlertTriangle, ArrowUpRight, Check, CheckCheck, Plus, Search, Trash2 } from "lucide-react";
 
+import { isConfirmableFactMemory } from "@offeru/core";
 import { Button, Dialog, Field, Input, Pill } from "@/components/ui";
 import { careerOsApi, type LayeredMemorySummary } from "@/lib/api";
 import { MEMORY_KIND, useTool, write, type Memory, type MemoryKind } from "@/lib/core";
@@ -36,6 +37,7 @@ export function AgentMemoryDialog({
 
   const items = data?.items ?? [];
   const pending = useMemo(() => items.filter((item) => item.confirmed === false), [items]);
+  const confirmablePending = useMemo(() => pending.filter((item) => isConfirmableFactMemory(item)), [pending]);
   const preferences = useMemo(() => items.filter((item) => item.confirmed !== false && item.kind === "preference"), [items]);
   const projectScoped = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -73,12 +75,16 @@ export function AgentMemoryDialog({
     }
   };
 
-  const confirmOne = async (id: number) => {
-    setBusyKey(`confirm:${id}`);
+  const confirmOne = async (item: Memory) => {
+    if (!isConfirmableFactMemory(item)) {
+      setError("偏好、练习或推断记录不能直接确认为职业事实。");
+      return;
+    }
+    setBusyKey(`confirm:${item.id}`);
     setError("");
     setFeedback("");
     try {
-      await write("save", { type: "memory", id, data: { confirmed: true } });
+      await careerOsApi.confirmMemory(item.id);
       setFeedback("已确认生效，可在「最近改动」撤销。");
       await refresh();
     } catch (cause) {
@@ -89,15 +95,15 @@ export function AgentMemoryDialog({
   };
 
   const confirmAll = async () => {
-    if (!pending.length) return;
+    if (!confirmablePending.length) return;
     setBusyKey("confirm-all");
     setError("");
     setFeedback("");
     try {
-      for (const item of pending) {
-        await write("save", { type: "memory", id: item.id, data: { confirmed: true } });
+      for (const item of confirmablePending) {
+        await careerOsApi.confirmMemory(item.id);
       }
-      setFeedback(`已全部确认 ${pending.length} 条记忆，后续定制简历和网申回答会自动使用。`);
+      setFeedback(`已确认 ${confirmablePending.length} 条事实记忆，后续定制简历和网申回答会自动使用。`);
       await refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "批量确认失败");
@@ -164,32 +170,38 @@ export function AgentMemoryDialog({
                 <h3 className="text-xs font-semibold text-[var(--ou-text-primary)]">待确认记忆</h3>
                 <Pill tone="orange">{pending.length} 条</Pill>
               </div>
-              <Button variant="primary" size="sm" disabled={Boolean(busyKey)} onClick={() => void confirmAll()}>
+              <Button variant="primary" size="sm" disabled={Boolean(busyKey) || !confirmablePending.length} onClick={() => void confirmAll()}>
                 <CheckCheck size={13} aria-hidden />
-                {busyKey === "confirm-all" ? "确认中…" : "全部确认"}
+                {busyKey === "confirm-all" ? "确认中…" : `全部确认${confirmablePending.length ? `（${confirmablePending.length}）` : ""}`}
               </Button>
             </div>
             <ul className="space-y-2">
-              {pending.map((item) => (
-                <li key={item.id} className="ou-sheet flex items-start justify-between gap-3 p-3" data-testid={`memory-pending-${item.id}`}>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Pill tone="gray">{MEMORY_KIND[item.kind as MemoryKind] ?? "其他"}</Pill>
-                      <span className="text-xs font-semibold text-[var(--ou-text-primary)]">{item.title || "未命名记忆"}</span>
+              {pending.map((item) => {
+                const confirmable = isConfirmableFactMemory(item);
+                return (
+                  <li key={item.id} className="ou-sheet flex flex-wrap items-start justify-between gap-3 p-3" data-testid={`memory-pending-${item.id}`}>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Pill tone="gray">{MEMORY_KIND[item.kind as MemoryKind] ?? "其他"}</Pill>
+                        <span className="text-xs font-semibold text-[var(--ou-text-primary)]">{item.title || "未命名记忆"}</span>
+                        {!confirmable && <Pill tone="yellow">偏好/练习不可确认为事实</Pill>}
+                      </div>
+                      {item.body && <p className="line-clamp-2 text-xs text-[var(--ou-text-secondary)]">{item.body}</p>}
                     </div>
-                    {item.body && <p className="line-clamp-2 text-xs text-[var(--ou-text-secondary)]">{item.body}</p>}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Button variant="secondary" size="sm" disabled={Boolean(busyKey)} onClick={() => void confirmOne(item.id)}>
-                      <Check size={13} aria-hidden />
-                      确认
-                    </Button>
-                    <Button variant="ghost" size="sm" aria-label="忘记" disabled={Boolean(busyKey)} onClick={() => void forgetOne(item.id)}>
-                      <Trash2 size={13} aria-hidden />
-                    </Button>
-                  </div>
-                </li>
-              ))}
+                    <div className="flex shrink-0 items-center gap-1">
+                      {confirmable && (
+                        <Button variant="secondary" size="sm" disabled={Boolean(busyKey)} onClick={() => void confirmOne(item)}>
+                          <Check size={13} aria-hidden />
+                          确认
+                        </Button>
+                      )}
+                      <Button variant="ghost" size="sm" aria-label="忘记" disabled={Boolean(busyKey)} onClick={() => void forgetOne(item.id)}>
+                        <Trash2 size={13} aria-hidden />
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           </section>
         )}

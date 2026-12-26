@@ -250,6 +250,8 @@ export interface AgentMemoryPanelItem {
   title: string;
   kind?: string;
   confirmed?: boolean;
+  tags?: string[];
+  source?: string | null;
 }
 
 export interface AgentChangePanelItem {
@@ -308,12 +310,15 @@ export function extractOutputPanels(executions: readonly ToolExecutionState[]): 
           jobId: typeof rec.job_id === "number" ? rec.job_id : null,
         });
       } else if (rec.type === "memory" && rec.confirmed === false) {
-        pendingMemories.set(rec.id, {
+        const item: AgentMemoryPanelItem = {
           id: rec.id,
           title: String(rec.title || "未命名记忆"),
           kind: typeof rec.kind === "string" ? rec.kind : undefined,
           confirmed: false,
-        });
+        };
+        if (Array.isArray(rec.tags)) item.tags = rec.tags.map(String);
+        if (typeof rec.source === "string") item.source = rec.source;
+        pendingMemories.set(rec.id, item);
       }
       if (changeId) {
         const label = String(rec.title || [rec.company, rec.title].filter(Boolean).join(" · ") || rec.name || `#${rec.id}`);
