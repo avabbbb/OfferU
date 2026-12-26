@@ -199,11 +199,14 @@ export interface SuperAgentDescriptor {
   executable: string | null;
   available: boolean;
   headless_supported: boolean;
+  auth_status?: "ready" | "unauthenticated" | "unknown";
   health?: SuperAgentHealth;
 }
 
 export interface SuperAgentService {
   listExecutors(): SuperAgentDescriptor[];
+  /** Optional cached async auth-liveness probe (G13). Absent = only listExecutors is used. */
+  probeExecutors?(): Promise<SuperAgentDescriptor[]>;
   engine(preferredId?: string): ReasoningEngine | null;
 }
 

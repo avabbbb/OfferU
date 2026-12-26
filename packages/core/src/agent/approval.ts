@@ -8,6 +8,62 @@ import { normalizeArgs, type JsonSchema } from "../tools/schema";
 import { TOOL_SPECS } from "../tools/specs";
 
 export type HighRiskRule = "delete" | "job_status" | "main_resume" | "undo";
+export type ApprovalPolicyKey = HighRiskRule | "external_send";
+
+export interface ApprovalPolicyRow {
+  label: string;
+  highRisk: boolean;
+  approval: { edit: boolean; full: boolean };
+  summary: string;
+}
+
+/**
+ * Single source of truth for permission policy (G09). Drives runtime classifyHighRisk /
+ * needsApproval, prompt.ts permissionRules and AGENTS.md wording.
+ */
+export const APPROVAL_POLICY_TABLE: Record<ApprovalPolicyKey, ApprovalPolicyRow> = {
+  delete: {
+    label: "删除记录",
+    highRisk: true,
+    approval: { edit: true, full: true },
+    summary: "edit / full 都弹确认卡",
+  },
+  main_resume: {
+    label: "覆盖主简历",
+    highRisk: true,
+    approval: { edit: true, full: false },
+    summary: "edit 弹确认卡，full 直接生效可撤销",
+  },
+  undo: {
+    label: "撤销改动",
+    highRisk: false,
+    approval: { edit: false, full: false },
+    summary: "直接执行并留可撤销回执，无需确认卡；助手只能撤销自己的改动",
+  },
+  job_status: {
+    label: "投递状态",
+    highRisk: true,
+    approval: { edit: false, full: false },
+    summary: "不弹确认卡：非终态向前直接生效，终态挂待确认项由用户确认；回退与终态解冻只有用户能做",
+  },
+  external_send: {
+    label: "对外发送 / 提交网申",
+    highRisk: true,
+    approval: { edit: true, full: true },
+    summary: "永远由用户本人确认",
+  },
+};
+
+export function describePermissionRules(mode: PermissionMode): string {
+  if (mode === "read_only") {
+    return "- 当前权限档位：只读模式（read_only）。只允许读取与查证，不提供写工具；可结合 request_user_input 澄清问题，并把分析或建议文本直接放在回复里，等用户切到可修改权限后再执行写入。\n";
+  }
+  const row = APPROVAL_POLICY_TABLE;
+  if (mode === "full") {
+    return `- 当前权限档位：完全权限（full）。普通写入、修改岗位投递状态、覆盖主简历都直接生效（无需确认卡），用户可在「最近改动」里撤销，做完告诉用户改了什么；删除记录仍会弹确认卡（${row.delete.summary}），等用户批准后才执行；${row.undo.label}${row.undo.summary}；${row.external_send.label}：${row.external_send.summary}（不替用户直接对外发送邮件或提交网申）。\n`;
+  }
+  return `- 当前权限档位：可修改（edit）。普通写入会直接生效，用户可在「最近改动」里撤销，做完告诉用户改了什么；高风险操作中，删除记录会弹出确认卡，投递状态不弹确认卡（非终态向前直接生效，终态 offer / rejected / closed 只挂待确认项由用户确认，回退和终态解冻只有用户能做），覆盖主简历会弹出确认卡等待用户批准后才执行；助手 undo 直接生效并留可撤销回执，无需确认卡；对外发信 / 提交网申永远由用户确认。\n`;
+}
 
 export interface HighRiskClassification {
   highRisk: boolean;
@@ -133,12 +189,10 @@ export function isForwardJobStatus(current: unknown, next: unknown): boolean {
  * moving a job back, to rejected or to closed is an ordinary, undoable progress update.
  */
 export function needsApproval(mode: PermissionMode, classified: HighRiskClassification): boolean {
-  if (!classified.highRisk) return false;
-  if (classified.rule === "job_status") return false;
-  if (mode === "edit") return true;
-  // undo can delete a record (undoing a create) or roll one back, so it asks like a delete.
-  if (mode === "full") return classified.rule === "delete" || classified.rule === "undo";
-  return false;
+  if (mode === "read_only" || !classified.rule) return false;
+  const row = APPROVAL_POLICY_TABLE[classified.rule];
+  if (!row) return false;
+  return row.approval[mode];
 }
 
 /**
@@ -162,16 +216,16 @@ export async function classifyHighRisk(
 
   if (toolName === "delete" || (toolName === "career_schedule" && args.action === "delete")) {
     const target = await gatedTarget(store, toolName, args);
-    return { highRisk: true, rule: "delete", target };
+    return { highRisk: APPROVAL_POLICY_TABLE.delete.highRisk, rule: "delete", target };
   }
 
   if (toolName === "undo") {
-    return { highRisk: true, rule: "undo", target: await gatedTarget(store, toolName, args) };
+    return { highRisk: APPROVAL_POLICY_TABLE.undo.highRisk, rule: "undo", target: await gatedTarget(store, toolName, args) };
   }
 
   if (MEDIA_TOOLS.has(toolName) && args.allow_original_edit === true) {
     const target = await gatedTarget(store, toolName, args);
-    return isLockedOriginalResume(target) ? { highRisk: true, rule: "main_resume", target } : { highRisk: false };
+    return isLockedOriginalResume(target) ? { highRisk: APPROVAL_POLICY_TABLE.main_resume.highRisk, rule: "main_resume", target } : { highRisk: false };
   }
 
   if (toolName !== "save") {
@@ -189,7 +243,7 @@ export async function classifyHighRisk(
     if (!target || data.status === target.status || isForwardJobStatus(target.status, data.status)) {
       return { highRisk: false };
     }
-    return { highRisk: true, rule: "job_status", target };
+    return { highRisk: APPROVAL_POLICY_TABLE.job_status.highRisk, rule: "job_status", target };
   }
 
   if (args.type === "doc") {
@@ -200,7 +254,7 @@ export async function classifyHighRisk(
     if (!isMasterResume(target)) {
       return { highRisk: false };
     }
-    return { highRisk: true, rule: "main_resume", target };
+    return { highRisk: APPROVAL_POLICY_TABLE.main_resume.highRisk, rule: "main_resume", target };
   }
 
   return { highRisk: false };
@@ -378,9 +432,7 @@ export async function buildApprovalPreview(
   } else if (classified.rule === "main_resume" && target) {
     content = buildMainResumePreview(target, data);
   } else {
-    if (!target && (toolName === "save" || toolName === "get")) {
-      target = await lookupTarget(store, args.type, args.id);
-    }
+    if (!target) target = await gatedTarget(store, toolName, args);
     content = buildFallbackPreview(toolName, args);
   }
 
