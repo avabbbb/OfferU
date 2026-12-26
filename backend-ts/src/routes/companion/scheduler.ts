@@ -300,10 +300,10 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
     const claimed = await this.ledger.claim(id);
     if (!claimed) return (await this.deps.taskStore.getTask(id)) ?? existing;
     this.activeIds.add(id);
+    const zeroLlmExempt = claimed.kind === "career_schedule"
+      && (claimed.payload as Json | undefined)?.zero_llm === true;
     try {
       const engine = this.deps.resolveEngine(policy);
-      const zeroLlmExempt = claimed.kind === "career_schedule"
-        && (claimed.payload as Json | undefined)?.zero_llm === true;
       const budget = zeroLlmExempt
         ? { allowed: true, reason: undefined }
         : checkAutonomyBudget(policy, usage, {
@@ -378,8 +378,8 @@ export class CompanionAutonomyScheduler implements AutonomySchedulerController {
           today,
         }).catch(() => null);
       }
-      // 失败也算一次运行，计入每日上限：Key 坏了不会每 15 分钟无限重跑。
-      await this.deps.taskStore.addDailyUsage(today, 1, 0).catch(() => undefined);
+      // 失败也算一次运行，计入每日上限：Key 坏了不会每 15 分钟无限重跑（0-LLM 豁免任务不占模型预算）。
+      if (!zeroLlmExempt) await this.deps.taskStore.addDailyUsage(today, 1, 0).catch(() => undefined);
       const current = await this.deps.taskStore.getTask(id);
       if (current && (current.status !== "running" || current.attempts !== claimed.attempts)) return current;
       // 熔断：Key / 配置错了立刻暂停（重试只会一样失败）；限流、服务出错、超时连续 MODEL_FAILURE_BREAKER 次也暂停。

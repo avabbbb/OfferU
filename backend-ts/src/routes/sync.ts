@@ -88,7 +88,8 @@ export function registerSync(app: Hono<AppEnv>): void {
     requireUserActor(c, "处理同步冲突只能由用户本人操作");
     const sync = controller(c);
     if (!sync || !sync.resolveConflict) return unsupported(c, "这个运行环境不支持同步冲突解决");
-    const body = await jsonBody(c).catch(() => ({})) as Record<string, unknown>;
+    const rawBody = await jsonBody(c).catch(() => ({}));
+    const body = (rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? rawBody : {}) as Record<string, unknown>;
     const uid = typeof body.uid === "string" ? body.uid.trim() : "";
     const choice = body.choice === "local" || body.choice === "remote" ? body.choice : null;
     if (!uid || !choice) throw new CoreError("需要 uid 和 choice（local / remote）", "invalid");
@@ -97,11 +98,21 @@ export function registerSync(app: Hono<AppEnv>): void {
   app.post("/api/sync/diagnose-cors", async (c) => {
     const sync = controller(c);
     if (!sync || !sync.diagnoseCors) return unsupported(c, "这个运行环境不支持 CORS 诊断");
-    const body = await jsonBody(c).catch(() => ({})) as Record<string, unknown>;
+    const rawBody = await jsonBody(c).catch(() => ({}));
+    const body = (rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? rawBody : {}) as Record<string, unknown>;
     const input = {
       ...body,
       ...(typeof body.origin === "string" && body.origin.trim() ? {} : { origin: c.req.header("origin") ?? "" }),
     };
-    return guarded(c, (s) => s.diagnoseCors!(input));
+    return guarded(c, async (s) => {
+      try {
+        return await s.diagnoseCors!(input);
+      } catch (cause) {
+        if (cause instanceof Error && (cause as { name?: string }).name !== "SyncError") {
+          throw new CoreError(cause.message, "invalid");
+        }
+        throw cause;
+      }
+    });
   });
 }

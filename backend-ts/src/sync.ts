@@ -136,9 +136,10 @@ export class CompanionSync implements SyncController {
 
   async status(): Promise<SyncStatusView> {
     const config = this.readConfig();
-    const state = await this.state.load();
     let pending: number | null = null;
     if (config) pending = (await this.engineFor(config).status()).pending;
+    // Load state AFTER engine.status() so dataset-reset reconciliation clears stale conflicts first.
+    const state = await this.state.load();
     return {
       configured: Boolean(config),
       config: config

@@ -217,9 +217,11 @@ describe("sync engine", () => {
     expect(chosenLocal.record.city).toBe("上海");
     expect((await b2.store.get("job", bJob2.id))?.city).toBe("上海");
 
-    // Dataset reset / restore clears unresolved conflicts.
+    // Dataset reset / restore clears unresolved conflicts and refuses to resolve stale conflict uids.
     const savedState = await b.state.load();
     if (savedState) await b.state.save({ ...savedState, dataset: "old-dataset", unresolved_conflicts: [{ ...conflict, uid: "stale" }] });
+    await expect(b.engine.resolveConflict("stale", "local")).rejects.toMatchObject({ code: "conflict" });
+    expect((await b.state.load())?.unresolved_conflicts ?? []).toEqual([]);
     await b.engine.status();
     expect((await b.state.load())?.unresolved_conflicts ?? []).toEqual([]);
   });

@@ -426,6 +426,7 @@ export async function recordCareerScheduleFailure(
   const nowWall = wallIsoOf(ctx.now);
   const nextSpec: CareerScheduleSpec = {
     ...current.spec,
+    last_run_at: ctx.now,
     last_run_status: "failed",
     last_run_error: String(error || "运行失败").slice(0, 400),
     consecutive_failures: failures,

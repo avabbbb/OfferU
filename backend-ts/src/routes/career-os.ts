@@ -786,7 +786,8 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
 
   app.post("/api/agent/memories/:id/confirm-fact", async (c) => {
     const id = positiveIdParam(c.req.param("id"), "memory_id");
-    const body = await jsonBody(c).catch(() => ({})) as Json;
+    const rawBody = await jsonBody(c).catch(() => ({}));
+    const body = (rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? rawBody : {}) as Json;
     const ctx = requestContext(c);
     const input: { title?: string; body?: string; start?: string; end?: string; mode?: string; promote_global?: boolean } = {};
     for (const key of ["title", "body", "start", "end", "mode"] as const) {

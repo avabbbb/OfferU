@@ -304,7 +304,8 @@ export class SyncEngine {
     const uid = String(uidRaw ?? "").trim();
     if (!uid) throw new SyncError("conflict", "缺少冲突 uid");
     if (choice !== "local" && choice !== "remote") throw new SyncError("conflict", "choice 只能是 local 或 remote");
-    const state = await this.options.state.load();
+    // Reconcile dataset first: after a restore/fresh reset old conflicts are gone and must not write.
+    const state = await this.loadState(null);
     if (!state) throw new SyncError("conflict", "还没有同步状态，无法解决冲突");
     const unresolved = state.unresolved_conflicts ?? [];
     const item = unresolved.find((conflict) => conflict.uid === uid);
