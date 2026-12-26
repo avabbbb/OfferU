@@ -138,11 +138,29 @@ function stableJson(value: unknown): string {
 }
 
 /**
- * Deterministic SHA-256 over a record's canonical content, excluding updated_at / id / uid.
- * Cross-record references are normalized to vault uids so the hash survives a fresh-store round-trip.
+ * Deterministic SHA-256 over a record's canonical vault content, excluding updated_at / id / uid.
+ * Bodies are normalized exactly like exportVault/parseVaultFile round-trips them (trimmed, empty omitted),
+ * and cross-record references are normalized to vault uids so the hash survives a fresh-store round-trip.
  */
 export function vaultBaseHash(record: StoredRecord, uidOf?: (id: number) => string | null): string {
-  const { id: _id, updated_at: _updatedAt, uid: _uid, type, created_at, job_id, resume_id, applied_resume_id, ...data } = record;
+  const { id: _id, updated_at: _updatedAt, uid: _uid, type, created_at, job_id, resume_id, applied_resume_id, ...raw } = record;
+  const data: Json = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (value === undefined || value === null) continue;
+    data[key] = value;
+  }
+  if (type === "job") {
+    for (const field of ["jd", "notes"]) {
+      const value = typeof data[field] === "string" ? String(data[field]).trim() : "";
+      if (value) data[field] = value;
+      else delete data[field];
+    }
+  } else {
+    const bodyField = BODY_FIELD[type];
+    const value = typeof data[bodyField] === "string" ? String(data[bodyField]).trim() : "";
+    if (value) data[bodyField] = value;
+    else delete data[bodyField];
+  }
   const normalized = {
     type,
     created_at: created_at ?? null,

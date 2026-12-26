@@ -300,6 +300,40 @@ describe("unified vault protocol (G07)", () => {
     expect((await store.get("memory", memory.id))?.body).toBe("旧格式再次改正文");
   });
 
+  it("base_hash is stable for empty and trailing-whitespace bodies across a fresh-store round-trip", async () => {
+    const store = new MemoryCoreStore();
+    const empty = (await saveRecord(store, {
+      type: "memory",
+      data: { kind: "project", title: "空正文记忆", body: "", confirmed: true },
+    }, me())).record;
+    const spaced = (await saveRecord(store, {
+      type: "memory",
+      data: { kind: "project", title: "尾随空白", body: "正文带尾随空白  \n\n", confirmed: true },
+    }, me())).record;
+    const job = (await saveRecord(store, {
+      type: "job",
+      data: { company: "空白公司", title: "产品实习", jd: "职责\n\n", notes: "备注  " },
+    }, me())).record;
+    const exported = await files(store);
+    const fresh = new MemoryCoreStore();
+    const imported = await importVault(fresh, exported, me());
+    expect(imported.errors).toEqual([]);
+    expect(imported.stale).toEqual([]);
+    const reexported = await files(fresh);
+    const hashOf = (content: string) => /^base_hash: ([0-9a-f]+)$/m.exec(content)?.[1];
+    const hashFor = (list: VaultFile[], needle: string) => hashOf(list.find((file) => file.path.startsWith("记忆/") && file.content.includes(needle))!.content);
+    expect(hashFor(reexported, "空正文记忆")).toBe(hashFor(exported, "空正文记忆"));
+    expect(hashFor(reexported, "尾随空白")).toBe(hashFor(exported, "尾随空白"));
+    const jobFile = exported.find((file) => file.path.endsWith("/岗位.md") && file.content.includes("空白公司"))!;
+    const editedJob = { ...jobFile, content: jobFile.content.replace("title: 产品实习", "title: 产品实习改") };
+    const update = await importVault(fresh, [editedJob], me());
+    expect(update.stale).toEqual([]);
+    expect(update.updated).toHaveLength(1);
+    expect(empty.id).toBeTypeOf("number");
+    expect(spaced.id).toBeTypeOf("number");
+    expect(job.id).toBeTypeOf("number");
+  });
+
   it("clears an existing body to empty string (not undefined) and stays unchanged on re-import", async () => {
     const store = new MemoryCoreStore();
     const memory = (await saveRecord(store, {

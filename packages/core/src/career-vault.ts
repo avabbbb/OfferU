@@ -365,7 +365,8 @@ export async function importCareerVault(
       const existingRow = recordRow(existing);
       const existingComparable = legacyComparable(existingRow.data);
       const incomingComparable = legacyComparable(item.row.data);
-      const sameContent = stableJson(existingComparable) === stableJson(incomingComparable);
+      const sameContent = stableJson(existingComparable) === stableJson(incomingComparable)
+        && (existing.job_id ?? null) === (item.row.job_id ?? null);
       if (!sameContent) {
         const currentHash = quickHash(stableJson(existingComparable));
         const currentRawHash = quickHash(stableJson(legacyDataWithoutUid(existingRow.data)));
