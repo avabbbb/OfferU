@@ -345,20 +345,40 @@ export async function importCareerVault(
 
   // Legacy `offeru-vault-md` conflict semantics: compare the original legacy base_hash / updated_at
   // against the live record BEFORE adapting to unified files (otherwise fresh hashes look stale).
+  // Identical content (ignoring the vault-internal persisted uid) short-circuits as non-diverged.
+  const legacyDataWithoutUid = (data: Json): Json => {
+    const { uid: _uid, ...rest } = data;
+    return rest;
+  };
+  const legacyComparable = (data: Json): Json => {
+    const out: Json = {};
+    for (const [key, value] of Object.entries(legacyDataWithoutUid(data))) {
+      if (value === "" || value === undefined) continue;
+      out[key] = value;
+    }
+    return out;
+  };
   const acceptedLegacy: Array<{ path: string; row: RecordRow }> = [];
   for (const item of legacyRows) {
     const existing = await store.get(item.row.type, item.row.id);
     if (existing) {
       const existingRow = recordRow(existing);
-      const currentHash = quickHash(stableJson(existingRow.data));
-      const diverged = Boolean((item.row.updated_at && existingRow.updated_at > item.row.updated_at) || (item.base_hash && currentHash !== item.base_hash));
-      if (diverged && !options.force) {
-        conflicts.push({
-          path: item.path,
-          record_id: item.row.id,
-          reason: `存储中记录 #${item.row.id} 已被修改（当前版本 ${existingRow.updated_at} / ${currentHash}，Vault 基线 ${item.row.updated_at} / ${item.base_hash ?? "none"}），已跳过避免静默覆盖。`,
-        });
-        continue;
+      const existingComparable = legacyComparable(existingRow.data);
+      const incomingComparable = legacyComparable(item.row.data);
+      const sameContent = stableJson(existingComparable) === stableJson(incomingComparable);
+      if (!sameContent) {
+        const currentHash = quickHash(stableJson(existingComparable));
+        const currentRawHash = quickHash(stableJson(legacyDataWithoutUid(existingRow.data)));
+        const hashMatches = !item.base_hash || item.base_hash === currentHash || item.base_hash === currentRawHash;
+        const diverged = Boolean((item.row.updated_at && existingRow.updated_at > item.row.updated_at) || !hashMatches);
+        if (diverged && !options.force) {
+          conflicts.push({
+            path: item.path,
+            record_id: item.row.id,
+            reason: `存储中记录 #${item.row.id} 已被修改（当前版本 ${existingRow.updated_at} / ${currentHash}，Vault 基线 ${item.row.updated_at} / ${item.base_hash ?? "none"}），已跳过避免静默覆盖。`,
+          });
+          continue;
+        }
       }
     }
     acceptedLegacy.push({ path: item.path, row: item.row });
@@ -388,6 +408,13 @@ export async function importCareerVault(
         path: item.path,
         record_id: item.record_id,
         reason: `存储中记录 #${item.record_id} 已被修改（当前 base_hash ${item.current_hash.slice(0, 12)}… / Vault 基线 ${item.base_hash.slice(0, 12)}…），已跳过避免静默覆盖。`,
+      });
+    }
+    for (const conflict of report.conflicts) {
+      conflicts.push({
+        path: conflict.paths[0] ?? "",
+        record_id: 0,
+        reason: `多个 Vault 文件声明了同一个 uid ${conflict.uid}：${conflict.paths.join("、")}，均未导入`,
       });
     }
     for (const error of report.errors) {

@@ -285,6 +285,10 @@ describe("unified vault protocol (G07)", () => {
     expect(first.updated_records).toBe(1);
     expect(first.conflicts).toEqual([]);
     expect((await store.get("memory", memory.id))?.body).toBe("旧格式改后正文");
+    const repeat = await importCareerVault(store, edited, me());
+    expect(repeat.updated_records).toBe(0);
+    expect(repeat.conflicts).toEqual([]);
+    expect(repeat.unchanged_records).toBe(1);
 
     const staleEdit = [{ ...legacy[0], content: legacy[0].content.replace("旧格式正文", "旧格式再次改正文") }];
     const stale = await importCareerVault(store, staleEdit, me());
@@ -352,6 +356,8 @@ describe("unified vault protocol (G07)", () => {
     expect(imported.job_id).toBe((await freshC.all("job"))[0].id);
     const reportC2 = await importCareerVault(freshC, legacyFiles, me());
     expect(reportC2.created_records).toBe(0);
+    expect(reportC2.conflicts).toEqual([]);
+    expect(reportC2.unchanged_records).toBeGreaterThan(0);
     expect(await freshC.all("memory")).toHaveLength(1);
 
     // Career Vault writeback keeps the unified base_hash guard and USER_ACTOR gate.
