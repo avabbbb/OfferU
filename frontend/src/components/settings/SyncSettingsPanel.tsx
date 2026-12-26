@@ -6,8 +6,24 @@ import { ChevronRight, Cloud } from "lucide-react";
 import { Button, Field, Input, Pill, Switch } from "@/components/ui";
 import { refreshAll } from "@/lib/core";
 import { safeClientErrorMessage } from "@/lib/safe-error";
-import { EMPTY_SYNC_FORM, browserSyncMode, syncApi, type SyncForm, type SyncStatusView } from "@/lib/syncClient";
+import {
+  EMPTY_SYNC_FORM,
+  syncApi,
+  syncRuntimeMode,
+  type SyncCorsDiagnosisView,
+  type SyncForm,
+  type SyncStatusView,
+} from "@/lib/syncClient";
 import { DisclosurePanel, SettingsGroup } from "./SettingsLayout";
+
+type ConflictSide = { data?: Record<string, unknown>; job?: string | null } | null | undefined;
+
+function conflictValue(side: ConflictSide, field: string): string {
+  if (!side) return "（无）";
+  const value = field === "job_id" ? side.job : side.data?.[field];
+  if (value === undefined || value === null || value === "") return "（空）";
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
 
 // 设置 › 数据 › 云同步：用户自己的 S3 / R2 存储桶，端到端加密。
 // 任务：连上自己的桶并同步。状态：未设置 / 已连接 / 出错。主操作：未设置时「保存并连接」，已连接时「立即同步」。
@@ -37,6 +53,11 @@ export function SyncSettingsPanel() {
   const [busy, setBusy] = useState<"" | "save" | "sync" | "clear">("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [corsBusy, setCorsBusy] = useState(false);
+  const [corsError, setCorsError] = useState("");
+  const [cors, setCors] = useState<SyncCorsDiagnosisView | null>(null);
+  const [copiedCors, setCopiedCors] = useState("");
+  const [resolvingUid, setResolvingUid] = useState("");
 
   const adopt = (next: SyncStatusView) => {
     setStatus(next);
@@ -111,6 +132,76 @@ export function SyncSettingsPanel() {
     }
   };
 
+  const mode = syncRuntimeMode();
+  const modeNote = mode === "showcase"
+    ? "展示站 · 配置、同步状态与凭据仅存内存（刷新后需重新填写）"
+    : mode === "local-web"
+      ? "网页版 · 配置与同步状态保存在此浏览器 IndexedDB（刷新后仍保留）"
+      : "本机伴侣 · 配置保存在本机 0600 文件，记录改动后自动防抖同步";
+  const conflicts = status?.unresolved_conflicts ?? [];
+  const originLabel = typeof window !== "undefined" ? window.location.origin : "当前页面 origin";
+
+  const applyPreset = (kind: "r2" | "aws") => {
+    setEditing(true);
+    setError("");
+    if (kind === "r2") {
+      setForm((current) => ({ ...current, endpoint: "https://<ACCOUNT_ID>.r2.cloudflarestorage.com", region: "auto", pathStyle: true }));
+      setNote("已填入 Cloudflare R2 预设：把 <ACCOUNT_ID> 换成你的账户 ID，再填写存储桶与密钥。");
+    } else {
+      setForm((current) => ({ ...current, endpoint: "", region: "us-east-1", pathStyle: false }));
+      setNote("已填入 AWS S3 预设：Endpoint 留空走 AWS 默认地址，按存储桶实际区域调整 Region。");
+    }
+  };
+
+  const runCors = async () => {
+    setCorsBusy(true);
+    setCorsError("");
+    try {
+      const result = await syncApi().diagnoseCors({
+        endpoint: form.endpoint.trim(),
+        bucket: form.bucket.trim(),
+        origin: window.location.origin,
+        region: form.region,
+        pathStyle: form.pathStyle,
+      });
+      setCors(result);
+    } catch (cause) {
+      setCorsError(safeClientErrorMessage(cause, "CORS 诊断失败"));
+    } finally {
+      setCorsBusy(false);
+    }
+  };
+
+  const copyCorsTemplate = async (kind: "cloudflare_r2" | "aws_s3") => {
+    if (!cors) return;
+    try {
+      await navigator.clipboard?.writeText(JSON.stringify(cors.cors[kind], null, 2));
+      setCopiedCors(kind);
+      setNote(`已复制 ${kind === "cloudflare_r2" ? "Cloudflare R2" : "AWS S3"} CORS JSON。`);
+    } catch (cause) {
+      setCorsError(safeClientErrorMessage(cause, "复制失败"));
+    }
+  };
+
+  const resolveConflict = async (uid: string, choice: "local" | "remote") => {
+    setResolvingUid(uid);
+    setError("");
+    try {
+      const res = await syncApi().resolveConflict(uid, choice);
+      if (res && typeof res === "object" && "status" in res && res.status) {
+        adopt(res.status as SyncStatusView);
+      } else {
+        adopt(await syncApi().status());
+      }
+      setNote(choice === "local" ? "已保留本机版本，下一次同步会推送到云端。" : "已采用云端版本，下一次同步会覆盖本机。");
+      await refreshAll().catch(() => undefined);
+    } catch (cause) {
+      setError(safeClientErrorMessage(cause, "解决同步冲突失败"));
+    } finally {
+      setResolvingUid("");
+    }
+  };
+
   const pill = status?.last_error
     ? <Pill tone="red">出错</Pill>
     : configured
@@ -119,7 +210,7 @@ export function SyncSettingsPanel() {
 
   const summary = configured
     ? `${status?.config?.bucket}/${status?.config?.prefix} · 上次同步 ${when(status?.last_sync_at ?? null)}${typeof status?.pending === "number" && status.pending ? ` · ${status.pending} 条待同步` : ""}`
-    : `同步到你自己的 S3 / R2 存储桶，上传前在本机加密${browserSyncMode() ? "（展示站：同步演示数据）" : ""}`;
+    : `同步到你自己的 S3 / R2 存储桶，上传前在本机加密${mode === "showcase" ? "（展示站：同步演示数据）" : ""}`;
 
   return (
     <SettingsGroup label="云同步" testId="sync-settings" note={configured ? undefined : "桶里只有加密后的数据，OfferU 和存储商都看不到内容。"}>
@@ -128,6 +219,7 @@ export function SyncSettingsPanel() {
         <div className="ou-settings-item-text">
           <span className="ou-settings-item-label flex flex-wrap items-center gap-2">云同步 {pill}</span>
           <span className="ou-settings-item-desc">{summary}</span>
+          <span className="ou-settings-item-desc" data-testid="sync-runtime-mode">{modeNote}</span>
         </div>
         <div className="ou-settings-item-control">
           {!needsSecret && (
@@ -149,6 +241,78 @@ export function SyncSettingsPanel() {
             </Button>
           )}
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5 px-4 pb-3" data-testid="sync-presets">
+        <span className="text-xs text-[var(--ou-text-secondary)]">快速预设：</span>
+        <Button type="button" variant="ghost" size="sm" data-testid="sync-preset-r2" onClick={() => applyPreset("r2")}>Cloudflare R2</Button>
+        <Button type="button" variant="ghost" size="sm" data-testid="sync-preset-aws" onClick={() => applyPreset("aws")}>AWS S3</Button>
+      </div>
+
+      {conflicts.length > 0 && (
+        <div className="ou-sheet mx-4 mb-3 space-y-2 p-3" data-testid="sync-conflicts">
+          <div className="flex flex-wrap items-center gap-2">
+            <Pill tone="yellow">同步冲突 {conflicts.length} 条</Pill>
+            <span className="text-xs text-[var(--ou-text-secondary)]">同一字段在多台设备上被改成不同值；左右对比后选择保留哪一边。</span>
+          </div>
+          {conflicts.map((conflict) => (
+            <article key={conflict.uid} className="ou-canvas-well space-y-2 p-3" data-testid={`sync-conflict-${conflict.uid}`}>
+              <p className="text-xs font-semibold text-[var(--ou-text-primary)]">{conflict.type} · {conflict.fields.join("、")}</p>
+              {conflict.fields.map((field) => (
+                <div key={field} className="grid gap-2 md:grid-cols-2">
+                  <div className="border border-[var(--ou-line-separator)] p-2">
+                    <p className="text-xs text-[var(--ou-text-tertiary)]">本机 · {field}</p>
+                    <p className="break-words text-xs text-[var(--ou-text-primary)]" data-testid={`sync-conflict-local-${conflict.uid}-${field}`}>{conflictValue(conflict.local, field)}</p>
+                  </div>
+                  <div className="border border-[var(--ou-line-separator)] p-2">
+                    <p className="text-xs text-[var(--ou-text-tertiary)]">云端 · {field}</p>
+                    <p className="break-words text-xs text-[var(--ou-text-primary)]" data-testid={`sync-conflict-remote-${conflict.uid}-${field}`}>{conflictValue(conflict.remote, field)}</p>
+                  </div>
+                </div>
+              ))}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" variant="secondary" size="sm" disabled={Boolean(resolvingUid)} onClick={() => void resolveConflict(conflict.uid, "local")} data-testid={`sync-keep-local-${conflict.uid}`}>
+                  {resolvingUid === conflict.uid ? "处理中…" : "保留本机"}
+                </Button>
+                <Button type="button" variant="secondary" size="sm" disabled={Boolean(resolvingUid)} onClick={() => void resolveConflict(conflict.uid, "remote")} data-testid={`sync-use-remote-${conflict.uid}`}>
+                  采用云端
+                </Button>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      <div className="ou-sheet mx-4 mb-3 space-y-2 p-3" data-testid="sync-cors-panel">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-[var(--ou-text-primary)]">CORS 诊断</p>
+            <p className="text-xs text-[var(--ou-text-secondary)]">发送真实 OPTIONS 预检（Origin: {originLabel}），检查存储桶是否允许浏览器端 PUT，并给出可复制的 R2 / AWS 模板。</p>
+          </div>
+          <Button type="button" variant="secondary" size="sm" disabled={corsBusy || !form.bucket.trim()} onClick={() => void runCors()} data-testid="sync-cors-diagnose">
+            {corsBusy ? "检测中…" : "CORS 诊断"}
+          </Button>
+        </div>
+        {corsError && <p role="alert" className="text-xs text-[var(--ou-tone-red-text)]">{corsError}</p>}
+        {cors && (
+          <div className="space-y-2" data-testid="sync-cors-result">
+            <p role="status" className={`text-xs ${cors.ok ? "text-[var(--ou-tone-green-text)]" : "text-[var(--ou-tone-red-text)]"}`}>{cors.message}</p>
+            <p className="text-xs text-[var(--ou-text-secondary)]">
+              OPTIONS {cors.request_url} → HTTP {cors.status ?? "无响应"} · Allow-Origin: {cors.allow_origin ?? "缺失"} · Allow-Methods: {cors.allow_methods ?? "缺失"}
+            </p>
+            {(["cloudflare_r2", "aws_s3"] as const).map((kind) => (
+              <div key={kind} className="space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[var(--ou-text-primary)]">{kind === "cloudflare_r2" ? "Cloudflare R2 CORS JSON" : "AWS S3 CORS JSON"}</span>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => void copyCorsTemplate(kind)} data-testid={`sync-copy-cors-${kind}`}>
+                    {copiedCors === kind ? "已复制" : "复制"}
+                  </Button>
+                </div>
+                <pre className="overflow-x-auto text-xs text-[var(--ou-text-secondary)]" data-testid={`sync-cors-template-${kind}`}>{JSON.stringify(cors.cors[kind], null, 2)}</pre>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <DisclosurePanel open={showForm} id="sync-form">

@@ -4,11 +4,23 @@
 // Secret 和口令只放内存（刷新后要重填），和 WebDAV 那套一致。
 
 import localforage from "localforage";
-import { S3BlobStore, SyncEngine, type S3Config, type SyncResult, type SyncState, type SyncStateStore, isSyncError } from "@offeru/sync";
+import {
+  S3BlobStore,
+  SyncEngine,
+  diagnoseS3Cors,
+  type S3Config,
+  type SyncConflictItem,
+  type SyncCorsDiagnosis,
+  type SyncResult,
+  type SyncState,
+  type SyncStateStore,
+  isSyncError,
+} from "@offeru/sync";
 
 import { request } from "@/lib/api";
 import { bridgeActive } from "@/lib/bridge";
 import { demoStore } from "@/lib/demo/store";
+import { LOCAL_WEB } from "@/lib/local/mode";
 import { SHOWCASE } from "@/lib/showcase";
 
 export type SyncForm = {
@@ -24,7 +36,9 @@ export type SyncForm = {
 
 export type SyncConfigView = Omit<SyncForm, "secretAccessKey" | "passphrase">;
 
-export type SyncResultView = Pick<SyncResult, "at" | "pulled" | "pushed" | "conflicts" | "resurrected" | "uploaded">;
+export type SyncResultView = Pick<SyncResult, "at" | "pulled" | "pushed" | "conflicts" | "resurrected" | "uploaded"> & {
+  unresolved_conflicts?: SyncConflictItem[];
+};
 
 export type SyncStatusView = {
   configured: boolean;
@@ -35,9 +49,27 @@ export type SyncStatusView = {
   pending: number | null;
   last_result: SyncResultView | null;
   last_error: { code: string; message: string; at: string } | null;
-  /** 浏览器模式下 Secret / 口令只在内存里，刷新后需要重填 */
+  /** Browser/showcase secret & passphrase only live in memory; refresh requires re-entering. */
   needs_secret?: boolean;
+  unresolved_conflicts?: SyncConflictItem[];
 };
+
+export type SyncCorsDiagnosisView = SyncCorsDiagnosis;
+
+export type SyncCorsInput = {
+  endpoint?: string;
+  bucket?: string;
+  origin?: string;
+  region?: string;
+  prefix?: string;
+  pathStyle?: boolean;
+};
+
+export function syncRuntimeMode(): "showcase" | "local-web" | "companion" {
+  if (browserSyncMode()) return "showcase";
+  if (LOCAL_WEB && !bridgeActive()) return "local-web";
+  return "companion";
+}
 
 export const EMPTY_SYNC_FORM: SyncForm = {
   endpoint: "", bucket: "", region: "auto", accessKeyId: "", secretAccessKey: "", prefix: "offeru", pathStyle: true, passphrase: "",
@@ -51,11 +83,20 @@ export function syncApi() {
   return browserSyncMode() ? browserSync : companionSync;
 }
 
+const str = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+
 const companionSync = {
   status: () => request<SyncStatusView>("/api/sync/status"),
   configure: (form: SyncForm) => request<SyncStatusView>("/api/sync/configure", { method: "POST", body: JSON.stringify(form) }),
   disconnect: () => request<SyncStatusView>("/api/sync/configure", { method: "POST", body: JSON.stringify({ clear: true }) }),
   now: () => request<{ result: SyncResultView; status: SyncStatusView }>("/api/sync/now", { method: "POST" }),
+  resolveConflict: (uid: string, choice: "local" | "remote") =>
+    request<{ resolved?: SyncConflictItem; status?: SyncStatusView }>("/api/sync/conflicts/resolve", {
+      method: "POST",
+      body: JSON.stringify({ uid, choice }),
+    }),
+  diagnoseCors: (input: SyncCorsInput) =>
+    request<SyncCorsDiagnosis>("/api/sync/diagnose-cors", { method: "POST", body: JSON.stringify(input) }),
 };
 
 // ---- 浏览器模式 ----
@@ -95,6 +136,7 @@ const browserSync = {
   async status(): Promise<SyncStatusView> {
     await demoStore.ready();
     const config = await box.getItem<SyncConfigView>(CONFIG_KEY);
+    const pending = config && secrets ? (await engineFor(config, secrets).status()).pending : null;
     const state = await stateStore.load();
     return {
       configured: Boolean(config),
@@ -102,11 +144,29 @@ const browserSync = {
       syncing: Boolean(running),
       device: state?.device ?? null,
       last_sync_at: state?.last_sync_at ?? null,
-      pending: config && secrets ? (await engineFor(config, secrets).status()).pending : null,
+      pending,
       last_result: lastResult,
       last_error: lastError,
       needs_secret: Boolean(config) && !secrets,
+      unresolved_conflicts: state?.unresolved_conflicts ?? [],
     };
+  },
+  async resolveConflict(uid: string, choice: "local" | "remote"): Promise<{ resolved: SyncConflictItem; status: SyncStatusView }> {
+    const config = await box.getItem<SyncConfigView>(CONFIG_KEY);
+    if (!config) throw new Error("还没有设置同步：先填存储桶和口令");
+    if (!secrets) throw new Error("页面刷新过，Secret 和口令只存在内存里：请在下面重新填写后保存");
+    await demoStore.ready();
+    const resolved = await engineFor(config, secrets).resolveConflict(uid, choice);
+    return { ...resolved, status: await browserSync.status() };
+  },
+  async diagnoseCors(input: SyncCorsInput = {}): Promise<SyncCorsDiagnosis> {
+    const config = await box.getItem<SyncConfigView>(CONFIG_KEY);
+    const endpoint = str(input.endpoint) || config?.endpoint || "";
+    const bucket = str(input.bucket) || config?.bucket || "";
+    const region = str(input.region) || config?.region || "auto";
+    const prefix = config?.prefix ?? (str(input.prefix) || "offeru");
+    const pathStyle = typeof input.pathStyle === "boolean" ? input.pathStyle : config?.pathStyle;
+    return diagnoseS3Cors({ endpoint, bucket, region, prefix, pathStyle }, str(input.origin));
   },
   async configure(form: SyncForm): Promise<SyncStatusView> {
     const { secretAccessKey, passphrase, ...config } = form;

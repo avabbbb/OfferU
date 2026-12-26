@@ -1,12 +1,49 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { CalendarClock, Play, Plus, Trash2 } from "lucide-react";
 
 import { Button, Input, Pill, Switch } from "@/components/ui";
 import { SettingsGroup } from "@/components/settings/SettingsLayout";
 import { careerOsApi, type CareerScheduleView } from "@/lib/api";
+import { bridgeActive } from "@/lib/bridge";
+import { refreshAll } from "@/lib/core";
+import { LOCAL_WEB } from "@/lib/local/mode";
+
+/** Browser-only local-web (not paired with the companion) cannot run background timers. */
+export function browserOnlyScheduleMode(): boolean {
+  return LOCAL_WEB && !bridgeActive();
+}
+
+/** Catch up overdue 0-LLM schedules when the page opens / becomes visible (throttled >= 60s). */
+export function useScheduleCatchUp(enabled: boolean, onCaughtUp?: () => void): void {
+  const lastRunRef = useRef(0);
+  const callbackRef = useRef(onCaughtUp);
+  useEffect(() => { callbackRef.current = onCaughtUp; }, [onCaughtUp]);
+  const run = useCallback(async () => {
+    if (!enabled) return;
+    const now = Date.now();
+    if (now - lastRunRef.current < 60_000) return;
+    lastRunRef.current = now;
+    try {
+      const res = await careerOsApi.catchUpSchedules();
+      if (res.executed.length > 0) {
+        callbackRef.current?.();
+        void refreshAll().catch(() => undefined);
+      }
+    } catch {
+      // Best-effort catch-up; explicit manual runs still surface errors.
+    }
+  }, [enabled]);
+  useEffect(() => {
+    if (!enabled) return;
+    void run();
+    const onVisible = () => { if (document.visibilityState === "visible") void run(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [enabled, run]);
+}
 
 const SCHEDULE_PRESETS = [
   { label: "每日 09:00 求职简报", instruction: "每天早上 9 点给我做今日求职简报" },
@@ -42,6 +79,8 @@ export function formatCadence(spec: CareerScheduleView["spec"]): string {
 export function SchedulesPanel() {
   const { data, mutate } = useSWR("career-os-schedules", () => careerOsApi.schedules(), { revalidateOnFocus: false });
   const schedules = data?.schedules ?? [];
+  const browserOnly = browserOnlyScheduleMode();
+  useScheduleCatchUp(browserOnly, () => { void mutate(); });
 
   const [instruction, setInstruction] = useState("");
   const [busy, setBusy] = useState(false);
@@ -118,7 +157,9 @@ export function SchedulesPanel() {
     <SettingsGroup
       label="周期定时任务（Schedules）"
       testId="schedules-panel"
-      note="像 Hark Pro 一样用自然语言设置周期求职巡检，所有任务保存在本地 Career Vault，不会自动向外发邮件或提交网申。"
+      note={browserOnly
+        ? "网页版：打开页面时自动补跑过期的 0-LLM 定时任务（切回页面也会补跑，每 60 秒最多一次）；需要模型的自定义任务请手动运行或连接伴侣。所有任务保存在本地 Career Vault，不会自动向外发邮件或提交网申。"
+        : "像 Hark Pro 一样用自然语言设置周期求职巡检，所有任务保存在本地 Career Vault，伴侣后台会按时执行，不会自动向外发邮件或提交网申。"}
     >
       <div className="space-y-3 p-3">
         <form
@@ -216,6 +257,15 @@ export function SchedulesPanel() {
                   <p className="text-xs text-[var(--ou-text-secondary)]">
                     指令：{item.spec.instruction} · 下次执行：{item.spec.next_run_at.replace("T", " ")}
                   </p>
+                  {item.spec.last_run_at && (
+                    <p className="text-xs text-[var(--ou-text-tertiary)]" data-testid={`schedule-last-run-${item.id}`}>
+                      上次运行：{item.spec.last_run_at.replace("T", " ")}
+                      {item.spec.last_run_status === "failed"
+                        ? ` · 失败${item.spec.last_run_error ? `：${item.spec.last_run_error}` : ""}`
+                        : item.spec.last_run_status === "ok" ? " · 成功" : ""}
+                      {item.spec.retry_after ? ` · 将于 ${item.spec.retry_after.replace("T", " ")} 后重试` : ""}
+                    </p>
+                  )}
                   {item.spec.last_summary && (
                     <p className="text-xs leading-relaxed text-[var(--ou-text-tertiary)]">
                       最近一次结果：{item.spec.last_summary}

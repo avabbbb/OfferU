@@ -14,6 +14,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { liteToken } from "./liteSession";
 import { parseAgentAttachment, type AgentAttachment } from "./agentAttachments";
 import type { AgentInputAnswerBody, AgentInputAnswerResult, AgentPermissionMode } from "./agentAsk";
+import type { SyncConflictItem, SyncCorsDiagnosis } from "@offeru/sync";
 export interface AgentContextRequest {
   scope: string;
   route: string;
@@ -1373,6 +1374,17 @@ export const careerOsApi = {
       body: JSON.stringify({ markdown }),
     }),
   schedules: () => request<{ schedules: CareerScheduleView[] }>("/api/agent/schedules"),
+  catchUpSchedules: () =>
+    request<{
+      now: string;
+      executed: Array<{ schedule_id: number; title: string; action_kind: string; summary: string; change_id: number | null; next_run_at: string }>;
+      skipped: Array<{ schedule_id: number; title: string; reason: string }>;
+    }>("/api/agent/schedules/catch-up", { method: "POST", body: JSON.stringify({}) }),
+  unifiedSkills: () => request<{ skills: UnifiedSkillView[]; total: number }>("/api/agent/skills/unified"),
+  resolveSyncConflict: (uid: string, choice: "local" | "remote") =>
+    request<unknown>("/api/sync/conflicts/resolve", { method: "POST", body: JSON.stringify({ uid, choice }) }),
+  diagnoseSyncCors: (input: { endpoint?: string; bucket?: string; origin?: string; region?: string; prefix?: string; pathStyle?: boolean }) =>
+    request<SyncCorsDiagnosis>("/api/sync/diagnose-cors", { method: "POST", body: JSON.stringify(input) }),
   createSchedule: (payload: {
     id?: number;
     title?: string;
@@ -1651,7 +1663,8 @@ export interface InfraTelemetryView {
     undoable_changes_count: number;
   };
   kv_cache: {
-    prefix_hit_rate_pct: number;
+    measured?: boolean;
+    prefix_hit_rate_pct: number | null;
     system_prefix_immutable: boolean;
     cache_aware_clears: number;
     tokens_saved: number;
@@ -1676,7 +1689,7 @@ export interface InfraTelemetryView {
     verified_skills: number;
     feedback_count: number;
     noise_rejection_pct: number;
-    best_factuality_score: number;
+    best_factuality_score: number | null;
   };
   protocols: {
     ag_ui_version: string;
@@ -1737,10 +1750,35 @@ export interface CareerScheduleView {
     last_run_at: string | null;
     next_run_at: string;
     last_summary: string | null;
+    last_run_status?: "ok" | "failed" | null;
+    last_run_error?: string | null;
+    consecutive_failures?: number;
+    retry_after?: string | null;
   };
   created_at: string;
   updated_at: string;
 }
+
+export interface UnifiedSkillView {
+  id: string;
+  source: "skill" | "user_skill";
+  doc_id: number;
+  title: string;
+  description: string;
+  body: string;
+  version: string;
+  status: "draft" | "verified" | "active" | "rolled_back" | "disabled";
+  enabled: boolean;
+  applies_to: string[];
+  match: { company: string[]; role: string[] };
+  keywords: string[];
+  when: string;
+  updated_at: string;
+  factuality_score: number | null;
+}
+
+export type SyncConflictView = SyncConflictItem;
+export type { SyncCorsDiagnosis };
 
 export interface InboxEvidenceView {
   message_id: string | null;
