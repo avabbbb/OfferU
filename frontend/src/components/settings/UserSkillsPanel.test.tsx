@@ -4,6 +4,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { SWRConfig } from "swr";
 import type { ReactNode } from "react";
 
+const apiMock = vi.hoisted(() => ({ unifiedSkills: vi.fn() }));
+vi.mock("@/lib/api", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/api")>();
+  return { ...real, careerOsApi: { ...real.careerOsApi, unifiedSkills: apiMock.unifiedSkills } };
+});
+
 vi.mock("@/lib/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/core")>()),
   tool: vi.fn(),
@@ -26,6 +32,26 @@ const EXAMPLE = { example_id: "bytedance-interview", name: "字节跳动面试�
 const wrap = (node: ReactNode) => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>{node}</SWRConfig>);
 
 function mockReads(skills = [PM]) {
+  apiMock.unifiedSkills.mockResolvedValue({
+    skills: skills.map((skill) => ({
+      id: `user_skill:${skill.id}`,
+      source: "user_skill",
+      doc_id: skill.id,
+      title: skill.name,
+      description: skill.description,
+      body: skill.body,
+      version: skill.version,
+      status: skill.enabled ? "active" : "disabled",
+      enabled: skill.enabled,
+      applies_to: skill.applies_to,
+      match: skill.match,
+      keywords: [],
+      when: "",
+      updated_at: skill.updated_at,
+      factuality_score: null,
+    })),
+    total: skills.length,
+  });
   read.mockImplementation(async (_name: string, args?: Record<string, unknown>) => {
     if (args?.action === "list") return { skills, steps: [] } as never;
     if (args?.action === "examples") return { examples: [EXAMPLE] } as never;
