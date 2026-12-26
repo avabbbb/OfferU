@@ -210,6 +210,47 @@ describe("a) multi-industry JD diff keeps role-specific hunks, clean metrics and
       expect(hunk.jd_keywords_hit).not.toContain(null);
     }
   });
+
+  it("multi-sentence memory focuses the bullet-relevant clause without method aside, and a sibling bullet can use another clause of the same memory", async () => {
+    const store = newStore();
+    const t = ctx();
+    await saveRecord(store, { type: "profile", data: { name: "陈测试" } }, t);
+    await saveRecord(store, {
+      type: "memory",
+      data: {
+        kind: "experience", title: "星云科技 · AI产品实习生", confirmed: true,
+        body: "参与直播活动运营，场均观看人数 460，满意度 4.6/5.0，点击率提升 18%，使用 BM25 + 向量检索整理知识库。协助优化 API 接口文档与测试流程。",
+      },
+    }, t);
+    const job = (await saveRecord(store, {
+      type: "job",
+      data: { company: "字节跳动", title: "AI产品经理实习生", jd: "负责 AI 产品需求分析、PRD 撰写与指标分析，提升点击率（CTR）和用户满意度，熟悉知识库与 RAG 评测、A/B 测试。" },
+    }, t)).record;
+    const doc = (await saveRecord(store, {
+      type: "doc",
+      data: {
+        kind: "resume", title: "主简历",
+        resume: {
+          version: 1, basics: { name: "陈测试", contacts: [] },
+          sections: [{
+            id: "intern", type: "internship", title: "实习经历", items: [{
+              id: "i1", title: "星云科技", subtitle: "AI产品实习生", date: "", location: "", text: "",
+              bullets: [
+                "参与了部分直播活动运营赋能工作，协助整理观看数据与复盘。",
+                "参与优化后台接口文档与测试验收工作，配合研发推进联调。",
+              ],
+            }],
+          }],
+        },
+      },
+    }, t)).record;
+    const preview = await buildGroundedResumeDiff(store, { docId: doc.id, jobId: job.id });
+    const after = preview.hunks.map((h) => h.after_text);
+    expect(after).toContain("参与直播活动运营，场均观看人数 460，满意度 4.6/5.0，点击率提升 18%。");
+    expect(after).toContain("协助优化 API 接口文档与测试流程。");
+    expect(JSON.stringify(preview.hunks)).not.toContain("BM25 +");
+    expect(JSON.stringify(preview.hunks)).not.toContain("[null]");
+  });
 });
 
 // ---------------------------------------------------------------------------

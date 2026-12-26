@@ -363,24 +363,57 @@ function shortQuote(text: string, limit = 120): string {
  * Extract the single best-matching concise clause from a potentially multi-bullet career memory
  * so a 5-bullet experience record never dumps all 5 lines into one resume bullet.
  */
+/** 去掉句尾紧跟的「使用 / 采用 / 借助…」工具方法旁白（无量化结果时），让改写要点只保留可核对的结果句。 */
+function trimMethodAside(sentence: string): string {
+  const trimmed = sentence.trim();
+  const match = /^(.*?)([。！？；]?)$/u.exec(trimmed);
+  const body = match?.[1] ?? trimmed;
+  const ending = match?.[2] ?? "";
+  const clauses = body.split(/[，,]/).map((part) => part.trim()).filter(Boolean);
+  if (clauses.length <= 1) return trimmed;
+  while (clauses.length > 1) {
+    const last = clauses[clauses.length - 1];
+    if (/^(?:使用|采用|借助|利用)/u.test(last) && extractMetrics(last).length === 0) clauses.pop();
+    else break;
+  }
+  return `${clauses.join("，")}${ending}`;
+}
+
+/**
+ * Extract the single best-matching concise clause from a potentially multi-bullet career memory
+ * so a 5-bullet experience record never dumps all 5 lines into one resume bullet.
+ * 多行记忆先挑最匹配的一行；同一行里的多句再按「与原句重合度 + JD 相关 + 含真实指标」挑一句，避免整段照搬。
+ */
 function pickBestMemoryClause(memBody: string, beforeText: string, jdText: string): string {
   const rawLines = memBody
     .split(/\r?\n+/)
     .map((line) => line.replace(/^\s*(?:[-*•+]|\d+[.)、])\s*/, "").trim())
     .filter((line) => line.length >= 6);
-  if (rawLines.length <= 1) {
-    return (rawLines[0] ?? memBody).replace(/\s+/g, " ").trim();
-  }
-  let best = rawLines[0];
-  let bestScore = -1;
+  if (!rawLines.length) return memBody.replace(/\s+/g, " ").trim();
+  const score = (unit: string) =>
+    overlapScore(beforeText, unit) * 3 + overlapScore(jdText, unit) + (extractMetrics(unit).length > 0 ? 2 : 0);
+  let bestLine = rawLines[0];
+  let bestLineScore = -1;
   for (const line of rawLines) {
-    const score = overlapScore(beforeText, line) * 3 + overlapScore(jdText, line) + (extractMetrics(line).length > 0 ? 2 : 0);
-    if (score > bestScore) {
-      bestScore = score;
-      best = line;
+    const lineScore = score(line);
+    if (lineScore > bestLineScore) {
+      bestLineScore = lineScore;
+      bestLine = line;
     }
   }
-  return best;
+  const normalizedLine = bestLine.replace(/\s+/g, " ").trim();
+  const sentences = (normalizedLine.match(/[^。！？；]+[。！？；]?/gu) ?? [normalizedLine]).map((s) => s.trim()).filter(Boolean);
+  if (sentences.length <= 1) return trimMethodAside(normalizedLine);
+  let bestSentence = sentences[0];
+  let bestSentenceScore = -1;
+  for (const sentence of sentences) {
+    const sentenceScore = score(sentence);
+    if (sentenceScore > bestSentenceScore) {
+      bestSentenceScore = sentenceScore;
+      bestSentence = sentence;
+    }
+  }
+  return trimMethodAside(bestSentence);
 }
 
 /**
@@ -512,16 +545,11 @@ export async function buildGroundedResumeDiff(
         }
         // 找不到和这条要点、这段经历有重叠的记忆就不引用任何记忆：绝不拿别的经历的数字来顶。
 
-        // Determine matching JD skills (prioritize bullet + matched memory terms)
-        const combinedCtx = `${beforeText} ${bestMem ? `${String(bestMem.title ?? "")} ${String(bestMem.body ?? "")}` : itemContext}`;
-        const matchedSkills = jdCatalog.filter((c) => c.pattern.test(combinedCtx)).map((c) => c.name);
-        const topSkill = matchedSkills[0] ?? null;
-
         let afterText = beforeText;
         const citations: ProvenanceCitation[] = [];
         let quadrant: ResumeDiffHunk["quadrant"] = "partial_match";
         let quadrantLabel = "对齐 JD + 强化结果";
-        let whyChanged = `对齐「${company} · ${roleTitle}」核心诉求${topSkill ? `（${topSkill}）` : ""}，去除空泛描述并突出可验证成果。`;
+        let whyChanged = "";
         let scoreGain = 5;
 
         if (bestMem) {
@@ -546,11 +574,15 @@ export async function buildGroundedResumeDiff(
           // 不给要点加「**JD 能力名**：」前缀：那是 JD 目录里的词，不是用户做过的事（2026-12-14 评测：「评测基准与零编造质量门控：」）。
           const candidateFull = cleanedMem;
 
+          const clauseOverlap = overlapScore(beforeText, cleanedMem);
           if (
-            !alreadyUsedMem
-            && cleanedMem
+            cleanedMem
             && !usedAfterTexts.has(candidateFull)
-            && (missingMetrics.length > 0 || uniqueFluff.length > 0 || beforeText.length < cleanedMem.length * 0.7)
+            && (
+              (!alreadyUsedMem && (missingMetrics.length > 0 || uniqueFluff.length > 0 || beforeText.length < cleanedMem.length * 0.7))
+              // 同一条经历的另一句若和这条要点的原句高度重合（例如技术细节句），也允许各自成为独立候选，不重复同一句。
+              || (alreadyUsedMem && clauseOverlap >= 3)
+            )
           ) {
             // Craft grounded, sharp bullet strictly from confirmed memory text — ZERO invented numbers!
             afterText = candidateFull;
@@ -606,6 +638,14 @@ export async function buildGroundedResumeDiff(
         if (gate.block.length) {
           blockedClaims += 1;
           continue;
+        }
+
+        // 按真正要写进简历的句子（原句 + 改写）判断 JD 能力命中，不把同一段记忆里别的句子或经历抬头里的领域词算成命中。
+        const combinedCtx = `${beforeText} ${afterText}`;
+        const matchedSkills = jdCatalog.filter((c) => c.pattern.test(combinedCtx)).map((c) => c.name);
+        const topSkill = matchedSkills[0] ?? null;
+        if (!whyChanged) {
+          whyChanged = `对齐「${company} · ${roleTitle}」核心诉求${topSkill ? `（${topSkill}）` : ""}，去除空泛描述并突出可验证成果。`;
         }
 
         const relevance = overlapScore(jdText, combinedCtx) + overlapScore(jdText, afterText) * 0.5 + matchedSkills.length * 6;
