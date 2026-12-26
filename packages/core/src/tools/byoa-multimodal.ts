@@ -471,18 +471,21 @@ export async function measureResumePageTool(deps: ToolDeps, args: Json): Promise
     }
   }
   estMm += textLines * lineHeightMm;
-  const heuristicPages = Number((estMm / usableHeightMm).toFixed(2));
+  const rawHeuristic = estMm / usableHeightMm;
+  const heuristicPages = Number.isFinite(rawHeuristic) && rawHeuristic > 0 ? Number(rawHeuristic.toFixed(2)) : 1;
 
   let exactPages: number | null = null;
   if (deps.measure) {
     try {
-      exactPages = await deps.measure(html);
+      const measured = await deps.measure(html);
+      if (typeof measured === "number" && Number.isFinite(measured) && measured > 0) exactPages = measured;
     } catch {
       exactPages = null;
     }
   }
 
-  const pages = exactPages ?? heuristicPages;
+  const rawPages = exactPages ?? heuristicPages;
+  const pages = Number.isFinite(rawPages) && rawPages > 0 ? rawPages : 1;
   const fillRatio = Number(Math.min(2, pages).toFixed(2));
   const overflowRisk: "fit" | "tight" | "overflow" =
     pages > 1.02 ? "overflow" : pages >= 0.92 ? "tight" : "fit";

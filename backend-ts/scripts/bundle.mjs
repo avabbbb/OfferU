@@ -2,7 +2,7 @@
 // and the lite package run without tsx, npm or a source checkout:
 //   <out>/server.mjs   HTTP companion (desktop sidecar entry; listens on OFFERU_PORT)
 //   <out>/cli.mjs      offeru CLI: tool / recipe / serve / start / doctor (the Skill's <offeru> command)
-//   <out>/assets/school_logos, <out>/skill/SKILL.md
+//   <out>/assets/school_logos, <out>/assets/fonts, <out>/skill/SKILL.md
 //   <out>/node_modules/playwright-core   (optional dependency, loaded with a dynamic import for PDF export)
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -32,6 +32,7 @@ export async function bundleCompanion(out) {
     logLevel: "warning",
   });
   cpSync(join(backendTs, "assets/school_logos"), join(out, "assets/school_logos"), { recursive: true });
+  cpSync(join(backendTs, "assets/fonts"), join(out, "assets/fonts"), { recursive: true });
   cpSync(join(backendTs, "skill/SKILL.md"), join(out, "skill/SKILL.md"));
   const playwright = join(backendTs, "node_modules/playwright-core");
   // Docs are not needed at runtime (and the Agent-skill markdown in it carries sample e-mail addresses).

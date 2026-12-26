@@ -85,6 +85,7 @@ export async function exportResumePdfTool(deps: ToolDeps, args: Args): Promise<J
   const doc = await deps.store.get("doc", id);
   if (!doc || doc.kind !== "resume") throw new CoreError(`简历 #${id} 不存在`, "not_found");
   if (!deps.exportResumePdf) throw new CoreError(NO_PDF, "unsupported");
-  const { path } = await deps.exportResumePdf(id, "");
+  const name = typeof args.name === "string" ? args.name.trim() : "";
+  const { path } = await deps.exportResumePdf(id, name);
   return { doc_id: id, job_id: doc.job_id ?? null, path };
 }

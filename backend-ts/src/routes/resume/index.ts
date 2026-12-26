@@ -4,6 +4,7 @@ import {
   checkStyle,
   CoreError,
   figuresFor,
+  LEGACY_TEMPLATE,
   nowIso,
   normalizeResume,
   renderResumeHtml,
@@ -11,6 +12,7 @@ import {
   resumeDocHtml,
   resumeFileName,
   resumeFromMarkdown,
+  RESUME_TEMPLATE,
   parseSkillOverride,
   runTailor,
   commitTailor,
@@ -117,9 +119,12 @@ function impactBody(raw: unknown): { answers: Array<{ old: string; question: str
 }
 
 export function registerResume(app: Hono<AppEnv>): void {
-  // The live editor styles the page with the same CSS the PDF is printed with. Unknown names fall back to classic.
+  // The live editor styles the page with the same CSS the PDF is printed with. Unknown names are 400; templateCss itself still falls back to classic.
   app.get("/api/resume/templates/:file{.+\\.css}", (c) => {
     const template = c.req.param("file").slice(0, -4);
+    if (!(template in RESUME_TEMPLATE) && !(template in LEGACY_TEMPLATE)) {
+      throw new CoreError(`未知模板：${template}；可用：${Object.keys(RESUME_TEMPLATE).join(", ")}`);
+    }
     return c.body(templateCss(template), 200, { "Content-Type": "text/css; charset=utf-8" });
   });
 

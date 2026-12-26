@@ -33,8 +33,10 @@ export const STYLE_KEYS = [
 ] as const;
 const SIDES: MarginSide[] = ["top", "right", "bottom", "left"];
 
+// 导出 PDF 时伴侣注入内置 Noto Sans SC 子集（OFL 1.1）；网页预览/打印找不到时按系统字体回退。
+// 只给 sans 接内置黑体；serif（kami 默认）和 kai 保持系统宋体/楷体。
 export const FONTS: Record<ResumeFont, string> = {
-  sans: '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif',
+  sans: '"OfferU Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif',
   serif: '"Source Han Serif SC", "Noto Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", "SimSun", Georgia, serif',
   kai: '"Kaiti SC", "STKaiti", "KaiTi", "Noto Serif SC", serif',
 };
@@ -141,9 +143,9 @@ export function styleVars(style: ResumeStyle): string {
   if (style.photoShape === "rounded") overrides.push(`.resume.ou-photo-rounded .photo { border-radius: 2mm; }`);
   if (style.photoShape === "circle") overrides.push(`.resume.ou-photo-circle .photo { border-radius: 50%; object-fit: cover; height: ${style.photoWidth ?? 25}mm; }`);
   if (style.linkStyle === "pill") {
-    overrides.push(`.resume.ou-link-pill a { display: inline-flex; align-items: center; padding: 0.25mm 1.8mm; margin: 0 0.5mm; border-radius: 1.1mm; background: #edf4ff; color: #2563eb; border: 0.22mm solid #d0e2ff; font-size: 0.88em; font-weight: 500; line-height: 1.32; text-decoration: none; white-space: nowrap; vertical-align: baseline; }`);
+    overrides.push(`.resume.ou-link-pill a { display: inline-flex; align-items: center; padding: 0.25mm 1.8mm; margin: 0 0.5mm; border-radius: 1.1mm; background: #edf4ff; color: #2563eb; border: 0.22mm solid #d0e2ff; font-size: 0.88em; font-weight: 500; line-height: 1.32; text-decoration: none; white-space: normal; overflow-wrap: anywhere; word-break: break-word; max-width: 100%; vertical-align: baseline; }`);
   } else if (style.linkStyle === "underline") {
-    overrides.push(`.resume.ou-link-underline a { color: #2563eb; text-decoration: underline; text-underline-offset: 1.5px; white-space: nowrap; }`);
+    overrides.push(`.resume.ou-link-underline a { color: #2563eb; text-decoration: underline; text-underline-offset: 1.5px; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }`);
   } else if (style.linkStyle === "plain") {
     overrides.push(`.resume.ou-link-plain a { color: inherit; text-decoration: none; background: transparent; border: 0; padding: 0; margin: 0; }`);
   }

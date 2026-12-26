@@ -29,6 +29,13 @@ const TYPE_WORDS: Array<[SectionType, string[]]> = [
 ];
 export const TARGET_PREFIX = "求职意向：";
 const TARGET_RE = /^(?:求职意向|意向岗位|求职方向)\s*[：:]\s*/u;
+
+/** 去掉求职意向开头重复的「求职意向：」/「意向岗位：」等前缀，保留正文。 */
+export function stripTargetPrefix(value: string): string {
+  let out = value.trim();
+  while (TARGET_RE.test(out)) out = out.replace(TARGET_RE, "").trim();
+  return out;
+}
 const CONTACT_SPLIT = /\s*(?:·|\||｜)\s*/u;
 const ROW_SPLIT = /\s*(?:\||｜)\s*/u;
 const LABELED = /^([^：:\s]{1,8})\s*[：:]\s*(.+)$/u;
@@ -160,7 +167,7 @@ export function resumeFromMarkdown(body: string): Resume {
     const joined = para.join("\n");
     para.length = 0;
     if (section === null) {
-      if (TARGET_RE.test(joined)) target = joined.replace(TARGET_RE, "").trim();
+      if (TARGET_RE.test(joined)) target = stripTargetPrefix(joined);
       else if (!contacts.length) contacts = joined.split("\n").flatMap((line) => line.split(CONTACT_SPLIT)).filter(Boolean);
       else target = target || joined;
       return;
@@ -213,7 +220,8 @@ export function resumeToMarkdown(input: unknown): string {
   const out = [`# ${oneLine(basics.name)}`.replace(/\s+$/u, "")];
   const contacts = basics.contacts.filter((c) => c.value.trim()).map((c) => oneLine(contactText(c)));
   if (contacts.length) out.push("", contacts.join(" · "));
-  if (basics.target.trim()) out.push("", TARGET_PREFIX + oneLine(basics.target));
+  const target = stripTargetPrefix(basics.target);
+  if (target) out.push("", TARGET_PREFIX + oneLine(target));
   for (const sec of resume.sections) {
     if (sec.hidden) continue;
     out.push("", `## ${oneLine(sec.title) || "未命名"}`);
