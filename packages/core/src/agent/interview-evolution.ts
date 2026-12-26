@@ -236,7 +236,7 @@ function reportSection(body: string, title: string): string[] {
 
 /** 学历 / 资格 / 到岗时间这类门槛行：不是面试考题，除非同一条还写了具体交付动作。 */
 const ELIGIBILITY_LINE = /(?:本科|硕士|博士|大专|统招|985|211|学历|应届|毕业时间|实习时长|每周.*天|到岗|全职|任职资格|基本要求|加分项|英语四六级|CET-?[46])/i;
-const CONCRETE_DELIVERY_VERB = /负责|主导|牵头|搭建|构建|设计并|实现|上线|交付|产出|编写|维护|从\s*0\s*到\s*1/;
+const CONCRETE_DELIVERY_VERB = /主导|牵头|搭建|构建|设计并|实现|上线|交付|产出|编写|维护|从\s*0\s*到\s*1/;
 export function isEligibilityRequirementLine(line: string): boolean {
   return ELIGIBILITY_LINE.test(line) && !CONCRETE_DELIVERY_VERB.test(line);
 }
@@ -351,16 +351,16 @@ function questionEvidence(
       }
     }
     if (ids.length < 2) {
-      const tokens = domainTokens([question, evidenceJd].filter(Boolean).join("\n"));
+      const questionTokens = domainTokens(question);
       const ranked = facts
         .filter((m) => m.kind !== "education" && !ids.includes(m.id))
         .map((m) => {
           const factGrams = grams(`${String(m.title ?? "")}\n${String(m.body ?? "")}`);
           let hits = 0;
-          for (const token of tokens) if (factGrams.has(token)) hits += 1;
+          for (const token of questionTokens) if (factGrams.has(token)) hits += 1;
           return { id: m.id, hits };
         })
-        .filter((x) => x.hits >= 2 && x.hits / Math.max(1, tokens.size) >= 0.15)
+        .filter((x) => x.hits >= 2 && x.hits / Math.max(1, questionTokens.size) >= 0.15)
         .sort((a, b) => b.hits - a.hits || b.id - a.id);
       for (const x of ranked) {
         if (ids.length >= 2) break;
@@ -704,7 +704,7 @@ export function trimTaskAtSentence(text: string, maxLen = 120): string {
   if (cut >= Math.floor(maxLen * 0.35)) return clean.slice(0, cut).trim();
   const clause = Math.max(window.lastIndexOf("，"), window.lastIndexOf(", "), window.lastIndexOf("、"));
   if (clause >= Math.floor(maxLen * 0.4)) return `${clean.slice(0, clause).trim()}…`;
-  return `${window.trim()}…`;
+  return `${clean.slice(0, Math.max(1, maxLen - 1)).trim()}…`;
 }
 
 function candidateDraftTokens(text: string): Set<string> {
@@ -739,9 +739,9 @@ function isDuplicateCandidateDraft(memories: readonly StoredRecord[], title: str
 }
 
 /**
- * Explicit user confirmation gate: promotes an unconfirmed debrief candidate memory into
- * a confirmed global Profile fact (only USER_ACTOR allowed — enforces 0 practice-answer pollution).
- * The debrief audit suffix is stripped on confirmation so confirmed facts read cleanly.
+ * Explicit user confirmation gate: marks an unconfirmed debrief candidate memory as a
+ * confirmed fact (only USER_ACTOR allowed — enforces 0 practice-answer pollution), keeping
+ * its existing job scope; the debrief audit suffix is stripped so confirmed facts read cleanly.
  */
 export async function confirmCandidateFactMemory(
   store: CoreStore,

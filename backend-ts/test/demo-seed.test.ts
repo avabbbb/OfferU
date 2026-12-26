@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { listBankQuestions, listReviews } from "@offeru/core";
+
 import { checkDemoDir, seedDemo } from "../scripts/demo-seed";
 import { SqliteCoreStore } from "../src/store";
 
@@ -42,6 +44,9 @@ describe("demo:seed", () => {
       const reviewDoc = docs.find((doc) => doc.kind === "review");
       expect(reviewDoc).toBeTruthy();
       expect(reviewDoc!.outcome).toBe("passed");
+      const bank = await listBankQuestions(store, { company: "阿里巴巴（演示种子）" });
+      expect(bank.length).toBeGreaterThanOrEqual(3);
+      expect((await listReviews(store)).items.some((item) => item.outcome === "passed")).toBe(true);
     } finally {
       store.close();
     }

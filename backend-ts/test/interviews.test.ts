@@ -163,6 +163,17 @@ describe("/api/interviews (routes/interviews.py) with the configured model", () 
     expect(focus.status).toBe(501);
     expect(focus.body.detail).toContain("POST /api/agent/role-intelligence/run");
     expect(focus.body.detail).toContain("POST /api/agent/jobs/:id/interview-prep");
+
+    // The replacement routes named in the 501 notices must actually exist (not generic 404 Not Found).
+    const runAlias = await call("POST", "/api/agent/role-intelligence/run", { job_id: 999999 });
+    expect(runAlias.status).toBe(404);
+    expect(String(runAlias.body.detail)).toContain("岗位");
+    const prepGet = await call("GET", "/api/agent/jobs/999999/interview-prep");
+    expect(prepGet.status).toBe(404);
+    expect(String(prepGet.body.detail)).toContain("岗位");
+    const prepPost = await call("POST", "/api/agent/jobs/999999/interview-prep");
+    expect(prepPost.status).toBe(404);
+    expect(String(prepPost.body.detail)).toContain("岗位");
   });
 
   it("low content score (17.8) on a long perfunctory answer still triggers unified adaptive_follow_up", async () => {
