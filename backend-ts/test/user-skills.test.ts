@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   enforceSkillFactGate,
   exampleSkills,
+  listUnifiedSkills,
   parseSkillMarkdown,
   runTailor,
   selectSkills,
@@ -419,5 +420,56 @@ describe("user skills: user_skills tool and the enable gate", () => {
     // 4) 不涉及启用的撤销照常：Agent 建的停用草稿，Agent 可以撤销（删掉草稿）
     const draft = (await callTool("user_skills", { action: "save", markdown: EVIL_SKILL }, store, "Agent")) as Any;
     await expect(callTool("undo", { change_id: draft.change_id }, store, "Agent")).resolves.toMatchObject({ undone: draft.change_id });
+  });
+});
+
+describe("user skills: unified skill projection", () => {
+  it("listUnifiedSkills projects both rsi skill docs and user_skill docs into one canonical list", async () => {
+    const store = openStore();
+    const pm = await addSkill(store, PM_SKILL);
+    await addSkill(store, GENERIC_SKILL.replace("name: 通用简历", "name: 已停用简历"));
+    const second = ((await callTool("user_skills", { action: "list" }, store, "你")) as Any).skills.find((s: Any) => s.name === "已停用简历");
+    await callTool("user_skills", { action: "set_enabled", id: second.id, enabled: false }, store, "你");
+    const distilled = await save(store, "doc", {
+      kind: "skill",
+      title: "评测事实专长",
+      body: "引用真实证据，不编造数字。",
+      skill_spec: {
+        skill_id: "eval_fact_v1",
+        when: "定制简历与评估岗位时",
+        keywords: ["事实", "评测"],
+        example: "评估这个岗位",
+        version: 3,
+        status: "active",
+        source_feedback_ids: [],
+        failure_attributions: [],
+        feedback_quotes: [],
+        eval_report: { rubric_vector: { factuality: 96, jd_alignment: 88 } },
+      },
+    });
+    const unified = await listUnifiedSkills(store);
+    expect(unified).toHaveLength(3);
+    const userItem = unified.find((item) => item.doc_id === pm.id && item.source === "user_skill")!;
+    expect(userItem).toMatchObject({
+      source: "user_skill",
+      title: "PM 简历撰写",
+      enabled: true,
+      status: "active",
+      version: "2",
+      factuality_score: null,
+    });
+    expect(userItem.applies_to).toEqual(["tailor_resume", "apply_answer"]);
+    expect(userItem.match.role).toEqual(["产品经理", "产品运营"]);
+    expect(unified.find((item) => item.doc_id === second.id)).toMatchObject({ status: "disabled", enabled: false });
+    const rsiItem = unified.find((item) => item.source === "skill" && item.doc_id === distilled.id)!;
+    expect(rsiItem).toMatchObject({
+      title: "评测事实专长",
+      enabled: true,
+      status: "active",
+      version: "3",
+      factuality_score: 96,
+    });
+    expect(rsiItem.keywords).toEqual(["事实", "评测"]);
+    expect(rsiItem.when).toBe("定制简历与评估岗位时");
   });
 });

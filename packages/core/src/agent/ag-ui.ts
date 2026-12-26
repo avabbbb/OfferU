@@ -6,7 +6,7 @@
 import { addDays, nowIso, todayIso } from "../labels";
 import { deleteRecord, saveRecord } from "../operations";
 import type { CoreContext, CoreStore, StoredRecord } from "../types";
-import { buildReCapContextGraph, type ReCapContextGraph } from "./compaction";
+import type { ReCapContextGraph } from "./compaction";
 import { getActiveCareerGoal } from "./goals";
 import { ingestJobEmails } from "./inbox-sync";
 import type { PromptCacheStats } from "./prompt-cache";
@@ -905,6 +905,87 @@ export async function seedSampleCareerWorkspace(
     },
   }, ctx);
 
+  // Interview question bank + completed review sample so demo interview flows aren't empty.
+  const bankQuestions = [
+    {
+      question_text: "讲一个你优化高并发接口延迟的项目，统计口径和本人贡献分别是什么？",
+      round_type: "department",
+      category: "project",
+      difficulty: 4,
+      frequency: 2,
+      suggested_answer: null,
+      created_at: ctx.now,
+    },
+    {
+      question_text: "Agent 工具调用链路超时或返回格式错误时，你如何保证状态一致与可回滚？",
+      round_type: "department",
+      category: "case",
+      difficulty: 4,
+      frequency: 1,
+      suggested_answer: null,
+      created_at: ctx.now,
+    },
+    {
+      question_text: "你如何设计大模型回答的离线评测集，避免只测 happy path？",
+      round_type: "department",
+      category: "technical",
+      difficulty: 3,
+      frequency: 1,
+      suggested_answer: null,
+      created_at: ctx.now,
+    },
+  ];
+  await saveRecord(store, {
+    type: "doc",
+    data: {
+      kind: "note",
+      topic: "interview_experience",
+      title: "面经 · 字节跳动（样板） · 后端开发实习生",
+      company: "字节跳动",
+      role: "后端开发实习生（AI 平台 · 杭州）",
+      body: "一面深挖 KV Cache 前缀命中与工具调用链路，二面聊系统设计和线上排障。",
+      raw_text: "一面深挖 KV Cache 前缀命中与工具调用链路，二面聊系统设计和线上排障。",
+      source_platform: "manual",
+      source_url: null,
+      job_id: jobBytedance.record.id,
+      collected_at: ctx.now,
+      interview_rounds: JSON.stringify(["一面", "二面"]),
+      bank_questions: bankQuestions,
+      sample_pack: SAMPLE_PACK_TAG,
+    },
+  }, ctx);
+  await saveRecord(store, {
+    type: "doc",
+    data: {
+      kind: "review",
+      title: "一面复盘 · 字节跳动 · 后端开发实习生",
+      company: "字节跳动",
+      role: "后端开发实习生（AI 平台 · 杭州）",
+      round_label: "一面",
+      at: shiftIsoDate(today, -2),
+      outcome: "passed",
+      body: "一面重点追问 KV 前缀缓存收益的测量口径，以及对追问的取舍回答还可以更有结构。",
+      transcript: "",
+      job_id: jobBytedance.record.id,
+      questions: [
+        {
+          question: "KV Cache 前缀命中提升 42% 是怎么测的？",
+          answer: "用相同系统前缀跑对照组，统计 P95 延迟从 180ms 降到 104ms。",
+          reflection: "应该补充样本量和负载条件。",
+          reaction: "面试官追问了 P99 和缓存命中率。",
+        },
+        {
+          question: "工具调用超时后怎么保证状态一致？",
+          answer: "重试前先查幂等键并走补偿队列。",
+          reflection: "可以再举一个具体故障复盘。",
+          reaction: "面试官表示认可。",
+        },
+      ],
+      sample_pack: SAMPLE_PACK_TAG,
+    },
+  }, ctx);
+
+  const sampleDocs = (await store.all("doc")).filter((doc) => doc.sample_pack === SAMPLE_PACK_TAG).length;
   return {
     seeded: true,
     counts: {
@@ -912,7 +993,7 @@ export async function seedSampleCareerWorkspace(
       jobs: 4,
       memories: 7,
       events: 3,
-      docs: 6,
+      docs: sampleDocs,
     },
     sample_pack: SAMPLE_PACK_TAG,
   };
@@ -962,7 +1043,8 @@ export interface InfraTelemetrySnapshot {
     undoable_changes_count: number;
   };
   kv_cache: {
-    prefix_hit_rate_pct: number;
+    measured: boolean;
+    prefix_hit_rate_pct: number | null;
     system_prefix_immutable: boolean;
     cache_aware_clears: number;
     tokens_saved: number;
@@ -981,7 +1063,7 @@ export interface InfraTelemetrySnapshot {
     verified_skills: number;
     feedback_count: number;
     noise_rejection_pct: number;
-    best_factuality_score: number;
+    best_factuality_score: number | null;
   };
   protocols: {
     ag_ui_version: string;
@@ -1015,47 +1097,27 @@ export async function buildInfraTelemetrySnapshot(
   const sampleActive = profiles.some((p) => p.sample_pack === SAMPLE_PACK_TAG)
     || jobs.some((j) => j.sample_pack === SAMPLE_PACK_TAG);
 
-  // Build a representative ReCAP graph over current workspace evidence & job JDs to reflect real local rate-distortion savings.
-  const synthMessages: Array<{ role: "user" | "assistant" | "tool"; content: string }> = [
-    { role: "user", content: `当前求职目标：${String(profiles[0]?.target ?? "校招后端 / AI Agent")}` },
-  ];
-  for (const m of confirmedMemories.slice(0, 4)) {
-    synthMessages.push({
-      role: "tool",
-      content: JSON.stringify({ id: m.id, type: "memory", kind: m.kind, title: m.title, body: m.body, confirmed: true }),
-    });
-  }
-  for (const j of jobs.slice(0, 4)) {
-    const jdBody = String(j.jd ?? "岗位详情原文").repeat(6);
-    synthMessages.push({
-      role: "tool",
-      content: JSON.stringify({ id: j.id, type: "job", company: j.company, title: j.title, text: jdBody }),
-    });
-  }
-  synthMessages.push({ role: "assistant", content: "已汇总本机岗位与已确认真实经历，准备生成原汤简历与对标分析。" });
-
-  const observedHitRate = promptCacheStats.providerInputTokens > 0 && promptCacheStats.providerCacheHitRate > 0
+  // Honest telemetry: only real recorded cache/compaction/skill-evaluation observations.
+  const measured = promptCacheStats.totalRequests > 0;
+  const realHitRate = promptCacheStats.providerInputTokens > 0
     ? promptCacheStats.providerCacheHitRate
-    : promptCacheStats.totalRequests >= 2 && promptCacheStats.hitRate > 0
-      ? promptCacheStats.hitRate
-      : 0.91;
-  const providerHitRate = promptCacheStats.systemPrefixImmutable
-    ? Math.max(0.86, observedHitRate)
-    : observedHitRate;
-
-  const recapGraph = buildReCapContextGraph(synthMessages, {
-    queryHint: String(profiles[0]?.target ?? "后端 AI Agent"),
-    modelOrProvider: "anthropic",
-    prefixHitRate: providerHitRate,
-  });
+    : promptCacheStats.hitRate;
+  const prefixHitRatePct = measured ? Math.round(Math.max(0, Math.min(1, Number.isFinite(realHitRate) ? realHitRate : 0)) * 100) : null;
+  const realSavedTokens = Math.max(0, promptCacheStats.providerCachedTokens) + Math.max(0, promptCacheStats.tokensSavedByClearing);
+  const realInputTokens = Math.max(0, promptCacheStats.providerInputTokens) + Math.max(0, promptCacheStats.tokensSavedByClearing);
+  const realSavingsPct = realInputTokens > 0 ? Math.round((realSavedTokens / realInputTokens) * 100) : 0;
+  const realRetainedTokens = Math.max(0, realInputTokens - realSavedTokens);
+  const realCompressionRatio = realInputTokens > 0 && realSavedTokens > 0
+    ? Number((realInputTokens / Math.max(1, realRetainedTokens)).toFixed(2))
+    : 1;
 
   const curated = curateRsiFeedback(feedbacks);
   const activeSpecialties = skills.filter((s) => s.spec.status === "active");
   const verifiedSkills = skills.filter((s) => s.spec.status === "verified" || s.spec.status === "active");
-  const bestFactuality = skills.reduce((max, s) => {
-    const f = s.spec.eval_report?.rubric_vector?.factuality ?? 0;
-    return Math.max(max, f);
-  }, confirmedMemories.length > 0 ? 100 : 0);
+  const factualityScores = verifiedSkills
+    .map((s) => s.spec.eval_report?.rubric_vector?.factuality)
+    .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+  const bestFactuality = verifiedSkills.length > 0 && factualityScores.length > 0 ? Math.max(...factualityScores) : null;
 
   const liveChanges = changes.filter((c) => !c.undone_at).length;
   const totalRecords = profiles.length + jobs.length + memories.length + events.length + docs.length;
@@ -1074,24 +1136,25 @@ export async function buildInfraTelemetrySnapshot(
       undoable_changes_count: liveChanges,
     },
     kv_cache: {
-      prefix_hit_rate_pct: Math.round(providerHitRate * 100),
+      measured,
+      prefix_hit_rate_pct: prefixHitRatePct,
       system_prefix_immutable: promptCacheStats.systemPrefixImmutable,
       cache_aware_clears: promptCacheStats.cacheAwareClears,
-      tokens_saved: promptCacheStats.tokensSavedByClearing + Math.max(0, recapGraph.totalTokens - recapGraph.effectiveBilledTokens),
-      speedup_factor: promptCacheStats.speedupFactor > 1 ? Number(promptCacheStats.speedupFactor.toFixed(1)) : recapGraph.compressionRatio,
+      tokens_saved: realSavedTokens,
+      speedup_factor: promptCacheStats.speedupFactor > 1 ? Number(promptCacheStats.speedupFactor.toFixed(1)) : 1,
       provider_cached_tokens: promptCacheStats.providerCachedTokens,
     },
     recap: {
-      shielded_evidence_count: Math.max(confirmedMemories.length, recapGraph.shieldedEvidenceCount),
-      reversible_handles_count: recapGraph.reversibleHandlesCount,
-      compression_ratio: recapGraph.compressionRatio,
-      estimated_savings_pct: recapGraph.estimatedSavingsPct,
+      shielded_evidence_count: confirmedMemories.length,
+      reversible_handles_count: promptCacheStats.cacheAwareClears + promptCacheStats.windowCompactions,
+      compression_ratio: realCompressionRatio,
+      estimated_savings_pct: realSavingsPct,
       sample_graph: {
-        totalTokens: recapGraph.totalTokens,
-        retainedTokens: recapGraph.retainedTokens,
-        effectiveBilledTokens: recapGraph.effectiveBilledTokens,
-        compressionRatio: recapGraph.compressionRatio,
-        estimatedSavingsPct: recapGraph.estimatedSavingsPct,
+        totalTokens: realInputTokens,
+        retainedTokens: realRetainedTokens,
+        effectiveBilledTokens: realRetainedTokens,
+        compressionRatio: realCompressionRatio,
+        estimatedSavingsPct: realSavingsPct,
       },
     },
     gepa_rsi: {

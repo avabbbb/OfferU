@@ -469,3 +469,82 @@ export function enforceSkillFactGate(text: string, sources: string, keep = ""): 
   }
   return { text: out.join("\n"), removed };
 }
+
+// ---------- 统一技能视图（G10：把 rsi 的 skill 与 user_skill 投影为一份规范列表） ----------
+
+export interface UnifiedSkill {
+  id: string;
+  source: "skill" | "user_skill";
+  doc_id: number;
+  title: string;
+  description: string;
+  body: string;
+  version: string;
+  status: "draft" | "verified" | "active" | "rolled_back" | "disabled";
+  enabled: boolean;
+  applies_to: SkillStep[];
+  match: SkillMatch;
+  keywords: string[];
+  when: string;
+  updated_at: string;
+  factuality_score: number | null;
+}
+
+const DISTILLED_SKILL_STATUSES = new Set(["draft", "verified", "active", "rolled_back"]);
+
+function unifiedDistilledSkill(doc: StoredRecord): UnifiedSkill | null {
+  if (doc.kind !== "skill" || !doc.skill_spec || typeof doc.skill_spec !== "object") return null;
+  const raw = doc.skill_spec as Record<string, unknown>;
+  if (!raw.skill_id) return null;
+  const status = (DISTILLED_SKILL_STATUSES.has(String(raw.status)) ? String(raw.status) : "draft") as UnifiedSkill["status"];
+  const evalReport = raw.eval_report && typeof raw.eval_report === "object" ? raw.eval_report as Record<string, unknown> : null;
+  const rubric = evalReport?.rubric_vector && typeof evalReport.rubric_vector === "object"
+    ? evalReport.rubric_vector as Record<string, unknown>
+    : null;
+  const factuality = typeof rubric?.factuality === "number" && Number.isFinite(rubric.factuality) ? rubric.factuality : null;
+  const when = String(raw.when ?? "").trim();
+  return {
+    id: `skill:${doc.id}`,
+    source: "skill",
+    doc_id: doc.id,
+    title: String(doc.title ?? raw.skill_id).trim(),
+    description: when,
+    body: String(doc.body ?? "").trim(),
+    version: String(Math.max(1, Math.trunc(Number(raw.version) || 1))),
+    status,
+    enabled: status === "active",
+    applies_to: [],
+    match: { company: [], role: [] },
+    keywords: Array.isArray(raw.keywords) ? raw.keywords.map(String).filter(Boolean).slice(0, 12) : [],
+    when,
+    updated_at: doc.updated_at,
+    factuality_score: factuality,
+  };
+}
+
+export async function listUnifiedSkills(store: CoreStore): Promise<UnifiedSkill[]> {
+  const docs = await store.all("doc");
+  const users = docs.map(userSkillFromRecord).filter((skill): skill is UserSkill => Boolean(skill));
+  const distilled = docs.map(unifiedDistilledSkill).filter((skill): skill is UnifiedSkill => Boolean(skill));
+  const items: UnifiedSkill[] = [
+    ...users.map((skill): UnifiedSkill => ({
+      id: `user_skill:${skill.id}`,
+      source: "user_skill",
+      doc_id: skill.id,
+      title: skill.name,
+      description: skill.description,
+      body: skill.body,
+      version: skill.version,
+      status: skill.enabled ? "active" : "disabled",
+      enabled: skill.enabled,
+      applies_to: skill.applies_to,
+      match: skill.match,
+      keywords: [],
+      when: "",
+      updated_at: skill.updated_at,
+      factuality_score: null,
+    })),
+    ...distilled,
+  ];
+  return items.sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.doc_id - a.doc_id);
+}

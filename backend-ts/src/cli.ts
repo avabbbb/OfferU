@@ -184,7 +184,10 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
   }
   if (command === "doctor") {
     const includeByoa = takeSwitch(args, "--byoa");
-    const superAgents = includeByoa ? new NodeSuperAgentRuntime().listExecutors() : undefined;
+    const byoaRuntime = includeByoa ? new NodeSuperAgentRuntime() : null;
+    const superAgents = byoaRuntime
+      ? (byoaRuntime.probeExecutors ? await byoaRuntime.probeExecutors() : byoaRuntime.listExecutors())
+      : undefined;
     process.stdout.write(JSON.stringify({
       ok: true,
       service: "OfferU TS",
@@ -196,7 +199,9 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
         ? {
           byoa: {
             super_agents: superAgents,
-            failover_chain: superAgents.filter((item) => item.available).map((item) => item.id),
+            failover_chain: superAgents
+              .filter((item) => item.available && item.headless_supported !== false && item.auth_status !== "unauthenticated")
+              .map((item) => item.id),
           },
         }
         : {}),

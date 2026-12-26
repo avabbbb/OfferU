@@ -26,6 +26,7 @@ import {
   applyPermissionMode,
   DEFAULT_PERMISSION_MODE,
   isPermissionMode,
+  isReadOnlyCall,
   resolveRunPermissionMode,
   sandboxFromPermissionMode,
   type PermissionMode,
@@ -458,7 +459,7 @@ const REQUEST_USER_INPUT_DESCRIPTION = "向用户提出一个结构化问题（A
   + "互斥选项用 selection_mode=single（默认）；只有可同时成立的"
   + "选项才用 multiple。最可能的选项标 recommended=true。";
 
-const RUN_OPTION_KEYS = ["llm_config_id", "model", "reasoning_effort", "max_steps"] as const;
+const RUN_OPTION_KEYS = ["llm_config_id", "model", "reasoning_effort", "max_steps", "approval_mode"] as const;
 /** Routes send "" / 0 for "not chosen"; those never override what the Run started with. */
 const isSetOption = (value: unknown): boolean => value !== undefined && value !== null && value !== "" && value !== 0;
 
@@ -1039,6 +1040,7 @@ export class AgentHost {
           status: "configuring",
           permission_mode: permissionMode,
           sandbox: sandboxFromPermissionMode(permissionMode),
+          approval_mode: options.approval_mode ?? "auto",
           run_options: pickRunOptions(options),
         },
         run_id: input.requestedRunId,
@@ -1283,6 +1285,8 @@ export class AgentHost {
       };
       let announcedMode = permissionMode;
       const current = await state.loadRun(runId) || run;
+      const approvalMode = options.approval_mode
+        ?? (current.llm_runtime?.approval_mode === "ask" || current.llm_runtime?.approval_mode === "auto" ? current.llm_runtime.approval_mode : "auto");
       run = await state.saveRun({
         ...current,
         llm_runtime: {
@@ -1292,6 +1296,7 @@ export class AgentHost {
           session_id: runId,
           permission_mode: permissionMode,
           sandbox,
+          approval_mode: approvalMode,
           active_tools: activeToolNames as string[],
         },
       });
@@ -1363,10 +1368,13 @@ export class AgentHost {
           ? async (remainingCalls) => {
             const hookMode = activeRun.permissionMode;
             if (!remainingCalls.length || hookMode === "read_only") return { suspend: false };
+            const askMode = approvalMode === "ask";
+            const callNeedsApproval = (mode: PermissionMode, classified: Awaited<ReturnType<typeof classifyHighRisk>>, name: string, args: Record<string, unknown>) =>
+              needsApproval(mode, classified) || (askMode && !isReadOnlyCall(name, args));
             const first = remainingCalls[0];
             const firstArgs = isPlainObject(first.args) ? first.args : {};
             const firstClass = await classifyHighRisk(approvalStore, first.name, firstArgs);
-            if (!needsApproval(hookMode, firstClass)) return { suspend: false };
+            if (!callNeedsApproval(hookMode, firstClass, first.name, firstArgs)) return { suspend: false };
 
             const items: ApprovalCardItem[] = [];
             const batchCalls: ApprovalBatchCall[] = [];
@@ -1374,7 +1382,7 @@ export class AgentHost {
               const call = remainingCalls[index];
               const callArgs = isPlainObject(call.args) ? call.args : {};
               const classified = index === 0 ? firstClass : await classifyHighRisk(approvalStore, call.name, callArgs);
-              if (needsApproval(hookMode, classified)) {
+              if (callNeedsApproval(hookMode, classified, call.name, callArgs)) {
                 const preview = await buildApprovalPreview(approvalStore, call.name, callArgs);
                 items.push({
                   tool_call_id: call.id,

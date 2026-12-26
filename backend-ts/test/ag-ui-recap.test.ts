@@ -1,8 +1,33 @@
 import { describe, expect, it } from "vitest";
-import { buildReCapContextGraph } from "@offeru/core";
+import { buildInfraTelemetrySnapshot, buildReCapContextGraph, saveRecord, type PromptCacheStats } from "@offeru/core";
 
 import { createApp } from "../src/app";
 import { openStore } from "../src/store";
+
+function cacheStats(overrides: Partial<PromptCacheStats> = {}): PromptCacheStats {
+  return {
+    l1StaticHits: 0,
+    l2SharedHits: 0,
+    l2Coalesced: 0,
+    l3CompiledHits: 0,
+    misses: 0,
+    totalRequests: 0,
+    hitRate: 0,
+    avgHitUs: 0,
+    avgMissUs: 0,
+    speedupFactor: 0,
+    providerInputTokens: 0,
+    providerCachedTokens: 0,
+    providerCacheCreationTokens: 0,
+    providerCacheHitRate: 0,
+    prefixPreservedTurns: 0,
+    cacheAwareClears: 0,
+    windowCompactions: 0,
+    tokensSavedByClearing: 0,
+    systemPrefixImmutable: true,
+    ...overrides,
+  };
+}
 
 describe("ReCAP Context Graph + AG-UI / A2UI Golden 3 Seconds Endpoints", () => {
   it("protects confirmed career evidence with gold shield while folding bulky raw scrapes reversibly", () => {
@@ -49,6 +74,64 @@ describe("ReCAP Context Graph + AG-UI / A2UI Golden 3 Seconds Endpoints", () => 
     expect(graph.compressionRatio).toBeGreaterThan(2);
     expect(graph.edges.some((e) => e.relation === "evicted_handle")).toBe(true);
     expect(graph.nodes.some((n) => n.id === "memory:4" && n.shielded)).toBe(true);
+  });
+
+  it("buildInfraTelemetrySnapshot is honest: cold store reports unmeasured/null/0, measured events report exact observed values", async () => {
+    const store = openStore(":memory:");
+    try {
+      await saveRecord(store, { type: "memory", data: { kind: "project", title: "已确认经历", body: "做了 10 轮压测", confirmed: true } }, { actor: "你", now: "2026-12-20T02:00:00Z", today: "2026-12-20" });
+      const cold = await buildInfraTelemetrySnapshot(store, cacheStats());
+      expect(cold.kv_cache.measured).toBe(false);
+      expect(cold.kv_cache.prefix_hit_rate_pct).toBeNull();
+      expect(cold.recap.estimated_savings_pct).toBe(0);
+      expect(cold.gepa_rsi.best_factuality_score).toBeNull();
+      expect(cold.data_sovereignty.confirmed_evidence_count).toBe(1);
+
+      await saveRecord(store, {
+        type: "doc",
+        data: {
+          kind: "skill",
+          title: "已验证专长",
+          body: "只引用真实证据",
+          skill_spec: {
+            skill_id: "verified_skill_v1",
+            when: "评估岗位时",
+            keywords: ["评估"],
+            example: "评估",
+            version: 2,
+            status: "verified",
+            source_feedback_ids: [],
+            failure_attributions: [],
+            feedback_quotes: [],
+            eval_report: { rubric_vector: { factuality: 92 } },
+          },
+        },
+      }, { actor: "你", now: "2026-12-20T02:01:00Z", today: "2026-12-20" });
+
+      const measured = await buildInfraTelemetrySnapshot(store, cacheStats({
+        totalRequests: 4,
+        l3CompiledHits: 3,
+        misses: 1,
+        hitRate: 0.75,
+        speedupFactor: 2.5,
+        providerInputTokens: 1000,
+        providerCachedTokens: 600,
+        providerCacheHitRate: 0.6,
+        tokensSavedByClearing: 200,
+        cacheAwareClears: 1,
+        windowCompactions: 1,
+      }));
+      expect(measured.kv_cache.measured).toBe(true);
+      expect(measured.kv_cache.prefix_hit_rate_pct).toBe(60);
+      expect(measured.kv_cache.tokens_saved).toBe(800);
+      expect(measured.recap.estimated_savings_pct).toBe(67);
+      expect(measured.recap.shielded_evidence_count).toBe(1);
+      expect(measured.recap.reversible_handles_count).toBe(2);
+      expect(measured.gepa_rsi.best_factuality_score).toBe(92);
+      expect(measured.gepa_rsi.verified_skills).toBe(1);
+    } finally {
+      store.close();
+    }
   });
 
   it("runs instant 0-Token triage, AG-UI SSE stream, sample workspace seed/clear, and live infra telemetry over HTTP", async () => {
@@ -98,12 +181,29 @@ describe("ReCAP Context Graph + AG-UI / A2UI Golden 3 Seconds Endpoints", () => 
       expect(sseText).toContain("event: KV_TELEMETRY");
       expect(sseText).toContain("event: DONE");
 
+      // Cold-store telemetry before any real LLM/cache request: honest null/0 values (even before seeding skills).
+      const coldTelRes = await app.request("/api/agent/infra/telemetry");
+      const coldTel = (await coldTelRes.json()) as {
+        kv_cache: { measured: boolean; prefix_hit_rate_pct: number | null };
+        recap: { estimated_savings_pct: number };
+        gepa_rsi: { best_factuality_score: number | null };
+      };
+      expect(coldTel.gepa_rsi.best_factuality_score).toBeNull();
+
       // 3. Seed & Clear Sample Workspace
       const seedRes = await app.request("/api/agent/demo/seed", { method: "POST" });
       expect(seedRes.status).toBe(200);
-      const seeded = (await seedRes.json()) as { seeded: boolean; counts: { jobs: number } };
+      const seeded = (await seedRes.json()) as { seeded: boolean; counts: { jobs: number; docs: number } };
       expect(seeded.seeded).toBe(true);
       expect(seeded.counts.jobs).toBe(4);
+      expect(seeded.counts.docs).toBe(7);
+      expect((await store.all("doc")).filter((doc) => doc.sample_pack === "golden_3s_demo_v1")).toHaveLength(7);
+      const bank = await app.request("/api/interview/questions?company=" + encodeURIComponent("字节跳动"));
+      expect(bank.status).toBe(200);
+      expect(((await bank.json()) as unknown[]).length).toBeGreaterThanOrEqual(3);
+      const reviews = await app.request("/api/interviews/reviews");
+      expect(reviews.status).toBe(200);
+      expect(((await reviews.json()) as { items: unknown[] }).items.length).toBeGreaterThanOrEqual(1);
 
       // 4. Infra Telemetry reflects seeded sample workspace, ReCAP, GEPA, KV, and Capability Layers
       const telRes = await app.request("/api/agent/infra/telemetry");
@@ -111,9 +211,9 @@ describe("ReCAP Context Graph + AG-UI / A2UI Golden 3 Seconds Endpoints", () => 
       const tel = (await telRes.json()) as {
         is_sample_workspace: boolean;
         data_sovereignty: { local_only: boolean; cloud_upload_bytes: number; confirmed_evidence_count: number };
-        kv_cache: { prefix_hit_rate_pct: number; system_prefix_immutable: boolean };
+        kv_cache: { measured: boolean; prefix_hit_rate_pct: number | null; system_prefix_immutable: boolean };
         recap: { estimated_savings_pct: number; shielded_evidence_count: number };
-        gepa_rsi: { active_specialties: number; best_factuality_score: number };
+        gepa_rsi: { active_specialties: number; best_factuality_score: number | null };
         protocols: { ag_ui_version: string; a2ui_enabled: boolean; mcp_http_ready: boolean };
         capability_layers: { local_free: unknown[]; agentic_accelerator: unknown[] };
       };
@@ -122,7 +222,8 @@ describe("ReCAP Context Graph + AG-UI / A2UI Golden 3 Seconds Endpoints", () => 
       expect(tel.data_sovereignty.cloud_upload_bytes).toBe(0);
       expect(tel.data_sovereignty.confirmed_evidence_count).toBeGreaterThanOrEqual(3);
       expect(tel.kv_cache.system_prefix_immutable).toBe(true);
-      expect(tel.recap.estimated_savings_pct).toBeGreaterThan(50);
+      expect(tel.kv_cache.measured).toBe(typeof tel.kv_cache.prefix_hit_rate_pct === "number");
+      expect(typeof tel.recap.estimated_savings_pct).toBe("number");
       expect(tel.gepa_rsi.active_specialties).toBeGreaterThanOrEqual(1);
       expect(tel.gepa_rsi.best_factuality_score).toBe(100);
       expect(tel.protocols.ag_ui_version).toBe("1.0");
