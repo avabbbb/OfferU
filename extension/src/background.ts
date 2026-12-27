@@ -1626,6 +1626,7 @@ chrome.runtime.onMessage.addListener(
         getApplySessionForTab({
           store: applySessionStore(),
           tabId: _sender?.tab?.id ?? null,
+          openerTabId: _sender?.tab?.openerTabId ?? null,
           url: message.url || _sender?.url || "",
           now: nowMs(),
         }).then(
@@ -1638,6 +1639,7 @@ chrome.runtime.onMessage.addListener(
         advanceApplySessionStep({
           store: applySessionStore(),
           tabId: _sender?.tab?.id ?? null,
+          openerTabId: _sender?.tab?.openerTabId ?? null,
           url: message.url || _sender?.url || "",
           now: nowMs(),
         }).then(

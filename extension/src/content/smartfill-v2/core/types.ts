@@ -102,6 +102,8 @@ export interface RestoreFieldSnapshotsResult {
   restored: boolean;
   total: number;
   restoredCount: number;
+  /** Hard-blocked snapshots (password / file / sensitive) that were intentionally left untouched. */
+  skipped?: number;
   failed: Array<{ fieldId: string; reason: string }>;
 }
 

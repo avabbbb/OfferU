@@ -157,6 +157,22 @@ describe("extension profile / SmartFill routes", () => {
       expect(fieldMap.status).toBe(200);
       expect(await fieldMap.json()).toMatchObject({ ok: true, mappings: [{ match_type: "EXACT", value: "复旦", archive_path: "resumeArchive.education.0.schoolName" }] });
 
+      const sensitiveMap = await post(app, "/api/profile/smart-fill/field-map", EXT, {
+        fragments: [
+          { module_name: "", field_label: "紧急联系人电话", item_index: 1 },
+          { module_name: "基本信息", field_label: "身份证号", item_index: 1 },
+          { module_name: "基本信息", field_label: "联系电话", item_index: 1 },
+        ],
+      });
+      expect(sensitiveMap.status).toBe(200);
+      const sensitiveMappings = (await sensitiveMap.json() as { mappings: Array<{ value: string | null; match_type: string }> }).mappings;
+      expect(sensitiveMappings.slice(0, 2)).toEqual([
+        expect.objectContaining({ value: null, match_type: "NONE" }),
+        expect.objectContaining({ value: null, match_type: "NONE" }),
+      ]);
+      // A normal applicant phone label still maps (the sensitive guard must not over-block it).
+      expect(sensitiveMappings[2]).toMatchObject({ value: "13800000000", match_type: "ALIAS" });
+
       const moduleCount = await post(app, "/api/profile/smart-fill/module-count", EXT, {});
       expect(moduleCount.status).toBe(200);
       expect(await moduleCount.json()).toMatchObject({ ok: true, modules: [expect.objectContaining({ module_name: "教育经历", field_name: "education", count: 1 })] });
@@ -530,6 +546,20 @@ describe("submit receipt writeback", () => {
       expect(dup.status).toBe(200);
       expect(await dup.json()).toMatchObject({ status: "already-processed", change_id: out.change_id });
       expect((await store.changes(100)).length).toBe(changesAfter);
+
+      // Reusing the same idempotency key for another job is a conflict, never mixed job/status data.
+      const secondJob = (await saveRecord(store, { type: "job", data: { title: "别岗", company: "别家", url: "https://jobs.example.com/2" } }, ctx())).record;
+      const changesBeforeConflict = (await store.changes(100)).length;
+      const conflict = await post(app, "/api/companion/submit/receipt", EXT, {
+        ...body,
+        job_id: secondJob.id,
+        applied_resume_id: undefined,
+        source_url: "https://jobs.example.com/2",
+      });
+      expect(conflict.status).toBe(409);
+      const untouched = await store.get("job", secondJob.id);
+      expect(untouched?.status).toBe("saved");
+      expect((await store.changes(100)).length).toBe(changesBeforeConflict);
 
       const undo = await post(app, "/api/tools/undo", LOCAL, { change_id: out.change_id });
       expect(undo.status).toBe(200);

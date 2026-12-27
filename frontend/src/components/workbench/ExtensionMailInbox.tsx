@@ -235,8 +235,7 @@ export function ExtensionMailInbox() {
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
     const onMessage = (event: MessageEvent) => {
-      if (event.source !== window && event.source !== null) return;
-      if (event.origin && event.origin !== window.location.origin) return;
+      if (event.source !== window || event.origin !== window.location.origin) return;
       const data = asRecord(event.data);
       if (!data || data.source !== "offeru-ext") return;
       const kind = localWebBridgeKind(data.type);

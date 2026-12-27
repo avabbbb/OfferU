@@ -15,6 +15,7 @@ import {
   ownerWindowOf,
   tagNameOf,
 } from "../shared/dom-utils.js";
+import { isHardBlockedElement, isHardBlockedField } from "../core/critical-plan.js";
 
 interface RecoveryOptions {
   enableCssPathRecovery?: boolean;
@@ -170,12 +171,72 @@ function findNearbyLabel(element: HTMLElement): string | null {
 
 // ===== Full-mode snapshots & undo =====
 
+const OFFERU_MARK_ATTRS = [
+  "data-offeru-filled",
+  "data-offeru-field-id",
+  "data-offeru-label",
+  "data-offeru-module",
+  "data-offeru-group",
+  "data-offeru-structure",
+];
+
+function clearOfferuMarkers(element: HTMLElement): void {
+  for (const attr of OFFERU_MARK_ATTRS) {
+    try { element.removeAttribute(attr); } catch { /* ignore */ }
+  }
+}
+
+function snapshotElement(snapshot: FieldSnapshotRecord): HTMLElement | null {
+  return (snapshot as { element?: HTMLElement }).element
+    ?? (snapshot as { field?: { element?: HTMLElement } }).field?.element
+    ?? null;
+}
+
+/** Best-effort label text from the element itself and its associated <label>. */
+function elementOwnLabel(element: HTMLElement): string {
+  const parts: string[] = [];
+  for (const attr of ["aria-label", "name", "id", "placeholder"]) {
+    const value = element.getAttribute(attr);
+    if (value) parts.push(value);
+  }
+  try {
+    const doc = ownerDocumentOf(element);
+    if (element.id) {
+      const label = doc.querySelector(`label[for="${escapeCssString(element.id)}"]`);
+      if (label?.textContent) parts.push(label.textContent);
+    }
+    const wrapping = element.closest("label");
+    if (wrapping?.textContent) parts.push(wrapping.textContent);
+  } catch { /* ignore */ }
+  return parts.join(" ");
+}
+
+/** Defense-in-depth for undo: never restore password/file/sensitive controls. */
+function isHardBlockedSnapshotElement(element: HTMLElement): boolean {
+  if (isHardBlockedElement(element)) return true;
+  const labelText = elementOwnLabel(element).trim();
+  if (!labelText) return false;
+  const tag = tagNameOf(element);
+  const synthetic = {
+    element,
+    controlType: "",
+    label: labelText,
+    semanticLabel: labelText,
+    name: element.getAttribute("name") || "",
+    placeholder: element.getAttribute("placeholder") || "",
+    ...(tag ? {} : {}),
+  } as unknown as ScannedField;
+  return isHardBlockedField(synthetic);
+}
+
 export function captureFieldSnapshots(fields: readonly ScannedField[]): FieldSnapshotRecord[] {
   const snapshots: FieldSnapshotRecord[] = [];
   const seen = new Set<HTMLElement>();
   for (const field of fields) {
     const element = field?.element;
     if (!element || !element.isConnected || seen.has(element)) continue;
+    // Never snapshot hard-blocked fields: undo must not touch password/file/sensitive controls.
+    if (isHardBlockedField(field) || isHardBlockedSnapshotElement(element)) continue;
     seen.add(element);
     const tagName = tagNameOf(element);
     const type = tagName === "INPUT"
@@ -274,9 +335,9 @@ function setNativeChecked(element: HTMLElement, checked: boolean): void {
 }
 
 function restoreOneSnapshot(snapshot: FieldSnapshotRecord): boolean {
-  const element = (snapshot as { element?: HTMLElement }).element
-    ?? (snapshot as { field?: { element?: HTMLElement } }).field?.element;
+  const element = snapshotElement(snapshot);
   if (!element || !element.isConnected) return false;
+  if (isHardBlockedSnapshotElement(element)) return false;
 
   const tagName = tagNameOf(element);
   const expectedValue = typeof snapshot.value === "string"
@@ -369,7 +430,18 @@ function restoreOneSnapshot(snapshot: FieldSnapshotRecord): boolean {
 export function restoreFieldSnapshots(
   snapshots: readonly FieldSnapshotRecord[] | null | undefined,
 ): RestoreFieldSnapshotsResult {
-  const list = Array.isArray(snapshots) ? snapshots : [];
+  const candidates = Array.isArray(snapshots) ? snapshots : [];
+  const list: FieldSnapshotRecord[] = [];
+  let skipped = 0;
+  for (const snapshot of candidates) {
+    const element = snapshotElement(snapshot);
+    if (element && isHardBlockedSnapshotElement(element)) {
+      // Legacy/crafted snapshots for password/file/sensitive fields are left untouched.
+      skipped += 1;
+      continue;
+    }
+    list.push(snapshot);
+  }
   const failed: RestoreFieldSnapshotsResult["failed"] = [];
   let restoredCount = 0;
   for (const snapshot of list) {
@@ -377,6 +449,8 @@ export function restoreFieldSnapshots(
     try {
       if (restoreOneSnapshot(snapshot)) {
         restoredCount++;
+        const element = snapshotElement(snapshot);
+        if (element) clearOfferuMarkers(element);
       } else {
         failed.push({ fieldId, reason: "restore_failed" });
       }
@@ -391,6 +465,7 @@ export function restoreFieldSnapshots(
     restored: failed.length === 0 && restoredCount === list.length,
     total: list.length,
     restoredCount,
+    ...(skipped ? { skipped } : {}),
     failed,
   };
 }

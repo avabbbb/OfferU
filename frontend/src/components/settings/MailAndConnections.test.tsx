@@ -202,8 +202,11 @@ describe("ExtensionMailInbox · local-web 桥与同意门（F07 / P1-7）", () =
     });
     render(<ExtensionMailInbox />);
     const dispatch = (data: Record<string, unknown>) => {
-      window.dispatchEvent(new MessageEvent("message", { data: { source: "offeru-ext", ...data }, origin: window.location.origin }));
+      window.dispatchEvent(new MessageEvent("message", { data: { source: "offeru-ext", ...data }, origin: window.location.origin, source: window }));
     };
+    // Messages without a same-window source or same-origin must be ignored.
+    window.dispatchEvent(new MessageEvent("message", { data: { source: "offeru-ext", type: "OFFERU_SMARTFILL_PROFILE_READ", id: "bad-src" }, origin: window.location.origin }));
+    window.dispatchEvent(new MessageEvent("message", { data: { source: "offeru-ext", type: "OFFERU_SMARTFILL_PROFILE_READ", id: "bad-origin" }, origin: "https://evil.test", source: window }));
 
     dispatch({ type: "OFFERU_SMARTFILL_PROFILE_READ", id: "p1" });
     await waitFor(() => expect(api.request).toHaveBeenCalledWith("/api/profile"));
@@ -214,6 +217,7 @@ describe("ExtensionMailInbox · local-web 桥与同意门（F07 / P1-7）", () =
         return profile?.basic?.fullName === "张三";
       })).toBe(true);
     });
+    expect(replies.some((reply) => reply.id === "bad-src" || reply.id === "bad-origin")).toBe(false);
 
     dispatch({
       type: "OFFERU_SUBMIT_RECEIPT",

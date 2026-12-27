@@ -76,6 +76,20 @@ describe("saveListJobs", () => {
     expect(enqueue.mock.calls[0][0].data).toMatchObject({ title: "A", source: "boss" });
   });
 
+  it("derives the 403 pairing hint from the configured dynamic serverUrl", async () => {
+    const customServer = "http://127.0.0.1:18999";
+    const fetchMock = vi.fn().mockImplementation(async (url: string) =>
+      url.endsWith("/platform-collect")
+        ? { ok: true, json: async () => ({ agreed: true }) }
+        : { ok: false, status: 403, json: async () => ({ detail: "token changed", code: "forbidden" }) },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await saveListJobs(customServer, cards, "stale-token");
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain(customServer);
+    expect(result.message).not.toContain("8766");
+  });
+
   it("does not fall back to the web queue without platform consent", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ agreed: false }) }));
     const enqueue = vi.fn().mockResolvedValue({ ok: true, delivered: "tab" });

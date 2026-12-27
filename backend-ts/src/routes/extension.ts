@@ -366,10 +366,19 @@ export function registerExtension(app: Hono<AppEnv>): void {
       idempotency_key: row.idempotency_key,
     });
 
+    const assertReceiptJob = (row: { job_id: number }): void => {
+      if (row.job_id !== jobId) {
+        throw new CoreError("这个幂等键已经用于另一个岗位的回执", "conflict");
+      }
+    };
+
     const store = deps.extensionStore ?? null;
     if (store) {
       const existing = store.getReceipt(idempotencyKey);
-      if (existing) return already(existing, jobStatus);
+      if (existing) {
+        assertReceiptJob(existing);
+        return already(existing, jobStatus);
+      }
     } else {
       const prior = isObj(job.submission_receipt) ? job.submission_receipt : null;
       if (prior && String(prior.idempotency_key ?? "") === idempotencyKey) {
@@ -416,7 +425,10 @@ export function registerExtension(app: Hono<AppEnv>): void {
       });
       if (!reserved) {
         const existing = store.getReceipt(idempotencyKey);
-        if (existing) return already(existing, jobStatus);
+        if (existing) {
+          assertReceiptJob(existing);
+          return already(existing, jobStatus);
+        }
       }
     }
 

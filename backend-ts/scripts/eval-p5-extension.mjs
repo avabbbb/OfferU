@@ -154,6 +154,13 @@ const FORM_HTML = `<!doctype html>
         sessionStorage.setItem("__submitLog", JSON.stringify(log));
       } catch {}
     }
+    // Programmatic form.submit() bypasses the submit event; record it as an untrusted submission too.
+    const nativeFormSubmit = HTMLFormElement.prototype.submit;
+    HTMLFormElement.prototype.submit = function (...args) {
+      window.__programmaticSubmits = (window.__programmaticSubmits || 0) + 1;
+      logSubmit({ trusted: false, programmatic: true, at: Date.now(), path: location.pathname });
+      return nativeFormSubmit.apply(this, args);
+    };
     document.getElementById("application_form").addEventListener("submit", function (event) {
       event.preventDefault();
       window.__submits.push({ trusted: event.isTrusted });
@@ -286,6 +293,11 @@ function startBoardHttpsServer() {
   return new Promise((resolvePromise, reject) => {
     const srv = createHttpsServer({ key: BOARD_TLS_KEY, cert: BOARD_TLS_CERT }, (req, res) => {
       const pathname = new URL(req.url || "/", "https://www.zhipin.com").pathname;
+      if (pathname === "/favicon.ico") {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
       if (pathname === "/board") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
         res.end(BOARD_HTML);
@@ -643,7 +655,9 @@ async function main() {
 
   const criticalState = await readFormState(jobPage);
   const criticalCount = countVerifiedFields(criticalState);
+  report.criticalFieldsVerified = criticalCount;
   stepLog("critical fill state", { criticalCount, state: criticalState });
+  assert(criticalCount >= 4, `critical fill verified only ${criticalCount} fields`);
   await shot(jobPage, "03-critical-filled");
 
   // Close preview overlay (clicking the overlay outside the dock collapses the dock panel).
@@ -865,6 +879,7 @@ async function main() {
   report.overall_pass = Boolean(
     report.http404Count === 0
     && report.filledAndVerified >= 5
+    && report.criticalFieldsVerified >= 4
     && report.undoRestored === true
     && report.iframeFieldFilled === true
     && report.iframePasswordUntouched === true

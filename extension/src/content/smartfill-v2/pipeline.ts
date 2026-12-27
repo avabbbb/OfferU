@@ -559,7 +559,12 @@ export async function prepareFullSmartFillPlan(
   }
 
   const { items, skipped } = buildFullPlanItems(fields, candidates);
-  const beforeSnapshots = captureFieldSnapshots(fields);
+  // Snapshot only fields the plan will actually write; skipped existing/sensitive/file fields
+  // (and anything a user types later into password/ID uploads) must never be touched by undo.
+  const plannedFields = items
+    .filter((item) => !isHardBlockedField(item.field, item.candidate))
+    .map((item) => item.field);
+  const beforeSnapshots = captureFieldSnapshots(plannedFields);
   const plan: FullSmartFillPlan = {
     mode: "full",
     pageUrl,

@@ -546,6 +546,9 @@ export function buildSmartFillCatalog(profile: SmartFillProfileNormalized, inclu
 }
 
 const SENSITIVE_BLOCK = /密码|口令|身份证|证件号|护照|银行卡|\b(?:password|passcode|ssn|passport|credit.?card)\b/i;
+// Field-map fragments are free text: also reject third-party/family/sensitive labels so
+// the applicant's own phone/name can never be returned for e.g. "紧急联系人电话".
+const FIELD_MAP_SENSITIVE_BLOCK = /密码|口令|身份证|证件号|护照|银行卡|薪资|工资|期望月薪|婚姻|性别|民族|政治面貌|健康|残疾|宗教|出生|年龄|公民|国籍|工作许可|犯罪|背景调查|紧急联系人|联系人(?!信息)|家庭|亲属|家属|父亲|母亲|父母|家长|双亲|配偶|监护人|证明人|推荐人|内推|HR\s*(?:邮箱|email|mail)|\b(?:password|passcode|ssn|passport|credit.?card|salary|compensation|marital|gender|sex|ethnicity|disability|religion|birthday|birth.?date|age|citizen|nationality|criminal|emergency|referral|reference(?:s)?(?![\s_.-]*(?:code|number|no\.?|id)\b)|referee(?:s)?|spouse(?:s)?|parent(?:s)?(?![\s_.-]*company\b)|guardian(?:s)?|famil(?:y|ies)(?![\s_.-]*name\b)|consent|agreement|privacy)\b/i;
 
 export function deterministicSmartFillMap(
   fields: SmartFillFieldCandidate[],
@@ -597,6 +600,9 @@ export function matchSmartFillFieldMap(fragments: SmartFillFieldMapFragment[], p
     const modNorm = norm(frag.module_name);
     const lblNorm = norm(frag.field_label);
     const wantIdx = Math.max(1, Number(frag.item_index) || 1);
+    if (FIELD_MAP_SENSITIVE_BLOCK.test(`${frag.module_name} ${frag.field_label}`)) {
+      return { module_name: frag.module_name, field_label: frag.field_label, item_index: frag.item_index, value: null, match_type: "NONE", archive_path: null };
+    }
     let best: { item: SmartFillCatalogItem; match: "EXACT" | "ALIAS" } | null = null;
     for (const item of catalog) {
       if (!item.value) continue;

@@ -70,6 +70,20 @@ function fieldIdentity(field: ScannedField, candidate?: MatchCandidate): string 
   ].filter(Boolean).join(" ");
 }
 
+/** Element-level hard block: password/file inputs and wrappers containing them. */
+export function isHardBlockedElement(element: HTMLElement | null | undefined): boolean {
+  if (!element) return true;
+  const tag = tagNameOf(element);
+  if (tag === "INPUT") {
+    const inputType = inputTypeOf(element);
+    if (inputType === "password" || inputType === "file") return true;
+  }
+  try {
+    if (element.querySelector?.('input[type="password"], input[type="file"]')) return true;
+  } catch { /* ignore */ }
+  return false;
+}
+
 /**
  * Unconditional hard block (applied in both pipeline planning and the writer):
  * password inputs (across realms via tagName), file uploads, and sensitive fields.
@@ -77,12 +91,7 @@ function fieldIdentity(field: ScannedField, candidate?: MatchCandidate): string 
 export function isHardBlockedField(field: ScannedField, candidate?: MatchCandidate): boolean {
   if (!field) return true;
   if (field.controlType === "file-upload") return true;
-  const element = field.element;
-  const inputType = inputTypeOf(element);
-  if (inputType === "password" || inputType === "file") return true;
-  try {
-    if (element?.querySelector?.('input[type="password"], input[type="file"]')) return true;
-  } catch { /* ignore */ }
+  if (isHardBlockedElement(field.element)) return true;
   if (SENSITIVE_FIELD.test(fieldIdentity(field, candidate))) return true;
   const ownLabel = [field.semanticLabel, field.label, field.name, field.placeholder].filter(Boolean).join(" ");
   return SENSITIVE_OWN_LABEL.test(ownLabel);

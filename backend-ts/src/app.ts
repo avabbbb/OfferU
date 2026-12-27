@@ -5,7 +5,7 @@ import { BodyTooLarge, STATUS_OF, jsonBody, type AppDeps, type AppEnv } from "./
 import { registerRoutes } from "./routes";
 import { executeCanvasBatch } from "./routes/agent-canvas";
 import { TOOL_NAMES } from "./tools";
-import { ExtensionApprovals, classifyExtensionWrite } from "./extension-gate";
+import { EXTENSION_ALLOW_PATHS, ExtensionApprovals, classifyExtensionWrite } from "./extension-gate";
 
 export { STATUS_OF, jsonBody, type AppDeps, type AppEnv };
 
@@ -23,8 +23,11 @@ function sameSecret(supplied: string, expected: string): boolean {
   return diff === 0;
 }
 
-/** The writes an extension's ingest token makes without asking; the rest wait for the user or are refused (extension-gate.ts). */
-export const INGEST_TOKEN_ROUTES = ["POST /api/companion/ingest/jobs", "POST /api/tools/save (new deadline event)"] as const;
+/** The writes an extension's ingest token makes without asking; derived from the gate allowlist (extension-gate.ts). */
+export const INGEST_TOKEN_ROUTES = [
+  ...[...EXTENSION_ALLOW_PATHS].map((path) => `POST ${path}`),
+  "POST /api/tools/save (new deadline event)",
+] as const;
 export { ingestTokenAllows, classifyExtensionWrite } from "./extension-gate";
 
 export function allowOrigin(origin: string | undefined | null): boolean {
@@ -231,6 +234,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       const execute = typeof raw === "object" && raw !== null && !Array.isArray(raw) && (raw as Record<string, unknown>).execute === true;
       const out = approvals.retry(id);
       if (!out) return c.json({ detail: "没有这个请求，可能已过期", code: "not_found" }, 404);
+      if (out.full) return c.json({ ...out.item, detail: "等确认的请求已达上限（20），先处理现有请求再重试", code: "rate_limited" }, 429);
       if (!out.retried) return c.json({ ...out.item, detail: `这个请求已经是 ${out.item.status}，只有 expired / failed 可以重试` }, 409);
       if (!execute) return c.json(out.item);
       const outcome = await approvals.approve(id, replayRequest);

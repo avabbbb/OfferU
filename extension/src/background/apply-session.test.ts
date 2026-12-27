@@ -128,6 +128,91 @@ describe("apply sessions", () => {
     expect(await clearApplySession(store, 50, now + 5_000)).toBe(false);
   });
 
+  it("never reuses a multi-tenant ATS root across different tenants (P1 regression)", async () => {
+    const store = memoryStore();
+    const now = 7_000_000;
+    await createApplySession(
+      { ...INPUT, job_id: 70, url: "https://acme.wd5.myworkdayjobs.com/en-US/External/job/1" },
+      { store, tabId: 60, now, sessionId: "acme" },
+    );
+    // Another company on the same ATS root must not inherit acme's context, numbered or openerless.
+    expect(await getApplySessionForTab({
+      store,
+      tabId: 61,
+      url: "https://globex.wd1.myworkdayjobs.com/en-US/External/job/2",
+      now: now + 1_000,
+    })).toBeNull();
+    expect(await getApplySessionForTab({
+      store,
+      tabId: 62,
+      openerTabId: 60,
+      url: "https://globex.wd1.myworkdayjobs.com/en-US/External/job/2",
+      now: now + 2_000,
+    })).toBeNull();
+    // Same tenant hostname (new tab or opener child) still resolves.
+    const sameTenant = await getApplySessionForTab({
+      store,
+      tabId: 63,
+      url: "https://acme.wd5.myworkdayjobs.com/en-US/External/job/1/apply",
+      now: now + 3_000,
+    });
+    expect(sameTenant?.sessionId).toBe("acme");
+    expect(sameTenant?.job_id).toBe(70);
+
+    const greenhouseStore = memoryStore();
+    await createApplySession(
+      { ...INPUT, job_id: 71, url: "https://boards.greenhouse.io/acme/jobs/1" },
+      { store: greenhouseStore, tabId: 70, now, sessionId: "gh-acme" },
+    );
+    expect(await getApplySessionForTab({
+      store: greenhouseStore,
+      tabId: 71,
+      url: "https://boards.greenhouse.io/globex/jobs/2",
+      now: now + 1_000,
+    })).toBeNull();
+  });
+
+  it("keeps the opener binding when an opener-linked child tab resolves the session", async () => {
+    const store = memoryStore();
+    const now = 8_000_000;
+    await createApplySession(INPUT, { store, tabId: 80, now, sessionId: "opener-parent" });
+    // Child tab is on another path but same root: openerTabId match binds a copy.
+    const child = await getApplySessionForTab({
+      store,
+      tabId: 81,
+      openerTabId: 80,
+      url: "https://careers.example.com/apply/step-2",
+      now: now + 1_000,
+    });
+    expect(child?.sessionId).toBe("opener-parent");
+    // Original tab keeps its binding even if it navigated to an unrelated host.
+    const parent = await getApplySessionForTab({
+      store,
+      tabId: 80,
+      url: "https://unrelated.test/path",
+      now: now + 2_000,
+    });
+    expect(parent?.sessionId).toBe("opener-parent");
+    expect((await listApplySessions(store, now + 2_000)).filter((s) => s.sessionId === "opener-parent")).toHaveLength(1);
+
+    // Clearing from either bound tab clears the whole apply session.
+    expect(await clearApplySession(store, 81, now + 3_000)).toBe(true);
+    expect(await getApplySessionForTab({ store, tabId: 80, url: "https://jobs.example.com/", now: now + 4_000 })).toBeNull();
+  });
+
+  it("does not bind ambiguous same-root records to an openerless tab", async () => {
+    const store = memoryStore();
+    const now = 8_500_000;
+    await createApplySession({ ...INPUT, job_id: 81, url: "https://jobs.example.com/apply/1" }, { store, tabId: 82, now, sessionId: "job-a" });
+    await createApplySession({ ...INPUT, job_id: 82, url: "https://jobs.example.com/apply/2" }, { store, tabId: 83, now: now + 1, sessionId: "job-b" });
+    expect(await getApplySessionForTab({
+      store,
+      tabId: 84,
+      url: "https://careers.example.com/apply/step-2",
+      now: now + 2_000,
+    })).toBeNull();
+  });
+
   it("keeps at most 20 sessions", async () => {
     const store = memoryStore();
     for (let i = 1; i <= 25; i += 1) {

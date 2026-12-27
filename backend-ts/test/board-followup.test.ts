@@ -544,7 +544,8 @@ describe("board follow-up HTTP routes", () => {
       const upcomingJob = await seedJob(store, { company: "面试公司", title: "面试岗位", status: "interview" });
       await saveRecord(store, {
         type: "event",
-        data: { title: "面试", kind: "interview", at: new Date(Date.parse(NOW_Z) + 60 * 60 * 1000).toISOString(), job_id: upcomingJob.id },
+        // HTTP feed uses the real clock, so anchor the interview one hour from now.
+        data: { title: "面试", kind: "interview", at: new Date(Date.now() + 60 * 60 * 1000).toISOString(), job_id: upcomingJob.id },
       }, userCtx());
 
       const changesBefore = (await store.changes(100)).length;

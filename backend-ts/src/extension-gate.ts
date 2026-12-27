@@ -251,11 +251,12 @@ export class ExtensionApprovals {
   }
 
   /** Re-queue a previously expired/failed request. Keeps record_updated_at so stale edits still fail freshness. */
-  retry(id: string): { item: ApprovalView; retried: boolean } | null {
+  retry(id: string): { item: ApprovalView; retried: boolean; full?: boolean } | null {
     this.sweep();
     const item = this.items.get(id);
     if (!item) return null;
     if (item.status !== "expired" && item.status !== "failed") return { item: view(item), retried: false };
+    if (this.pendingCount() >= MAX_PENDING) return { item: view(item), retried: false, full: true };
     item.status = "pending";
     item.expires_at = new Date(this.now() + APPROVAL_TTL_MS).toISOString();
     delete item.error;

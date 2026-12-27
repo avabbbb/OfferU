@@ -205,6 +205,73 @@ describe("smart fill pipeline stages", () => {
     expect(input.value).toBe("");
   });
 
+  it("snapshots only writable planned fields and never undoes password, ID, file or existing values (P1 regression)", async () => {
+    const pipeline = await import("../pipeline.js");
+    const recovery = await import("../write/recovery.js");
+    document.body.innerHTML = `
+      <input id="safe-name" />
+      <input id="password-field" type="password" />
+      <label for="id-field">身份证号</label><input id="id-field" />
+      <input id="file-field" type="file" />
+      <input id="prefilled" value="keep" />
+    `;
+    const safe = document.getElementById("safe-name") as HTMLInputElement;
+    const password = document.getElementById("password-field") as HTMLInputElement;
+    const idCard = document.getElementById("id-field") as HTMLInputElement;
+    const file = document.getElementById("file-field") as HTMLInputElement;
+    const prefilled = document.getElementById("prefilled") as HTMLInputElement;
+
+    const base = makeField(safe);
+    const fields: ScannedField[] = [
+      { ...base, fieldId: "safe-name" },
+      { ...base, fieldId: "password-field", element: password, label: "密码", semanticLabel: "密码", name: "password" },
+      { ...base, fieldId: "id-field", element: idCard, label: "身份证号", semanticLabel: "身份证号", name: "id_number" },
+      { ...base, fieldId: "file-field", element: file, controlType: "file-upload", label: "简历", semanticLabel: "简历" },
+      { ...base, fieldId: "prefilled", element: prefilled, label: "姓名", semanticLabel: "姓名" },
+    ];
+    const candidates = new Map(fields.map((field) => [
+      field.fieldId,
+      { fieldId: field.fieldId, value: "填写值", confidence: 0.95, intent: "姓名", source: "rule", occurrenceIndex: 1 },
+    ]));
+    scanFieldsMock.mockReset();
+    scanFieldsMock.mockResolvedValueOnce(fields).mockResolvedValueOnce([]);
+    matchFieldsWithRulesMock.mockReturnValue(candidates);
+
+    const plan = await pipeline.prepareFullSmartFillPlan();
+    expect(plan.items.map((item) => item.field.fieldId)).toEqual(["safe-name"]);
+    expect(plan.beforeSnapshots.map((snapshot) => snapshot.fieldId)).toEqual(["safe-name"]);
+
+    // User types password/ID and leaves existing value; then undo runs.
+    safe.value = "填写值";
+    safe.setAttribute("data-offeru-filled", "1");
+    password.value = "user-password";
+    idCard.value = "user-id-card";
+    Object.defineProperty(file, "files", { configurable: true, value: [new File(["x"], "cv.pdf", { type: "application/pdf" })] });
+    const filesBefore = file.files;
+
+    const restored = pipeline.restoreFieldSnapshots(plan.beforeSnapshots);
+    expect(restored.restored).toBe(true);
+    expect(safe.value).toBe("");
+    expect(safe.getAttribute("data-offeru-filled")).toBeNull();
+    expect(password.value).toBe("user-password");
+    expect(idCard.value).toBe("user-id-card");
+    expect(file.files).toBe(filesBefore);
+    expect(prefilled.value).toBe("keep");
+
+    // Defense-in-depth: even crafted legacy snapshots for blocked fields are skipped, not restored.
+    const crafted = recovery.restoreFieldSnapshots([
+      { fieldId: "password-field", element: password, tagName: "INPUT", kind: "input", value: "" },
+      { fieldId: "id-field", element: idCard, tagName: "INPUT", kind: "input", value: "" },
+      { fieldId: "file-field", element: file, tagName: "INPUT", kind: "input", value: "" },
+    ] as never);
+    expect(crafted.restored).toBe(true);
+    expect(crafted.total).toBe(0);
+    expect(crafted.skipped).toBe(3);
+    expect(password.value).toBe("user-password");
+    expect(idCard.value).toBe("user-id-card");
+    expect(file.files).toBe(filesBefore);
+  });
+
   it("keeps plans valid for 15 minutes across query/hash changes and rejects path/expiry drift", async () => {
     const pipeline = await import("../pipeline.js");
     expect(pipeline.SMART_FILL_PLAN_TTL_MS).toBe(15 * 60_000);

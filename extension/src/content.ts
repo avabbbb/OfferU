@@ -16,6 +16,7 @@ import {
 } from "./content/smartfill-v2/pipeline.js";
 import { captureFieldSnapshots } from "./content/smartfill-v2/write/recovery.js";
 import { uploadResumeFile } from "./content/smartfill-v2/write/file-upload-writer.js";
+import { pickResumeUploadField } from "./content/smartfill-v2/write/file-upload-picker.js";
 import { detectSubmissionReceipt, observeSubmissionReceipts, type SubmissionCandidate } from "./content/smartfill-v2/submit/receipt-detector.js";
 import { detectBoardPlatform, readBoardActivities } from "./content/board-activity-reader.js";
 import { PendingFieldHighlighter } from "./content/smartfill-v2/ui/highlighter.js";
@@ -2011,7 +2012,11 @@ function createFloatingDock(): void {
         setUploadStatus("当前页未检测到简历上传控件，请下载规范命名 PDF 手动上传", "false");
         return;
       }
-      const field = fileFields[0];
+      const field = pickResumeUploadField(fileFields);
+      if (!field) {
+        setUploadStatus("当前页未检测到简历上传控件，请下载规范命名 PDF 手动上传", "false");
+        return;
+      }
       const result = await uploadResumeFile(field.element, field, file);
       if (result.automated && result.verified) {
         setUploadStatus(`已上传绑定简历 PDF：${fileName}`, "true");
