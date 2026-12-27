@@ -36,3 +36,4 @@ export * from "./llm-reasoning";
 export * from "./llm-context";
 export * from "./mail";
 export * from "./vault";
+export * from "./smartfill/contract";

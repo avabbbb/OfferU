@@ -31,7 +31,7 @@ export function auditVersionConsistency(repoRoot) {
     frontend_package: [join(root, "frontend/package.json"), jsonVersion],
     tauri_config: [join(root, "frontend/src-tauri/tauri.conf.json"), jsonVersion],
     rust_package: [join(root, "frontend/src-tauri/Cargo.toml"), cargoVersion],
-    companion_health: [join(root, "backend-ts/src/runtime-identity.ts"), companionVersion],
+    companion_health: [join(root, "backend-ts/src/version.ts"), companionVersion],
   };
   const versions = {};
   const findings = [];

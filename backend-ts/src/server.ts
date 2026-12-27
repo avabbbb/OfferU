@@ -10,6 +10,7 @@ import { dbPath, defaultDataRoot } from "./paths";
 import { createApp, type AppDeps } from "./app";
 import type { StartupRecovery } from "./app-context";
 import { SqliteAgentRunStore } from "./agent-store";
+import { SqliteExtensionStore } from "./extension-store";
 import { mailAccountPath, nodeConfigRuntime, nodeToolRuntime } from "./node-runtime";
 import { agentHost } from "./routes/agent";
 import { toolRuntime } from "./routes/tools";
@@ -77,6 +78,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
     backups: nodeBackupFiles(dbPath()),
     agentBoard: new NodeAgentBoard({ dataDir: dirname(dbPath()) }),
     agentRuns: new SqliteAgentRunStore(store),
+    extensionStore: "extensionStore" in overrides ? overrides.extensionStore : new SqliteExtensionStore(store),
     sync: new CompanionSync(hotStore, dirname(dbPath())),
     consent: nodeConsentFile(join(dirname(dbPath()), "platform-consent.json")),
     mail,

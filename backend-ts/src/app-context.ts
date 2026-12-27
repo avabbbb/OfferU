@@ -38,6 +38,7 @@ import {
 } from "@offeru/core";
 
 import type { ToolRuntime } from "./tools";
+import type { ExtensionStorePort } from "./extension-gate";
 
 /** Shared, runtime-agnostic login-window contract (no companion imports). */
 export type BoardLoginSource = "boss" | "zhilian" | "job51" | "liepin";
@@ -307,6 +308,8 @@ export interface AppDeps {
   autonomyScheduler?: AutonomySchedulerController | null;
   /** Companion only: durable terminal-notification engine for background tasks. */
   taskNotifier?: TaskNotifier | null;
+  /** Companion only: SQLite persistence for extension approvals, SmartFill cache, feedback, and submission receipts. */
+  extensionStore?: ExtensionStorePort | null;
 }
 
 export type AppEnv = { Variables: { deps: AppDeps; actor: string; actorExplicit: boolean } };

@@ -32,21 +32,7 @@ const EXPAND: Record<string, string[]> = {
  */
 const KNOWN_UNSERVED: Record<string, "python_never"> = {
   "/api/": "python_never", // apiAsset / local backend prefix checks, not a call
-  "/api/profile/1_ts=1": "python_never", // extension: /api/profile/?_ts=…
-  "/api/profile/smart-fill/cache/get": "python_never",
-  "/api/profile/smart-fill/cache/set": "python_never",
-  "/api/profile/smart-fill/catalog": "python_never",
-  "/api/profile/smart-fill/field-map": "python_never",
-  "/api/profile/smart-fill/map": "python_never",
-  "/api/profile/smart-fill/module-count": "python_never",
-  "/api/profile/smart-fill/option-match": "python_never",
-  "/api/profile/smart-fill/ping": "python_never",
-  "/api/profile/smart-fill/runs/log": "python_never",
-  "/api/resume/": "python_never", // extension popup.ts + frontend/src/lib/tailor.ts prefix
-  "/api/resume/1": "python_never", // extension popup.ts
-  "/api/resume/1/export/image": "python_never", // extension popup.ts
-  "/api/feedback": "python_never", // extension popup.ts
-  "/api/extension/version": "python_never", // extension popup.ts
+  "/api/profile/1_ts=1": "python_never", // extension: /api/profile/?_ts=… (served via /api/profile/)
 };
 
 function files(path: string): string[] {
