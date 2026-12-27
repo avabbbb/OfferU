@@ -323,6 +323,60 @@ describe("generic ATS alias guard (P1 regression)", () => {
     expect(candidates.get(firstName.fieldId)?.intent).toBe("姓名");
     expect(candidates.get(email.fieldId)?.value).toBe("lin.ruochen@example.com");
   });
+
+  it("does not map Major/Major Name to a skills entry when the profile has no major", () => {
+    const profile = normalizeProfile({
+      basic: { fullName: "林若晨", email: "lin.ruochen@example.com" },
+      resumeArchive: { skills: ["TypeScript", "React"] },
+    });
+    const makeField = (label: string, i: number): ScannedField => {
+      const element = document.createElement("input");
+      return {
+        fieldId: `major-${i}`, element, cssPath: "", controlType: "input", frameworkHint: "native",
+        label, semanticLabel: label, moduleName: "教育经历", canonicalKey: `教育经历::${label}::${i}`,
+        placeholder: "", name: label.toLowerCase(), options: [], isRequired: false, nearbyText: "",
+        groupSignature: "", structuralHash: "", qualityScore: 50, runtime: { writable: true },
+      };
+    };
+    const fields = [makeField("Major", 0), makeField("Major Name", 1)];
+    for (const adapterId of ["greenhouse", "lever", "workday"] as const) {
+      const adapter = atsRegistry.get(adapterId)!;
+      const candidates = matchFieldsWithRules(fields, profile, adapter.getIntentAliases());
+      for (const field of fields) {
+        const candidate = candidates.get(field.fieldId);
+        expect(candidate?.value, `${adapterId}: ${field.label}`).not.toBe("TypeScript");
+        expect(candidate?.value, `${adapterId}: ${field.label}`).not.toBe("React");
+      }
+    }
+  });
+
+  it("never maps compound reference/family/HR labels to the applicant's own name or email", () => {
+    const blockedLabels = [
+      "Reference First Name", "Referee Full Name", "Spouse First Name", "Reference Email Address",
+      "父亲姓名", "联系人姓名", "HR邮箱",
+    ];
+    const fields: ScannedField[] = blockedLabels.map((label, i) => {
+      const element = document.createElement("input");
+      return {
+        fieldId: `compound-${i}`, element, cssPath: "", controlType: "input", frameworkHint: "native",
+        label, semanticLabel: label, moduleName: "附加信息", canonicalKey: `附加信息::${label}::${i}`,
+        placeholder: "", name: label.toLowerCase(), options: [], isRequired: false, nearbyText: "",
+        groupSignature: "", structuralHash: "", qualityScore: 50, runtime: { writable: true },
+      };
+    });
+    for (const adapterId of ["greenhouse", "lever", "workday"] as const) {
+      const adapter = atsRegistry.get(adapterId)!;
+      const candidates = matchFieldsWithRules(fields, realisticProfile(), adapter.getIntentAliases());
+      for (const field of fields) {
+        const candidate = candidates.get(field.fieldId);
+        if (!candidate) continue;
+        expect(isHardBlockedField(field, candidate), `${adapterId}: ${field.label}`).toBe(true);
+        expect(candidate.confidence, `${adapterId}: ${field.label}`).toBeLessThan(0.82);
+      }
+      const criticalPlan = buildCriticalSmartFillPlan(fields, candidates, detectionBase, false, "https://boards.greenhouse.io/acme/jobs/12345");
+      expect(criticalPlan.items).toHaveLength(0);
+    }
+  });
 });
 
 describe("cross-realm same-origin iframe SmartFill", () => {

@@ -19,85 +19,32 @@ const INCOMPATIBLE_CATEGORY_PAIRS: Array<[RegExp, RegExp]> = [
 
 const WEAK_FIELD_LABEL = /^(时间|日期|开始时间|结束时间|起止时间|名称|描述|职责|内容|证明人)$/;
 
-// Generic single-word aliases are only allowed on an exact field-label match.
-// They must never bridge substrings like "Award Name" / "Reference Name" -> full_name.
-// Ambiguous single-word aliases only match an exact label and are capped below the
-// critical-plan threshold (0.82). Specific identity/education aliases (email, phone,
-// school, major, degree, ...) may reach critical-grade confidence on strict matches.
+// Adapter aliases are bridged only on an EXACT full-label match (after compacting
+// punctuation/whitespace). Ambiguous generic labels (Name / Title / City / ...) are capped
+// below the critical-plan threshold (0.82); specific explicit aliases (First Name / Email /
+// School / Major / ...) may reach critical-grade confidence. This deliberately has no
+// substring/phrase bridge: "Award Name", "Reference First Name", "父亲姓名" and similar
+// compound labels must not inherit an unrelated identity match.
 const DANGEROUS_EXACT_ALIASES = new Set([
   "name", "title", "position", "company", "employer", "address", "city",
-  "location", "summary", "skills", "skill", "cover letter",
+  "location", "summary", "skills", "skill", "coverletter",
 ]);
 
-const GENERIC_ASCII_ALIASES = new Set([
-  "name", "title", "position", "company", "employer", "address", "city", "location",
-  "email", "phone", "mobile", "summary", "website", "github", "linkedin", "school",
-  "college", "university", "major", "degree", "education", "skills", "skill",
-  "start date", "end date", "gpa", "portfolio",
-]);
-
-function hasCjk(text: string): boolean {
-  return /[\u4e00-\u9fff]/.test(text);
+function labelKey(value: string): string {
+  return compactText(value).toLowerCase();
 }
 
-function tokenizeAscii(text: string): string[] {
-  return text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-}
-
-function containsTokenPhrase(haystack: string, needle: string): boolean {
-  if (haystack === needle) return true;
-  if (hasCjk(needle)) return haystack.includes(needle);
-  const needleTokens = tokenizeAscii(needle);
-  if (needleTokens.length === 0) return false;
-  const hayTokens = tokenizeAscii(haystack);
-  if (hayTokens.length < needleTokens.length) return false;
-  for (let i = 0; i <= hayTokens.length - needleTokens.length; i += 1) {
-    let matched = true;
-    for (let j = 0; j < needleTokens.length; j += 1) {
-      if (hayTokens[i + j] !== needleTokens[j]) {
-        matched = false;
-        break;
-      }
-    }
-    if (matched) return true;
-  }
-  return false;
-}
-
-type AliasMatchKind = "exact" | "phrase";
-
-function aliasMatchKind(fieldLabelNorm: string, aliasNorm: string): AliasMatchKind | null {
-  if (!aliasNorm) return null;
-  if (fieldLabelNorm === aliasNorm) return "exact";
-  if (hasCjk(aliasNorm)) {
-    // Chinese aliases ("姓名", "学校") are safe phrase tokens, but single-char aliases require exact.
-    if (aliasNorm.length < 2) return null;
-    return fieldLabelNorm.includes(aliasNorm) ? "phrase" : null;
-  }
-  // Generic words ("name", "title", "address", "city", "company", ...) require an exact full-label match.
-  if (GENERIC_ASCII_ALIASES.has(aliasNorm)) return null;
-  const aliasTokens = tokenizeAscii(aliasNorm);
-  if (aliasTokens.length === 0) return null;
-  if (aliasTokens.length === 1 && GENERIC_ASCII_ALIASES.has(aliasTokens[0])) return null;
-  return containsTokenPhrase(fieldLabelNorm, aliasNorm) ? "phrase" : null;
-}
-
+/** Exact target match against the entry's own label/aliases (never a substring of a compound alias like 专业技能). */
 function matchesAliasTarget(entry: ProfileEntry, aliasTargets: string[]): boolean {
   if (aliasTargets.length === 0) return false;
-  const labelNorm = normalizeText(entry.label).toLowerCase();
-  const aliasNorms = entry.aliases.map((alias) => normalizeText(alias).toLowerCase()).filter(Boolean);
-  return aliasTargets.some((rawTarget) => {
-    const target = rawTarget.toLowerCase();
-    if (!target) return false;
-    if (labelNorm === target || aliasNorms.includes(target)) return true;
-    if (hasCjk(target)) {
-      if (target.length < 2) return false;
-      return labelNorm.includes(target) || aliasNorms.some((alias) => alias.includes(target));
-    }
-    if (GENERIC_ASCII_ALIASES.has(target)) return false;
-    return containsTokenPhrase(labelNorm, target)
-      || aliasNorms.some((alias) => containsTokenPhrase(alias, target));
-  });
+  const entryKeys = new Set<string>();
+  const labelKeyNorm = labelKey(entry.label);
+  if (labelKeyNorm) entryKeys.add(labelKeyNorm);
+  for (const alias of entry.aliases) {
+    const key = labelKey(alias);
+    if (key) entryKeys.add(key);
+  }
+  return aliasTargets.some((target) => entryKeys.has(labelKey(target)));
 }
 
 function areCategoriesCompatible(a: string, b: string): boolean {
@@ -258,24 +205,21 @@ export function matchFieldsWithRules(
     let bestEntry: ProfileEntry | null = null;
     let bestScore = 0;
 
-    // Adapter alias matching: token/phrase-exact only, with generic words requiring exact label match.
-    const fieldLabelNorm = normalizeText(field.label || field.semanticLabel).toLowerCase();
+    // Adapter alias matching: exact full-label match only. Compound labels ("Reference First
+    // Name", "父亲姓名", "Award Name") stay out of the alias bridge entirely.
+    const fieldLabelKey = labelKey(field.label || field.semanticLabel || "");
     let aliasMatchedIntent = "";
     let aliasMatchedText = "";
-    let aliasMatch: AliasMatchKind | null = null;
-    let aliasMatchLength = 0;
-    for (const [atsLabel, intent] of Object.entries(adapterAliases)) {
-      const aliasNorm = normalizeText(atsLabel).toLowerCase();
-      const kind = aliasMatchKind(fieldLabelNorm, aliasNorm);
-      if (!kind) continue;
-      const better = !aliasMatch
-        || (kind === "exact" && aliasMatch !== "exact")
-        || (kind === aliasMatch && aliasNorm.length > aliasMatchLength);
-      if (better) {
-        aliasMatch = kind;
-        aliasMatchLength = aliasNorm.length;
-        aliasMatchedIntent = intent;
-        aliasMatchedText = aliasNorm;
+    if (fieldLabelKey) {
+      let aliasMatchLength = -1;
+      for (const [atsLabel, intent] of Object.entries(adapterAliases)) {
+        const aliasKey = labelKey(atsLabel);
+        if (!aliasKey || aliasKey !== fieldLabelKey) continue;
+        if (aliasKey.length > aliasMatchLength) {
+          aliasMatchLength = aliasKey.length;
+          aliasMatchedIntent = intent;
+          aliasMatchedText = aliasKey;
+        }
       }
     }
 
@@ -286,18 +230,16 @@ export function matchFieldsWithRules(
 
       let score = scoreFieldEntry(field, entry);
 
-      // Strict adapter alias bridge: token-exact alias + exact target entry label/alias only.
-      // Strong explicit matches may reach critical-grade confidence; dangerous generic
-      // single-word exact matches are capped below critical (0.82).
-      if (aliasMatchedIntent && aliasMatch) {
+      // Strict adapter alias bridge: exact field label + exact target entry label/alias only.
+      // Explicit aliases may reach critical-grade confidence; generic exact labels are capped
+      // below critical (0.82).
+      if (aliasMatchedIntent) {
         const aliasTargets = reverseAliases.get(aliasMatchedIntent) || [];
         if (matchesAliasTarget(entry, aliasTargets)) {
-          if (aliasMatch === "exact" && DANGEROUS_EXACT_ALIASES.has(aliasMatchedText)) {
+          if (DANGEROUS_EXACT_ALIASES.has(aliasMatchedText)) {
             score = Math.min(Math.max(score, 66) + 12, 96);
-          } else if (aliasMatch === "exact") {
-            score = Math.max(score + 18, 108);
           } else {
-            score = Math.max(score + 12, 108);
+            score = Math.max(score + 18, 108);
           }
         }
       }
