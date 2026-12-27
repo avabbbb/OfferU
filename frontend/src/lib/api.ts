@@ -2227,7 +2227,10 @@ export interface ExtensionApprovalList {
 export const extensionApprovalsApi = {
   list: (options?: { includeExpired?: boolean }) => {
     const query = buildQuery({ include_expired: options?.includeExpired ? 1 : undefined });
-    return request<ExtensionApprovalList>(`/api/companion/extension-approvals${query ? `?${query}` : ""}`);
+    const endpoint = query
+      ? `/api/companion/extension-approvals?${query}`
+      : "/api/companion/extension-approvals";
+    return request<ExtensionApprovalList>(endpoint);
   },
   approve: (id: string) => request<ExtensionApproval>(`/api/companion/extension-approvals/${encodeURIComponent(id)}/approve`, { method: "POST" }),
   reject: (id: string) => request<ExtensionApproval>(`/api/companion/extension-approvals/${encodeURIComponent(id)}/reject`, { method: "POST" }),

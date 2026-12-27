@@ -256,8 +256,10 @@ export function ExtensionMailInbox() {
       const nested = asRecord(data.payload);
       if (kind === "smartfill_profile") {
         const rawResumeId = Number(data.resume_id ?? nested?.resume_id ?? data.resumeId ?? nested?.resumeId);
-        const query = Number.isInteger(rawResumeId) && rawResumeId > 0 ? `?resume_id=${rawResumeId}` : "";
-        void request<Record<string, unknown>>(`/api/profile${query}`)
+        const profilePath = Number.isInteger(rawResumeId) && rawResumeId > 0
+          ? `/api/profile?resume_id=${rawResumeId}`
+          : "/api/profile";
+        void request<Record<string, unknown>>(profilePath)
           .then((profile) => reply({ ok: true, profile }))
           .catch((cause) => reply({ ok: false, error: cause instanceof Error ? cause.message : "读取档案失败" }));
         return;
