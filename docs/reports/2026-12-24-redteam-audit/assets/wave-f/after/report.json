@@ -2,10 +2,10 @@
   "schema_version": "offeru.wave_f.verify.v1",
   "phase": "after",
   "worktree": "E:\\work\\Projects\\OfferU\\wt-f-int",
-  "commit": "5a8636f548ec83fcb399dd20458c7e8b63e98938",
+  "commit": "241b0b171531080e525ff33e15cef36c0a366ecd",
   "dirty": false,
   "dirty_files": [],
-  "generated_at": "2026-12-27T09:32:49.790Z",
+  "generated_at": "2026-12-27T14:11:05.133Z",
   "ports": {
     "app": 18818,
     "fixture": 18819
@@ -127,8 +127,14 @@
     },
     "profile_projection_ok": true,
     "profile_privacy_ok": true,
-    "zero_llm_calls": false,
+    "zero_llm_calls": true,
+    "zero_llm_calls_scope": "extension contract routes (profile, SmartFill, resume, feedback, version)",
     "llm_calls": 1,
+    "llm_calls_extension_contract": 0,
+    "llm_calls_by_scope": {
+      "local-tool:undo": 1
+    },
+    "llm_calls_route_probes": {},
     "cache_privacy_ok": true,
     "cache_hit_mapping": [
       {
@@ -181,7 +187,7 @@
       "unchanged": 0,
       "pending_confirmation": 0,
       "skipped": 0,
-      "op": "ext_board_sync:sync:my5ngzyq-49a7829d",
+      "op": "ext_board_sync:sync:my5xevs5-dd04ec1c",
       "change_ids": [
         7
       ],
@@ -208,7 +214,7 @@
         "stale_applied": 0,
         "upcoming_interview": 0
       },
-      "generated_at": "2026-12-27T17:32:44"
+      "generated_at": "2026-12-27T22:11:02"
     },
     "board_draft_status": 200,
     "board_draft_body": {
@@ -239,6 +245,7 @@
       "evidence_tier": "real_mv3_chromium_playwright_e2e",
       "http404Count": 0,
       "filledAndVerified": 5,
+      "criticalFieldsVerified": 4,
       "undoRestored": true,
       "iframeFieldFilled": true,
       "iframePasswordUntouched": true,

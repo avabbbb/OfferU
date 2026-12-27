@@ -5,7 +5,7 @@
   "commit": "6cf7d3b137fd7726290cec0a7f8e8d9ff27b744c",
   "dirty": false,
   "dirty_files": [],
-  "generated_at": "2026-12-27T09:32:31.017Z",
+  "generated_at": "2026-12-27T14:06:50.171Z",
   "ports": {
     "app": 18818,
     "fixture": 18819
@@ -126,7 +126,11 @@
     "profile_projection_ok": false,
     "profile_privacy_ok": true,
     "zero_llm_calls": true,
+    "zero_llm_calls_scope": "extension contract routes (profile, SmartFill, resume, feedback, version)",
     "llm_calls": 0,
+    "llm_calls_extension_contract": 0,
+    "llm_calls_by_scope": {},
+    "llm_calls_route_probes": {},
     "cache_privacy_ok": false,
     "cache_hit_mapping": null,
     "feedback_count": 0,

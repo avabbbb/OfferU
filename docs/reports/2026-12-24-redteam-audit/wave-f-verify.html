@@ -24,6 +24,7 @@ p { color: #c7d5ea; }
 .hero-card { background: linear-gradient(145deg, #101b2e, #0b1320); border:1px solid var(--line); border-radius:18px; padding:24px; }
 .hero-card.small { display:flex; flex-direction:column; justify-content:center; gap:8px; }
 .verdict { display:inline-flex; align-items:center; gap:8px; background: rgba(88,224,160,.12); border:1px solid rgba(88,224,160,.4); color:var(--green); padding:6px 12px; border-radius:999px; font-weight:700; font-size:13px; }
+.verdict.bad { background: rgba(255,125,138,.12); border-color: rgba(255,125,138,.4); color: var(--red); }
 .tags { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
 .tag { display:inline-block; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:700; border:1px solid var(--line); }
 .tag.ok { color:var(--green); border-color: rgba(88,224,160,.4); background: rgba(88,224,160,.08); }
@@ -83,12 +84,12 @@ footer { margin-top:50px; color:var(--muted); font-size:12px; border-top:1px sol
     <h1>Module F · 投递闭环验收报告</h1>
     <p>从「岗位页一键交接 → 官网智能填表 / iframe / 完整经历 → 绑定简历 PDF 上传 → 人工提交后被动回执 → applied 写回与撤销 → 4 站站内进度 / 跟进话术」全链路补齐，覆盖红队审计 <b>F01–F08</b>。</p>
     <div class="tags">
-      <span class="verdict">✓ 全模块验证通过</span>
+      <span class="verdict">✓ 全模块验证通过 17/17</span>
       <span class="tag ok">真实 MV3 Chromium E2E</span>
       <span class="tag ok">0 自动提交 · 0 密码/证件触碰</span>
       <span class="tag ok">design:audit 0 新增</span>
     </div>
-    <p class="meta" style="margin-top:14px">Before <code>6cf7d3b1</code> → After <code>5a8636f548ec83fcb399dd20458c7e8b63e98938</code> · 同一脚本隔离端口 18818/18819 · dirty=false · 2026-12-27T09:32:49.790Z</p>
+    <p class="meta" style="margin-top:14px">Before <code>6cf7d3b1</code> → After <code>241b0b171531080e525ff33e15cef36c0a366ecd</code> · 同一脚本隔离端口 18818/18819 · dirty=false · 2026-12-27T14:11:05.133Z</p>
   </div>
   <div class="hero-card small">
     <div class="label meta">同一验证脚本 · Before → After</div>
@@ -97,7 +98,7 @@ footer { margin-top:50px; color:var(--muted); font-size:12px; border-top:1px sol
       <div>KNOWN_UNSERVED：<b>16</b> → <b style="color:var(--green)">1</b></div>
       <div>审批 TTL：<b>5 分钟</b> → <b style="color:var(--green)">24 小时</b></div>
       <div>重启后审批保留：<b>否</b> → <b style="color:var(--green)">是</b></div>
-      <div>真实 E2E：<b>未加载插件/自演</b> → <b style="color:var(--green)">overall_pass=true</b></div>
+      <div>真实 E2E：<b>未加载插件/自演</b> → <b style="color:var(--green)">overall_pass=true（critical=4 / full=5）</b></div>
     </div>
   </div>
 </section>
@@ -106,7 +107,7 @@ footer { margin-top:50px; color:var(--muted); font-size:12px; border-top:1px sol
   <div class="metric"><div class="label">扩展契约路由可调用</div><div class="value">0/16 → 16/16</div><div class="bar"><i data-w="100%"></i></div><div class="delta">+16 条打通</div></div>
   <div class="metric"><div class="label">路由覆盖残债 KNOWN_UNSERVED</div><div class="value">16 → 1</div><div class="bar"><i data-w="94%"></i></div><div class="delta">仅保留通用前缀 /api/</div></div>
   <div class="metric"><div class="label">审批有效期</div><div class="value">5m → 24h</div><div class="bar"><i data-w="100%"></i></div><div class="delta">SQLite 持久化 + 过期/失败可重试</div></div>
-  <div class="metric"><div class="label">真实 MV3 E2E 校验项</div><div class="value">12 / 12</div><div class="bar"><i data-w="100%"></i></div><div class="delta">0 404 · 5 字段验证 · 0 未批准提交</div></div>
+  <div class="metric"><div class="label">真实 MV3 E2E 校验项</div><div class="value">13 / 13</div><div class="bar"><i data-w="100%"></i></div><div class="delta">0 404 · 关键/完整字段验证 · 0 未批准提交</div></div>
 </div>
 
 <h2 id="coverage">F01–F08 修复覆盖</h2>
@@ -116,7 +117,7 @@ footer { margin-top:50px; color:var(--muted); font-size:12px; border-top:1px sol
 <tbody>
 <tr><td><b>F01</b></td><td>16 条扩展后端路由 404 &amp; 假 P5 E2E</td><td>补齐 `/api/profile`、SmartFill 8 条、简历列表/详情/导出图、反馈、版本与提交回执；真实 MV3 Chromium E2E 0 404。</td><td>route probes 16/16 · E2E http404Count=0</td></tr>
 <tr><td><b>F02</b></td><td>JobDetail 跳官网零上下文 &amp; 顶栏遮挡</td><td>「去官网投递」携带岗位/绑定简历（含主简历解析）handoff，非阻塞回退；`.jb-topbar` 仅用设计 Token 固定，无遮挡。</td><td>JobDetail.applyHandoff.test · design:audit 0 新增</td></tr>
-<tr><td><b>F03</b></td><td>完整填表死代码 / 0 海外 ATS / iframe / rule-packs</td><td>完整模式预览确认 + 15 分钟跨 query/hash TTL + 撤销至空值；同源 iframe 跨 realm 扫描/写入/密码硬阻断；Greenhouse/Lever/Workday 适配器 + 6 个校验通过的 rule-packs 接入 detector。</td><td>extension 320 tests · 3 海外 fixture 关键字段≥4 · iframe tests</td></tr>
+<tr><td><b>F03</b></td><td>完整填表死代码 / 0 海外 ATS / iframe / rule-packs</td><td>完整模式预览确认 + 15 分钟跨 query/hash TTL + 撤销至空值；同源 iframe 跨 realm 扫描/写入/密码硬阻断；Greenhouse/Lever/Workday 适配器 + 6 个校验通过的 rule-packs 接入 detector。</td><td>extension 328 tests · 3 海外 fixture 关键字段≥4 · iframe tests</td></tr>
 <tr><td><b>F04</b></td><td>隐藏 file input 与假上传 true</td><td>发现可视化/标签触发的 file input；写出统一高亮并诚实返回 false；显式「上传绑定简历 PDF」走 DataTransfer + verifier，拒绝时给规范命名 PDF 下载兜底。</td><td>file-upload-and-receipt tests · E2E pdfUploadVerified/rejectedUploadReturnsFalse</td></tr>
 <tr><td><b>F05</b></td><td>提交后断链：无回执/无 applied/无重试</td><td>被动回执检测（CN/EN，无自动 click/submit）+ 悬浮回执条一键写入 `applied` + `applied_resume_id`，幂等去重、可撤销、离线队列。</td><td>extension-routes 22 tests · E2E receiptJobStatus=applied + idempotent</td></tr>
 <tr><td><b>F06</b></td><td>审批 5 分钟内存蒸发 &amp; 端口/双端割裂</td><td>审批 24h TTL + 7d 保留 + SQLite 持久化 + 过期/失败重试与清除；动态本地端口与 localhost→127.0.0.1 规范化；Popup 写入目标提示；离线批量存岗/本地档案桥。</td><td>approval TTL 300000→86400000ms · reopen persisted=true</td></tr>
@@ -137,7 +138,8 @@ footer { margin-top:50px; color:var(--muted); font-size:12px; border-top:1px sol
         <tr><td>原始 syncSettings / sections 不泄露</td><td><span class="tag ok">无泄漏</span></td><td><span class="tag ok">无泄漏</span></td></tr>
         <tr><td>SmartFill cache 结构映射脱敏（无 PII、保留 transform）</td><td><span class="tag bad">FAIL</span></td><td><span class="tag ok">PASS</span></td></tr>
         <tr><td>反馈持久化</td><td><span class="tag bad">FAIL</span></td><td><span class="tag ok">PASS</span></td></tr>
-        <tr><td>零 LLM 调用（SmartFill map）</td><td><span class="tag ok">PASS</span></td><td><span class="tag bad">FAIL</span></td></tr>
+        <tr><td>扩展契约路由 LLM 调用（含 SmartFill 10 条 + profile/resume/feedback/version）</td><td><span class="tag ok">0</span></td><td><span class="tag ok">0</span></td></tr>
+        <tr><td>全会话 deps.llm 工厂调用（含本地用户工具）</td><td>0</td><td>1 <span class="meta">（扩展路由 0；本地 POST /api/tools/undo 工厂读取 1，未发起模型调用）</span></td></tr>
       </tbody>
     </table>
   </div>
@@ -200,17 +202,18 @@ footer { margin-top:50px; color:var(--muted); font-size:12px; border-top:1px sol
 <div class="card">
   <p>脚本：<code>backend-ts/scripts/eval-p5-extension.mjs</code> · Playwright bundled Chromium <code>launchPersistentContext</code> + <code>--headless=new</code> + <code>--load-extension</code> · 真实 <code>createAppServer</code> 端口 18818 + 夹具服务 18819/18820 · 等真实 MV3 service worker 后配对并操作。</p>
   <div class="checks"><div class="check good"><span>http404Count</span><b>0</b></div>
-<div class="check good"><span>filledAndVerified</span><b>true</b></div>
+<div class="check good"><span>filledAndVerified</span><b>5</b></div>
+<div class="check good"><span>criticalFieldsVerified</span><b>4</b></div>
 <div class="check good"><span>undoRestored</span><b>true</b></div>
 <div class="check good"><span>iframeFieldFilled</span><b>true</b></div>
 <div class="check good"><span>iframePasswordUntouched</span><b>true</b></div>
 <div class="check good"><span>pdfUploadVerified</span><b>true</b></div>
 <div class="check good"><span>rejectedUploadReturnsFalse</span><b>true</b></div>
-<div class="check good"><span>receiptJobStatus</span><b>true</b></div>
+<div class="check good"><span>receiptJobStatus</span><b>applied</b></div>
 <div class="check good"><span>receiptIdempotent</span><b>true</b></div>
 <div class="check good"><span>passwordUntouched</span><b>true</b></div>
 <div class="check good"><span>idCardUntouched</span><b>true</b></div>
-<div class="check good"><span>unapprovedSubmits</span><b>true</b></div></div>
+<div class="check good"><span>unapprovedSubmits</span><b>0</b></div></div>
 </div>
 
 <h2>实机截图（点击放大）</h2>
@@ -282,13 +285,13 @@ footer { margin-top:50px; color:var(--muted); font-size:12px; border-top:1px sol
 <tr><td><code>backend-ts npm run typecheck</code></td><td><span class="tag ok">PASS</span></td><td>tsc --noEmit</td></tr>
 <tr><td><code>backend-ts npx vitest run</code></td><td>1177 passed / 3 failed</td><td>仅剩计划中已记录的 3 个基线失败（<code>career-os.test.ts:522,715</code> 时区、<code>byoa-d1-d2-stdin-redact.test.ts:104</code> Windows fakeBin）；其余全绿；含 F-1/F-2/F-3/F-5 新增与回归测试</td></tr>
 <tr><td><code>extension npm run typecheck</code></td><td><span class="tag ok">PASS</span></td><td>—</td></tr>
-<tr><td><code>extension npx vitest run</code></td><td>320 passed · 7 skipped</td><td>42 files，1 skipped（真实外部夹具文件按设计跳过）；含 F-2/F-3/F-4 新增套件</td></tr>
+<tr><td><code>extension npx vitest run</code></td><td>328 passed · 7 skipped</td><td>42 files passed，1 skipped（真实外部夹具文件按设计跳过）；含 F-2/F-3/F-4 新增套件与本轮复审回归（apply-session 租户隔离、快照/撤销硬阻断、通用上传取简历控件、动态配对提示）</td></tr>
 <tr><td><code>frontend npm run typecheck</code></td><td><span class="tag ok">PASS</span></td><td>—</td></tr>
 <tr><td><code>frontend npx vitest run</code></td><td>104 files · 553 passed</td><td>含新增 JobDetail 交接 / Mail+Connections / DecisionCard / PerceptibleInbox 回归</td></tr>
 <tr><td><code>frontend npm run design:audit</code></td><td><span class="tag ok">PASS</span></td><td>365 files，0 new violation；历史债务未新增</td></tr>
 <tr><td><code>frontend npm run build:web</code></td><td><span class="tag ok">PASS</span></td><td>116 JS files，no Node built-ins</td></tr>
 <tr><td><code>backend-ts npm run worker:dry-run</code></td><td><span class="tag ok">PASS</span></td><td>wrangler dry-run 成功</td></tr>
-<tr><td><code>npx tsx backend-ts/scripts/eval-p5-extension.mjs</code></td><td><span class="tag ok">PASS</span></td><td>真实 MV3 Chromium E2E，12 项必过断言 + 截图/ trace</td></tr>
+<tr><td><code>npx tsx backend-ts/scripts/eval-p5-extension.mjs</code></td><td><span class="tag ok">PASS</span></td><td>真实 MV3 Chromium E2E，13/13 项通过（含 criticalFieldsVerified 下限与 form.submit 钩子）+ 截图 / trace</td></tr>
 <tr><td><code>verify-wave-f.mjs --phase before/after</code></td><td><span class="tag ok">PASS</span></td><td>同一脚本冻结 before/after report.json（dirty=false）</td></tr>
 </tbody>
 </table>
@@ -409,8 +412,14 @@ footer { margin-top:50px; color:var(--muted); font-size:12px; border-top:1px sol
   },
   &quot;profile_projection_ok&quot;: true,
   &quot;profile_privacy_ok&quot;: true,
-  &quot;zero_llm_calls&quot;: false,
+  &quot;zero_llm_calls&quot;: true,
+  &quot;zero_llm_calls_scope&quot;: &quot;extension contract routes (profile, SmartFill, resume, feedback, version)&quot;,
   &quot;llm_calls&quot;: 1,
+  &quot;llm_calls_extension_contract&quot;: 0,
+  &quot;llm_calls_by_scope&quot;: {
+    &quot;local-tool:undo&quot;: 1
+  },
+  &quot;llm_calls_route_probes&quot;: {},
   &quot;cache_privacy_ok&quot;: true,
   &quot;cache_hit_mapping&quot;: [
     {
@@ -463,7 +472,7 @@ footer { margin-top:50px; color:var(--muted); font-size:12px; border-top:1px sol
     &quot;unchanged&quot;: 0,
     &quot;pending_confirmation&quot;: 0,
     &quot;skipped&quot;: 0,
-    &quot;op&quot;: &quot;ext_board_sync:sync:my5ngzyq-49a7829d&quot;,
+    &quot;op&quot;: &quot;ext_board_sync:sync:my5xevs5-dd04ec1c&quot;,
     &quot;change_ids&quot;: [
       7
     ],
@@ -490,7 +499,7 @@ footer { margin-top:50px; color:var(--muted); font-size:12px; border-top:1px sol
       &quot;stale_applied&quot;: 0,
       &quot;upcoming_interview&quot;: 0
     },
-    &quot;generated_at&quot;: &quot;2026-12-27T17:32:44&quot;
+    &quot;generated_at&quot;: &quot;2026-12-27T22:11:02&quot;
   },
   &quot;board_draft_status&quot;: 200,
   &quot;board_draft_body&quot;: {
@@ -521,6 +530,7 @@ footer { margin-top:50px; color:var(--muted); font-size:12px; border-top:1px sol
     &quot;evidence_tier&quot;: &quot;real_mv3_chromium_playwright_e2e&quot;,
     &quot;http404Count&quot;: 0,
     &quot;filledAndVerified&quot;: 5,
+    &quot;criticalFieldsVerified&quot;: 4,
     &quot;undoRestored&quot;: true,
     &quot;iframeFieldFilled&quot;: true,
     &quot;iframePasswordUntouched&quot;: true,
@@ -662,7 +672,11 @@ footer { margin-top:50px; color:var(--muted); font-size:12px; border-top:1px sol
   &quot;profile_projection_ok&quot;: false,
   &quot;profile_privacy_ok&quot;: true,
   &quot;zero_llm_calls&quot;: true,
+  &quot;zero_llm_calls_scope&quot;: &quot;extension contract routes (profile, SmartFill, resume, feedback, version)&quot;,
   &quot;llm_calls&quot;: 0,
+  &quot;llm_calls_extension_contract&quot;: 0,
+  &quot;llm_calls_by_scope&quot;: {},
+  &quot;llm_calls_route_probes&quot;: {},
   &quot;cache_privacy_ok&quot;: false,
   &quot;cache_hit_mapping&quot;: null,
   &quot;feedback_count&quot;: 0,
@@ -707,7 +721,7 @@ footer { margin-top:50px; color:var(--muted); font-size:12px; border-top:1px sol
 
 <h2 id="limits">局限、R2 与下一步</h2>
 <div class="card">
-  <div class="note">未解决的已记录 P2（不阻塞，详见 <code>.scratch/module-f-submit/p2-log.md</code>）：回执检测对“简历已成功上传/感谢关注”过宽、Beisen 缺 zhiye.com host、撤销后 data-offeru-filled 标记未清、通用 Name 在部分国内适配器可进 critical、纯简介字段跨章节映射、F-1 扩展版本接口返回 app 0.2.0 与 manifest 0.1.0 不一致、Popup 在 checking 态异步延迟回退、无扩展离线桥/离线回执重试仅单测未做生产 IndexedDB 实机 E2E。</div>
+  <div class="note">本轮独立复审的 3 个 P1 已修复并加入回归：① verify 脚本的 LLM 口径拆分为「扩展契约路由（0）」与「全会话（含本地用户撤销工具读取 llm 工厂 1 次，未发起模型请求）」；② apply-session 对多租户 ATS（Workday/Greenhouse/Lever/Moka/飞书等）按租户隔离，仅经 openerTabId 或唯一单租户 rootHost 兜底，且不夺取原标签绑定、清理时按会话清除；③ 完整模式只快照实际写入字段，撤销对 password/file/敏感字段做硬阻断并清理 data-offeru-* 标记。残留已记录 P2（不阻塞，详见 <code>.scratch/module-f-submit/p2-log.md</code>）：回执检测对“简历已成功上传/感谢关注”过宽、Beisen 缺 zhiye.com host、通用 Name 在部分国内适配器可进 critical、纯简介字段跨章节映射、F-1 扩展版本接口返回 app 0.2.0 与 manifest 0.1.0 不一致、local-web 下绑定简历 PDF 上传/下载仍指向本机伴侣、Popup 在 checking 态异步延迟回退、离线桥/离线回执重试仅单测未做生产 IndexedDB 实机 E2E。</div>
   <p><b>测试局限：</b>3 个后端基线失败与本题无关（计划已注明）；E2E 覆盖主路径与 iframe/上传/拒绝回退/回执/站内同步，但未做真实登录态 Gmail/QQ/163/Outlook 收发账号验收（仅 loopback wire + 适配器夹具）；E2E 的 Degree 下拉在夹具中未映射填充；完整填写与关键填写均已由单测覆盖。</p>
   <p><b>下一步可选：</b>① 集中清 P2（推荐优先：回执 CN 正则误报、Name 通用词封顶、扩展版本对齐）；② 为 4 站点同步接真实账号隔离验收与限频观测；③ 离线队列与 local-web 桥补一条真实 IndexedDB 浏览器 E2E；④ 通过后进入 Module G 验收。</p>
 </div>
