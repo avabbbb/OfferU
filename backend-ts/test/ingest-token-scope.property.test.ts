@@ -10,6 +10,13 @@ import { SqliteCoreStore } from "../src/store";
 
 const TOKEN = "ingest-token-1234567890abcdef";
 const HEADERS = { "content-type": "application/json", origin: "chrome-extension://abc", "x-offeru-ingest-token": TOKEN };
+// Bounded 0-Token auxiliary routes added with the extension SmartFill/receipt contracts (Module F-1).
+const AUX_ALLOW = new Set([
+  "/api/profile/smart-fill/ping", "/api/profile/smart-fill/map", "/api/profile/smart-fill/option-match",
+  "/api/profile/smart-fill/field-map", "/api/profile/smart-fill/module-count", "/api/profile/smart-fill/cache/get",
+  "/api/profile/smart-fill/cache/set", "/api/profile/smart-fill/runs/log", "/api/feedback",
+  "/api/companion/submit/receipt", "/api/boards/sync-status",
+]);
 
 const sensitivePaths = [
   "/api/tools/save", "/api/tools/delete", "/api/tools/update", "/api/tools/import",
@@ -38,6 +45,7 @@ describe("ingest token scope", () => {
           return body;
         });
         const expected = method === "POST" && (path === "/api/companion/ingest/jobs"
+          || AUX_ALLOW.has(path)
           || (path === "/api/tools/save" && typeof body === "object" && body.type === "event"
             && !("id" in body) && (body.data as { kind?: string }).kind === "deadline"));
         expect(allowed).toBe(expected);
