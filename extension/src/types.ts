@@ -159,7 +159,7 @@ export interface ResumeDetail {
 
 /** 消息类型：content script ↔ background */
 export type Message =
-  | { type: "GET_SMART_FILL_PROFILE"; scope?: "full" | "critical" }
+  | { type: "GET_SMART_FILL_PROFILE"; scope?: "full" | "critical"; resume_id?: number | null }
   | { type: "GET_SMART_FILL_SETTINGS" }
   | { type: "SAVE_SMART_FILL_SETTINGS"; settings: SmartFillAiSettings }
   | { type: "CHECK_SMART_FILL_AI_CONNECTION" }
@@ -172,4 +172,10 @@ export type Message =
   | { type: "OFFSCREEN_WRITE_IMAGE_RESULT"; requestId: string; ok: boolean; error?: string }
   | { type: "OPEN_DRAWER"; tab?: "cart" | "resumes" | "settings" }
   | { type: "SAVE_PAGE_AS_JOB"; page?: PageSnapshot }
-  | { type: "SAVE_LIST_JOBS"; cards: ListCard[] };
+  | { type: "SAVE_LIST_JOBS"; cards: ListCard[] }
+  | { type: "GET_APPLY_SESSION"; url?: string }
+  | { type: "ADVANCE_APPLY_SESSION_STEP"; url?: string }
+  | { type: "CLEAR_APPLY_SESSION" }
+  | { type: "SUBMIT_RECEIPT"; receipt: Record<string, unknown> }
+  | { type: "SYNC_BOARD_ACTIVITY"; items: Array<Record<string, unknown>> }
+  | { type: "FETCH_RESUME_PDF"; resume_id: number };

@@ -99,6 +99,7 @@ const cartPageDomainEl = document.getElementById("cartPageDomain") as HTMLDivEle
 const cartPageTitleEl = document.getElementById("cartPageTitle") as HTMLDivElement | null;
 const cartConnDotEl = document.getElementById("cartConnDot") as HTMLSpanElement | null;
 const cartConnTextEl = document.getElementById("cartConnText") as HTMLSpanElement | null;
+const writeTargetBadgeEl = document.getElementById("writeTargetBadge") as HTMLSpanElement | null;
 
 const resumeTotalBadgeEl = document.getElementById("resumeTotalBadge") as HTMLSpanElement;
 const resumeSearchToggleBtn = document.getElementById("resumeSearchToggleBtn") as HTMLButtonElement;
@@ -326,6 +327,31 @@ function normalizeServerUrl(input: string): string {
 
 function getServerUrl(): string {
   return normalizeServerUrl(serverUrlInput.value || DEFAULT_SERVER_URL);
+}
+
+/** Explicit write target: local desktop backend origin vs web IndexedDB (no local backend). */
+export function resolveWriteTarget(serverUrlInput: string): { label: string; local: boolean; origin: string } {
+  const normalized = normalizeServerUrl(serverUrlInput);
+  try {
+    const parsed = new URL(normalized);
+    const host = parsed.hostname.toLowerCase();
+    if (host === "127.0.0.1" || host === "localhost") {
+      return { label: `本机桌面版 · ${parsed.origin}`, local: true, origin: parsed.origin };
+    }
+    return { label: "网页版 · IndexedDB", local: false, origin: parsed.origin };
+  } catch {
+    return { label: "网页版 · IndexedDB", local: false, origin: "" };
+  }
+}
+
+function refreshWriteTargetBadge(serverUrl = getServerUrl()): void {
+  if (!writeTargetBadgeEl) return;
+  const target = resolveWriteTarget(serverUrl);
+  writeTargetBadgeEl.textContent = target.label;
+  writeTargetBadgeEl.dataset.writeTarget = target.local ? "local" : "web";
+  writeTargetBadgeEl.title = target.local
+    ? `写入本机 OfferU 后端：${target.origin}`
+    : "写入线上 OfferU 网页版本地 IndexedDB（没有本机桌面后端）";
 }
 
 function normalizeDockerPort(input: string): string {
@@ -1240,6 +1266,7 @@ function setServiceStatus(text: string, mode: "pending" | "ok" | "error"): void 
 async function checkServerConnection(): Promise<void> {
   const serverUrl = getServerUrl();
   serverUrlInput.value = serverUrl;
+  refreshWriteTargetBadge(serverUrl);
   setServiceStatus("检查中...", "pending");
   try {
     const health = await fetchJson<{
@@ -1461,12 +1488,14 @@ async function submitFeedback(): Promise<void> {
   };
 
   let submitted = false;
+  const ingestToken = ingestTokenInput?.value.trim() || "";
   try {
     const response = await fetch(`${getServerUrl()}/api/feedback`, {
       method: "POST",
       redirect: "error",
       headers: {
         "Content-Type": "application/json",
+        ...(ingestToken ? { "x-offeru-ingest-token": ingestToken } : {}),
       },
       body: JSON.stringify(payload),
     });
@@ -1646,6 +1675,7 @@ function saveServerSettings(): void {
 
   const ingestToken = ingestTokenInput.value.trim();
   ingestTokenInput.value = ingestToken;
+  refreshWriteTargetBadge(normalized);
   chrome.storage.local.set({ [SETTINGS_KEY]: { serverUrl: normalized, ingestToken } }, () => {
     showMessage("设置已保存", "success");
   });
@@ -2112,6 +2142,7 @@ async function bootstrap(): Promise<void> {
   const loaded = await loadSettings();
   serverUrlInput.value = loaded.serverUrl;
   ingestTokenInput.value = loaded.ingestToken;
+  refreshWriteTargetBadge(loaded.serverUrl);
   uiSettings = loaded.ui;
   shortcutSettings = loaded.shortcuts;
   desktopOpenSettings = loaded.desktop;

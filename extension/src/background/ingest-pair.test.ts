@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { checkIngestToken, handleIngestPair, isLocalOfferUOrigin, NEEDS_PAIRING_MESSAGE } from "./ingest-pair.js";
+import { checkIngestToken, handleIngestPair, isLocalOfferUOrigin, NEEDS_PAIRING_MESSAGE, needsPairingMessage } from "./ingest-pair.js";
+import { DEFAULT_OFFERU_SERVER_URL } from "./server-url.js";
 
 const SERVER = "http" + "://127.0.0.1:8766";
 const TOKEN = "ingest-token-1234567890abcdef";
@@ -30,4 +31,43 @@ describe("采集 Token 配对", () => {
     expect(saveToken).toHaveBeenCalledWith(TOKEN);
   });
 
+  it("uses the default pairing copy verbatim for the default backend URL", () => {
+    expect(needsPairingMessage(DEFAULT_OFFERU_SERVER_URL)).toBe(NEEDS_PAIRING_MESSAGE);
+    expect(needsPairingMessage("http://127.0.0.1:18818")).toContain("http://127.0.0.1:18818");
+  });
+
+  it("accepts and persists a verified local dynamic-port serverUrl during the handshake", async () => {
+    const saveToken = vi.fn().mockResolvedValue(undefined);
+    const saveServerUrl = vi.fn().mockResolvedValue(undefined);
+    const fetchMock = reply(200);
+    const deps = { serverUrl: async () => SERVER, saveToken, saveServerUrl, fetch: fetchMock };
+
+    expect(await handleIngestPair({ token: TOKEN, serverUrl: "http://localhost:18818/" }, "http://localhost:18818", deps)).toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:18818/api/companion/ingest/check", { headers: { "x-offeru-ingest-token": TOKEN } });
+    expect(saveServerUrl).toHaveBeenCalledWith("http://127.0.0.1:18818");
+    expect(saveToken).toHaveBeenCalledWith(TOKEN);
+    expect(saveToken.mock.calls[0]).toHaveLength(1);
+
+    const remoteFetch = reply(200);
+    expect(await handleIngestPair(
+      { token: TOKEN, serverUrl: "https://offeru.avabbbb.com" },
+      "http://localhost:18818",
+      { ...deps, fetch: remoteFetch, saveServerUrl: vi.fn(), saveToken: vi.fn() },
+    )).toMatchObject({ ok: false });
+    expect(remoteFetch).not.toHaveBeenCalled();
+  });
+
+  it("honors the default backend when no serverUrl is supplied and still checks it", async () => {
+    const fetchMock = reply(200);
+    const saveServerUrl = vi.fn();
+    const saveToken = vi.fn().mockResolvedValue(undefined);
+    expect(await handleIngestPair({ token: TOKEN }, "http://127.0.0.1:8766", {
+      serverUrl: async () => "http://127.0.0.1:8766",
+      saveToken,
+      saveServerUrl,
+      fetch: fetchMock,
+    })).toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8766/api/companion/ingest/check", { headers: { "x-offeru-ingest-token": TOKEN } });
+    expect(saveServerUrl).not.toHaveBeenCalled();
+  });
 });
