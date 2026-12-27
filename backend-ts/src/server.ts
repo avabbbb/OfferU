@@ -27,6 +27,7 @@ import { SqliteBackgroundTaskStore } from "./routes/companion/background-store";
 import { CompanionAutonomyScheduler } from "./routes/companion/scheduler";
 import { ShixisengFetcher } from "./routes/companion/shixiseng";
 import { createAcquisitionRuntime, envSourceEnabled } from "./routes/companion/acquisition";
+import { createBossActivitySync } from "./routes/companion/board-followup";
 import { resolveReasoningEngine } from "./routes/career-os";
 import { CoreError, TaskNotifier, consentStatus, defaultAutonomyPolicy, isRiskLocked, normalizeAutonomyPolicy, routeAcquisitionSources, syncUserTimeZoneFromStore, withHotCache, type AcquisitionInput } from "@offeru/core";
 import { llmFromEnv } from "./llm-env";
@@ -88,33 +89,36 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
     startupRecovery: { status: "ok", checks: {}, failed_checks: [] },
     ...overrides,
   };
+  const sourceEnabled = (id: Parameters<typeof envSourceEnabled>[0]) => envSourceEnabled(id);
+  const acquisitionOptions = () => ({
+    store: hotStore,
+    db: store.db,
+    fetcher: deps.jobAcquisitionFetcher,
+    sourceEnabled,
+    sourceTimeoutMs: 15 * 60_000,
+    dataDir: dirname(dbPath()),
+    consent: async () => {
+      const record = deps.consent ? await deps.consent.load().catch(() => null) : null;
+      return consentStatus(record).agreed === true;
+    },
+  });
+  let acquisition: ReturnType<typeof createAcquisitionRuntime> | null = null;
   if (!("autonomyScheduler" in overrides)) {
-    const sourceEnabled = (id: Parameters<typeof envSourceEnabled>[0]) => envSourceEnabled(id);
-    const acquisition = createAcquisitionRuntime({
-      store: hotStore,
-      db: store.db,
-      fetcher: deps.jobAcquisitionFetcher,
-      sourceEnabled,
-      sourceTimeoutMs: 15 * 60_000,
-      dataDir: dirname(dbPath()),
-      consent: async () => {
-        const record = deps.consent ? await deps.consent.load().catch(() => null) : null;
-        return consentStatus(record).agreed === true;
-      },
-    });
+    const runtime = createAcquisitionRuntime(acquisitionOptions());
+    acquisition = runtime;
     deps.boardLogin = async (source) => {
-      const profile = acquisition.boardProfile(source);
+      const profile = runtime.boardProfile(source);
       if (!profile) throw new CoreError(`未知登录态来源：${source}`, "not_found");
       return {
-        view: () => acquisition.sidecar.status(profile),
-        start: () => acquisition.sidecar.startLogin(profile),
+        view: () => runtime.sidecar.status(profile),
+        start: () => runtime.sidecar.startLogin(profile),
         cancel: async () => {
-          await acquisition.sidecar.cancelLogin(source);
-          return acquisition.sidecar.status(profile);
+          await runtime.sidecar.cancelLogin(source);
+          return runtime.sidecar.status(profile);
         },
         logout: async () => {
-          await acquisition.sidecar.logout(source);
-          return acquisition.sidecar.status(profile);
+          await runtime.sidecar.logout(source);
+          return runtime.sidecar.status(profile);
         },
       };
     };
@@ -130,7 +134,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
       search,
       mail: () => deps.mail?.client() ?? null,
       jobAcquisition: async (task, ctx) => {
-        const result = await acquisition.service.executeTask(task, ctx);
+        const result = await runtime.service.executeTask(task, ctx);
         return {
           result,
           tokens_used: 0,
@@ -151,10 +155,10 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
     }
     const ledgers = scheduler.ledger;
     deps.jobAcquisition = {
-      sources: () => acquisition.sources(),
+      sources: () => runtime.sources(),
       route: async (input) => {
-        const byId = new Map(acquisition.sources().map((source) => [source.id, source]));
-        const states = await acquisition.state.list();
+        const byId = new Map(runtime.sources().map((source) => [source.id, source]));
+        const states = await runtime.state.list();
         const now = new Date().toISOString();
         const locked = new Set(states.filter((state) => isRiskLocked(state, now)).map((state) => state.source));
         const consentRecord = deps.consent ? await deps.consent.load().catch(() => null) : null;
@@ -174,7 +178,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
         return { task_id: task.id, status: task.status, error: task.error };
       },
       enqueue: async (input: AcquisitionInput & { conversationId?: string; runId?: string }) => {
-        const labels = input.source_ids.map((id) => acquisition.registry.definition(id)?.label ?? id).join("、");
+        const labels = input.source_ids.map((id) => runtime.registry.definition(id)?.label ?? id).join("、");
         const { task } = await ledgers.enqueue({
           kind: "job_acquisition",
           title: `${labels}岗位采集：${input.keywords.join("、")}`,
@@ -243,6 +247,18 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
       },
     };
     void trackStartupRecovery(deps.startupRecovery!, "career_tasks", scheduler.recoverOnStartup());
+  }
+  // Companion-only verified BOSS read-only pull; reuses the single acquisition sidecar/state
+  // (a fallback runtime is only created when a test overrode autonomyScheduler).
+  if (!("boardActivitySync" in overrides)) {
+    const runtime = acquisition ?? createAcquisitionRuntime(acquisitionOptions());
+    deps.boardActivitySync = createBossActivitySync({
+      store: hotStore,
+      sidecar: runtime.sidecar,
+      state: runtime.state,
+      consent: deps.consent ?? null,
+      sourceEnabled: () => envSourceEnabled("boss"),
+    });
   }
   const app = createApp(deps);
   registerCompanionRoutes(app);

@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { CoreError } from "@offeru/core";
 
-import type { BoardContext, BoardCookie, BoardDriver, BoardPage, BoardResponse } from "./driver-types";
+import type { BoardContext, BoardCookie, BoardDriver, BoardOpenPersistentOptions, BoardPage, BoardResponse } from "./driver-types";
 import type { BoardSourceId, BoardSiteProfile } from "./types";
 import { boardProfileDir, ensureBoardProfileDir, removeBoardProfileDir } from "./profile-dir";
 export type { BoardContext, BoardCookie, BoardDriver, BoardPage, BoardResponse } from "./driver-types";
@@ -157,7 +157,10 @@ type PlaywrightChromium = {
 const NO_BROWSER = "本机没有可用的 Chromium：装 Chrome / Edge，并在 backend-ts 里 npm install playwright-core";
 
 export class PlaywrightBoardDriver implements BoardDriver {
-  async openPersistent(profileDir: string, options: { headless: boolean }): Promise<BoardContext> {
+  async openPersistent(profileDir: string, options: BoardOpenPersistentOptions): Promise<BoardContext> {
+    // Playwright's persistent context accepts the blockedUrlPatterns field for contract parity;
+    // the verified-BOSS read-only pull runs on NativeCdpBoardDriver which applies CDP Network.setBlockedURLs.
+    void options.blockedUrlPatterns;
     let chromium: PlaywrightChromium;
     try {
       const moduleName = "playwright-core";
@@ -256,7 +259,7 @@ export class BoardBrowserSidecar {
   async withPage<T>(
     source: BoardSourceId,
     fn: (page: BoardPage) => Promise<T>,
-    options: { headless?: boolean; cookieNames?: readonly string[]; signal?: AbortSignal } = {},
+    options: { headless?: boolean; cookieNames?: readonly string[]; signal?: AbortSignal; blockedUrlPatterns?: readonly string[] } = {},
   ): Promise<T> {
     return this.runExclusive(source, async () => {
       if (options.signal?.aborted) throw new Error("采集已取消");
@@ -264,7 +267,11 @@ export class BoardBrowserSidecar {
       const dir = ensureBoardProfileDir(this.dataDir, source);
       purgeLegacyCookieFile(dir);
       const driver = this.driverFor?.(source) ?? this.driver;
-      const context = await driver.openPersistent(dir, { headless: options.headless ?? false });
+      const openOptions: BoardOpenPersistentOptions = { headless: options.headless ?? false };
+      if (options.blockedUrlPatterns && options.blockedUrlPatterns.length > 0) {
+        openOptions.blockedUrlPatterns = [...options.blockedUrlPatterns];
+      }
+      const context = await driver.openPersistent(dir, openOptions);
       const wanted = options.cookieNames ? new Set(options.cookieNames) : null;
       const live = await context.cookies().catch(() => []);
       const liveNames = new Set(live.map((cookie) => cookie.name));

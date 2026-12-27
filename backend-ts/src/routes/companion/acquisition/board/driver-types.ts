@@ -37,6 +37,12 @@ export interface BoardContext {
   close(): Promise<void>;
 }
 
+export interface BoardOpenPersistentOptions {
+  headless: boolean;
+  /** URL patterns to block at the browser transport (CDP Network.setBlockedURLs); only forwarded when non-empty. */
+  blockedUrlPatterns?: readonly string[];
+}
+
 export interface BoardDriver {
-  openPersistent(profileDir: string, options: { headless: boolean }): Promise<BoardContext>;
+  openPersistent(profileDir: string, options: BoardOpenPersistentOptions): Promise<BoardContext>;
 }
