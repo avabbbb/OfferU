@@ -3,10 +3,24 @@
 import { useEffect, useRef, useState } from "react";
 import { mutate as globalMutate } from "swr";
 
-import { careerOsApi } from "@/lib/api";
+import {
+  boardFollowupApi,
+  careerOsApi,
+  request,
+  type BoardSyncStatusItem,
+} from "@/lib/api";
 import { composeToAgent } from "@/lib/agentCompose";
 import { refreshAll, tool, write, type Event, type Overview } from "@/lib/core";
-import { getExtensionMail, handoffPrompt, stableEmailFingerprint, type HandoffMessage, type QueuedWebJob, type ReminderEventItem } from "@/lib/local/extensionMail";
+import {
+  getExtensionMail,
+  handoffPrompt,
+  localWebBridgeAckTypes,
+  localWebBridgeKind,
+  stableEmailFingerprint,
+  type HandoffMessage,
+  type QueuedWebJob,
+  type ReminderEventItem,
+} from "@/lib/local/extensionMail";
 import { drainWebJobs, type WebJobFailure } from "@/lib/local/webJobQueue";
 
 function toReminderEvents(overview: Overview | null | undefined): ReminderEventItem[] {
@@ -40,19 +54,41 @@ function handoffToRawEmail(msg: HandoffMessage) {
     subject: msg.subject || "求职进度通知",
     date: msg.date || undefined,
     text: `${msg.text}${linkTail}`.trim(),
+    ...(msg.messageId ? { message_id: msg.messageId } : {}),
+    account: `ext:${msg.provider}`,
   };
+}
+
+const CONSENT_GATED_SOURCES = new Set(["boss", "xhs", "xiaohongshu"]);
+
+const isConsentGated = (data: Record<string, unknown>): boolean => {
+  const source = typeof data.source === "string" ? data.source.trim().toLowerCase() : "";
+  return CONSENT_GATED_SOURCES.has(source);
+};
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+/** 插件经内容脚本发到页面的 local-web 离线兜底消息（source = "offeru-ext"）。 */
+function stripBridgeEnvelope(raw: Record<string, unknown>): Record<string, unknown> {
+  const { source: _source, type: _type, id: _id, requestId: _requestId, payload: _payload, ...rest } = raw;
+  return rest;
 }
 
 /**
  * 线上网页版 ⇄ 浏览器插件的双向收件箱（无需本地 EXE）：
- * 1. 用户在 Gmail / QQ / 163 网页点「交给 OfferU」的邮件：优先走 0-Token 确定性 /api/agent/inbox/sync
+ * 1. 用户在 Gmail / QQ / 163 / Outlook 网页点「交给 OfferU」的邮件：优先走 0-Token 确定性 /api/agent/inbox/sync
  *    自动更新岗位状态、建面试/笔试日程、提会议链接并在今天页展示可撤销卡片；非求职类邮件再退回内置 Agent 聊天。
  * 2. 用户在任意招聘页点插件「存为岗位」（未连本地伴侣时）：先落进页面的待存队列，存成功才出队；没存上的留着并在页面上提示、可重试。
+ *    本地网页版会先核对登录态采集同意，未同意时不会保存 BOSS / 小红书这类受限来源的岗位。
+ * 3. 网页版（local-web）里插件还能把档案读取、提交回执、站内进度同步经桥转给页面，由页面内 IndexedDB 后端处理并回 ack。
  * 没有插件、也没有没存上的岗位时不渲染任何东西。
  */
 export function ExtensionMailInbox() {
   const [failures, setFailures] = useState<Array<WebJobFailure & { queued: boolean }>>([]);
   const retryRef = useRef<(() => void) | null>(null);
+
   useEffect(() => {
     const ext = getExtensionMail();
     if (!ext) return undefined;
@@ -113,8 +149,23 @@ export function ExtensionMailInbox() {
 
     let deadlineFailures: WebJobFailure[] = [];
     let jobAgain = false;
+    // 登录态采集同意只在真要保存受限来源（BOSS / 小红书）时读取一次；没开启同意就拒绝保存。
+    let consentAgreed: boolean | null = null;
+    const hasPlatformConsent = async (): Promise<boolean> => {
+      if (consentAgreed !== null) return consentAgreed;
+      try {
+        const status = await request<{ agreed?: boolean }>("/api/consent/platform-collect");
+        consentAgreed = status?.agreed === true;
+      } catch {
+        consentAgreed = false;
+      }
+      return consentAgreed;
+    };
     // 一条一条存：岗位存上才算出队；截止日没存上也要说出来（岗位已在，重试不会重复建）。
     const saveJob = async (item: QueuedWebJob) => {
+      if (isConsentGated(item.data) && !(await hasPlatformConsent())) {
+        throw new Error("未保存：先在「设置 › 登录态采集」读完风险说明并同意后再保存这类岗位");
+      }
       const saved = await write<{ record?: { id?: number; title?: string }; existed?: boolean }>("save", {
         type: "job",
         data: item.data,
@@ -139,6 +190,7 @@ export function ExtensionMailInbox() {
       if (jobBusy) { jobAgain = true; return; }
       jobBusy = true;
       try {
+        consentAgreed = null;
         // 插件没响应时这次什么也没取到（插件那边的队列还在），只把页面待存队列里的再存一遍。
         const queued = (await ext.detect().catch(() => null)) ? await ext.takeJobInbox().catch(() => []) : [];
         deadlineFailures = [];
@@ -178,6 +230,83 @@ export function ExtensionMailInbox() {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
+
+  // local-web：页面内的 IndexedDB 后端只在这个页面里，插件经内容脚本转交的请求由页面处理并回 ack。
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== window && event.source !== null) return;
+      if (event.origin && event.origin !== window.location.origin) return;
+      const data = asRecord(event.data);
+      if (!data || data.source !== "offeru-ext") return;
+      const kind = localWebBridgeKind(data.type);
+      if (!kind) return;
+      const id = typeof data.id === "string" ? data.id : typeof data.requestId === "string" ? data.requestId : undefined;
+      const reply = (payload: Record<string, unknown>) => {
+        for (const ack of localWebBridgeAckTypes(kind)) {
+          window.postMessage({
+            source: "offeru-page",
+            type: ack,
+            ...(id ? { id } : {}),
+            ...(id ? { requestId: id } : {}),
+            ...payload,
+          }, window.location.origin);
+        }
+      };
+      const nested = asRecord(data.payload);
+      if (kind === "smartfill_profile") {
+        const rawResumeId = Number(data.resume_id ?? nested?.resume_id ?? data.resumeId ?? nested?.resumeId);
+        const query = Number.isInteger(rawResumeId) && rawResumeId > 0 ? `?resume_id=${rawResumeId}` : "";
+        void request<Record<string, unknown>>(`/api/profile${query}`)
+          .then((profile) => reply({ ok: true, profile }))
+          .catch((cause) => reply({ ok: false, error: cause instanceof Error ? cause.message : "读取档案失败" }));
+        return;
+      }
+      if (kind === "submit_receipt") {
+        const raw = asRecord(data.receipt) ?? asRecord(nested?.receipt) ?? nested ?? stripBridgeEnvelope(data);
+        const receipt = stripBridgeEnvelope(raw ?? {});
+        void request<Record<string, unknown>>("/api/companion/submit/receipt", {
+          method: "POST",
+          body: JSON.stringify(receipt),
+        })
+          .then((result) => {
+            reply({ ok: true, result, ...(asRecord(result) ?? {}) });
+            void refreshAll();
+          })
+          .catch((cause) => reply({ ok: false, error: cause instanceof Error ? cause.message : "记录回执失败" }));
+        return;
+      }
+      const itemsRaw = Array.isArray(data.items)
+        ? data.items
+        : Array.isArray(nested?.items)
+          ? nested.items
+          : Array.isArray(data.records)
+            ? data.records
+            : Array.isArray(nested?.records)
+              ? nested.records
+              : null;
+      if (!itemsRaw) {
+        reply({ ok: false, error: "缺少站内进度条目" });
+        return;
+      }
+      const syncStatus = boardFollowupApi?.syncStatus;
+      const syncPromise = typeof syncStatus === "function"
+        ? syncStatus(itemsRaw as BoardSyncStatusItem[])
+        : request<Record<string, unknown>>("/api/boards/sync-status", {
+          method: "POST",
+          body: JSON.stringify({ items: itemsRaw }),
+        });
+      void Promise.resolve(syncPromise)
+        .then((result) => {
+          reply({ ok: true, result, ...(asRecord(result) ?? {}) });
+          void refreshAll();
+        })
+        .catch((cause) => reply({ ok: false, error: cause instanceof Error ? cause.message : "同步站内进度失败" }));
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+
   if (!failures.length) return null;
   return (
     <div role="alert" className="agent-notice agent-notice-warn fixed bottom-4 right-4 z-[var(--ou-layer-toast)] max-w-sm space-y-2 px-3 py-3 text-[length:var(--ou-type-xs)]">

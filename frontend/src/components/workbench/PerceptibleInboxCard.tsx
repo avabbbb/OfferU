@@ -5,7 +5,7 @@ import Link from "next/link";
 import useSWR, { mutate as globalMutate } from "swr";
 import { ArrowRight, Calendar, ExternalLink, Inbox, Mail, RefreshCw, RotateCcw } from "lucide-react";
 
-import { Button, Dialog, Field, Input, Pill, Select } from "@/components/ui";
+import { Button, Dialog, Field, Input, Pill, Select, Switch } from "@/components/ui";
 import { careerOsApi, type InboxAutomationItemView, type InboxFeedResponse } from "@/lib/api";
 import { JOB_STATUS, refreshAll, write, type JobStatus } from "@/lib/core";
 import { getExtensionMail, stableEmailFingerprint, useExtensionMail, type ReminderStatus } from "@/lib/local/extensionMail";
@@ -59,6 +59,8 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
   const [extMailState] = useExtensionMail(!data?.connected);
   const extReady = extMailState.status === "ready";
   const [autoStatus, setAutoStatus] = useState<ReminderStatus | null>(null);
+  // 默认只读收件箱列表摘要（不点开邮件）；勾选后才显式深度读取正文。
+  const [deepScan, setDeepScan] = useState(false);
 
   useEffect(() => {
     if (!extReady || !extMailState.caps.reminders) return;
@@ -74,7 +76,7 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
   const toggleAutoInboxSync = async () => {
     const ext = getExtensionMail();
     if (!ext) return;
-    const nextEnabled = !(autoStatus?.auto_sync_enabled ?? true);
+    const nextEnabled = !(autoStatus?.auto_sync_enabled ?? false);
     setBusy(true);
     try {
       const updated = await ext.syncReminders({ events: [], auto_sync_enabled: nextEnabled });
@@ -98,12 +100,14 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
     if (!ext) return;
     setBusy(true);
     setError("");
-    setStatusMsg("正在两阶段扫描已打开的 Gmail / QQ / 163 邮箱（求职邮件自动提取完整正文与链接）…");
+    setStatusMsg(deepScan
+      ? "正在扫描已打开的 Gmail / QQ / 163 / Outlook 邮箱，并读取求职邮件正文与链接…"
+      : "正在扫描已打开的 Gmail / QQ / 163 / Outlook 邮箱（只读当前列表摘要，不点开邮件）…");
     try {
       const scan = await ext.scanInbox({
         limit: 25,
         openIfNone: true,
-        fetchFullBody: true,
+        fetchFullBody: deepScan,
         openProvider: extMailState.status === "ready" ? (extMailState.caps.provider ?? undefined) : undefined,
       });
       if (!scan.ok) {
@@ -119,14 +123,19 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
         setStatusMsg(`已扫描 ${scan.scanned_tabs} 个邮箱标签页，当前可见收件箱列表暂无可识别邮件。`);
         return;
       }
+      const emails = scan.messages.map((m) => ({
+        id: stableEmailFingerprint(m),
+        from: m.from || `${m.provider} <hr@company.com>`,
+        subject: m.subject || "求职进度通知",
+        date: m.date || undefined,
+        text: `${m.text}${m.links.length ? `\n${m.links.join("\n")}` : ""}`.trim(),
+        ...(m.messageId ? { message_id: m.messageId } : {}),
+        account: `ext:${m.provider}`,
+      }));
+      const providers = [...new Set(scan.messages.map((m) => m.provider))];
       const res = await careerOsApi.syncInbox({
-        emails: scan.messages.map((m) => ({
-          id: stableEmailFingerprint(m),
-          from: m.from || `${m.provider} <hr@company.com>`,
-          subject: m.subject || "求职进度通知",
-          date: m.date || undefined,
-          text: `${m.text}${m.links.length ? `\n${m.links.join("\n")}` : ""}`.trim(),
-        })),
+        ...(providers.length === 1 ? { account: `ext:${providers[0]}` } : {}),
+        emails,
       });
       const deepNote = scan.stage2_fetched ? `（深度提取 ${scan.stage2_fetched} 封正文）` : "";
       setStatusMsg(`插件扫描 ${scan.scanned_tabs} 个邮箱页（${scan.messages.length} 封邮件${deepNote}）→ ${res.summary}`);
@@ -234,6 +243,8 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
       setStatusMsg(action === "ignore" ? "已忽略这封待确认邮件。" : "已按你的选择归档，可随时撤销。");
       await mutate();
       await globalMutate("agent-proactive");
+      // 同时刷新岗位与「等你决定」缓存，避免同一封终态确认邮件在两处重复出现。
+      void refreshAll();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "确认失败");
     } finally {
@@ -260,7 +271,7 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
               {extMailState.caps.reminders ? "插件已就绪 · 自动同步与提醒" : "插件已就绪 · 网页邮箱同步"}
             </Pill>
           ) : (
-            <Pill tone="gray">Gmail · QQ · 163</Pill>
+            <Pill tone="gray">Gmail · QQ · 163 · Outlook</Pill>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -277,8 +288,19 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
             <>
               {extMailState.caps.autoInboxSync && (
                 <Button variant="ghost" size="sm" disabled={busy} onClick={() => void toggleAutoInboxSync()}>
-                  {(autoStatus?.auto_sync_enabled ?? true) ? "后台自动同步：开" : "后台自动同步：关"}
+                  {(autoStatus?.auto_sync_enabled ?? false) ? "后台自动同步：开" : "后台自动同步：关"}
                 </Button>
+              )}
+              {extMailState.caps.scanInbox && (
+                <label className="inline-flex items-center gap-1.5 text-xs text-[var(--ou-text-secondary)]">
+                  <Switch
+                    checked={deepScan}
+                    onCheckedChange={setDeepScan}
+                    disabled={busy}
+                    aria-label="深度读取邮件正文"
+                  />
+                  读正文
+                </label>
               )}
               <Button variant="secondary" size="sm" disabled={busy} onClick={() => void scanOpenWebmail()}>
                 <RefreshCw size={13} aria-hidden />
@@ -308,65 +330,88 @@ export function PerceptibleInboxCard({ compactAuto = false }: { compactAuto?: bo
             <span className="text-xs text-[var(--ou-text-secondary)]">确认前不会改动看板。</span>
           </div>
           <ul className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
-            {pendingItems.map((item) => (
-              <li key={item.email_key ?? item.email_id} className="space-y-2 rounded-[var(--ou-radius-card)] bg-[var(--ou-bg-field)] p-3" data-testid={`inbox-pending-${item.email_id}`}>
-                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <span className="inline-flex flex-wrap items-center gap-1.5">
-                    <Pill tone="orange">{PENDING_KIND[item.confirmation_kind ?? ""] ?? "待确认"}</Pill>
-                    <Pill tone={(INTENT_META[item.intent] ?? INTENT_META.irrelevant).tone}>{(INTENT_META[item.intent] ?? INTENT_META.irrelevant).label}</Pill>
-                    {item.proposed_status ? (
-                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--ou-text-primary)]" data-testid={`inbox-pending-target-${item.email_id}`}>
-                        <ArrowRight size={11} aria-hidden />
-                        {JOB_STATUS[item.proposed_status as JobStatus] ?? item.proposed_status}
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="text-xs text-[var(--ou-text-secondary)]">{item.evidence?.date_label ?? item.date?.slice(0, 16).replace("T", " ")}</span>
-                </div>
-                <p className="truncate text-xs font-semibold text-[var(--ou-text-primary)]">{item.subject}</p>
-                <p className="truncate text-xs text-[var(--ou-text-secondary)]">{item.from}</p>
-                {item.proposed_change ? (
-                  <p className="text-xs font-medium text-[var(--ou-text-primary)]" data-testid={`inbox-proposal-${item.email_id}`}>{item.proposed_change}</p>
-                ) : null}
-                <p className="line-clamp-2 text-xs text-[var(--ou-text-secondary)]">依据：{item.evidence?.quote || item.source_quote || item.ambiguity_reason}</p>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(item.candidate_jobs ?? []).slice(0, 2).map((candidate) => (
-                    <Button key={candidate.id} variant="secondary" size="sm" disabled={busy} onClick={() => void resolveItem(item, "attach_job", candidate.id)}>
-                      归属 {candidate.label}
-                    </Button>
-                  ))}
-                  {(item.candidate_jobs?.length ?? 0) > 2 ? (
-                    <Select
-                      size="sm"
-                      value=""
-                      disabled={busy}
-                      aria-label="归属到其他岗位"
-                      placeholder={`其他岗位 · ${(item.candidate_jobs?.length ?? 0) - 2}`}
-                      options={(item.candidate_jobs ?? []).slice(2).map((candidate) => ({ value: String(candidate.id), label: candidate.label }))}
-                      onValueChange={(value) => void resolveItem(item, "attach_job", Number(value))}
-                    />
-                  ) : null}
-                  {draftJob?.key !== item.email_key ? (
-                    <Button variant="secondary" size="sm" disabled={busy} onClick={() => setDraftJob({ key: item.email_key ?? "", company: item.company, role: item.role_title })}>
-                      新建岗位
-                    </Button>
-                  ) : null}
-                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => void resolveItem(item, "ignore")}>
-                    忽略
-                  </Button>
-                </div>
-                {draftJob && draftJob.key === item.email_key ? (
-                  <div className="flex flex-wrap items-end gap-1.5" data-testid={`inbox-create-${item.email_id}`}>
-                    <Input aria-label="公司" value={draftJob.company} onChange={(e) => setDraftJob({ ...draftJob, company: e.target.value })} placeholder="公司" />
-                    <Input aria-label="岗位名" value={draftJob.role} onChange={(e) => setDraftJob({ ...draftJob, role: e.target.value })} placeholder="岗位名" />
-                    <Button variant="primary" size="sm" disabled={busy || !draftJob.company.trim() || !draftJob.role.trim()} onClick={() => void resolveItem(item, "create_job")}>
-                      确认新建
-                    </Button>
-                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => setDraftJob(null)}>取消</Button>
+            {pendingItems.map((item) => {
+              const terminal = item.confirmation_kind === "terminal_status";
+              const terminalTarget = item.proposed_status
+                ? (JOB_STATUS[item.proposed_status as JobStatus] ?? item.proposed_status)
+                : "该状态";
+              const terminalJobId = item.candidate_jobs?.[0]?.id ?? item.candidate_job_ids?.[0] ?? item.job_id ?? null;
+              return (
+                <li key={item.email_key ?? item.email_id} className="space-y-2 rounded-[var(--ou-radius-card)] bg-[var(--ou-bg-field)] p-3" data-testid={`inbox-pending-${item.email_id}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                      <Pill tone="orange">{PENDING_KIND[item.confirmation_kind ?? ""] ?? "待确认"}</Pill>
+                      <Pill tone={(INTENT_META[item.intent] ?? INTENT_META.irrelevant).tone}>{(INTENT_META[item.intent] ?? INTENT_META.irrelevant).label}</Pill>
+                      {item.proposed_status ? (
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--ou-text-primary)]" data-testid={`inbox-pending-target-${item.email_id}`}>
+                          <ArrowRight size={11} aria-hidden />
+                          {JOB_STATUS[item.proposed_status as JobStatus] ?? item.proposed_status}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="text-xs text-[var(--ou-text-secondary)]">{item.evidence?.date_label ?? item.date?.slice(0, 16).replace("T", " ")}</span>
                   </div>
-                ) : null}
-              </li>
-            ))}
+                  <p className="truncate text-xs font-semibold text-[var(--ou-text-primary)]">{item.subject}</p>
+                  <p className="truncate text-xs text-[var(--ou-text-secondary)]">{item.from}</p>
+                  {item.proposed_change ? (
+                    <p className="text-xs font-medium text-[var(--ou-text-primary)]" data-testid={`inbox-proposal-${item.email_id}`}>{item.proposed_change}</p>
+                  ) : null}
+                  <p className="line-clamp-2 text-xs text-[var(--ou-text-secondary)]">依据：{item.evidence?.quote || item.source_quote || item.ambiguity_reason}</p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {terminal ? (
+                      terminalJobId ? (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => void resolveItem(item, "attach_job", terminalJobId)}
+                          data-testid={`inbox-confirm-terminal-${item.email_id}`}
+                        >
+                          确认改为「{terminalTarget}」
+                        </Button>
+                      ) : null
+                    ) : (
+                      <>
+                        {(item.candidate_jobs ?? []).slice(0, 2).map((candidate) => (
+                          <Button key={candidate.id} variant="secondary" size="sm" disabled={busy} onClick={() => void resolveItem(item, "attach_job", candidate.id)}>
+                            归属 {candidate.label}
+                          </Button>
+                        ))}
+                        {(item.candidate_jobs?.length ?? 0) > 2 ? (
+                          <Select
+                            size="sm"
+                            value=""
+                            disabled={busy}
+                            aria-label="归属到其他岗位"
+                            placeholder={`其他岗位 · ${(item.candidate_jobs?.length ?? 0) - 2}`}
+                            options={(item.candidate_jobs ?? []).slice(2).map((candidate) => ({ value: String(candidate.id), label: candidate.label }))}
+                            onValueChange={(value) => void resolveItem(item, "attach_job", Number(value))}
+                          />
+                        ) : null}
+                        {draftJob?.key !== item.email_key ? (
+                          <Button variant="secondary" size="sm" disabled={busy} onClick={() => setDraftJob({ key: item.email_key ?? "", company: item.company, role: item.role_title })}>
+                            新建岗位
+                          </Button>
+                        ) : null}
+                      </>
+                    )}
+                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => void resolveItem(item, "ignore")}>
+                      忽略
+                    </Button>
+                  </div>
+                  {!terminal && draftJob && draftJob.key === item.email_key ? (
+                    <div className="flex flex-wrap items-end gap-1.5" data-testid={`inbox-create-${item.email_id}`}>
+                      <Input aria-label="公司" value={draftJob.company} onChange={(e) => setDraftJob({ ...draftJob, company: e.target.value })} placeholder="公司" />
+                      <Input aria-label="岗位名" value={draftJob.role} onChange={(e) => setDraftJob({ ...draftJob, role: e.target.value })} placeholder="岗位名" />
+                      <Button variant="primary" size="sm" disabled={busy || !draftJob.company.trim() || !draftJob.role.trim()} onClick={() => void resolveItem(item, "create_job")}>
+                        确认新建
+                      </Button>
+                      <Button variant="ghost" size="sm" disabled={busy} onClick={() => setDraftJob(null)}>取消</Button>
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

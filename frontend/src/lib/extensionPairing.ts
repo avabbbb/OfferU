@@ -21,6 +21,29 @@ export type PairResult = "paired" | "no_extension" | "refused" | "unavailable";
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Pick<Response, "ok" | "json">>;
 
+/** 本机 OfferU 的 http(s) 地址：保留动态端口，把 localhost 统一成 127.0.0.1（与插件端一致）。 */
+function localOriginOf(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== "http:") return null;
+    const host = url.hostname.toLowerCase();
+    if (host !== "127.0.0.1" && host !== "localhost") return null;
+    return `http://127.0.0.1${url.port ? `:${url.port}` : ""}`;
+  } catch {
+    return null;
+  }
+}
+
+/** 页面能确认的实际后端地址：优先 /api/pairing 返回的 backend（含动态端口），其次构建时 API base，最后本机页面 origin。 */
+export function resolvePairingServerUrl(body: { backend?: unknown }, winOrigin: string): string | null {
+  const fromPairing = localOriginOf(body.backend);
+  if (fromPairing) return fromPairing;
+  const fromBase = localOriginOf(resolveApiBase());
+  if (fromBase) return fromBase;
+  return localOriginOf(winOrigin);
+}
+
 export async function pairExtensionWithCompanion(
   win: PairingWindow = window,
   fetchImpl: FetchLike = (input, init) => fetch(input, init),
@@ -28,11 +51,13 @@ export async function pairExtensionWithCompanion(
 ): Promise<PairResult> {
   if (!LOCAL_ORIGIN.test(win.location.origin)) return "unavailable";
   let token = "";
+  let serverUrl: string | null = null;
   try {
     const response = await fetchImpl(`${resolveApiBase()}/api/pairing`, { cache: "no-store" });
     if (!response.ok) return "unavailable";
-    const body = await response.json() as { ingest_token?: unknown };
+    const body = await response.json() as { ingest_token?: unknown; backend?: unknown };
     token = typeof body.ingest_token === "string" ? body.ingest_token : "";
+    serverUrl = resolvePairingServerUrl(body, win.location.origin);
   } catch {
     return "unavailable";
   }
@@ -51,6 +76,12 @@ export async function pairExtensionWithCompanion(
     };
     const timer = setTimeout(() => done("no_extension"), timeoutMs);
     win.addEventListener("message", onMessage);
-    win.postMessage({ source: PAGE_SOURCE, type: "ingest-pair", id, token }, win.location.origin);
+    win.postMessage({
+      source: PAGE_SOURCE,
+      type: "ingest-pair",
+      id,
+      token,
+      ...(serverUrl ? { serverUrl } : {}),
+    }, win.location.origin);
   });
 }
