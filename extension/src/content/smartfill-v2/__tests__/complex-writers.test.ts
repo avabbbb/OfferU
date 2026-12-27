@@ -31,33 +31,33 @@ describe("complex control writers", () => {
   it("writes Phoenix radio groups by clicking the matching visible option", async () => {
     document.body.innerHTML = `
       <div class="form-item form-item--phoenix">
-        <label class="form-item__text">性别</label>
+        <label class="form-item__text">期望城市</label>
         <div class="phoenix-radio-group">
-          <div class="phoenix-radio" role="radio"><span class="phoenix-radio__radio-text">男</span></div>
-          <div class="phoenix-radio" role="radio"><span class="phoenix-radio__radio-text">女</span></div>
+          <div class="phoenix-radio" role="radio"><span class="phoenix-radio__radio-text">北京</span></div>
+          <div class="phoenix-radio" role="radio"><span class="phoenix-radio__radio-text">上海</span></div>
         </div>
       </div>
     `;
     makeVisible();
     const fields = scanFieldsSync(document, { pageStructure: { level2Selector: "label, .form-item__text" } });
     const field = fields.find((item) => item.controlType === "radio")!;
-    const female = Array.from(document.querySelectorAll(".phoenix-radio"))
-      .find((item) => item.textContent?.includes("女")) as HTMLElement;
+    const target = Array.from(document.querySelectorAll(".phoenix-radio"))
+      .find((item) => item.textContent?.includes("上海")) as HTMLElement;
 
-    const result = await writeSingleField(field, "女", "beisen", undefined, {
+    const result = await writeSingleField(field, "上海", "beisen", undefined, {
       fieldId: field.fieldId,
-      value: "女",
+      value: "上海",
       confidence: 0.99,
-      intent: "性别",
+      intent: "期望城市",
       source: "rule",
       occurrenceIndex: 0,
       valueType: "choice",
     });
 
-    expect(female.getAttribute("data-offeru-selected-value") || field.element.getAttribute("data-offeru-selected-value")).toBe("女");
+    expect(target.getAttribute("data-offeru-selected-value") || field.element.getAttribute("data-offeru-selected-value")).toBe("上海");
     expect(result.written).toBe(true);
-    expect(female.getAttribute("aria-checked")).toBe("true");
-    expect(female.className).toContain("offferu-radio-selected");
+    expect(target.getAttribute("aria-checked")).toBe("true");
+    expect(target.className).toContain("offferu-radio-selected");
   });
 
   it("writes hidden Bootstrap selectpicker values through the native select", async () => {

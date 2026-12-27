@@ -7,7 +7,7 @@ import { detectControlType, detectFrameworkHint } from "./complex-control-detect
 import { aggregateNearbyText } from "./nearby-text-aggregator.js";
 import { resolveFieldStructure } from "./page-structure-extractor.js";
 import { normalizeText } from "../shared/text-utils.js";
-import { escapeCssString } from "../shared/dom-utils.js";
+import { escapeCssString, ownerDocumentOf, ownerWindowOf, tagNameOf } from "../shared/dom-utils.js";
 
 interface ExtractionOptions {
   labelSelector?: string;
@@ -82,15 +82,16 @@ function getTextWithoutControls(node: HTMLElement, skipEl?: HTMLElement): string
 
 function extractOptions(element: HTMLElement): FieldOption[] {
   const opts: FieldOption[] = [];
-  if (element.tagName === "SELECT") {
+  if (tagNameOf(element) === "SELECT") {
     for (const opt of Array.from((element as HTMLSelectElement).options)) {
       opts.push({ text: opt.text.trim(), value: opt.value, selected: opt.selected });
     }
   }
-  if ((element as HTMLInputElement).type === "radio") {
+  if (tagNameOf(element) === "INPUT" && String((element as HTMLInputElement).type || "").toLowerCase() === "radio") {
     const name = (element as HTMLInputElement).name;
     if (name) {
-      const siblings = document.querySelectorAll(`input[type=radio][name="${escapeCssString(name)}"]`);
+      const doc = ownerDocumentOf(element);
+      const siblings = doc.querySelectorAll(`input[type=radio][name="${escapeCssString(name)}"]`);
       for (const sib of Array.from(siblings)) {
         const label = (sib as HTMLElement).closest("label");
         const text = label?.textContent?.trim() || (sib as HTMLInputElement).value || "";
@@ -312,7 +313,7 @@ function isRepeatItemRootCandidate(root: HTMLElement | null): boolean {
   const controls = Array.from(root.querySelectorAll(CONTROL_SELECTOR_FOR_COUNT))
     .filter((el) => {
       const htmlEl = el as HTMLElement;
-      const style = window.getComputedStyle(htmlEl);
+      const style = ownerWindowOf(htmlEl).getComputedStyle(htmlEl);
       if (style.display === "none" || style.visibility === "hidden") return false;
       const rect = htmlEl.getBoundingClientRect();
       return rect.width > 0 || rect.height > 0;

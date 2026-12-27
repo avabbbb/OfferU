@@ -179,6 +179,125 @@ describe("smart fill pipeline stages", () => {
       preserveExistingValues: true,
     });
   });
+
+  it("prepares and applies a full-mode plan with snapshots and preserves existing values", async () => {
+    const pipeline = await import("../pipeline.js");
+    const input = document.getElementById("smartfill-field") as HTMLInputElement;
+    const plan = await pipeline.prepareFullSmartFillPlan();
+
+    expect(plan.mode).toBe("full");
+    expect(plan.items.length).toBeGreaterThanOrEqual(1);
+    expect(plan.beforeSnapshots.length).toBeGreaterThanOrEqual(1);
+    expect(plan.beforeSnapshots[0].element).toBe(input);
+    expect(writeBatchMock).not.toHaveBeenCalled();
+
+    const result = await pipeline.applyFullSmartFillPlan(plan);
+    expect(writeBatchMock).toHaveBeenCalledTimes(1);
+    expect(writeBatchMock.mock.calls[0][2]).toMatchObject({
+      preserveExistingValues: true,
+    });
+    expect(result.outcome.filledCount).toBe(1);
+    expect(result.beforeSnapshots?.length).toBeGreaterThanOrEqual(1);
+
+    input.value = "张三";
+    const restored = pipeline.restoreFieldSnapshots(plan.beforeSnapshots);
+    expect(restored.restored).toBe(true);
+    expect(input.value).toBe("");
+  });
+
+  it("keeps plans valid for 15 minutes across query/hash changes and rejects path/expiry drift", async () => {
+    const pipeline = await import("../pipeline.js");
+    expect(pipeline.SMART_FILL_PLAN_TTL_MS).toBe(15 * 60_000);
+    window.history.replaceState({}, "", "/apply");
+    const plan = await pipeline.prepareCriticalSmartFillPlan();
+
+    plan.createdAt = Date.now() - 14 * 60_000;
+    window.history.replaceState({}, "", "/apply?utm_source=x&step=2#section");
+    await expect(pipeline.applyCriticalSmartFillPlan(plan)).resolves.toBeDefined();
+
+    plan.createdAt = Date.now() - 16 * 60_000;
+    await expect(pipeline.applyCriticalSmartFillPlan(plan)).rejects.toThrow("过期");
+
+    plan.createdAt = Date.now();
+    window.history.replaceState({}, "", "/other-path");
+    await expect(pipeline.applyCriticalSmartFillPlan(plan)).rejects.toThrow("页面已变化");
+    window.history.replaceState({}, "", "/");
+  });
+
+  it("restores captured inputs, textareas, selects, radios and checkboxes back to empty", async () => {
+    const recovery = await import("../write/recovery.js");
+    const input = document.createElement("input");
+    const textarea = document.createElement("textarea");
+    const select = document.createElement("select");
+    select.append(new Option("请选择", ""), new Option("选项 A", "a"));
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "choice";
+    document.body.append(input, textarea, select, checkbox, radio);
+
+    const base = makeField(input);
+    const fields: ScannedField[] = [
+      base,
+      { ...base, fieldId: "f-textarea", element: textarea, controlType: "textarea" },
+      { ...base, fieldId: "f-select", element: select, controlType: "select" },
+      { ...base, fieldId: "f-checkbox", element: checkbox, controlType: "checkbox" },
+      { ...base, fieldId: "f-radio", element: radio, controlType: "radio" },
+    ];
+    const snapshots = recovery.captureFieldSnapshots(fields);
+    input.value = "filled";
+    textarea.value = "filled";
+    select.value = "a";
+    checkbox.checked = true;
+    radio.checked = true;
+
+    const restored = recovery.restoreFieldSnapshots(snapshots);
+    expect(restored.restored).toBe(true);
+    expect(restored.restoredCount).toBe(snapshots.length);
+    expect(input.value).toBe("");
+    expect(textarea.value).toBe("");
+    expect(select.value).toBe("");
+    expect(checkbox.checked).toBe(false);
+    expect(radio.checked).toBe(false);
+  });
+
+  it("never sends password or sensitive fields to writeBatch from the pipeline", async () => {
+    const pipeline = await import("../pipeline.js");
+    const password = document.createElement("input");
+    password.type = "password";
+    document.body.appendChild(password);
+    const passwordField = {
+      ...makeField(password),
+      fieldId: "password-field",
+      element: password,
+      label: "Password",
+      semanticLabel: "Password",
+    } as ScannedField;
+
+    scanFieldsMock.mockReset();
+    scanFieldsMock.mockResolvedValue([passwordField]);
+    matchFieldsWithRulesMock.mockReturnValue(new Map([[
+      passwordField.fieldId,
+      {
+        fieldId: passwordField.fieldId,
+        value: "secret",
+        confidence: 0.99,
+        intent: "密码",
+        source: "rule",
+        occurrenceIndex: 0,
+      },
+    ]]));
+    writeBatchMock.mockResolvedValue([]);
+
+    await pipeline.runSmartFillPipeline();
+    expect(writeBatchMock).toHaveBeenCalledTimes(1);
+    expect(writeBatchMock.mock.calls[0][0]).toEqual([]);
+
+    const criticalPlan = await pipeline.prepareCriticalSmartFillPlan();
+    expect(criticalPlan.items).toHaveLength(0);
+    expect(criticalPlan.skipped.some((item) => item.reason === "sensitive")).toBe(true);
+  });
 });
 
 function makeField(element: HTMLInputElement): ScannedField {

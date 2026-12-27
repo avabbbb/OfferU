@@ -1,4 +1,5 @@
 // ARIA accessibility tree analysis for element identification
+import { ownerDocumentOf } from "../shared/dom-utils.js";
 
 export interface AriaFieldInfo {
   role: string | null;
@@ -39,7 +40,7 @@ function resolveAriaLabel(element: HTMLElement): string {
     const ids = labelledBy.split(/\s+/);
     const texts: string[] = [];
     for (const id of ids) {
-      const ref = document.getElementById(id);
+      const ref = ownerDocumentOf(element).getElementById(id);
       if (ref) {
         const text = ref.textContent?.trim() || ref.getAttribute("aria-label") || "";
         if (text) texts.push(text);
@@ -51,7 +52,7 @@ function resolveAriaLabel(element: HTMLElement): string {
   // 3. aria-describedby fallback
   const describedBy = element.getAttribute("aria-describedby");
   if (describedBy) {
-    const ref = document.getElementById(describedBy.split(/\s+/)[0]);
+    const ref = ownerDocumentOf(element).getElementById(describedBy.split(/\s+/)[0]);
     if (ref) {
       const text = ref.textContent?.trim() || "";
       if (text) return text;

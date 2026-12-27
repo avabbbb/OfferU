@@ -1,5 +1,5 @@
 import { normalizeText } from "../shared/text-utils.js";
-import { escapeCssString } from "../shared/dom-utils.js";
+import { escapeCssString, ownerDocumentOf } from "../shared/dom-utils.js";
 
 export interface NearbyTextConfig {
   maxLen: number;
@@ -105,8 +105,9 @@ function collectLabelSources(element: HTMLElement, sources: NearbyTextSource[]):
 
   const labelledBy = element.getAttribute("aria-labelledby");
   if (labelledBy) {
+    const doc = ownerDocumentOf(element);
     for (const id of labelledBy.split(/\s+/)) {
-      const ref = document.getElementById(id);
+      const ref = doc.getElementById(id);
       if (ref) {
         const text = ref.textContent?.trim() || "";
         if (text) sources.push({ text, source: "aria-labelledby", priority: 10 });
@@ -117,7 +118,7 @@ function collectLabelSources(element: HTMLElement, sources: NearbyTextSource[]):
   const elementId = element.id;
   if (elementId) {
     const escapedId = escapeCssString(elementId);
-    const labelFor = document.querySelector(`label[for="${escapedId}"]`);
+    const labelFor = ownerDocumentOf(element).querySelector(`label[for="${escapedId}"]`);
     if (labelFor) {
       const text = getTextWithoutControls(labelFor as HTMLElement);
       if (text) sources.push({ text, source: "label-for", priority: 9 });
