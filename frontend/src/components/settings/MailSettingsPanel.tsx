@@ -49,12 +49,13 @@ function ServerFields({ label, value, onChange }: { label: string; value: MailSe
 }
 
 /**
- * 网页版：不连 IMAP / SMTP，也不用任何邮件 API / OAuth。浏览器插件在你已经登录的 Gmail / QQ / 163 网页里
- * 打开写信页、填好收件人、标题、正文并附上简历，发送由你自己在邮箱里点；读信只读你点「交给 OfferU」的那一封。
+ * 网页版：不连 IMAP / SMTP，也不用任何邮件 API / OAuth。浏览器插件在你已经登录的 Gmail / QQ / 163 / Outlook 网页里
+ * 打开写信页、填好收件人、标题、正文并附上简历，发送由你自己在邮箱里点。
+ * 默认只做手动交接（点「交给 OfferU」读当前一封）；收件箱增量扫描默认关闭，由你手动触发或自行开启后台自动同步。
  * 主操作：没插件时「安装插件」；有插件时选默认邮箱（选一次）。桌面版的说明收在披露行里。
  */
 function WebMailViaExtension() {
-  const [ext, choose] = useExtensionMail();
+  const [ext, choose, recheck] = useExtensionMail();
   const [desktop, setDesktop] = useState(false);
   const [error, setError] = useState("");
   const ready = ext.status === "ready";
@@ -70,7 +71,7 @@ function WebMailViaExtension() {
     <SettingsGroup
       label="邮箱"
       testId="mail-settings"
-      note="插件不会替你点发送，也不扫描收件箱；只在你点「交给 OfferU」时读当前打开的这一封。邮箱网页改版时可能填不上，会退回复制内容。"
+      note="插件不会替你点发送。默认是手动交接：你点「交给 OfferU」时只读当前打开的这一封；收件箱增量扫描默认关闭，需要你在今天页手动扫描，或自行开启后台自动同步（只读列表摘要，不点开邮件）。邮箱网页改版时可能填不上，会退回复制内容。"
     >
       <div className="ou-settings-item">
         <span className="ou-tile" aria-hidden="true"><Puzzle size={16} /></span>
@@ -79,7 +80,7 @@ function WebMailViaExtension() {
           <span className="ou-settings-item-desc">
             {ready
               ? "写投递邮件时，在你已登录的邮箱网页里打开草稿：收件人、标题、正文和简历附件都填好，你检查后自己点发送。"
-              : "装上 OfferU 浏览器插件，投递邮件就能在你已登录的 Gmail / QQ / 163 网页里自动填好草稿；不用授权码，也不需要邮箱授权。"}
+              : "装上 OfferU 浏览器插件，投递邮件就能在你已登录的 Gmail / QQ / 163 / Outlook 网页里自动填好草稿；不用授权码，也不需要邮箱授权。"}
           </span>
         </div>
         <div className="ou-settings-item-control">
@@ -96,6 +97,15 @@ function WebMailViaExtension() {
               安装插件<ExternalLink size={13} aria-hidden="true" />
             </ExternalUrlLink>
           ) : null}
+          <button
+            type="button"
+            className="ou-text-button"
+            data-testid="mail-ext-recheck"
+            disabled={ext.status === "checking"}
+            onClick={recheck}
+          >
+            重新检测
+          </button>
         </div>
       </div>
       {ready && !provider && <p className="ou-settings-hint px-4 pb-3" role="status">先选一次默认邮箱，之后「写投递邮件」会直接打开它。</p>}

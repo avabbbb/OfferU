@@ -29,7 +29,20 @@ export type Posting = {
   responsibilities?: string[]; hard_reqs?: string[]; soft_reqs?: string[]; keywords?: string[]; essence?: string;
   collaborators?: string[]; evidence?: Array<{ req: string; need: string }>;
 };
-export type Job = Base & { company?: string; title?: string; status: JobStatus; url?: string; city?: string; jd?: string; notes?: string; applied_at?: string; score?: number; reasons?: string[]; greeting?: string; posting?: Posting; tags?: string[]; auto_tags?: string[]; tags_muted?: string[]; source?: string; source_job_id?: string; canonical_key?: string; also_seen_on?: number[];
+export type BoardSyncRecord = {
+  platform?: "boss" | "zhilian" | "job51" | "liepin" | string;
+  board_status?: "greeted" | "delivered" | "viewed" | "replied" | "interview" | "rejected" | string;
+  synced_at?: string;
+  hr_name?: string;
+  last_message?: string;
+  interview_at?: string;
+  history?: Array<{ at?: string; platform?: string; board_status?: string; hr_name?: string; last_message?: string; interview_at?: string; occurred_at?: string }>;
+};
+export type Job = Base & { company?: string; title?: string; status: JobStatus; url?: string; city?: string; jd?: string; notes?: string; applied_at?: string; applied_resume_id?: number | null; score?: number; reasons?: string[]; greeting?: string; posting?: Posting; tags?: string[]; auto_tags?: string[]; tags_muted?: string[]; source?: string; source_job_id?: string; canonical_key?: string; also_seen_on?: number[];
+  /** 国内招聘站同步来的站内进度（HR 已读 / 已约面 / HR 回复等）。 */
+  board_sync?: BoardSyncRecord;
+  /** 扩展插件提交回执写入的证据（幂等键、来源 URL、发生时间）。 */
+  submission_receipt?: Record<string, unknown>;
   /** 线索来源（演示闭环 M2）：发现时间、核验级别及其证据、演示种子标记、失效 / 待复核及证据、Agent 挂的待确认项。 */
   discovered_at?: string; verification?: LeadVerification; verification_evidence?: { url?: string; excerpt?: string; fetched_at?: string; source?: string };
   demo?: boolean; lead_status?: "stale" | "needs_review"; lead_evidence?: string[]; applied_reported?: string;
