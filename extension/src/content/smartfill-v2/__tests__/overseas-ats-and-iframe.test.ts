@@ -273,7 +273,7 @@ describe("generic ATS alias guard (P1 regression)", () => {
         "https://boards.greenhouse.io/acme/jobs/12345",
       );
       expect(criticalPlan.items).toHaveLength(0);
-      expect(criticalPlan.skipped.every((item) => item.reason === "not_critical")).toBe(true);
+      expect(criticalPlan.skipped.every((item) => item.reason === "not_critical" || item.reason === "sensitive")).toBe(true);
     }
   });
 
@@ -441,6 +441,46 @@ describe("generic ATS alias guard (P1 regression)", () => {
     });
     const majorCandidate = matchFieldsWithRules([field], withMajor, {}).get(field.fieldId);
     expect(majorCandidate?.value).toBe("信息管理与信息系统");
+  });
+
+  it("keeps common domestic short labels (公司/职位/项目/技能/证书/奖项/电话/网站) working across adapters", () => {
+    const profile = normalizeProfile({
+      basic: {
+        fullName: "林若晨", email: "lin.ruochen@example.com", phone: "13800001234",
+        city: "上海", website: "https://ruochen.example.com",
+      },
+      resumeArchive: {
+        workExperiences: [{ companyName: "某公司", jobTitle: "后端开发" }],
+        projects: [{ projectName: "离线评测框架" }],
+        skills: [{ skillName: "TypeScript" }],
+        certificates: [{ certificateName: "CET-6" }],
+        awards: [{ awardName: "一等奖学金" }],
+        education: [{ schoolName: "复旦大学", major: "信息管理与信息系统", degree: "本科" }],
+      },
+    });
+    const cases: Array<[string, string, string]> = [
+      ["公司", "工作经历", "某公司"],
+      ["职位", "工作经历", "后端开发"],
+      ["项目", "项目经历", "离线评测框架"],
+      ["技能", "技能", "TypeScript"],
+      ["证书", "证书", "CET-6"],
+      ["奖项", "获奖经历", "一等奖学金"],
+      ["电话", "基本信息", "13800001234"],
+      ["网站", "基本信息", "https://ruochen.example.com"],
+    ];
+    const fields: ScannedField[] = cases.map(([label, module, _expected], i) => ({
+      fieldId: `domestic-${i}`, element: document.createElement("input"), cssPath: "", controlType: "input",
+      frameworkHint: "native", label, semanticLabel: label, moduleName: module, level1Title: module,
+      canonicalKey: `${module}::${label}::${i}`, placeholder: "", name: label, options: [], isRequired: false,
+      nearbyText: "", groupSignature: "", structuralHash: "", qualityScore: 50, runtime: { writable: true },
+    }));
+    for (const adapterId of ["unknown", "moka", "feishu", "beisen"] as const) {
+      const adapter = atsRegistry.get(adapterId)!;
+      const candidates = matchFieldsWithRules(fields, profile, adapter.getIntentAliases());
+      cases.forEach(([label, _module, expected], i) => {
+        expect(candidates.get(`domestic-${i}`)?.value, `${adapterId}: ${label}`).toBe(expected);
+      });
+    }
   });
 });
 

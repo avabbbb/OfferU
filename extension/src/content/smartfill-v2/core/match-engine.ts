@@ -57,6 +57,25 @@ function areCategoriesCompatible(a: string, b: string): boolean {
   return true;
 }
 
+// Known cross-bucket pairs that still describe the same profile concept (safe to match).
+const COMPATIBLE_BUCKET_PAIRS: Array<[SemanticBucket, SemanticBucket]> = [
+  [SemanticBucket.DEGREE, SemanticBucket.EDUCATION_LEVEL],
+  [SemanticBucket.COMPANY_NAME, SemanticBucket.INTERNSHIP_COMPANY],
+  [SemanticBucket.JOB_TITLE, SemanticBucket.INTERNSHIP_TITLE],
+  [SemanticBucket.JOB_TITLE, SemanticBucket.PROJECT_ROLE],
+  [SemanticBucket.WORK_DATE_RANGE, SemanticBucket.INTERNSHIP_DATE_RANGE],
+  [SemanticBucket.WORK_DATE_RANGE, SemanticBucket.EDUCATION_DATE_RANGE],
+  [SemanticBucket.WORK_DATE_RANGE, SemanticBucket.PROJECT_DATE_RANGE],
+  [SemanticBucket.INTERNSHIP_DATE_RANGE, SemanticBucket.EDUCATION_DATE_RANGE],
+  [SemanticBucket.PROJECT_DATE_RANGE, SemanticBucket.INTERNSHIP_DATE_RANGE],
+  [SemanticBucket.PROJECT_DATE_RANGE, SemanticBucket.EDUCATION_DATE_RANGE],
+];
+
+function areBucketsCompatible(a: SemanticBucket, b: SemanticBucket): boolean {
+  if (a === SemanticBucket.CUSTOM || b === SemanticBucket.CUSTOM || a === b) return true;
+  return COMPATIBLE_BUCKET_PAIRS.some(([x, y]) => (a === x && b === y) || (a === y && b === x));
+}
+
 // Score a single field against a single profile entry
 function scoreFieldEntry(
   field: ScannedField,
@@ -79,28 +98,9 @@ function scoreFieldEntry(
   const fieldCategory = field.level1Title || field.moduleName || "";
   if (!areCategoriesCompatible(fieldCategory, entry.category)) return 0;
 
-  // Direct text match (max across multiple comparisons). Short CJK field labels (e.g. 专业)
-  // must match an entry label/alias exactly; otherwise a compound alias such as 专业技能
-  // would make 专业 score 0.58 and leak a skill into the major field in full mode.
-  const compactFieldLabel = compactText(fieldLabel).toLowerCase();
-  const shortCjkLabel = /^[\u4e00-\u9fff]{1,3}$/.test(compactFieldLabel);
-  const compareText = (a: string, b: string): number => {
-    if (!shortCjkLabel) return textMatchScore(a, b);
-    return compactText(a).toLowerCase() === compactText(b).toLowerCase() ? 12 : 0;
-  };
-  let directScore = 0;
-  directScore = Math.max(directScore, compareText(fieldCombined, entry.label));
-  directScore = Math.max(directScore, compareText(fieldLabel, entry.label));
-  for (const alias of entry.aliases) {
-    directScore = Math.max(directScore, compareText(fieldCombined, alias));
-    directScore = Math.max(directScore, compareText(fieldLabel, alias));
-  }
-  if (directScore <= 0) return 0;
-
-  let score = directScore * 10; // base: 10-120
-
-  // === Category context matching (critical for disambiguation) ===
-  // Strong bonus when field context matches entry category (e.g., 教育经历 vs 教育经历)
+  // Semantic bucket gate: prevents a short label from matching an unrelated compound alias
+  // (e.g. 专业 / MAJOR field matching 技能名称 / SKILL via alias 专业技能) while keeping
+  // legitimate same-concept containment (公司→公司名称, 电话→联系电话, 技能→技能名称).
   const fieldContext = [
     field.level1Title,
     field.level2Title,
@@ -108,6 +108,24 @@ function scoreFieldEntry(
     field.moduleName,
     field.nearbyText,
   ].filter(Boolean).join(" ").toLowerCase();
+  const fieldBucket = classifyFieldBucket(fieldLabel, field.controlType, fieldContext);
+  const entryBucket = classifyFieldBucket(entry.label, "input", entry.category);
+  if (!areBucketsCompatible(fieldBucket, entryBucket)) return 0;
+
+  // Direct text match (max across multiple comparisons)
+  let directScore = 0;
+  directScore = Math.max(directScore, textMatchScore(fieldCombined, entry.label));
+  directScore = Math.max(directScore, textMatchScore(fieldLabel, entry.label));
+  for (const alias of entry.aliases) {
+    directScore = Math.max(directScore, textMatchScore(fieldCombined, alias));
+    directScore = Math.max(directScore, textMatchScore(fieldLabel, alias));
+  }
+  if (directScore <= 0) return 0;
+
+  let score = directScore * 10; // base: 10-120
+
+  // === Category context matching (critical for disambiguation) ===
+  // Strong bonus when field context matches entry category (e.g., 教育经历 vs 教育经历)
   const entryCategoryLower = entry.category.toLowerCase();
 
   // Category exact match: field is in "教育经历" section and entry is from "教育经历" category
@@ -119,8 +137,6 @@ function scoreFieldEntry(
   if (isContextMatch) score += 6;
 
   // Semantic bucket match bonus
-  const fieldBucket = classifyFieldBucket(fieldLabel, field.controlType, fieldContext);
-  const entryBucket = classifyFieldBucket(entry.label, "input", entry.category);
   if (fieldBucket !== SemanticBucket.CUSTOM && entryBucket !== SemanticBucket.CUSTOM && fieldBucket === entryBucket) {
     score += 8;
   }

@@ -13,7 +13,7 @@ const CRITICAL_FIELD = /姓名|中文名|英文名|邮箱|手机|电话|所在�
 // Third-party / family / reference / sensitive sections and fields are never auto-filled.
 // `family` excludes the legitimate surname label "Family Name"; `contact` is handled on the
 // field's own label only so an applicant "联系人信息" section is not over-blocked.
-const SENSITIVE_FIELD = /密码|口令|身份证|证件号|护照|薪资|工资|期望月薪|婚姻|性别|民族|政治面貌|健康|残疾|宗教|出生|年龄|公民|国籍|工作许可|犯罪|背景调查|家庭|亲属|家属|父亲|母亲|父母|家长|双亲|配偶|监护人|证明人|紧急联系人|推荐人|内推|HR\s*邮箱|HR\s*email|HR\s*mail|同意|授权|条款|隐私|\b(?:password|passport|salary|compensation|marital|gender|sex|ethnicity|disability|religion|birthday|birth.?date|age|citizen|nationality|criminal|emergency|referral|reference(?:s)?|referee(?:s)?|spouse(?:s)?|parent(?:s)?|guardian(?:s)?|famil(?:y|ies)(?![\s_.-]*name\b)|consent|agreement|privacy|ssn)\b|\bid[\s_.-]*(?:number|card|no\.?)\b|\bwork[\s_.-]*authorization\b|\bbackground[\s_.-]*check\b/i;
+const SENSITIVE_FIELD = /密码|口令|身份证|证件号|护照|薪资|工资|期望月薪|婚姻|性别|民族|政治面貌|健康|残疾|宗教|出生|年龄|公民|国籍|工作许可|犯罪|背景调查|家庭|亲属|家属|父亲|母亲|父母|家长|双亲|配偶|监护人|证明人|紧急联系人|推荐人|内推|HR\s*邮箱|HR\s*email|HR\s*mail|同意|授权|条款|隐私|\b(?:password|passport|salary|compensation|marital|gender|sex|ethnicity|disability|religion|birthday|birth.?date|age|citizen|nationality|criminal|emergency|referral|reference(?:s)?(?![\s_.-]*(?:code|number|no\.?|id)\b)|referee(?:s)?|spouse(?:s)?|parent(?:s)?(?![\s_.-]*company\b)|guardian(?:s)?|famil(?:y|ies)(?![\s_.-]*name\b)|consent|agreement|privacy|ssn)\b|\bid[\s_.-]*(?:number|card|no\.?)\b|\bwork[\s_.-]*authorization\b|\bbackground[\s_.-]*check\b/i;
 const SENSITIVE_OWN_LABEL = /联系人(?!信息)/;
 
 function inputTypeOf(element: HTMLElement): string {
@@ -126,7 +126,7 @@ export function buildCriticalSmartFillPlan(
     const candidate = candidates.get(field.fieldId);
     const label = (field.semanticLabel || field.label || field.name || "未命名字段").trim();
     if (!candidate) {
-      skipped.push({ field, label, reason: "not_critical" });
+      skipped.push({ field, label, reason: isHardBlockedField(field) ? "sensitive" : "not_critical" });
       continue;
     }
     const reason = skipReason(field, candidate);
