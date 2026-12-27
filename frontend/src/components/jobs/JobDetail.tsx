@@ -128,18 +128,40 @@ function ApplyChat({ job }: { job: Job }) {
 type Draft = { doc_id: number; to: string; cc: string[]; subject: string; body: string; attachment?: string | null; attach_error?: string | null; rules: string[]; missing: string[]; resume_id?: number | null };
 type MailState = "unsupported" | "disconnected" | { address: string } | null;
 
-/** 投递时要带上的绑定简历：applied_resume_id → 本岗位最新定制版 → 最新主简历 → 任意简历。 */
-function boundResumeOf(job: Job, docs: Doc[]): Doc | null {
+/**
+ * 投递时要带上的绑定简历：applied_resume_id → 本岗位最新定制版 → 最新主简历 → 任意简历。
+ * get(job) 只返回挂在本岗位下的文档（job_id === job.id），主简历（job_id: null）不在其中，
+ * 所以 applied_resume_id 或主简历兜底必须回查完整简历 / 单份文档，不能只看 data.docs。
+ */
+async function resolveBoundResumeOf(job: Job, docs: Doc[]): Promise<Doc | null> {
+  const newest = (list: Doc[]) => [...list].sort((a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")) || b.id - a.id);
   const resumes = docs.filter((doc) => doc.kind === "resume");
-  const newest = [...resumes].sort((a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")) || b.id - a.id);
   if (typeof job.applied_resume_id === "number") {
-    const applied = newest.find((doc) => doc.id === job.applied_resume_id);
-    if (applied) return applied;
+    const inDocs = resumes.find((doc) => doc.id === job.applied_resume_id);
+    if (inDocs) return inDocs;
+    try {
+      const fetched = await tool<{ record?: Doc }>("get", { type: "doc", id: job.applied_resume_id });
+      if (fetched?.record && fetched.record.kind === "resume") return fetched.record;
+    } catch {
+      // 查不到再走岗位定制版 / 主简历兜底
+    }
   }
-  const jobBound = newest.filter((doc) => doc.job_id === job.id);
+  const jobBound = newest(resumes.filter((doc) => doc.job_id === job.id));
   if (jobBound.length) return jobBound[0];
-  const master = newest.filter((doc) => !doc.job_id);
-  return master[0] ?? newest[0] ?? null;
+  try {
+    const listed = await tool<{ items?: Doc[] }>("list", { type: "doc", kind: "resume", full: true, limit: 200 });
+    const all = newest((listed?.items ?? []).filter((doc) => doc && doc.kind === "resume"));
+    if (typeof job.applied_resume_id === "number") {
+      const applied = all.find((doc) => doc.id === job.applied_resume_id);
+      if (applied) return applied;
+    }
+    const bound = all.filter((doc) => doc.job_id === job.id);
+    if (bound.length) return bound[0];
+    const master = all.filter((doc) => !doc.job_id);
+    return master[0] ?? all[0] ?? null;
+  } catch {
+    return resumes[0] ?? null;
+  }
 }
 
 function openJobUrl(url: string) {
@@ -173,7 +195,9 @@ function BoardProgress({ job }: { job: Job }) {
   if (!sync?.board_status) return null;
   const meta = BOARD_STATUS_META[sync.board_status] ?? { label: "待跟进", tone: "gray" as Tone };
   const platformLabel = BOARD_PLATFORM_LABEL[String(sync.platform ?? "")] ?? "招聘站";
+  const rejected = sync.board_status === "rejected";
   const generate = async () => {
+    if (rejected) return;
     setBusy(true); setErr(""); setCopied(false);
     try {
       const kind: FollowupDraftKind = sync.board_status === "interview"
@@ -210,11 +234,15 @@ function BoardProgress({ job }: { job: Job }) {
       </div>
       {sync.last_message && <p className="jb-board-msg">对方最新消息：{sync.last_message}</p>}
       {sync.interview_at && <p className="jb-board-msg">面试时间：{String(sync.interview_at).replace("T", " ").slice(0, 16)}</p>}
-      <div className="jb-actions">
-        <button type="button" className="jb-text" data-testid="job-board-followup-generate" disabled={busy} onClick={() => void generate()}>
-          {busy ? "正在生成…" : "生成跟进话术（复制后手动发送）"}
-        </button>
-      </div>
+      {rejected ? (
+        <p className="jb-hero-hint">流程已结束，不再生成跟进话术。</p>
+      ) : (
+        <div className="jb-actions">
+          <button type="button" className="jb-text" data-testid="job-board-followup-generate" disabled={busy} onClick={() => void generate()}>
+            {busy ? "正在生成…" : "生成跟进话术（复制后手动发送）"}
+          </button>
+        </div>
+      )}
       {err && <p className="jb-error" role="alert">{err}</p>}
       {draft && (
         <div className="jb-board-draft" data-testid="job-board-followup-draft">
@@ -599,29 +627,29 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
   const [mailKick, setMailKick] = useState(0);
   const [extMailState] = useExtensionMail(true);
   const [applying, setApplying] = useState(false);
-  const boundResume = boundResumeOf(job, data.docs);
   const jdRef = useRef<HTMLTextAreaElement>(null);
   const sectionRefs = useRef<Partial<Record<SectionKey, HTMLDivElement | null>>>({});
 
   const openApply = async () => {
     if (!job.url || applying) return;
     const ext = getExtensionMail();
-    const handoff = {
-      job_id: job.id,
-      company: job.company ?? "",
-      title: job.title ?? "",
-      url: job.url,
-      resume_id: boundResume?.id ?? null,
-      resume_title: boundResume?.title ?? null,
-      resume_pdf_url: boundResume ? `/api/resume/${boundResume.id}/pdf` : null,
-    };
-    // 没插件时直接打开官网；有插件时把岗位和绑定简历交给插件（由它记录上下文并打开官网），失败再兜底直开。
+    // 没插件时直接打开官网（不阻塞、不查简历）；有插件时把岗位和绑定简历交给插件，失败再兜底直开。
     if (!ext || extMailState.status === "missing") {
       openJobUrl(job.url);
       return;
     }
     setApplying(true);
     try {
+      const boundResume = await resolveBoundResumeOf(job, data.docs);
+      const handoff = {
+        job_id: job.id,
+        company: job.company ?? "",
+        title: job.title ?? "",
+        url: job.url,
+        resume_id: boundResume?.id ?? null,
+        resume_title: boundResume?.title ?? null,
+        resume_pdf_url: boundResume ? `/api/resume/${boundResume.id}/pdf` : null,
+      };
       const accepted = await ext.handoffApply(handoff);
       if (accepted === false) openJobUrl(job.url);
     } catch {

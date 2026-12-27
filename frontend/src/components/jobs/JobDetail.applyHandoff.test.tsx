@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 const detail = vi.hoisted(() => ({ data: null as unknown }));
 const core = vi.hoisted(() => ({
   write: vi.fn() as any,
-  tool: vi.fn(async () => ({ items: [] })),
+  tool: vi.fn() as any,
   refreshAll: vi.fn(async () => undefined),
 }));
 const ext = vi.hoisted(() => ({
@@ -82,6 +82,8 @@ beforeEach(() => {
   resumeExport.exportResume.mockClear();
   core.write.mockReset();
   core.write.mockResolvedValue({ record: { id: 1 } });
+  core.tool.mockReset();
+  core.tool.mockResolvedValue({ items: [] });
   vi.stubGlobal("open", openSpy);
   openSpy.mockClear();
 });
@@ -117,6 +119,27 @@ describe("JobDetail · 去官网投递交接（F02）", () => {
       resume_title: "简历 · DemoCo",
       resume_pdf_url: "/api/resume/31/pdf",
     })));
+  });
+
+  it("resolves applied_resume_id to a master resume that is not included in data.docs", async () => {
+    const masterDoc = { ...resumeDoc, id: 30, job_id: null, title: "主简历" } as Doc;
+    core.tool.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+      if (name === "get" && args?.type === "doc" && args?.id === 30) return { record: masterDoc };
+      return { items: [] };
+    });
+    // get(job) 只返回本岗位文档；主简历（job_id: null）不在 data.docs 里。
+    show({ ...baseJob, applied_resume_id: 30 }, [evaluationDoc, resumeDoc]);
+    fireEvent.click(screen.getByTestId("job-next-step"));
+    await waitFor(() => expect(ext.handoffApply).toHaveBeenCalledWith({
+      job_id: 5,
+      company: "DemoCo",
+      title: "AI 产品实习生",
+      url: "https://jobs.democo.example/apply/5",
+      resume_id: 30,
+      resume_title: "主简历",
+      resume_pdf_url: "/api/resume/30/pdf",
+    }));
+    expect(core.tool).toHaveBeenCalledWith("get", { type: "doc", id: 30 });
   });
 
   it("falls back to opening the job URL when the extension is absent", async () => {
@@ -193,6 +216,19 @@ describe("JobDetail · 国内招聘站站内进度与跟进话术（F08）", () 
   it("does not render the board panel when there is no synced board progress", () => {
     show({ ...baseJob, status: "applied" });
     expect(screen.queryByTestId("job-board-progress")).toBeNull();
+    expect(api.draft).not.toHaveBeenCalled();
+  });
+
+  it("does not offer follow-up generation for a rejected board sync", () => {
+    show({
+      ...baseJob,
+      status: "applied",
+      board_sync: { platform: "boss", board_status: "rejected", synced_at: "2026-12-27T10:00:00", last_message: "不合适" },
+    });
+    const panel = screen.getByTestId("job-board-progress");
+    expect(within(panel).getByTestId("job-board-pill").textContent).toBe("流程已结束");
+    expect(within(panel).queryByTestId("job-board-followup-generate")).toBeNull();
+    expect(panel.textContent).toContain("不再生成跟进话术");
     expect(api.draft).not.toHaveBeenCalled();
   });
 });
