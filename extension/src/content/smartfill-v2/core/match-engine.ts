@@ -210,13 +210,14 @@ export function matchFieldsWithRules(
 
       let score = scoreFieldEntry(field, entry);
 
-      // Adapter alias bonus: if field label matches ATS alias and entry label matches the alias target intent
+      // Adapter alias bonus: if field label matches ATS alias and entry label matches the alias target intent.
+      // A deterministic adapter alias bridge (e.g. "First Name" -> 姓名) is a strong signal, not just a tie-breaker.
       if (aliasMatchedIntent) {
         const entryLabelNorm = normalizeText(entry.label).toLowerCase();
         const aliasTargets = reverseAliases.get(aliasMatchedIntent) || [];
         if (aliasTargets.some((t) => entryLabelNorm.includes(t) || t.includes(entryLabelNorm))
           || entry.aliases.some((a) => aliasTargets.includes(normalizeText(a).toLowerCase()))) {
-          score += 12; // strong bonus for ATS-aligned match
+          score = Math.max(score + 12, 108);
         }
       }
 

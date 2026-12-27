@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "1",
+  "id": "ats.feishu",
+  "version": "1.0.0",
+  "status": "experimental",
+  "displayName": "飞书招聘申请表",
+  "hosts": [
+    { "kind": "suffix", "value": "feishu.cn" },
+    { "kind": "suffix", "value": "larksuite.com" }
+  ],
+  "pages": [
+    {
+      "id": "application",
+      "kind": "application-form",
+      "match": {
+        "minScore": 40,
+        "minPositiveSignals": 2,
+        "ambiguityMargin": 10,
+        "signals": [
+          { "id": "ats-marker", "type": "css-exists", "polarity": "positive", "value": "[data-ats='feishu']", "weight": 50 },
+          { "id": "application-form", "type": "css-exists", "polarity": "positive", "value": "form.feishu-application", "weight": 40 }
+        ]
+      },
+      "capabilities": ["scan-form", "write-native-text", "write-native-select"],
+      "form": {
+        "root": {
+          "scope": "document",
+          "candidates": [{ "css": "form.feishu-application", "stability": "semantic" }],
+          "required": true,
+          "maxMatches": 1
+        },
+        "fieldCandidates": {
+          "scope": "page-root",
+          "candidates": [{ "css": "input, textarea, select", "stability": "semantic" }],
+          "required": true,
+          "maxMatches": 200
+        },
+        "labels": [
+          {
+            "scope": "field",
+            "candidates": [{ "css": "label", "stability": "semantic" }],
+            "required": false,
+            "maxMatches": 2
+          }
+        ],
+        "aliases": [
+          { "canonicalIntent": "full_name", "aliases": ["姓名", "名字"] },
+          { "canonicalIntent": "email", "aliases": ["邮箱", "电子邮箱"] }
+        ],
+        "controls": []
+      }
+    }
+  ],
+  "fixtures": [
+    {
+      "id": "feishu-form-positive",
+      "pageKind": "application-form",
+      "role": "positive",
+      "path": "fixtures/ats/feishu-form.html",
+      "sanitized": true,
+      "expectedRuleId": "application"
+    }
+  ],
+  "provenance": {
+    "owner": "offeru",
+    "method": "clean-room",
+    "capturedFrom": "synthetic",
+    "notesPath": "fixtures/ats/README.md"
+  }
+}

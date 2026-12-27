@@ -1,0 +1,392 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { detectSite } from "../ats/detector.js";
+import { atsRegistry } from "../ats/registry.js";
+import { scanFields, scanFieldsSync } from "../scan/scanner.js";
+import { matchFieldsWithRules } from "../core/match-engine.js";
+import { normalizeProfile } from "../core/schema.js";
+import { writeBatch, writeSingleField } from "../write/writer.js";
+import { isHardBlockedField, buildCriticalSmartFillPlan } from "../core/critical-plan.js";
+import { BUILTIN_RULE_PACKS } from "../../../rule-packs/builtin.js";
+import { validatePack } from "../../../rule-packs/validator.js";
+import { SiteRuleRegistry } from "../../../rule-packs/registry.js";
+import type { DetectionResult, MatchCandidate, ScannedField } from "../core/types.js";
+
+function rect(width = 180, height = 32, top = 10, left = 20): DOMRect {
+  return {
+    width,
+    height,
+    top,
+    left,
+    right: left + width,
+    bottom: top + height,
+    x: left,
+    y: top,
+    toJSON: () => ({}),
+  } as DOMRect;
+}
+
+function makeVisible(root: ParentNode): void {
+  let index = 0;
+  for (const element of Array.from(root.querySelectorAll("*")) as HTMLElement[]) {
+    index += 1;
+    const top = 10 + index * 10;
+    const left = 20 + (index % 2) * 20;
+    element.getBoundingClientRect = () => rect(180, 32, top, left);
+  }
+}
+
+function fixtureBody(name: string): string {
+  const path = resolve(process.cwd(), `src/rule-packs/fixtures/ats/${name}-form.html`);
+  const html = readFileSync(path, "utf8");
+  return new DOMParser().parseFromString(html, "text/html").body.innerHTML;
+}
+
+function realisticProfile() {
+  return normalizeProfile({
+    basic: {
+      fullName: "林若晨",
+      email: "lin.ruochen@example.com",
+      phone: "13800001234",
+      city: "上海",
+      linkedin: "https://www.linkedin.com/in/ruochen-lin",
+    },
+    resumeArchive: {
+      education: [
+        {
+          schoolName: "复旦大学",
+          major: "信息管理与信息系统",
+          educationLevel: "本科",
+          graduationDate: "2026-06",
+        },
+      ],
+    },
+  });
+}
+
+const detectionBase: DetectionResult = {
+  adapterId: "unknown",
+  adapterName: "通用",
+  confidence: 0.5,
+  matchedSignals: [],
+  capabilities: {
+    enableCssPathRecovery: false,
+    enableMetadataRefind: false,
+    enableEditScopeRecovery: false,
+    enableSpecializedControlRetry: false,
+    supportedFrameworks: [],
+    datePickerInteraction: false,
+    cascaderInteraction: false,
+    fileUploadAutomation: false,
+    enableDynamicSectionExpansion: false,
+    sectionExpandSelectors: {},
+    forceNativeWrite: false,
+    prototypeWritePreferred: true,
+    verificationDelayMs: 0,
+    useCustomVerifier: false,
+  },
+};
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  document.body.innerHTML = "";
+  try { window.history.replaceState({}, "", "/"); } catch { /* ignore */ }
+});
+
+describe("overseas ATS rule packs & adapters", () => {
+  it("validates all six built-in ATS rule packs with zero errors", () => {
+    const ids = BUILTIN_RULE_PACKS.map((pack) => pack.id).sort();
+    expect(ids).toEqual([
+      "ats.beisen",
+      "ats.feishu",
+      "ats.greenhouse",
+      "ats.lever",
+      "ats.moka",
+      "ats.workday",
+    ]);
+    for (const pack of BUILTIN_RULE_PACKS) {
+      const result = validatePack(pack);
+      expect(result.ok, `${pack.id}: ${result.ok ? "" : result.errors.map((e) => `${e.path}:${e.code}`).join(", ")}`).toBe(true);
+      expect(pack.hosts.length).toBeGreaterThan(0);
+    }
+    const workday = BUILTIN_RULE_PACKS.find((pack) => pack.id === "ats.workday");
+    expect(workday?.hosts).toContainEqual({ kind: "suffix", value: "myworkdayjobs.com" });
+
+    const registry = new SiteRuleRegistry();
+    const summary = registry.loadPacks(BUILTIN_RULE_PACKS.map((pack) => structuredClone(pack)));
+    expect(summary.failures).toEqual([]);
+    expect(summary.loaded).toHaveLength(6);
+  });
+
+  it.each([
+    ["greenhouse", "https://boards.greenhouse.io/acme/jobs/12345"],
+    ["lever", "https://jobs.lever.co/acme/abc-123"],
+    ["workday", "https://acme.wd5.myworkdayjobs.com/en-US/external/job/12345"],
+  ] as const)("detects and fills >= 4 realistic fields on the %s fixture", async (id, url) => {
+    document.body.innerHTML = fixtureBody(id);
+    makeVisible(document);
+
+    const detection = detectSite(document, url);
+    expect(detection.adapterId).toBe(id);
+    expect(detection.confidence).toBeGreaterThanOrEqual(0.7);
+
+    const adapter = atsRegistry.get(id);
+    expect(adapter).toBeDefined();
+    const overrides = adapter!.getSelectorOverrides?.() ?? {};
+    const fields = scanFieldsSync(document, {
+      expandSections: false,
+      labelSelector: overrides.labelSelector,
+      containerSelector: overrides.containerSelector,
+      sectionSelector: overrides.sectionSelector,
+      pageStructure: overrides.pageStructure,
+    });
+    expect(fields.length).toBeGreaterThanOrEqual(4);
+
+    const candidates = matchFieldsWithRules(fields, realisticProfile(), adapter!.getIntentAliases());
+    const results = await writeBatch(fields, candidates, {
+      adapterId: id,
+      preserveExistingValues: true,
+    });
+    const verified = results.filter((result) => result.written && result.verified);
+    expect(verified.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("runs full-mode preview/apply and restores empty fields cleanly", async () => {
+    document.body.innerHTML = fixtureBody("greenhouse");
+    makeVisible(document);
+
+    const chromeMock = {
+      runtime: {
+        sendMessage: vi.fn(async (message: { type?: string }) => {
+          if (message.type === "GET_SMART_FILL_PROFILE") {
+            return {
+              ok: true,
+              profile: {
+                basic: {
+                  fullName: "林若晨",
+                  email: "lin.ruochen@example.com",
+                  phone: "13800001234",
+                  city: "上海",
+                  linkedin: "https://www.linkedin.com/in/ruochen-lin",
+                },
+                resumeArchive: {
+                  education: [{
+                    schoolName: "复旦大学",
+                    major: "信息管理与信息系统",
+                    educationLevel: "本科",
+                    graduationDate: "2026-06",
+                  }],
+                },
+                applicationArchive: {},
+                sections: [],
+              },
+            };
+          }
+          if (message.type === "GET_SMART_FILL_SETTINGS") {
+            return { ok: true, settings: { enabled: false } };
+          }
+          return { ok: false };
+        }),
+      },
+    };
+    vi.stubGlobal("chrome", chromeMock);
+
+    const pipeline = await import("../pipeline.js");
+    pipeline.invalidateProfileCache();
+    const plan = await pipeline.prepareFullSmartFillPlan();
+    expect(plan.mode).toBe("full");
+    expect(plan.items.length).toBeGreaterThanOrEqual(4);
+    expect(plan.beforeSnapshots.length).toBeGreaterThanOrEqual(4);
+
+    const result = await pipeline.applyFullSmartFillPlan(plan);
+    expect(result.outcome.filledCount).toBeGreaterThanOrEqual(4);
+    expect(result.beforeSnapshots?.length).toBeGreaterThanOrEqual(4);
+
+    const restored = pipeline.restoreFieldSnapshots(plan.beforeSnapshots);
+    expect(restored.restored).toBe(true);
+    const nameInput = document.getElementById("gh-first-name") as HTMLInputElement;
+    expect(nameInput.value).toBe("");
+  });
+});
+
+describe("cross-realm same-origin iframe SmartFill", () => {
+  it("scans cross-realm controls with labels, ordering, cross-origin count, writes and blocks passwords", async () => {
+    document.body.innerHTML = `
+      <label for="top-name">Full Name</label>
+      <input id="top-name" name="full_name" />
+    `;
+    makeVisible(document);
+
+    const iframe = document.createElement("iframe");
+    document.body.appendChild(iframe);
+    const frameDoc = iframe.contentDocument!;
+    const frameWin = iframe.contentWindow as Window & typeof globalThis;
+    frameDoc.body.innerHTML = `
+      <label for="frame-name">Full Name</label>
+      <input id="frame-name" name="name" />
+      <label for="frame-email">Email</label>
+      <input id="frame-email" type="email" name="email" />
+      <label for="frame-degree">Degree</label>
+      <select id="frame-degree" name="degree">
+        <option value="">Select</option>
+        <option value="bachelor">Bachelor's 本科</option>
+      </select>
+      <label for="frame-note">Note</label>
+      <textarea id="frame-note" name="note"></textarea>
+      <label for="frame-pass">Password</label>
+      <input id="frame-pass" type="password" name="password" />
+      <input id="frame-secret" type="password" name="pin" />
+    `;
+    makeVisible(frameDoc);
+
+    const stats = { crossOriginIframeCount: 0 };
+    const fields = await scanFields(document, { expandSections: false, stats });
+    expect(stats.crossOriginIframeCount).toBe(0);
+
+    const topName = fields.find((field) => field.element.id === "top-name")!;
+    const frameName = fields.find((field) => field.element.id === "frame-name")!;
+    const frameEmail = fields.find((field) => field.element.id === "frame-email")!;
+    const frameDegree = fields.find((field) => field.element.id === "frame-degree")!;
+    const frameNote = fields.find((field) => field.element.id === "frame-note")!;
+
+    expect(topName.frameIndex).toBe(0);
+    expect(frameName).toBeDefined();
+    expect(frameName.frameIndex).toBe(1);
+    expect(frameName.element.ownerDocument).toBe(frameDoc);
+    expect(frameName.label).toBe("Full Name");
+    expect(topName.occurrenceIndex).toBe(1);
+    expect(frameName.occurrenceIndex).toBe(2);
+    expect(frameEmail.label).toBe("Email");
+    expect(frameDegree.controlType).toBe("select");
+    expect(frameNote.controlType).toBe("textarea");
+
+    // Write inside the iframe using its own realm's prototypes/events
+    let frameInputEvents = 0;
+    fieldEvents(frameName.element, "input", () => { frameInputEvents += 1; });
+    const nameResult = await writeSingleField(frameName, "张三", "greenhouse", undefined, {
+      fieldId: frameName.fieldId,
+      value: "张三",
+      confidence: 0.99,
+      intent: "姓名",
+      source: "rule",
+      occurrenceIndex: 0,
+    });
+    expect(nameResult.written).toBe(true);
+    expect(nameResult.verified).toBe(true);
+    expect((frameName.element as HTMLInputElement).value).toBe("张三");
+    expect(frameInputEvents).toBeGreaterThan(0);
+
+    const selectResult = await writeSingleField(frameDegree, "本科", "greenhouse", undefined, {
+      fieldId: frameDegree.fieldId,
+      value: "本科",
+      confidence: 0.99,
+      intent: "学历",
+      source: "rule",
+      occurrenceIndex: 0,
+      valueType: "choice",
+    });
+    expect(selectResult.written).toBe(true);
+    expect((frameDegree.element as HTMLSelectElement).value).toBe("bachelor");
+
+    const noteResult = await writeSingleField(frameNote, "hello", "greenhouse", undefined, {
+      fieldId: frameNote.fieldId,
+      value: "hello",
+      confidence: 0.99,
+      intent: "备注",
+      source: "rule",
+      occurrenceIndex: 0,
+    });
+    expect(noteResult.written).toBe(true);
+    expect((frameNote.element as HTMLTextAreaElement).value).toBe("hello");
+
+    // Unlabeled password inside iframe must be strictly blocked cross-realm
+    const secretField = fields.find((field) => field.element.id === "frame-secret")!;
+    expect(secretField).toBeDefined();
+    expect(secretField.element.ownerDocument).toBe(frameDoc);
+    const secretCandidate: MatchCandidate = {
+      fieldId: secretField.fieldId,
+      value: "super-secret",
+      confidence: 1,
+      intent: "name",
+      source: "rule",
+      occurrenceIndex: 0,
+    };
+    expect(isHardBlockedField(secretField, secretCandidate)).toBe(true);
+    const secretResult = await writeSingleField(secretField, "super-secret", "greenhouse", undefined, secretCandidate);
+    expect(secretResult.written).toBe(false);
+    expect(secretResult.verified).toBe(false);
+    expect((secretField.element as HTMLInputElement).value).toBe("");
+
+    const criticalPlan = buildCriticalSmartFillPlan(
+      [secretField],
+      new Map([[secretField.fieldId, secretCandidate]]),
+      detectionBase,
+      false,
+      "https://boards.greenhouse.io/acme/jobs/12345",
+    );
+    expect(criticalPlan.items).toHaveLength(0);
+    expect(criticalPlan.skipped[0]?.reason).toBe("sensitive");
+
+    // Cross-origin iframe is counted, never traversed
+    const crossOrigin = document.createElement("iframe");
+    document.body.appendChild(crossOrigin);
+    Object.defineProperty(crossOrigin, "contentDocument", {
+      configurable: true,
+      get() { throw new Error("cross-origin"); },
+    });
+    await scanFields(document, { expandSections: false, stats });
+    expect(stats.crossOriginIframeCount).toBe(1);
+
+    // Keep reference used to avoid unused warning
+    expect(frameWin.HTMLInputElement).toBeDefined();
+  });
+
+  it("discovers nested same-origin iframes up to depth 2", async () => {
+    document.body.innerHTML = `<div id="host"></div>`;
+    const outer = document.createElement("iframe");
+    document.body.appendChild(outer);
+    const outerDoc = outer.contentDocument!;
+    outerDoc.body.innerHTML = `<iframe id="inner"></iframe>`;
+    const inner = outerDoc.getElementById("inner") as HTMLIFrameElement;
+    const innerDoc = inner.contentDocument!;
+    innerDoc.body.innerHTML = `<label for="deep-name">Name</label><input id="deep-name" />`;
+    makeVisible(document);
+    makeVisible(outerDoc);
+    makeVisible(innerDoc);
+
+    const fields = await scanFields(document, { expandSections: false });
+    const deep = fields.find((field) => field.element.id === "deep-name");
+    expect(deep).toBeDefined();
+    expect(deep?.frameIndex).toBe(2);
+  });
+});
+
+function fieldEvents(element: HTMLElement, type: string, listener: () => void): void {
+  element.addEventListener(type, listener);
+}
+
+describe("sensitive hard-block writer defense", () => {
+  it("blocks password and sensitive-labeled writes even with strong candidates", async () => {
+    document.body.innerHTML = `
+      <label for="pw">Password</label><input id="pw" type="password" />
+      <label for="id-no">身份证号</label><input id="id-no" />
+    `;
+    makeVisible(document);
+    const fields = scanFieldsSync(document, { expandSections: false });
+    const password = fields.find((field) => field.element.id === "pw")!;
+    const idField = fields.find((field) => field.element.id === "id-no")!;
+    for (const field of [password, idField]) {
+      const result = await writeSingleField(field, "secret-value", undefined, undefined, {
+        fieldId: field.fieldId,
+        value: "secret-value",
+        confidence: 1,
+        intent: "密码",
+        source: "rule",
+        occurrenceIndex: 0,
+      } as MatchCandidate);
+      expect(result.written).toBe(false);
+      expect((field.element as HTMLInputElement).value).toBe("");
+    }
+  });
+});

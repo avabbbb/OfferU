@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Moka 申请表</title>
+</head>
+<body>
+  <form data-ats="moka" class="moka-application" novalidate>
+    <section class="application-section">
+      <h2 class="section-title">基本信息</h2>
+      <div class="form-item">
+        <label for="mk-name">姓名</label>
+        <input id="mk-name" name="name" required />
+      </div>
+      <div class="form-item">
+        <label for="mk-email">邮箱</label>
+        <input id="mk-email" type="email" name="email" required />
+      </div>
+      <div class="form-item">
+        <label for="mk-phone">手机号码</label>
+        <input id="mk-phone" type="tel" name="phone" required />
+      </div>
+      <div class="form-item">
+        <label for="mk-city">所在城市</label>
+        <input id="mk-city" name="city" />
+      </div>
+    </section>
+    <section class="application-section">
+      <h2 class="section-title">教育经历</h2>
+      <div class="form-item">
+        <label for="mk-school">学校全称</label>
+        <input id="mk-school" name="school" />
+      </div>
+      <div class="form-item">
+        <label for="mk-major">专业名称</label>
+        <input id="mk-major" name="major" />
+      </div>
+      <div class="form-item">
+        <label for="mk-degree">最高学历</label>
+        <select id="mk-degree" name="degree">
+          <option value="">请选择</option>
+          <option value="bachelor">本科</option>
+          <option value="master">硕士</option>
+        </select>
+      </div>
+      <div class="form-item">
+        <label for="mk-graduation">毕业时间</label>
+        <input id="mk-graduation" name="graduationDate" />
+      </div>
+      <div class="form-item">
+        <label for="mk-resume">简历附件</label>
+        <input id="mk-resume" type="file" name="resume" />
+      </div>
+    </section>
+  </form>
+</body>
+</html>

@@ -1,10 +1,20 @@
 import { sleep } from "../../../lib/async.js";
 // Multi-stage write recovery strategies
-import type { ScannedField, RecoveryStep, WriteResult } from "../core/types.js";
-import { simulateClick } from "./event-simulator.js";
+import type {
+  FieldSnapshotRecord,
+  RestoreFieldSnapshotsResult,
+  ScannedField,
+  RecoveryStep,
+} from "../core/types.js";
+import { setNativeValue, simulateChange, simulateClick, simulateInput } from "./event-simulator.js";
 import { normalizeText } from "../shared/text-utils.js";
 import { WRITE } from "../shared/constants.js";
-import { escapeCssString } from "../shared/dom-utils.js";
+import {
+  escapeCssString,
+  ownerDocumentOf,
+  ownerWindowOf,
+  tagNameOf,
+} from "../shared/dom-utils.js";
 
 interface RecoveryOptions {
   enableCssPathRecovery?: boolean;
@@ -28,11 +38,12 @@ export async function writeWithRecovery(
     return { success: true, recoveryPath, effectiveField };
   }
 
-  // Step 2: CSS_PATH - re-find element via stored CSS path
+  // Step 2: CSS_PATH - re-find element via stored CSS path (inside its own document/realm)
   if (options?.enableCssPathRecovery !== false && field.cssPath) {
     recoveryPath.push("cssPath");
     try {
-      const found = document.querySelector(field.cssPath) as HTMLElement;
+      const doc = ownerDocumentOf(field.element);
+      const found = doc.querySelector(field.cssPath) as HTMLElement | null;
       if (found && found.isConnected) {
         effectiveField = { ...field, element: found };
         if (await writeFn(effectiveField)) {
@@ -81,10 +92,10 @@ async function refindFieldByMetadata(field: ScannedField): Promise<HTMLElement |
   const label = normalizeText(field.semanticLabel || field.label);
   const placeholder = normalizeText(field.placeholder);
   const name = normalizeText(field.name);
-  const cssClass = field.controlType;
+  const doc = ownerDocumentOf(field.element);
 
-  // Search for elements with matching label/placeholder/name
-  const candidates = document.querySelectorAll(
+  // Search for elements with matching label/placeholder/name inside the field's document
+  const candidates = doc.querySelectorAll(
     "input:not([type=hidden]), textarea, select, [contenteditable=true], [role=combobox]",
   );
 
@@ -148,7 +159,8 @@ function isElementVisible(el: HTMLElement): boolean {
 function findNearbyLabel(element: HTMLElement): string | null {
   const id = element.id;
   if (id) {
-    const label = document.querySelector(`label[for="${escapeCssString(id)}"]`);
+    const doc = ownerDocumentOf(element);
+    const label = doc.querySelector(`label[for="${escapeCssString(id)}"]`);
     if (label) return normalizeText(label.textContent || "");
   }
   const wrappingLabel = element.closest("label");
@@ -156,8 +168,236 @@ function findNearbyLabel(element: HTMLElement): string | null {
   return null;
 }
 
+// ===== Full-mode snapshots & undo =====
+
+export function captureFieldSnapshots(fields: readonly ScannedField[]): FieldSnapshotRecord[] {
+  const snapshots: FieldSnapshotRecord[] = [];
+  const seen = new Set<HTMLElement>();
+  for (const field of fields) {
+    const element = field?.element;
+    if (!element || !element.isConnected || seen.has(element)) continue;
+    seen.add(element);
+    const tagName = tagNameOf(element);
+    const type = tagName === "INPUT"
+      ? String((element as HTMLInputElement).type || "").toLowerCase()
+      : "";
+    if (tagName === "INPUT" && type === "checkbox") {
+      snapshots.push({
+        fieldId: field.fieldId,
+        element,
+        tagName,
+        kind: "checkbox",
+        value: String((element as HTMLInputElement).value ?? ""),
+        checked: Boolean((element as HTMLInputElement).checked),
+        frameIndex: field.frameIndex,
+      });
+    } else if (tagName === "INPUT" && type === "radio") {
+      snapshots.push({
+        fieldId: field.fieldId,
+        element,
+        tagName,
+        kind: "radio",
+        value: String((element as HTMLInputElement).value ?? ""),
+        checked: Boolean((element as HTMLInputElement).checked),
+        frameIndex: field.frameIndex,
+      });
+    } else if (tagName === "INPUT") {
+      snapshots.push({
+        fieldId: field.fieldId,
+        element,
+        tagName,
+        kind: "input",
+        value: String((element as HTMLInputElement).value ?? ""),
+        frameIndex: field.frameIndex,
+      });
+    } else if (tagName === "TEXTAREA") {
+      snapshots.push({
+        fieldId: field.fieldId,
+        element,
+        tagName,
+        kind: "textarea",
+        value: String((element as HTMLTextAreaElement).value ?? ""),
+        frameIndex: field.frameIndex,
+      });
+    } else if (tagName === "SELECT") {
+      const select = element as HTMLSelectElement;
+      snapshots.push({
+        fieldId: field.fieldId,
+        element,
+        tagName,
+        kind: "select",
+        value: String(select.value ?? ""),
+        selectedIndex: select.selectedIndex,
+        frameIndex: field.frameIndex,
+      });
+    } else if ((element as HTMLElement).isContentEditable) {
+      snapshots.push({
+        fieldId: field.fieldId,
+        element,
+        tagName,
+        kind: "editable",
+        value: String(element.innerText || element.textContent || ""),
+        text: String(element.innerText || element.textContent || ""),
+        frameIndex: field.frameIndex,
+      });
+    } else {
+      snapshots.push({
+        fieldId: field.fieldId,
+        element,
+        tagName,
+        kind: "other",
+        value: typeof (element as { value?: unknown }).value === "string"
+          ? String((element as { value?: string }).value)
+          : String(element.textContent || ""),
+        frameIndex: field.frameIndex,
+      });
+    }
+  }
+  return snapshots;
+}
+
+function setNativeChecked(element: HTMLElement, checked: boolean): void {
+  try {
+    const win = ownerWindowOf(element) as unknown as {
+      HTMLInputElement?: typeof HTMLInputElement;
+    };
+    const proto = win.HTMLInputElement?.prototype ?? HTMLInputElement.prototype;
+    const descriptor = Object.getOwnPropertyDescriptor(proto, "checked");
+    if (descriptor?.set) {
+      descriptor.set.call(element, checked);
+      return;
+    }
+  } catch { /* ignore */ }
+  try {
+    (element as HTMLInputElement).checked = checked;
+  } catch { /* ignore */ }
+}
+
+function restoreOneSnapshot(snapshot: FieldSnapshotRecord): boolean {
+  const element = (snapshot as { element?: HTMLElement }).element
+    ?? (snapshot as { field?: { element?: HTMLElement } }).field?.element;
+  if (!element || !element.isConnected) return false;
+
+  const tagName = tagNameOf(element);
+  const expectedValue = typeof snapshot.value === "string"
+    ? snapshot.value
+    : typeof snapshot.text === "string"
+      ? snapshot.text
+      : "";
+
+  if (tagName === "INPUT") {
+    const input = element as HTMLInputElement;
+    const type = String(input.type || "").toLowerCase();
+    setNativeValue(input, expectedValue);
+    if (type === "checkbox" || type === "radio") {
+      const expectedChecked = snapshot.checked ?? false;
+      setNativeChecked(input, expectedChecked);
+      simulateChange(input);
+      if (Boolean(input.checked) !== expectedChecked) return false;
+      return true;
+    }
+    simulateInput(input, expectedValue);
+    simulateChange(input);
+    return String(input.value ?? "") === expectedValue;
+  }
+
+  if (tagName === "TEXTAREA") {
+    const textarea = element as HTMLTextAreaElement;
+    setNativeValue(textarea, expectedValue);
+    simulateInput(textarea, expectedValue);
+    simulateChange(textarea);
+    return String(textarea.value ?? "") === expectedValue;
+  }
+
+  if (tagName === "SELECT") {
+    const select = element as HTMLSelectElement;
+    let applied = false;
+    const desiredIndex = snapshot.selectedIndex;
+    if (
+      typeof desiredIndex === "number"
+      && desiredIndex >= 0
+      && desiredIndex < select.options.length
+      && select.options[desiredIndex]?.value === expectedValue
+    ) {
+      select.selectedIndex = desiredIndex;
+      applied = true;
+    }
+    if (!applied) {
+      if (expectedValue === "") {
+        const emptyIndex = Array.from(select.options).findIndex((option) => option.value === "");
+        if (emptyIndex >= 0) {
+          select.selectedIndex = emptyIndex;
+        } else if (
+          typeof desiredIndex === "number"
+          && desiredIndex >= 0
+          && desiredIndex < select.options.length
+        ) {
+          select.selectedIndex = desiredIndex;
+        } else {
+          select.value = "";
+        }
+      } else {
+        setNativeValue(select, expectedValue);
+      }
+    }
+    simulateInput(select, expectedValue);
+    simulateChange(select);
+    return String(select.value ?? "") === expectedValue;
+  }
+
+  if ((element as HTMLElement).isContentEditable) {
+    element.textContent = expectedValue;
+    simulateInput(element, expectedValue);
+    simulateChange(element);
+    return String(element.textContent || "") === expectedValue;
+  }
+
+  if (typeof (element as { value?: unknown }).value === "string") {
+    setNativeValue(element as unknown as HTMLInputElement, expectedValue);
+    simulateInput(element, expectedValue);
+    simulateChange(element);
+    return String((element as { value?: string }).value ?? "") === expectedValue;
+  }
+
+  return false;
+}
+
+/**
+ * Restore captured field snapshots (including empty strings). Never throws;
+ * reports `restored === true` only when every snapshot was applied and read back.
+ */
+export function restoreFieldSnapshots(
+  snapshots: readonly FieldSnapshotRecord[] | null | undefined,
+): RestoreFieldSnapshotsResult {
+  const list = Array.isArray(snapshots) ? snapshots : [];
+  const failed: RestoreFieldSnapshotsResult["failed"] = [];
+  let restoredCount = 0;
+  for (const snapshot of list) {
+    const fieldId = String(snapshot?.fieldId || "");
+    try {
+      if (restoreOneSnapshot(snapshot)) {
+        restoredCount++;
+      } else {
+        failed.push({ fieldId, reason: "restore_failed" });
+      }
+    } catch (error) {
+      failed.push({
+        fieldId,
+        reason: error instanceof Error ? error.message : "restore_failed",
+      });
+    }
+  }
+  return {
+    restored: failed.length === 0 && restoredCount === list.length,
+    total: list.length,
+    restoredCount,
+    failed,
+  };
+}
 
 export const __RecoveryInternals = {
   refindFieldByMetadata,
   expandEditScope,
+  captureFieldSnapshots,
+  restoreFieldSnapshots,
 };

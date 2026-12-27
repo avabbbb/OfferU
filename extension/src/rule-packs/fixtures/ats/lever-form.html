@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Lever Application</title>
+</head>
+<body>
+  <form data-ats="lever" class="lever-application application-form" data-qa="application-form" novalidate>
+    <section class="application-section">
+      <h2 class="section-title">Basic Information</h2>
+      <div class="application-field">
+        <label class="application-label" for="lv-name">Full Name</label>
+        <input id="lv-name" name="name" autocomplete="name" required />
+      </div>
+      <div class="application-field">
+        <label class="application-label" for="lv-email">Email</label>
+        <input id="lv-email" type="email" name="email" required />
+      </div>
+      <div class="application-field">
+        <label class="application-label" for="lv-phone">Phone</label>
+        <input id="lv-phone" type="tel" name="phone" />
+      </div>
+      <div class="application-field">
+        <label class="application-label" for="lv-location">Location</label>
+        <input id="lv-location" name="location" />
+      </div>
+      <div class="application-field">
+        <label class="application-label" for="lv-company">Current Company</label>
+        <input id="lv-company" name="org" />
+      </div>
+    </section>
+    <section class="application-section">
+      <h2 class="section-title">Education</h2>
+      <div class="application-field">
+        <label class="application-label" for="lv-school">School</label>
+        <input id="lv-school" name="school" />
+      </div>
+      <div class="application-field">
+        <label class="application-label" for="lv-major">Major</label>
+        <input id="lv-major" name="major" />
+      </div>
+      <div class="application-field">
+        <label class="application-label" for="lv-graduation">Graduation Year</label>
+        <input id="lv-graduation" name="graduation_year" />
+      </div>
+      <div class="application-field">
+        <label class="application-label" for="lv-linkedin">LinkedIn URL</label>
+        <input id="lv-linkedin" name="urls[LinkedIn]" />
+      </div>
+      <div class="application-field">
+        <label class="application-label" for="lv-resume">Resume/CV</label>
+        <input id="lv-resume" type="file" name="resume" />
+      </div>
+    </section>
+  </form>
+</body>
+</html>

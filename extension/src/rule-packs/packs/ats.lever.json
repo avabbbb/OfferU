@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "1",
+  "id": "ats.lever",
+  "version": "1.0.0",
+  "status": "experimental",
+  "displayName": "Lever application form",
+  "hosts": [
+    { "kind": "exact", "value": "jobs.lever.co" }
+  ],
+  "pages": [
+    {
+      "id": "application",
+      "kind": "application-form",
+      "match": {
+        "minScore": 40,
+        "minPositiveSignals": 2,
+        "ambiguityMargin": 10,
+        "signals": [
+          { "id": "ats-marker", "type": "css-exists", "polarity": "positive", "value": "[data-ats='lever']", "weight": 50 },
+          { "id": "application-form", "type": "css-exists", "polarity": "positive", "value": "form.application-form", "weight": 40 }
+        ]
+      },
+      "capabilities": ["scan-form", "write-native-text", "write-native-select"],
+      "form": {
+        "root": {
+          "scope": "document",
+          "candidates": [{ "css": "form.application-form", "stability": "semantic" }],
+          "required": true,
+          "maxMatches": 1
+        },
+        "fieldCandidates": {
+          "scope": "page-root",
+          "candidates": [{ "css": "input, textarea, select", "stability": "semantic" }],
+          "required": true,
+          "maxMatches": 200
+        },
+        "labels": [
+          {
+            "scope": "field",
+            "candidates": [{ "css": "label", "stability": "semantic" }],
+            "required": false,
+            "maxMatches": 2
+          }
+        ],
+        "aliases": [
+          { "canonicalIntent": "full_name", "aliases": ["姓名", "full name"] },
+          { "canonicalIntent": "email", "aliases": ["邮箱", "email"] }
+        ],
+        "controls": []
+      }
+    }
+  ],
+  "fixtures": [
+    {
+      "id": "lever-form-positive",
+      "pageKind": "application-form",
+      "role": "positive",
+      "path": "fixtures/ats/lever-form.html",
+      "sanitized": true,
+      "expectedRuleId": "application"
+    }
+  ],
+  "provenance": {
+    "owner": "offeru",
+    "method": "clean-room",
+    "capturedFrom": "synthetic",
+    "notesPath": "fixtures/ats/README.md"
+  }
+}

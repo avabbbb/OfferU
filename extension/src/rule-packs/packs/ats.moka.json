@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "1",
+  "id": "ats.moka",
+  "version": "1.0.0",
+  "status": "experimental",
+  "displayName": "Moka 申请表",
+  "hosts": [
+    { "kind": "suffix", "value": "mokahr.com" },
+    { "kind": "suffix", "value": "moka.com" }
+  ],
+  "pages": [
+    {
+      "id": "application",
+      "kind": "application-form",
+      "match": {
+        "minScore": 40,
+        "minPositiveSignals": 2,
+        "ambiguityMargin": 10,
+        "signals": [
+          { "id": "ats-marker", "type": "css-exists", "polarity": "positive", "value": "[data-ats='moka']", "weight": 50 },
+          { "id": "application-form", "type": "css-exists", "polarity": "positive", "value": "form.moka-application", "weight": 40 }
+        ]
+      },
+      "capabilities": ["scan-form", "write-native-text", "write-native-select"],
+      "form": {
+        "root": {
+          "scope": "document",
+          "candidates": [{ "css": "form.moka-application", "stability": "semantic" }],
+          "required": true,
+          "maxMatches": 1
+        },
+        "fieldCandidates": {
+          "scope": "page-root",
+          "candidates": [{ "css": "input, textarea, select", "stability": "semantic" }],
+          "required": true,
+          "maxMatches": 200
+        },
+        "labels": [
+          {
+            "scope": "field",
+            "candidates": [{ "css": "label", "stability": "semantic" }],
+            "required": false,
+            "maxMatches": 2
+          }
+        ],
+        "aliases": [
+          { "canonicalIntent": "full_name", "aliases": ["姓名", "名字"] },
+          { "canonicalIntent": "email", "aliases": ["邮箱", "电子邮箱"] }
+        ],
+        "controls": []
+      }
+    }
+  ],
+  "fixtures": [
+    {
+      "id": "moka-form-positive",
+      "pageKind": "application-form",
+      "role": "positive",
+      "path": "fixtures/ats/moka-form.html",
+      "sanitized": true,
+      "expectedRuleId": "application"
+    }
+  ],
+  "provenance": {
+    "owner": "offeru",
+    "method": "clean-room",
+    "capturedFrom": "synthetic",
+    "notesPath": "fixtures/ats/README.md"
+  }
+}

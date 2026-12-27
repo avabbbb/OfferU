@@ -2,7 +2,7 @@
 // Priority: explicit label > framework-specific > semantic attr > fallback
 import { analyzeAriaAttributes } from "./aria-analyzer.js";
 import { normalizeText } from "../shared/text-utils.js";
-import { escapeCssString } from "../shared/dom-utils.js";
+import { escapeCssString, ownerDocumentOf, isHtmlElement } from "../shared/dom-utils.js";
 
 export interface RawLabelCandidate {
   text: string;
@@ -47,7 +47,8 @@ export function resolveLabelCandidates(
   // 3. Explicit <label for="...">
   const id = element.id;
   if (id) {
-    const labelEl = document.querySelector(`label[for="${escapeCssString(id)}"]`);
+    const doc = ownerDocumentOf(element);
+    const labelEl = doc.querySelector(`label[for="${escapeCssString(id)}"]`);
     if (labelEl) {
       const text = getNodeTextWithoutControls(labelEl as HTMLElement);
       if (text) candidates.push({ text, source: "for-attr", score: 50 });
@@ -470,11 +471,11 @@ function getPreviousSiblingText(element: HTMLElement): string | null {
   // Look for preceding text node or sibling with label text
   for (const child of container.childNodes) {
     if (child === element || child.contains(element)) break;
-    if (child.nodeType === Node.TEXT_NODE) {
+    if (child.nodeType === 3) {
       const text = child.textContent?.trim() || "";
       if (text && text.length < 60) return text;
     }
-    if (child instanceof HTMLElement) {
+    if (isHtmlElement(child)) {
       if (child.tagName === "LABEL" || child.classList.contains("label")) {
         const text = child.textContent?.trim() || "";
         if (text && text.length < 60) return text;
