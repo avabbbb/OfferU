@@ -47,6 +47,7 @@
 | HIG 审计改前 / 改后 | 2026-11-13 | `docs/design/assets/before-2026-11-13.png`、`after-2026-11-13.png` | 对应 [hig-audit-2026-11-13.md](../design/hig-audit-2026-11-13.md)，目前没有文档直接引用 | 真实渲染 |
 | 定制简历 → 编辑 → 改动记录 → 撤销 端到端 | 2026-11-04 | [e2e-2026-11-04/](./e2e-2026-11-04/) | 归档的 ITERATION-2026-11-04 | 真实渲染 |
 | 数据安全评测截图 | 2026-08 | `docs/archive/pre-2026-10/evals/reports/artifacts/` | 归档的 data-safety 评测报告 | 真实渲染 |
+| Module F 投递闭环（F01–F08）Before/After 验收 | 2026-12-27 | [wave-f-verify.html](../reports/2026-12-24-redteam-audit/wave-f-verify.html) · [assets/wave-f/](../reports/2026-12-24-redteam-audit/assets/wave-f/) | Module F 红队修复验收：同一脚本 before/after report.json、API 响应对比、11 张真实 MV3 Chromium E2E 截图 | 真实渲染（Playwright MV3 Chromium）· 示例数据 |
 | 纸感简历对比、重新定制交互 | 2026-10 前 | `docs/archive/pre-2026-11/product/assets/` | 归档的产品设计文档 | `tailor-regenerate-mock.png` 为 mock；另一张来源未标注 |
 
 ## 待用户决定的清理候选

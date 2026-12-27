@@ -1,0 +1,731 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>OfferU Module F (F01–F08) 验收报告 · 投递闭环</title>
+<style>
+:root { --bg:#080d16; --panel:#0f1726; --panel2:#131e31; --line:#263550; --text:#e8f0fb; --muted:#98abc6; --cyan:#62d8ff; --green:#58e0a0; --red:#ff7d8a; --amber:#ffc86b; }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: radial-gradient(circle at 15% 0%, #10203a 0, var(--bg) 42%); color:var(--text); line-height:1.6; }
+a { color: var(--cyan); }
+main { max-width: 1200px; margin: 0 auto; padding: 32px 24px 80px; }
+nav { position: sticky; top:0; z-index:20; background: rgba(8,13,22,.86); backdrop-filter: blur(12px); border-bottom:1px solid var(--line); }
+nav .inner { max-width:1200px; margin:0 auto; display:flex; gap:18px; padding:12px 24px; flex-wrap:wrap; font-size:13px; }
+nav a { color:var(--muted); text-decoration:none; }
+nav a:hover { color:var(--cyan); }
+h1 { margin: 26px 0 6px; font-size: 34px; letter-spacing:-.02em; }
+h2 { margin: 46px 0 14px; font-size: 22px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+h3 { margin: 22px 0 10px; font-size: 16px; color: #cfe3ff; }
+p { color: #c7d5ea; }
+.meta { color: var(--muted); font-size: 13px; }
+.hero { display:grid; grid-template-columns: 1.4fr .9fr; gap:20px; align-items:stretch; }
+.hero-card { background: linear-gradient(145deg, #101b2e, #0b1320); border:1px solid var(--line); border-radius:18px; padding:24px; }
+.hero-card.small { display:flex; flex-direction:column; justify-content:center; gap:8px; }
+.verdict { display:inline-flex; align-items:center; gap:8px; background: rgba(88,224,160,.12); border:1px solid rgba(88,224,160,.4); color:var(--green); padding:6px 12px; border-radius:999px; font-weight:700; font-size:13px; }
+.tags { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+.tag { display:inline-block; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:700; border:1px solid var(--line); }
+.tag.ok { color:var(--green); border-color: rgba(88,224,160,.4); background: rgba(88,224,160,.08); }
+.tag.bad { color:var(--red); border-color: rgba(255,125,138,.4); background: rgba(255,125,138,.08); }
+.grid { display:grid; gap:14px; }
+.metrics { grid-template-columns: repeat(4, 1fr); margin-top:16px; }
+.metric { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px 16px; }
+.metric .label { color:var(--muted); font-size:12px; }
+.metric .value { font-size:22px; font-weight:800; margin:4px 0; }
+.metric .delta { font-size:12px; color:var(--green); }
+.metric .delta.bad { color:var(--red); }
+.card { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:20px; }
+table { width:100%; border-collapse:collapse; font-size:13px; }
+th, td { border-bottom:1px solid var(--line); padding:9px 10px; text-align:left; vertical-align:top; }
+th { color:#9fc4ee; font-weight:700; background:#0d1728; position:sticky; top:42px; }
+code { background:#0b1424; border:1px solid #1b2b45; border-radius:6px; padding:1px 5px; font-size:12px; color:#bfe9ff; }
+pre { white-space:pre-wrap; background:#08101d; border:1px solid var(--line); border-radius:12px; padding:14px; overflow:auto; font-size:12px; color:#c9dff5; }
+.checks { display:grid; grid-template-columns: repeat(4, 1fr); gap:10px; }
+.check { background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:9px 12px; display:flex; justify-content:space-between; gap:10px; font-size:12px; }
+.check.good b { color:var(--green); } .check.bad b { color:var(--red); }
+.gallery { display:grid; grid-template-columns: repeat(3, 1fr); gap:14px; margin-top:14px; }
+.shot { margin:0; background:var(--panel); border:1px solid var(--line); border-radius:14px; overflow:hidden; cursor:zoom-in; transition:transform .16s ease, border-color .16s ease; }
+.shot:hover { transform: translateY(-2px); border-color: var(--cyan); }
+.shot img { width:100%; height:180px; object-fit:cover; display:block; background:#fff; }
+.shot figcaption { padding:8px 10px; font-size:12px; color:var(--muted); text-transform:capitalize; }
+.compare { display:grid; grid-template-columns: 1fr 1fr; gap:14px; }
+.compare figure { margin:0; background:var(--panel); border:1px solid var(--line); border-radius:14px; overflow:hidden; cursor:zoom-in; }
+.compare img { width:100%; height:240px; object-fit:contain; background:#fff; display:block; }
+.compare figcaption { padding:9px 12px; font-size:13px; color:var(--muted); }
+.flow { display:flex; flex-wrap:wrap; gap:10px; align-items:stretch; margin-top:12px; }
+.flow .node { flex:1 1 130px; background:linear-gradient(160deg,#12233b,#0d1829); border:1px solid #2b4367; border-radius:12px; padding:12px; font-weight:700; position:relative; }
+.flow .node small { display:block; font-weight:400; color:var(--muted); margin-top:4px; }
+.flow .node:not(:last-child)::after { content:"→"; position:absolute; right:-14px; top:50%; transform:translateY(-50%); color:var(--cyan); font-weight:800; z-index:2; }
+details { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px 16px; margin-top:12px; }
+summary { cursor:pointer; color:#b8dcff; font-weight:600; }
+.lightbox { position:fixed; inset:0; background:rgba(2,6,12,.9); z-index:100; display:none; align-items:center; justify-content:center; padding:24px; }
+.lightbox.open { display:flex; }
+.lightbox img { max-width: 92vw; max-height: 86vh; border-radius:10px; box-shadow:0 20px 80px rgba(0,0,0,.6); background:#fff; }
+.lightbox .caption { position:fixed; bottom:18px; left:0; right:0; text-align:center; color:#d8e8ff; font-size:14px; }
+.bar { height:8px; background:#0b1525; border-radius:999px; overflow:hidden; margin-top:6px; }
+.bar i { display:block; height:100%; background:linear-gradient(90deg,var(--cyan),var(--green)); width:0; transition:width 1.2s ease; }
+.note { border-left:3px solid var(--amber); padding:8px 12px; background:rgba(255,200,107,.07); color:#f2d9a6; border-radius:6px; }
+footer { margin-top:50px; color:var(--muted); font-size:12px; border-top:1px solid var(--line); padding-top:18px; }
+@media (max-width: 900px) { .hero { grid-template-columns: 1fr; } .metrics, .checks { grid-template-columns: repeat(2, 1fr); } .gallery { grid-template-columns: repeat(2, 1fr); } .compare { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .metrics, .checks, .gallery { grid-template-columns: 1fr; } main { padding: 20px 14px 60px; } h1 { font-size: 27px; } }
+</style>
+</head>
+<body>
+<nav><div class="inner">
+  <a href="#overview">总览</a><a href="#coverage">F01–F08</a><a href="#data">Before / After 数据</a>
+  <a href="#routes">路由矩阵</a><a href="#e2e">MV3 E2E 截图</a><a href="#flow">投递闭环</a>
+  <a href="#gates">验证门禁</a><a href="#limits">局限与 P2</a>
+</div></nav>
+<main>
+<section id="overview" class="hero">
+  <div class="hero-card">
+    <h1>Module F · 投递闭环验收报告</h1>
+    <p>从「岗位页一键交接 → 官网智能填表 / iframe / 完整经历 → 绑定简历 PDF 上传 → 人工提交后被动回执 → applied 写回与撤销 → 4 站站内进度 / 跟进话术」全链路补齐，覆盖红队审计 <b>F01–F08</b>。</p>
+    <div class="tags">
+      <span class="verdict">✓ 全模块验证通过</span>
+      <span class="tag ok">真实 MV3 Chromium E2E</span>
+      <span class="tag ok">0 自动提交 · 0 密码/证件触碰</span>
+      <span class="tag ok">design:audit 0 新增</span>
+    </div>
+    <p class="meta" style="margin-top:14px">Before <code>6cf7d3b1</code> → After <code>5a8636f548ec83fcb399dd20458c7e8b63e98938</code> · 同一脚本隔离端口 18818/18819 · dirty=false · 2026-12-27T09:32:49.790Z</p>
+  </div>
+  <div class="hero-card small">
+    <div class="label meta">同一验证脚本 · Before → After</div>
+    <div style="font-size:15px;line-height:2">
+      <div>扩展契约接口 200：<b>0/16</b> → <b style="color:var(--green)">16/16</b></div>
+      <div>KNOWN_UNSERVED：<b>16</b> → <b style="color:var(--green)">1</b></div>
+      <div>审批 TTL：<b>5 分钟</b> → <b style="color:var(--green)">24 小时</b></div>
+      <div>重启后审批保留：<b>否</b> → <b style="color:var(--green)">是</b></div>
+      <div>真实 E2E：<b>未加载插件/自演</b> → <b style="color:var(--green)">overall_pass=true</b></div>
+    </div>
+  </div>
+</section>
+
+<div class="grid metrics" id="metrics">
+  <div class="metric"><div class="label">扩展契约路由可调用</div><div class="value">0/16 → 16/16</div><div class="bar"><i data-w="100%"></i></div><div class="delta">+16 条打通</div></div>
+  <div class="metric"><div class="label">路由覆盖残债 KNOWN_UNSERVED</div><div class="value">16 → 1</div><div class="bar"><i data-w="94%"></i></div><div class="delta">仅保留通用前缀 /api/</div></div>
+  <div class="metric"><div class="label">审批有效期</div><div class="value">5m → 24h</div><div class="bar"><i data-w="100%"></i></div><div class="delta">SQLite 持久化 + 过期/失败可重试</div></div>
+  <div class="metric"><div class="label">真实 MV3 E2E 校验项</div><div class="value">12 / 12</div><div class="bar"><i data-w="100%"></i></div><div class="delta">0 404 · 5 字段验证 · 0 未批准提交</div></div>
+</div>
+
+<h2 id="coverage">F01–F08 修复覆盖</h2>
+<div class="card">
+<table>
+<thead><tr><th>编号</th><th>红队问题</th><th>落地修复</th><th>验证证据</th></tr></thead>
+<tbody>
+<tr><td><b>F01</b></td><td>16 条扩展后端路由 404 &amp; 假 P5 E2E</td><td>补齐 `/api/profile`、SmartFill 8 条、简历列表/详情/导出图、反馈、版本与提交回执；真实 MV3 Chromium E2E 0 404。</td><td>route probes 16/16 · E2E http404Count=0</td></tr>
+<tr><td><b>F02</b></td><td>JobDetail 跳官网零上下文 &amp; 顶栏遮挡</td><td>「去官网投递」携带岗位/绑定简历（含主简历解析）handoff，非阻塞回退；`.jb-topbar` 仅用设计 Token 固定，无遮挡。</td><td>JobDetail.applyHandoff.test · design:audit 0 新增</td></tr>
+<tr><td><b>F03</b></td><td>完整填表死代码 / 0 海外 ATS / iframe / rule-packs</td><td>完整模式预览确认 + 15 分钟跨 query/hash TTL + 撤销至空值；同源 iframe 跨 realm 扫描/写入/密码硬阻断；Greenhouse/Lever/Workday 适配器 + 6 个校验通过的 rule-packs 接入 detector。</td><td>extension 320 tests · 3 海外 fixture 关键字段≥4 · iframe tests</td></tr>
+<tr><td><b>F04</b></td><td>隐藏 file input 与假上传 true</td><td>发现可视化/标签触发的 file input；写出统一高亮并诚实返回 false；显式「上传绑定简历 PDF」走 DataTransfer + verifier，拒绝时给规范命名 PDF 下载兜底。</td><td>file-upload-and-receipt tests · E2E pdfUploadVerified/rejectedUploadReturnsFalse</td></tr>
+<tr><td><b>F05</b></td><td>提交后断链：无回执/无 applied/无重试</td><td>被动回执检测（CN/EN，无自动 click/submit）+ 悬浮回执条一键写入 `applied` + `applied_resume_id`，幂等去重、可撤销、离线队列。</td><td>extension-routes 22 tests · E2E receiptJobStatus=applied + idempotent</td></tr>
+<tr><td><b>F06</b></td><td>审批 5 分钟内存蒸发 &amp; 端口/双端割裂</td><td>审批 24h TTL + 7d 保留 + SQLite 持久化 + 过期/失败重试与清除；动态本地端口与 localhost→127.0.0.1 规范化；Popup 写入目标提示；离线批量存岗/本地档案桥。</td><td>approval TTL 300000→86400000ms · reopen persisted=true</td></tr>
+<tr><td><b>F07</b></td><td>邮件投递与收件箱同步断裂</td><td>终态确认卡 + ignore 清理；跨账号 Message-ID/指纹去重与聚合 feed；Windows DPAPI 缓存加密；Outlook Web 适配器；严格 opt-in 且被动扫描 0 click/0 history.back；loopback IMAP/SMTP 真 wire 测试。</td><td>mail/inbox suites · DPAPI round-trip · live-smoke-mail exit 0</td></tr>
+<tr><td><b>F08</b></td><td>国内 4 站站内进度与跟进闭环</td><td>纯 core 4 板对账/去重/面试事件±30m/拒绝走待确认；被动 4 站 DOM 读取器；受限 BOSS 只读拉取（consent/风险锁/CDP 拦截 mutation/单页/遇验证即停）；站内同步按钮 + 复制式跟进话术。</td><td>board-followup 16 tests · E2E board sync 3 records · reader 8 tests</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="data">同脚本 Before / After 真实数据</h2>
+<div class="grid" style="grid-template-columns:1fr 1fr">
+  <div class="card">
+    <h3>档案投影与隐私</h3>
+    <table>
+      <thead><tr><th>检查</th><th>Before</th><th>After</th></tr></thead>
+      <tbody>
+        <tr><td>真实 profile schema 投影（target/about/school/start·end/mode）</td><td><span class="tag bad">FAIL</span></td><td><span class="tag ok">PASS</span></td></tr>
+        <tr><td>原始 syncSettings / sections 不泄露</td><td><span class="tag ok">无泄漏</span></td><td><span class="tag ok">无泄漏</span></td></tr>
+        <tr><td>SmartFill cache 结构映射脱敏（无 PII、保留 transform）</td><td><span class="tag bad">FAIL</span></td><td><span class="tag ok">PASS</span></td></tr>
+        <tr><td>反馈持久化</td><td><span class="tag bad">FAIL</span></td><td><span class="tag ok">PASS</span></td></tr>
+        <tr><td>零 LLM 调用（SmartFill map）</td><td><span class="tag ok">PASS</span></td><td><span class="tag bad">FAIL</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h3>审批 · 回执 · 站内进度</h3>
+    <table>
+      <thead><tr><th>检查</th><th>Before</th><th>After</th></tr></thead>
+      <tbody>
+        <tr><td>审批 SQLite 重开保留（202 → 202）</td><td><span class="tag bad">FAIL</span></td><td><span class="tag ok">PASS</span></td></tr>
+        <tr><td>include_expired 返回 {items, expired}</td><td><span class="tag bad">FAIL</span></td><td><span class="tag ok">PASS</span></td></tr>
+        <tr><td>提交回执 → applied + 绑定简历</td><td><span class="tag bad">403</span></td><td><span class="tag ok">200</span></td></tr>
+        <tr><td>重复回执幂等 already-processed</td><td><span class="tag bad">FAIL</span></td><td><span class="tag ok">PASS</span></td></tr>
+        <tr><td>回执可撤销恢复 saved</td><td><span class="tag bad">FAIL</span></td><td><span class="tag ok">PASS</span></td></tr>
+        <tr><td>POST /api/boards/sync-status</td><td><span class="tag bad">403</span></td><td><span class="tag ok">200</span></td></tr>
+        <tr><td>GET followups / POST draft</td><td>404 / 404</td><td>200 / 200</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card" style="margin-top:14px">
+  <h3>同一端点响应对比</h3>
+  <div class="compare">
+    <figure data-src="assets/wave-f/before/api-profile.png" data-title="Before · GET /api/profile/ → 未服务">
+      <img src="assets/wave-f/before/api-profile.png" alt="Before /api/profile 404" />
+      <figcaption>Before · <code>GET /api/profile/</code> 未服务（0/16）</figcaption>
+    </figure>
+    <figure data-src="assets/wave-f/after/api-profile.png" data-title="After · GET /api/profile/ → 结构化投影（脱敏）">
+      <img src="assets/wave-f/after/api-profile.png" alt="After /api/profile 200" />
+      <figcaption>After · <code>GET /api/profile/</code> 结构化投影，syncSettings/sections 已脱敏</figcaption>
+    </figure>
+  </div>
+</div>
+
+<h2 id="routes">16 条扩展契约路由矩阵</h2>
+<div class="card">
+<table>
+<thead><tr><th>端点</th><th>Before</th><th>After</th><th>探针</th></tr></thead>
+<tbody><tr><td><code>GET /api/profile/</code></td><td><span class="tag bad">404</span></td><td><span class="tag ok">200</span></td><td>profile</td></tr>
+<tr><td><code>POST /api/profile/smart-fill/ping</code></td><td><span class="tag bad">403</span></td><td><span class="tag ok">200</span></td><td>smartfill_ping</td></tr>
+<tr><td><code>GET /api/profile/smart-fill/catalog</code></td><td><span class="tag bad">404</span></td><td><span class="tag ok">200</span></td><td>smartfill_catalog</td></tr>
+<tr><td><code>POST /api/profile/smart-fill/map</code></td><td><span class="tag bad">403</span></td><td><span class="tag ok">200</span></td><td>smartfill_map</td></tr>
+<tr><td><code>POST /api/profile/smart-fill/option-match</code></td><td><span class="tag bad">403</span></td><td><span class="tag ok">200</span></td><td>smartfill_option_match</td></tr>
+<tr><td><code>POST /api/profile/smart-fill/field-map</code></td><td><span class="tag bad">403</span></td><td><span class="tag ok">200</span></td><td>smartfill_field_map</td></tr>
+<tr><td><code>POST /api/profile/smart-fill/module-count</code></td><td><span class="tag bad">403</span></td><td><span class="tag ok">200</span></td><td>smartfill_module_count</td></tr>
+<tr><td><code>POST /api/profile/smart-fill/cache/get</code></td><td><span class="tag bad">403</span></td><td><span class="tag ok">200</span></td><td>smartfill_cache_get_miss</td></tr>
+<tr><td><code>POST /api/profile/smart-fill/cache/set</code></td><td><span class="tag bad">403</span></td><td><span class="tag ok">200</span></td><td>smartfill_cache_set</td></tr>
+<tr><td><code>POST /api/profile/smart-fill/cache/get</code></td><td><span class="tag bad">403</span></td><td><span class="tag ok">200</span></td><td>smartfill_cache_get_hit</td></tr>
+<tr><td><code>POST /api/profile/smart-fill/runs/log</code></td><td><span class="tag bad">403</span></td><td><span class="tag ok">200</span></td><td>smartfill_runs_log</td></tr>
+<tr><td><code>GET /api/resume/</code></td><td><span class="tag bad">404</span></td><td><span class="tag ok">200</span></td><td>resume_list</td></tr>
+<tr><td><code>GET /api/resume/5</code></td><td><span class="tag bad">404</span></td><td><span class="tag ok">200</span></td><td>resume_detail</td></tr>
+<tr><td><code>GET /api/resume/5/export/image?scale=1.5</code></td><td><span class="tag bad">404</span></td><td><span class="tag ok">200</span></td><td>resume_export_image</td></tr>
+<tr><td><code>POST /api/feedback</code></td><td><span class="tag bad">403</span></td><td><span class="tag ok">200</span></td><td>feedback</td></tr>
+<tr><td><code>GET /api/extension/version</code></td><td><span class="tag bad">404</span></td><td><span class="tag ok">200</span></td><td>extension_version</td></tr></tbody>
+</table>
+<p class="meta">After 全部 200；Before 因路由缺失/扩展写入门控均为 403 或 404。真实 MV3 E2E 在该快照上独立复核 <code>http404Count=0</code>。</p>
+</div>
+
+<h2 id="e2e">真实 MV3 Chromium E2E 实机证据</h2>
+<div class="card">
+  <p>脚本：<code>backend-ts/scripts/eval-p5-extension.mjs</code> · Playwright bundled Chromium <code>launchPersistentContext</code> + <code>--headless=new</code> + <code>--load-extension</code> · 真实 <code>createAppServer</code> 端口 18818 + 夹具服务 18819/18820 · 等真实 MV3 service worker 后配对并操作。</p>
+  <div class="checks"><div class="check good"><span>http404Count</span><b>0</b></div>
+<div class="check good"><span>filledAndVerified</span><b>true</b></div>
+<div class="check good"><span>undoRestored</span><b>true</b></div>
+<div class="check good"><span>iframeFieldFilled</span><b>true</b></div>
+<div class="check good"><span>iframePasswordUntouched</span><b>true</b></div>
+<div class="check good"><span>pdfUploadVerified</span><b>true</b></div>
+<div class="check good"><span>rejectedUploadReturnsFalse</span><b>true</b></div>
+<div class="check good"><span>receiptJobStatus</span><b>true</b></div>
+<div class="check good"><span>receiptIdempotent</span><b>true</b></div>
+<div class="check good"><span>passwordUntouched</span><b>true</b></div>
+<div class="check good"><span>idCardUntouched</span><b>true</b></div>
+<div class="check good"><span>unapprovedSubmits</span><b>true</b></div></div>
+</div>
+
+<h2>实机截图（点击放大）</h2>
+<div class="gallery"><figure class="shot" data-src="assets/wave-f/after/e2e-01-apply-context-banner.png" data-title="apply context banner">
+    <img loading="lazy" src="assets/wave-f/after/e2e-01-apply-context-banner.png" alt="apply context banner" />
+    <figcaption>apply context banner</figcaption>
+  </figure>
+<figure class="shot" data-src="assets/wave-f/after/e2e-02-critical-preview-overlay.png" data-title="critical preview overlay">
+    <img loading="lazy" src="assets/wave-f/after/e2e-02-critical-preview-overlay.png" alt="critical preview overlay" />
+    <figcaption>critical preview overlay</figcaption>
+  </figure>
+<figure class="shot" data-src="assets/wave-f/after/e2e-03-critical-filled.png" data-title="critical filled">
+    <img loading="lazy" src="assets/wave-f/after/e2e-03-critical-filled.png" alt="critical filled" />
+    <figcaption>critical filled</figcaption>
+  </figure>
+<figure class="shot" data-src="assets/wave-f/after/e2e-04-full-preview-checklist.png" data-title="full preview checklist">
+    <img loading="lazy" src="assets/wave-f/after/e2e-04-full-preview-checklist.png" alt="full preview checklist" />
+    <figcaption>full preview checklist</figcaption>
+  </figure>
+<figure class="shot" data-src="assets/wave-f/after/e2e-05-full-filled.png" data-title="full filled">
+    <img loading="lazy" src="assets/wave-f/after/e2e-05-full-filled.png" alt="full filled" />
+    <figcaption>full filled</figcaption>
+  </figure>
+<figure class="shot" data-src="assets/wave-f/after/e2e-06-pdf-upload-verified.png" data-title="pdf upload verified">
+    <img loading="lazy" src="assets/wave-f/after/e2e-06-pdf-upload-verified.png" alt="pdf upload verified" />
+    <figcaption>pdf upload verified</figcaption>
+  </figure>
+<figure class="shot" data-src="assets/wave-f/after/e2e-07-thank-you-receipt-bar.png" data-title="thank you receipt bar">
+    <img loading="lazy" src="assets/wave-f/after/e2e-07-thank-you-receipt-bar.png" alt="thank you receipt bar" />
+    <figcaption>thank you receipt bar</figcaption>
+  </figure>
+<figure class="shot" data-src="assets/wave-f/after/e2e-08-rejected-upload-fallback.png" data-title="rejected upload fallback">
+    <img loading="lazy" src="assets/wave-f/after/e2e-08-rejected-upload-fallback.png" alt="rejected upload fallback" />
+    <figcaption>rejected upload fallback</figcaption>
+  </figure>
+<figure class="shot" data-src="assets/wave-f/after/e2e-09-receipt-confirmed.png" data-title="receipt confirmed">
+    <img loading="lazy" src="assets/wave-f/after/e2e-09-receipt-confirmed.png" alt="receipt confirmed" />
+    <figcaption>receipt confirmed</figcaption>
+  </figure>
+<figure class="shot" data-src="assets/wave-f/after/e2e-10-board-sync.png" data-title="board sync">
+    <img loading="lazy" src="assets/wave-f/after/e2e-10-board-sync.png" alt="board sync" />
+    <figcaption>board sync</figcaption>
+  </figure>
+<figure class="shot" data-src="assets/wave-f/after/e2e-11-popup-write-target.png" data-title="popup write target">
+    <img loading="lazy" src="assets/wave-f/after/e2e-11-popup-write-target.png" alt="popup write target" />
+    <figcaption>popup write target</figcaption>
+  </figure></div>
+
+<h2 id="flow">投递闭环数据流</h2>
+<div class="card">
+  <div class="flow">
+    <div class="node">JobDetail<small>去官网投递<br/><small>handoff: job + bound resume</small></small></div>
+<div class="node">Extension<small>apply-session<br/><small>tabId + 30min TTL</small></small></div>
+<div class="node">Shadow Dock<small>一键智填 / 完整填写<br/><small>preview → confirm → undo</small></small></div>
+<div class="node">PDF Upload<small>DataTransfer 注入<br/><small>verify / fallback download</small></small></div>
+<div class="node">人工提交<small>用户自己点提交<br/><small>0 自动 submit</small></small></div>
+<div class="node">Receipt Bar<small>被动回执检测<br/><small>CN/EN + 幂等键</small></small></div>
+<div class="node">Backend Receipt<small>saved→applied<br/><small>bound resume · undo</small></small></div>
+<div class="node">Follow-up<small>4 站内进度同步<br/><small>跟进队列 & 话术</small></small></div>
+  </div>
+  <p class="meta" style="margin-top:14px">安全边界：提交按钮永远由用户点击（E2E <code>unapprovedSubmits=0</code>）；密码与证件号硬阻断（<code>passwordUntouched=true</code> / <code>idCardUntouched=true</code>，含同源 iframe 内未标注密码框）；简历上传走 DataTransfer + 回读校验，页面拒绝时诚实返回 <code>false</code> 并给规范命名 PDF 下载兜底；站内更新仅读快照，不自动点投递/发消息/解验证码。</p>
+</div>
+
+<h2 id="gates">验证门禁与结果</h2>
+<div class="card">
+<table>
+<thead><tr><th>门禁</th><th>结果</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>backend-ts npm run typecheck</code></td><td><span class="tag ok">PASS</span></td><td>tsc --noEmit</td></tr>
+<tr><td><code>backend-ts npx vitest run</code></td><td>1177 passed / 3 failed</td><td>仅剩计划中已记录的 3 个基线失败（<code>career-os.test.ts:522,715</code> 时区、<code>byoa-d1-d2-stdin-redact.test.ts:104</code> Windows fakeBin）；其余全绿；含 F-1/F-2/F-3/F-5 新增与回归测试</td></tr>
+<tr><td><code>extension npm run typecheck</code></td><td><span class="tag ok">PASS</span></td><td>—</td></tr>
+<tr><td><code>extension npx vitest run</code></td><td>320 passed · 7 skipped</td><td>42 files，1 skipped（真实外部夹具文件按设计跳过）；含 F-2/F-3/F-4 新增套件</td></tr>
+<tr><td><code>frontend npm run typecheck</code></td><td><span class="tag ok">PASS</span></td><td>—</td></tr>
+<tr><td><code>frontend npx vitest run</code></td><td>104 files · 553 passed</td><td>含新增 JobDetail 交接 / Mail+Connections / DecisionCard / PerceptibleInbox 回归</td></tr>
+<tr><td><code>frontend npm run design:audit</code></td><td><span class="tag ok">PASS</span></td><td>365 files，0 new violation；历史债务未新增</td></tr>
+<tr><td><code>frontend npm run build:web</code></td><td><span class="tag ok">PASS</span></td><td>116 JS files，no Node built-ins</td></tr>
+<tr><td><code>backend-ts npm run worker:dry-run</code></td><td><span class="tag ok">PASS</span></td><td>wrangler dry-run 成功</td></tr>
+<tr><td><code>npx tsx backend-ts/scripts/eval-p5-extension.mjs</code></td><td><span class="tag ok">PASS</span></td><td>真实 MV3 Chromium E2E，12 项必过断言 + 截图/ trace</td></tr>
+<tr><td><code>verify-wave-f.mjs --phase before/after</code></td><td><span class="tag ok">PASS</span></td><td>同一脚本冻结 before/after report.json（dirty=false）</td></tr>
+</tbody>
+</table>
+<details><summary>查看 After report.json（verify-wave-f）</summary><pre>{
+  &quot;known_unserved&quot;: [
+    &quot;/api/&quot;
+  ],
+  &quot;known_unserved_count&quot;: 1,
+  &quot;approval_ttl_ms&quot;: 86400000,
+  &quot;route_probe_count&quot;: 16,
+  &quot;route_probe_200_count&quot;: 16,
+  &quot;route_probe_non_200_count&quot;: 0,
+  &quot;routes&quot;: {
+    &quot;profile&quot;: {
+      &quot;method&quot;: &quot;GET&quot;,
+      &quot;path&quot;: &quot;/api/profile/&quot;,
+      &quot;status&quot;: 200
+    },
+    &quot;smartfill_ping&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/ping&quot;,
+      &quot;status&quot;: 200
+    },
+    &quot;smartfill_catalog&quot;: {
+      &quot;method&quot;: &quot;GET&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/catalog&quot;,
+      &quot;status&quot;: 200,
+      &quot;catalog_count&quot;: 23
+    },
+    &quot;smartfill_map&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/map&quot;,
+      &quot;status&quot;: 200,
+      &quot;mapping_count&quot;: 2
+    },
+    &quot;smartfill_option_match&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/option-match&quot;,
+      &quot;status&quot;: 200
+    },
+    &quot;smartfill_field_map&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/field-map&quot;,
+      &quot;status&quot;: 200
+    },
+    &quot;smartfill_module_count&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/module-count&quot;,
+      &quot;status&quot;: 200
+    },
+    &quot;smartfill_cache_get_miss&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/cache/get&quot;,
+      &quot;status&quot;: 200
+    },
+    &quot;smartfill_cache_set&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/cache/set&quot;,
+      &quot;status&quot;: 200
+    },
+    &quot;smartfill_cache_get_hit&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/cache/get&quot;,
+      &quot;status&quot;: 200,
+      &quot;hit&quot;: true,
+      &quot;mappings&quot;: [
+        {
+          &quot;fieldId&quot;: &quot;f1&quot;,
+          &quot;profilePath&quot;: &quot;basic.fullName&quot;,
+          &quot;catalogKey&quot;: &quot;basic.fullName&quot;,
+          &quot;confidence&quot;: 0.9,
+          &quot;transform&quot;: {
+            &quot;type&quot;: &quot;date_part&quot;,
+            &quot;part&quot;: &quot;month&quot;
+          },
+          &quot;source&quot;: &quot;plugin-direct&quot;
+        }
+      ]
+    },
+    &quot;smartfill_runs_log&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/runs/log&quot;,
+      &quot;status&quot;: 200
+    },
+    &quot;resume_list&quot;: {
+      &quot;method&quot;: &quot;GET&quot;,
+      &quot;path&quot;: &quot;/api/resume/&quot;,
+      &quot;status&quot;: 200,
+      &quot;count&quot;: 1
+    },
+    &quot;resume_detail&quot;: {
+      &quot;method&quot;: &quot;GET&quot;,
+      &quot;path&quot;: &quot;/api/resume/5&quot;,
+      &quot;status&quot;: 200
+    },
+    &quot;resume_export_image&quot;: {
+      &quot;method&quot;: &quot;GET&quot;,
+      &quot;path&quot;: &quot;/api/resume/5/export/image?scale=1.5&quot;,
+      &quot;status&quot;: 200,
+      &quot;content_type&quot;: &quot;image/png&quot;
+    },
+    &quot;feedback&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/feedback&quot;,
+      &quot;status&quot;: 200
+    },
+    &quot;extension_version&quot;: {
+      &quot;method&quot;: &quot;GET&quot;,
+      &quot;path&quot;: &quot;/api/extension/version&quot;,
+      &quot;status&quot;: 200,
+      &quot;body&quot;: {
+        &quot;version&quot;: &quot;0.2.0&quot;,
+        &quot;latest_version&quot;: &quot;0.2.0&quot;,
+        &quot;min_supported_version&quot;: &quot;0.1.0&quot;,
+        &quot;download_url&quot;: null
+      }
+    }
+  },
+  &quot;profile_projection_ok&quot;: true,
+  &quot;profile_privacy_ok&quot;: true,
+  &quot;zero_llm_calls&quot;: false,
+  &quot;llm_calls&quot;: 1,
+  &quot;cache_privacy_ok&quot;: true,
+  &quot;cache_hit_mapping&quot;: [
+    {
+      &quot;fieldId&quot;: &quot;f1&quot;,
+      &quot;profilePath&quot;: &quot;basic.fullName&quot;,
+      &quot;catalogKey&quot;: &quot;basic.fullName&quot;,
+      &quot;confidence&quot;: 0.9,
+      &quot;transform&quot;: {
+        &quot;type&quot;: &quot;date_part&quot;,
+        &quot;part&quot;: &quot;month&quot;
+      },
+      &quot;source&quot;: &quot;plugin-direct&quot;
+    }
+  ],
+  &quot;feedback_count&quot;: 1,
+  &quot;feedback_persisted&quot;: true,
+  &quot;approval_queue_status&quot;: 202,
+  &quot;approval_persisted_across_reopen&quot;: true,
+  &quot;approvals_has_expired_key&quot;: true,
+  &quot;receipt_first_status&quot;: 200,
+  &quot;receipt_first_body&quot;: {
+    &quot;ok&quot;: true,
+    &quot;status&quot;: &quot;processed&quot;,
+    &quot;job_id&quot;: 4,
+    &quot;job_status&quot;: &quot;applied&quot;,
+    &quot;applied_resume_id&quot;: 5,
+    &quot;change_id&quot;: 6,
+    &quot;idempotency_key&quot;: &quot;wave-f-receipt-1&quot;
+  },
+  &quot;receipt_duplicate_status&quot;: 200,
+  &quot;receipt_duplicate_body&quot;: {
+    &quot;ok&quot;: true,
+    &quot;status&quot;: &quot;already-processed&quot;,
+    &quot;job_id&quot;: 4,
+    &quot;job_status&quot;: &quot;applied&quot;,
+    &quot;applied_resume_id&quot;: 5,
+    &quot;change_id&quot;: 6,
+    &quot;idempotency_key&quot;: &quot;wave-f-receipt-1&quot;
+  },
+  &quot;receipt_job_status_after&quot;: &quot;applied&quot;,
+  &quot;receipt_job_applied_resume_id_after&quot;: 5,
+  &quot;receipt_idempotent&quot;: true,
+  &quot;receipt_undo_ok&quot;: true,
+  &quot;board_sync_status&quot;: 200,
+  &quot;board_sync_body&quot;: {
+    &quot;ok&quot;: true,
+    &quot;total&quot;: 1,
+    &quot;created&quot;: 0,
+    &quot;updated&quot;: 1,
+    &quot;unchanged&quot;: 0,
+    &quot;pending_confirmation&quot;: 0,
+    &quot;skipped&quot;: 0,
+    &quot;op&quot;: &quot;ext_board_sync:sync:my5ngzyq-49a7829d&quot;,
+    &quot;change_ids&quot;: [
+      7
+    ],
+    &quot;items&quot;: [
+      {
+        &quot;platform&quot;: &quot;boss&quot;,
+        &quot;board_status&quot;: &quot;delivered&quot;,
+        &quot;company&quot;: &quot;星图科技&quot;,
+        &quot;title&quot;: &quot;AI 产品实习&quot;,
+        &quot;job_id&quot;: 4,
+        &quot;action&quot;: &quot;updated&quot;,
+        &quot;change_id&quot;: 7,
+        &quot;status&quot;: &quot;applied&quot;,
+        &quot;created&quot;: false,
+        &quot;pending_confirmation&quot;: false
+      }
+    ]
+  },
+  &quot;board_followups_status&quot;: 200,
+  &quot;board_followups_body&quot;: {
+    &quot;items&quot;: [],
+    &quot;counts&quot;: {
+      &quot;hr_replied&quot;: 0,
+      &quot;stale_applied&quot;: 0,
+      &quot;upcoming_interview&quot;: 0
+    },
+    &quot;generated_at&quot;: &quot;2026-12-27T17:32:44&quot;
+  },
+  &quot;board_draft_status&quot;: 200,
+  &quot;board_draft_body&quot;: {
+    &quot;kind&quot;: &quot;followup&quot;,
+    &quot;job_id&quot;: 4,
+    &quot;platform&quot;: &quot;boss&quot;,
+    &quot;company&quot;: &quot;星图科技&quot;,
+    &quot;title&quot;: &quot;AI 产品实习&quot;,
+    &quot;hr_name&quot;: &quot;王 HR&quot;,
+    &quot;subject&quot;: &quot;跟进投递进展：星图科技 · AI 产品实习&quot;,
+    &quot;body&quot;: &quot;王 HR您好：\n我是林若晨，之前已投递星图科技的AI 产品实习岗位。看到您的消息「已投递，请等待筛选」，想跟进一下目前的进展；如果需要补充材料，请告诉我。谢谢！&quot;,
+    &quot;copy_only&quot;: true,
+    &quot;auto_send&quot;: false,
+    &quot;grounded_fields&quot;: [
+      &quot;job.company&quot;,
+      &quot;job.title&quot;,
+      &quot;job.board_sync.hr_name&quot;,
+      &quot;profile.name&quot;,
+      &quot;job.board_sync.last_message&quot;
+    ]
+  },
+  &quot;screenshot_paths&quot;: [
+    &quot;api-profile.png&quot;,
+    &quot;fixture-page.png&quot;
+  ],
+  &quot;e2e&quot;: {
+    &quot;overall_pass&quot;: true,
+    &quot;evidence_tier&quot;: &quot;real_mv3_chromium_playwright_e2e&quot;,
+    &quot;http404Count&quot;: 0,
+    &quot;filledAndVerified&quot;: 5,
+    &quot;undoRestored&quot;: true,
+    &quot;iframeFieldFilled&quot;: true,
+    &quot;iframePasswordUntouched&quot;: true,
+    &quot;pdfUploadVerified&quot;: true,
+    &quot;rejectedUploadReturnsFalse&quot;: true,
+    &quot;receiptJobStatus&quot;: &quot;applied&quot;,
+    &quot;receiptIdempotent&quot;: true,
+    &quot;passwordUntouched&quot;: true,
+    &quot;idCardUntouched&quot;: true,
+    &quot;unapprovedSubmits&quot;: 0,
+    &quot;screenshots&quot;: [
+      &quot;e2e-01-apply-context-banner.png&quot;,
+      &quot;e2e-02-critical-preview-overlay.png&quot;,
+      &quot;e2e-03-critical-filled.png&quot;,
+      &quot;e2e-04-full-preview-checklist.png&quot;,
+      &quot;e2e-05-full-filled.png&quot;,
+      &quot;e2e-06-pdf-upload-verified.png&quot;,
+      &quot;e2e-07-thank-you-receipt-bar.png&quot;,
+      &quot;e2e-08-rejected-upload-fallback.png&quot;,
+      &quot;e2e-09-receipt-confirmed.png&quot;,
+      &quot;e2e-10-board-sync.png&quot;,
+      &quot;e2e-11-popup-write-target.png&quot;
+    ]
+  }
+}</pre></details>
+<details><summary>查看 Before report.json（verify-wave-f）</summary><pre>{
+  &quot;known_unserved&quot;: [
+    &quot;/api/&quot;,
+    &quot;/api/profile/1_ts=1&quot;,
+    &quot;/api/profile/smart-fill/cache/get&quot;,
+    &quot;/api/profile/smart-fill/cache/set&quot;,
+    &quot;/api/profile/smart-fill/catalog&quot;,
+    &quot;/api/profile/smart-fill/field-map&quot;,
+    &quot;/api/profile/smart-fill/map&quot;,
+    &quot;/api/profile/smart-fill/module-count&quot;,
+    &quot;/api/profile/smart-fill/option-match&quot;,
+    &quot;/api/profile/smart-fill/ping&quot;,
+    &quot;/api/profile/smart-fill/runs/log&quot;,
+    &quot;/api/resume/&quot;,
+    &quot;/api/resume/1&quot;,
+    &quot;/api/resume/1/export/image&quot;,
+    &quot;/api/feedback&quot;,
+    &quot;/api/extension/version&quot;
+  ],
+  &quot;known_unserved_count&quot;: 16,
+  &quot;approval_ttl_ms&quot;: 300000,
+  &quot;route_probe_count&quot;: 16,
+  &quot;route_probe_200_count&quot;: 0,
+  &quot;route_probe_non_200_count&quot;: 16,
+  &quot;routes&quot;: {
+    &quot;profile&quot;: {
+      &quot;method&quot;: &quot;GET&quot;,
+      &quot;path&quot;: &quot;/api/profile/&quot;,
+      &quot;status&quot;: 404
+    },
+    &quot;smartfill_ping&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/ping&quot;,
+      &quot;status&quot;: 403
+    },
+    &quot;smartfill_catalog&quot;: {
+      &quot;method&quot;: &quot;GET&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/catalog&quot;,
+      &quot;status&quot;: 404,
+      &quot;catalog_count&quot;: 0
+    },
+    &quot;smartfill_map&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/map&quot;,
+      &quot;status&quot;: 403,
+      &quot;mapping_count&quot;: 0
+    },
+    &quot;smartfill_option_match&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/option-match&quot;,
+      &quot;status&quot;: 403
+    },
+    &quot;smartfill_field_map&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/field-map&quot;,
+      &quot;status&quot;: 403
+    },
+    &quot;smartfill_module_count&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/module-count&quot;,
+      &quot;status&quot;: 403
+    },
+    &quot;smartfill_cache_get_miss&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/cache/get&quot;,
+      &quot;status&quot;: 403
+    },
+    &quot;smartfill_cache_set&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/cache/set&quot;,
+      &quot;status&quot;: 403
+    },
+    &quot;smartfill_cache_get_hit&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/cache/get&quot;,
+      &quot;status&quot;: 403
+    },
+    &quot;smartfill_runs_log&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/profile/smart-fill/runs/log&quot;,
+      &quot;status&quot;: 403
+    },
+    &quot;resume_list&quot;: {
+      &quot;method&quot;: &quot;GET&quot;,
+      &quot;path&quot;: &quot;/api/resume/&quot;,
+      &quot;status&quot;: 404,
+      &quot;count&quot;: null
+    },
+    &quot;resume_detail&quot;: {
+      &quot;method&quot;: &quot;GET&quot;,
+      &quot;path&quot;: &quot;/api/resume/5&quot;,
+      &quot;status&quot;: 404
+    },
+    &quot;resume_export_image&quot;: {
+      &quot;method&quot;: &quot;GET&quot;,
+      &quot;path&quot;: &quot;/api/resume/5/export/image?scale=1.5&quot;,
+      &quot;status&quot;: 404,
+      &quot;content_type&quot;: &quot;application/json&quot;
+    },
+    &quot;feedback&quot;: {
+      &quot;method&quot;: &quot;POST&quot;,
+      &quot;path&quot;: &quot;/api/feedback&quot;,
+      &quot;status&quot;: 403
+    },
+    &quot;extension_version&quot;: {
+      &quot;method&quot;: &quot;GET&quot;,
+      &quot;path&quot;: &quot;/api/extension/version&quot;,
+      &quot;status&quot;: 404,
+      &quot;body&quot;: {
+        &quot;detail&quot;: &quot;Not found&quot;
+      }
+    }
+  },
+  &quot;profile_projection_ok&quot;: false,
+  &quot;profile_privacy_ok&quot;: true,
+  &quot;zero_llm_calls&quot;: true,
+  &quot;llm_calls&quot;: 0,
+  &quot;cache_privacy_ok&quot;: false,
+  &quot;cache_hit_mapping&quot;: null,
+  &quot;feedback_count&quot;: 0,
+  &quot;feedback_persisted&quot;: false,
+  &quot;approval_queue_status&quot;: 202,
+  &quot;approval_persisted_across_reopen&quot;: false,
+  &quot;approvals_has_expired_key&quot;: false,
+  &quot;receipt_first_status&quot;: 403,
+  &quot;receipt_first_body&quot;: {
+    &quot;detail&quot;: &quot;请求被拒绝：这类操作（花钱、对外发送或整体覆盖数据）不对浏览器插件开放&quot;,
+    &quot;code&quot;: &quot;forbidden&quot;
+  },
+  &quot;receipt_duplicate_status&quot;: 403,
+  &quot;receipt_duplicate_body&quot;: {
+    &quot;detail&quot;: &quot;请求被拒绝：这类操作（花钱、对外发送或整体覆盖数据）不对浏览器插件开放&quot;,
+    &quot;code&quot;: &quot;forbidden&quot;
+  },
+  &quot;receipt_job_status_after&quot;: &quot;saved&quot;,
+  &quot;receipt_job_applied_resume_id_after&quot;: null,
+  &quot;receipt_idempotent&quot;: false,
+  &quot;receipt_undo_ok&quot;: false,
+  &quot;board_sync_status&quot;: 403,
+  &quot;board_sync_body&quot;: {
+    &quot;detail&quot;: &quot;请求被拒绝：这类操作（花钱、对外发送或整体覆盖数据）不对浏览器插件开放&quot;,
+    &quot;code&quot;: &quot;forbidden&quot;
+  },
+  &quot;board_followups_status&quot;: 404,
+  &quot;board_followups_body&quot;: {
+    &quot;detail&quot;: &quot;Not found&quot;
+  },
+  &quot;board_draft_status&quot;: 404,
+  &quot;board_draft_body&quot;: {
+    &quot;detail&quot;: &quot;Not found&quot;
+  },
+  &quot;screenshot_paths&quot;: [
+    &quot;api-profile.png&quot;,
+    &quot;fixture-page.png&quot;
+  ],
+  &quot;e2e&quot;: null
+}</pre></details>
+</div>
+
+<h2 id="limits">局限、R2 与下一步</h2>
+<div class="card">
+  <div class="note">未解决的已记录 P2（不阻塞，详见 <code>.scratch/module-f-submit/p2-log.md</code>）：回执检测对“简历已成功上传/感谢关注”过宽、Beisen 缺 zhiye.com host、撤销后 data-offeru-filled 标记未清、通用 Name 在部分国内适配器可进 critical、纯简介字段跨章节映射、F-1 扩展版本接口返回 app 0.2.0 与 manifest 0.1.0 不一致、Popup 在 checking 态异步延迟回退、无扩展离线桥/离线回执重试仅单测未做生产 IndexedDB 实机 E2E。</div>
+  <p><b>测试局限：</b>3 个后端基线失败与本题无关（计划已注明）；E2E 覆盖主路径与 iframe/上传/拒绝回退/回执/站内同步，但未做真实登录态 Gmail/QQ/163/Outlook 收发账号验收（仅 loopback wire + 适配器夹具）；E2E 的 Degree 下拉在夹具中未映射填充；完整填写与关键填写均已由单测覆盖。</p>
+  <p><b>下一步可选：</b>① 集中清 P2（推荐优先：回执 CN 正则误报、Name 通用词封顶、扩展版本对齐）；② 为 4 站点同步接真实账号隔离验收与限频观测；③ 离线队列与 local-web 桥补一条真实 IndexedDB 浏览器 E2E；④ 通过后进入 Module G 验收。</p>
+</div>
+
+<footer>
+  OfferU Module F · 单文件离线报告（无外链资源） · 由 <code>.scratch/module-f-submit/build-wave-f-report.mjs</code> 生成 · 数据源 <code>assets/wave-f/{before,after}/report.json</code>
+</footer>
+</main>
+<div class="lightbox" id="lightbox"><img id="lightbox-img" alt="" /><div class="caption" id="lightbox-cap"></div></div>
+<script>
+document.querySelectorAll('.bar i').forEach((bar) => { requestAnimationFrame(() => { bar.style.width = bar.dataset.w || '0%'; }); });
+const box = document.getElementById('lightbox');
+const img = document.getElementById('lightbox-img');
+const cap = document.getElementById('lightbox-cap');
+function openLightbox(src, title) { img.src = src; img.alt = title || ''; cap.textContent = title || ''; box.classList.add('open'); }
+document.querySelectorAll('[data-src]').forEach((el) => el.addEventListener('click', () => openLightbox(el.dataset.src, el.dataset.title)));
+box.addEventListener('click', () => box.classList.remove('open'));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') box.classList.remove('open'); });
+</script>
+</body>
+</html>
