@@ -38,7 +38,6 @@ import {
   getPerceptibleInboxFeed,
   globalPromptCache,
   ingestJobEmails,
-  loadMailboxState,
   resolvePendingInboxItem,
   undoInboxItem,
   listCareerGoals,
@@ -48,6 +47,7 @@ import {
   listProactiveInsights,
   listRsiFeedback,
   llmClientToReasoningEngine,
+  loadAggregatedInboxFeed,
   loadAllSkills,
   materializeGroundedResumeDoc,
   normalizeAutonomyPolicy,
@@ -85,6 +85,7 @@ import {
   type BackgroundTaskKind,
   type CareerLifecyclePhase,
   type GoalItemStatus,
+  type InboxSyncReport,
   type InsightStatus,
   type Json,
   type RawInboxEmail,
@@ -617,22 +618,74 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
 
   // ---- 8. P0 Perceptible Inbox Automation (Golden 3s / 1min) ----
 
+  const inboxItemDateMs = (item: { date?: string | null }): number => {
+    const ms = typeof item.date === "string" && item.date ? Date.parse(item.date) : Number.NaN;
+    return Number.isFinite(ms) ? ms : 0;
+  };
+
+  /** Mixed-account extension batches: sum the per-account reports and keep items newest-first. */
+  const mergeInboxSyncReports = (reports: InboxSyncReport[], account: string | null): InboxSyncReport => {
+    if (reports.length === 1) return reports[0]!;
+    const sum = (pick: (report: InboxSyncReport) => number | undefined) => reports.reduce((total, report) => total + (pick(report) ?? 0), 0);
+    const items = reports.flatMap((report) => report.items).sort((a, b) => inboxItemDateMs(b) - inboxItemDateMs(a));
+    const pending = reports.flatMap((report) => report.needs_confirmation ?? []);
+    const updated = sum((report) => report.updated_count);
+    const listed = sum((report) => report.listed_count ?? report.scanned_count);
+    const related = sum((report) => report.job_related_count);
+    const dedup = sum((report) => report.deduplicated_count);
+    const ambiguous = sum((report) => report.ambiguous_count);
+    const progress = {
+      window_days: Math.max(0, ...reports.map((report) => report.progress?.window_days ?? 0)),
+      head_uid: null,
+      backfill_before_uid: null,
+      ai_calls: sum((report) => report.progress?.ai_calls),
+      tokens_used: sum((report) => report.progress?.tokens_used),
+    };
+    const summary = updated > 0
+      ? `已识别并更新 ${updated} 项求职进度${ambiguous ? `，另有 ${ambiguous} 封待你确认（确认前不改看板）` : ""}（检查 ${listed} 封，求职相关 ${related} 封，去重 ${dedup} 封）。`
+      : `已检查 ${listed} 封邮件，暂无新增求职状态变化（求职相关 ${related} 封，去重 ${dedup} 封）。`;
+    return {
+      synced_at: reports[reports.length - 1]?.synced_at ?? "",
+      duration_ms: sum((report) => report.duration_ms),
+      scanned_count: sum((report) => report.scanned_count),
+      listed_count: listed,
+      checked_count: listed,
+      body_read_count: sum((report) => report.body_read_count),
+      job_related_count: related,
+      updated_count: updated,
+      created_jobs_count: sum((report) => report.created_jobs_count),
+      deduplicated_count: dedup,
+      skipped_noise_count: sum((report) => report.skipped_noise_count),
+      ambiguous_count: ambiguous,
+      new_cursor: null,
+      has_more: reports.some((report) => report.has_more === true),
+      backfill_done: reports.every((report) => report.backfill_done === true),
+      next_before_uid: null,
+      account,
+      accounts: reports.map((report) => report.account).filter((value): value is string => typeof value === "string" && value.length > 0),
+      triage_mode: reports.some((report) => report.triage_mode === "ai_two_stage") ? "ai_two_stage" : "deterministic_fallback",
+      needs_confirmation: pending,
+      progress,
+      items,
+      summary,
+    };
+  };
+
   app.get("/api/agent/inbox/feed", async (c) => {
     const deps = c.get("deps");
     const mailStatus = deps.mail ? await deps.mail.status().catch(() => null) : null;
     const account = mailStatus?.account?.address ?? null;
-    const loaded = await loadMailboxState(deps.store, account);
-    const state = loaded.state;
+    const feed = await loadAggregatedInboxFeed(deps.store, account);
     return c.json({
       connected: Boolean(mailStatus?.connected),
       account,
-      cursor: state.uid_validity && state.head_uid !== null ? `${state.uid_validity}:${state.head_uid}` : null,
-      last_synced_at: state.last_synced_at,
-      items: state.recent_feed,
-      pending_confirmations: state.pending_confirmations,
-      backfill_done: state.backfill_done,
+      cursor: feed.cursor,
+      last_synced_at: feed.last_synced_at,
+      items: feed.items,
+      pending_confirmations: feed.pending_confirmations,
+      backfill_done: feed.backfill_done,
       // Before the first sync there is nothing to "continue": only offer backfill once a head exists.
-      has_more: Boolean(mailStatus?.connected) && state.head_uid !== null && !state.backfill_done,
+      has_more: Boolean(mailStatus?.connected) && feed.has_more,
     });
   });
 
@@ -643,28 +696,47 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const engine = resolveReasoningEngine(deps, policy);
     const ctx = requestContext(c);
     const mailStatus = deps.mail ? await deps.mail.status().catch(() => null) : null;
-    const account = mailStatus?.account?.address ?? null;
+    const primaryAccount = mailStatus?.account?.address ?? null;
+    const bodyAccount = typeof body.account === "string" && body.account.trim() ? body.account.trim() : null;
 
     if (Array.isArray(body.emails) && body.emails.length > 0) {
-      const emails: RawInboxEmail[] = body.emails.map((item, idx) => {
+      // Group a mixed batch by account (multiple open webmail tabs sync together as ext:<provider>;
+      // pasted/manual mail falls back to the body account or the connected IMAP account).
+      const groups = new Map<string, { account: string | null; emails: RawInboxEmail[] }>();
+      body.emails.forEach((item, idx) => {
         const obj = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
-        return {
+        const objAccount = typeof obj.account === "string" && obj.account.trim() ? obj.account.trim() : null;
+        const emailAccount = objAccount ?? bodyAccount ?? primaryAccount;
+        const email: RawInboxEmail = {
           id: String(obj.id ?? `pasted_${Date.now()}_${idx}`),
           from: String(obj.from ?? "HR <hr@company.com>"),
           subject: String(obj.subject ?? "求职进度通知"),
           date: typeof obj.date === "string" ? obj.date : ctx.now,
           text: String(obj.text ?? ""),
           html: typeof obj.html === "string" ? obj.html : null,
-          message_id: typeof obj.message_id === "string" ? obj.message_id : null,
-          account,
+          message_id: typeof obj.message_id === "string" && obj.message_id.trim() ? obj.message_id : null,
+          account: emailAccount,
         };
+        const groupKey = emailAccount ? emailAccount.trim().toLowerCase() : "mail";
+        let group = groups.get(groupKey);
+        if (!group) {
+          group = { account: emailAccount, emails: [] };
+          groups.set(groupKey, group);
+        }
+        group.emails.push(email);
       });
-      return c.json(await ingestJobEmails(deps.store, emails, ctx, {
+      const bodyPolicy: "full" | "compact" | "smart" = body.body_policy === "full" || body.body_policy === "compact" ? body.body_policy : "smart";
+      const options = {
         engine: body.use_model === false ? null : engine,
-        account,
         useModel: body.use_model !== false,
-        bodyPolicy: body.body_policy === "full" || body.body_policy === "compact" ? body.body_policy : "smart",
-      }));
+        bodyPolicy,
+      };
+      const reports: InboxSyncReport[] = [];
+      for (const group of groups.values()) {
+        reports.push(await ingestJobEmails(deps.store, group.emails, ctx, { ...options, account: group.account }));
+      }
+      if (reports.length === 1) return c.json(reports[0]);
+      return c.json(mergeInboxSyncReports(reports, bodyAccount ?? primaryAccount));
     }
 
     const client = deps.mail?.client() ?? null;

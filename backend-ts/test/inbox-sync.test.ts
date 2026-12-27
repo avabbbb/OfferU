@@ -3,6 +3,7 @@ import {
   classifyEmailDeterministically,
   getPerceptibleInboxFeed,
   ingestJobEmails,
+  loadAggregatedInboxFeed,
   resolvePendingInboxItem,
   saveRecord,
   syncConnectedMailbox,
@@ -596,6 +597,180 @@ describe("v2 paste + IMAP identity", () => {
   });
 });
 
+
+describe("v2 cross-account dedupe and aggregated feed", () => {
+  const crossCtx = { actor: "你", now: "2026-12-06T09:00:00", today: "2026-12-06" };
+  const seedJob = (s: SqliteCoreStore, extra: Record<string, unknown> = {}) =>
+    saveRecord(s, { type: "job", data: { company: "DemoCo", title: "后端开发工程师", status: "applied", ...extra } }, crossCtx);
+
+  it("dedupes the same mail across IMAP and extension accounts by normalized Message-ID", async () => {
+    const s = store();
+    await seedJob(s);
+    const invite = {
+      id: "imap-cross-1",
+      from: "DemoCo HR <hr@democo.example>",
+      subject: "【DemoCo】后端开发工程师 一面面试邀请",
+      date: "2026-12-05T09:15:00.000Z",
+      text: "诚邀您于 2026-12-08 14:30 参加一面视频面试。",
+      html: null,
+      message_id: "<CROSS-MSG-1@DemoCo.example>",
+      account: "me@qq.com",
+    };
+    const first = await ingestJobEmails(s, [invite], crossCtx);
+    expect(first.items).toHaveLength(1);
+    expect(first.updated_count).toBe(1);
+    expect(await s.all("event")).toHaveLength(1);
+
+    const second = await ingestJobEmails(s, [{
+      ...invite,
+      id: "ext-cross-1",
+      account: "ext:qq",
+      message_id: "cross-msg-1@democo.example",
+    }], crossCtx);
+    expect(second.items).toHaveLength(0);
+    expect(second.updated_count).toBe(0);
+    expect(second.deduplicated_count).toBeGreaterThanOrEqual(1);
+    expect(await s.all("job")).toHaveLength(1);
+    expect(await s.all("event")).toHaveLength(1);
+  });
+
+  it("dedupes the same mail across accounts by sender + subject + date minute when Message-ID is missing", async () => {
+    const s = store();
+    await seedJob(s);
+    const base = {
+      from: "DemoCo 招聘 <hr@democo.example>",
+      subject: "【DemoCo】后端开发工程师 笔试通知",
+      date: "2026-12-05T09:15:20.000Z",
+      text: "诚邀您参加在线笔试，链接 https://exam.nowcoder.com/x",
+      html: null,
+    };
+    const first = await ingestJobEmails(s, [{
+      ...base,
+      id: "fp-1",
+      message_id: "<fp-1@democo.example>",
+      account: "me@qq.com",
+    }], crossCtx);
+    expect(first.items).toHaveLength(1);
+    expect(first.updated_count).toBe(1);
+    expect(await s.all("event")).toHaveLength(1);
+
+    const second = await ingestJobEmails(s, [{
+      ...base,
+      id: "fp-ext-1",
+      date: "2026-12-05T09:15:50.000Z",
+      message_id: null,
+      account: "ext:163",
+    }], crossCtx);
+    expect(second.items).toHaveLength(0);
+    expect(second.updated_count).toBe(0);
+    expect(second.deduplicated_count).toBeGreaterThanOrEqual(1);
+    expect(await s.all("job")).toHaveLength(1);
+    expect(await s.all("event")).toHaveLength(1);
+  });
+
+  it("loadAggregatedInboxFeed merges primary + ext:* buckets and keeps the IMAP cursor on the primary account", async () => {
+    const s = store();
+    await seedJob(s);
+    const primary = await ingestJobEmails(s, [{
+      id: "primary-1",
+      from: "DemoCo HR <hr@democo.example>",
+      subject: "【DemoCo】后端开发工程师 一面面试邀请",
+      date: "2026-12-05T09:00:00.000Z",
+      text: "诚邀您于 2026-12-08 14:30 参加一面视频面试。",
+      html: null,
+      message_id: "<primary-1@democo.example>",
+    }], crossCtx, { account: "me@qq.com", uidValidity: "77", headUid: 2000, backfillDone: false });
+    expect(primary.items).toHaveLength(1);
+
+    const ext = await ingestJobEmails(s, [{
+      id: "ext-1",
+      from: "NewCo HR <hr@newco.example>",
+      subject: "投递成功",
+      date: "2026-12-05T10:00:00.000Z",
+      text: "感谢您投递 NewCo 产品经理岗位，我们已收到您的申请。",
+      html: null,
+      message_id: "<ext-1@newco.example>",
+    }], crossCtx, { account: "ext:gmail", uidValidity: "99", headUid: 5, backfillDone: true });
+    expect(ext.items[0]?.needs_confirmation).toBe(true);
+
+    const feed = await loadAggregatedInboxFeed(s, "me@qq.com");
+    expect(feed.cursor).toBe("77:2000");
+    expect(feed.backfill_done).toBe(false);
+    expect(feed.has_more).toBe(true);
+    expect(feed.accounts).toEqual(expect.arrayContaining(["me@qq.com", "ext:gmail"]));
+    expect(feed.items.map((item) => item.subject)).toEqual(expect.arrayContaining([
+      "【DemoCo】后端开发工程师 一面面试邀请",
+      "投递成功",
+    ]));
+    expect(feed.items[0]?.subject).toBe("投递成功");
+    expect(feed.pending_confirmations.some((item) => item.email_key === ext.items[0]!.email_key)).toBe(true);
+
+    // A different primary account does not inherit the IMAP cursor, but still sees ext:* items.
+    const other = await loadAggregatedInboxFeed(s, "other@qq.com");
+    expect(other.cursor).toBeNull();
+    expect(other.items.map((item) => item.subject)).toEqual(["投递成功"]);
+    // Without any connected primary account the ext:* mail still surfaces.
+    const noPrimary = await loadAggregatedInboxFeed(s, null);
+    expect(noPrimary.items.map((item) => item.subject)).toEqual(["投递成功"]);
+  });
+
+  it("ignoring a terminal_status item clears job.pending_confirmation via a user write and undo restores it", async () => {
+    const s = store();
+    const job = (await seedJob(s, { status: "interview", latest_mail_at: "2026-12-01T00:00:00.000Z" })).record;
+    // Mail gate refused the terminal move and attached pending_confirmation on the job instead.
+    const gated = await saveRecord(s, { type: "job", id: job.id, data: { status: "rejected" } }, { ...crossCtx, actor: "邮箱" });
+    expect(gated.needs_confirmation).toBe(true);
+    expect((await s.get("job", job.id))?.pending_confirmation).toBeTruthy();
+
+    const report = await ingestJobEmails(s, [{
+      id: "rej-term-1",
+      from: "DemoCo HR <hr@democo.example>",
+      subject: "【DemoCo】后端开发工程师 面试结果",
+      date: "2026-12-05T09:00:00.000Z",
+      message_id: "<rej-term-1@democo.example>",
+      text: "很遗憾，您未通过我司「后端开发工程师」岗位的面试筛选，本次暂不推进。",
+      html: null,
+    }], crossCtx);
+    const item = report.items[0]!;
+    expect(item).toMatchObject({ needs_confirmation: true, confirmation_kind: "terminal_status" });
+    expect(item.candidate_job_ids).toEqual([job.id]);
+
+    const ignored = await resolvePendingInboxItem(s, item.email_key!, { action: "ignore" }, crossCtx);
+    expect(ignored.item.ignored).toBe(true);
+    expect(ignored.change_ids.length).toBeGreaterThan(0);
+    const afterIgnore = await s.get("job", job.id);
+    expect(afterIgnore?.status).toBe("interview");
+    expect(afterIgnore?.pending_confirmation ?? null).toBeNull();
+
+    await undoInboxItem(s, item.email_key!, crossCtx);
+    expect((await s.get("job", job.id))?.pending_confirmation).toBeTruthy();
+  });
+
+  it("confirming a terminal_status item advances the job and clears job.pending_confirmation", async () => {
+    const s = store();
+    const job = (await seedJob(s, { status: "interview", latest_mail_at: "2026-12-01T00:00:00.000Z" })).record;
+    await saveRecord(s, { type: "job", id: job.id, data: { status: "rejected" } }, { ...crossCtx, actor: "邮箱" });
+    expect((await s.get("job", job.id))?.pending_confirmation).toBeTruthy();
+
+    const report = await ingestJobEmails(s, [{
+      id: "rej-term-2",
+      from: "DemoCo HR <hr@democo.example>",
+      subject: "【DemoCo】后端开发工程师 面试结果",
+      date: "2026-12-05T09:00:00.000Z",
+      message_id: "<rej-term-2@democo.example>",
+      text: "很遗憾，您未通过我司「后端开发工程师」岗位的面试筛选，本次暂不推进。",
+      html: null,
+    }], crossCtx);
+    const item = report.items[0]!;
+    expect(item).toMatchObject({ needs_confirmation: true, confirmation_kind: "terminal_status" });
+    const resolved = await resolvePendingInboxItem(s, item.email_key!, { action: "attach_job", job_id: job.id }, crossCtx);
+    expect(resolved.item.needs_confirmation).toBe(false);
+    expect(resolved.item.after_status).toBe("rejected");
+    const after = await s.get("job", job.id);
+    expect(after?.status).toBe("rejected");
+    expect(after?.pending_confirmation ?? null).toBeNull();
+  });
+});
 
 describe("v2 confirmed attach override", () => {
   it("lets the user confirm an offer against a rejected job and records undoable changes", async () => {

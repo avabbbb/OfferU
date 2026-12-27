@@ -94,6 +94,35 @@ describe("extension background reminders (chrome.alarms + notifications)", () =>
       .toMatchObject({ ok: false });
   });
 
+  it("defaults auto_sync off, includes outlook in providers, and keeps background scans passive", async () => {
+    const h = setup("2026-12-10T10:00:00");
+    const status = await handleReminderMessage({ type: "OFFERU_REMINDERS_STATUS" }, offeruSender, h.deps) as {
+      ok: boolean;
+      status: { auto_sync_enabled: boolean; auto_sync_providers: string[] };
+    };
+    expect(status.ok).toBe(true);
+    expect(status.status.auto_sync_enabled).toBe(false);
+    expect(status.status.auto_sync_providers).toEqual(["gmail", "qq", "163", "outlook"]);
+
+    const requests: Array<Record<string, unknown>> = [];
+    h.deps.requestTab = async (_tabId, msg) => {
+      requests.push(msg as Record<string, unknown>);
+      return {
+        ok: true,
+        url: "https://outlook.office.com/mail/inbox",
+        messages: [
+          { messageId: "owa-1", from: "米哈游招聘 <hr@mihoyo.com>", subject: "【米哈游】一面面试邀请", date: "10:15", text: "会议链接 https://meeting.tencent.com/dm/1", links: ["https://meeting.tencent.com/dm/1"], bodyScope: "snippet" },
+        ],
+      };
+    };
+    h.setWebmailTabs([{ id: 8, url: "https://outlook.office.com/mail/inbox" }]);
+    await handleReminderMessage({ type: "OFFERU_REMINDERS_SYNC", events: [], enabled: true, auto_sync_enabled: true }, offeruSender, h.deps);
+    const run = await handleReminderAlarm(REMINDER_TICK_ALARM, h.deps);
+    expect(run.auto_synced).toBe(1);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ type: "OFFERU_MAIL_SCAN_PAGE", fetchFullBody: false });
+  });
+
   it("schedules alarms 30 min ahead, notifies once, deduplicates repeats, and fires deadline at 09:00", async () => {
     const h = setup("2026-12-10T10:00:00");
     const sync = await handleReminderMessage({
@@ -169,9 +198,11 @@ describe("extension background reminders (chrome.alarms + notifications)", () =>
   it("autonomously syncs new job emails in background, deduplicates by stable ID, retries on failure, and recovers on startup", async () => {
     const h = setup("2026-12-10T10:00:00");
     const notifiedTabs: number[] = [];
+    const scanRequests: Array<Record<string, unknown>> = [];
     let shouldFail = true;
     h.deps.notifyTab = async (tabId) => { notifiedTabs.push(tabId); return true; };
     h.deps.requestTab = async (_tabId, msg) => {
+      scanRequests.push(msg as Record<string, unknown>);
       if (shouldFail) return null;
       const req = msg as { skipMessageIds?: string[] };
       const all = [
@@ -205,6 +236,8 @@ describe("extension background reminders (chrome.alarms + notifications)", () =>
     h.advanceMs(2 * 60_000);
     const okRun = await handleReminderAlarm(REMINDER_RETRY_ALARM, h.deps);
     expect(okRun.auto_synced).toBe(1);
+    expect(scanRequests.length).toBeGreaterThanOrEqual(2);
+    expect(scanRequests.every((request) => request.fetchFullBody === false)).toBe(true);
     expect(notifiedTabs).toEqual([9]);
     expect(h.notifications[0].id.startsWith(REMINDER_AUTO_NOTIF_PREFIX)).toBe(true);
     expect(h.notifications[0].title).toContain("自动更新了 1 条求职进展");

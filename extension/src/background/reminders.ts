@@ -1,8 +1,8 @@
 // 扩展后台自主执行与离线提醒引擎（chrome.alarms + chrome.storage.local 持久化账本 + chrome.notifications）。
 // 1) 离线日程提醒：面试/笔试前 30 分钟及截止日当天 09:00 弹系统通知（去重不骚扰）。
 // 2) 授权范围后台自动邮箱同步（Personal Agent 自动化）：
-//    - 仅在用户开启 auto_sync_enabled 且限定的邮箱范围内，定时对已打开的 Gmail/QQ/163 标签页执行两阶段扫描
-//      （先零 Token 预筛求职邮件，再仅对新发现的求职邮件提取正文与链接，跳过已处理 messageId 游标）。
+//    - 仅在用户主动开启 auto_sync_enabled 且限定的邮箱范围内（默认关闭），定时对已打开的 Gmail/QQ/163/Outlook 标签页执行只读扫描
+//      （先零 Token 预筛求职邮件；默认只读列表摘要，不点开邮件、不抢焦点）。
 //    - 发现新求职进展后写入持久化队列（浏览器重启不丢失）：若 OfferU 网页已开则立即推过去自动更新看板，
 //      若 OfferU 网页未开则在下次打开时自动入库，并直接通知用户「OfferU 已自动为你发现/处理了什么」而非催促用户自己点。
 //    - MV3 Service Worker 休眠/重启安全：进度、游标、重试计数和最近执行日志全部持久化在 chrome.storage.local。
@@ -100,13 +100,13 @@ interface StoredRemindersState {
   recent_runs: ExtensionTaskLogItem[];
 }
 
-const DEFAULT_PROVIDERS: WebmailId[] = ["gmail", "qq", "163"];
+const DEFAULT_PROVIDERS: WebmailId[] = ["gmail", "qq", "163", "outlook"];
 
 const DEFAULT_STATE: StoredRemindersState = {
   version: 2,
   enabled: true,
   inbox_nudge_minutes: DEFAULT_INBOX_NUDGE_MINUTES,
-  auto_sync_enabled: true,
+  auto_sync_enabled: false,
   auto_sync_interval_minutes: DEFAULT_AUTO_SYNC_INTERVAL_MINUTES,
   auto_sync_providers: [...DEFAULT_PROVIDERS],
   auto_sync_consecutive_failures: 0,
@@ -189,7 +189,7 @@ async function readState(deps: Pick<RemindersDeps, "local">): Promise<StoredRemi
     inbox_nudge_minutes: Number.isFinite(Number(s.inbox_nudge_minutes))
       ? Math.max(0, Math.min(1440, Math.round(Number(s.inbox_nudge_minutes))))
       : DEFAULT_INBOX_NUDGE_MINUTES,
-    auto_sync_enabled: typeof s.auto_sync_enabled === "boolean" ? s.auto_sync_enabled : true,
+    auto_sync_enabled: typeof s.auto_sync_enabled === "boolean" ? s.auto_sync_enabled : false,
     auto_sync_interval_minutes: Number.isFinite(Number(s.auto_sync_interval_minutes))
       ? Math.max(5, Math.min(720, Math.round(Number(s.auto_sync_interval_minutes))))
       : DEFAULT_AUTO_SYNC_INTERVAL_MINUTES,
@@ -465,7 +465,7 @@ export async function handleReminderAlarm(
           const reply = await deps.requestTab(tab.id, {
             type: "OFFERU_MAIL_SCAN_PAGE",
             limit: 20,
-            fetchFullBody: true,
+            fetchFullBody: false,
             jobOnly: true,
             skipMessageIds: [...processed],
           });
