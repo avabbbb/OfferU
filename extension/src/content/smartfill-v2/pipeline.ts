@@ -400,7 +400,7 @@ function buildFullPlanItems(
     const candidate = candidates.get(field.fieldId);
     const label = (field.semanticLabel || field.label || field.name || "未命名字段").trim();
     if (!candidate) {
-      skipped.push({ field, label, reason: "not_critical" });
+      skipped.push({ field, label, reason: isHardBlockedField(field) ? "sensitive" : "not_critical" });
       continue;
     }
     if (isHardBlockedField(field, candidate)) {

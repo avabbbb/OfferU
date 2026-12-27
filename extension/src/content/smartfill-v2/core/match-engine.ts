@@ -110,7 +110,14 @@ function scoreFieldEntry(
   ].filter(Boolean).join(" ").toLowerCase();
   const fieldBucket = classifyFieldBucket(fieldLabel, field.controlType, fieldContext);
   const entryBucket = classifyFieldBucket(entry.label, "input", entry.category);
-  if (!areBucketsCompatible(fieldBucket, entryBucket)) return 0;
+  // Explicit declared aliases (所在地区→所在城市, 求职意向→目标岗位, 简介/summary→个人简介) and
+  // section-scoped weak labels (描述 in 项目经历) must bypass bucket mismatches caused by
+  // keyword-priority classification. Only ambiguous containment (专业→专业技能) is gated.
+  const fieldLabelKey = compactText(fieldLabel).toLowerCase();
+  const exactEntryMatch = [entry.label, ...entry.aliases]
+    .some((label) => compactText(label).toLowerCase() === fieldLabelKey);
+  const sectionWeakMatch = isWeakFieldLabel(fieldLabel) && hasReliableStructureContext(field, entry);
+  if (!exactEntryMatch && !sectionWeakMatch && !areBucketsCompatible(fieldBucket, entryBucket)) return 0;
 
   // Direct text match (max across multiple comparisons)
   let directScore = 0;

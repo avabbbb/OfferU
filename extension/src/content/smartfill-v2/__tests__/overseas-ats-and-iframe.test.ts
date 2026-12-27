@@ -482,6 +482,42 @@ describe("generic ATS alias guard (P1 regression)", () => {
       });
     }
   });
+
+  it("keeps declared aliases and section-scoped weak labels matching across adapters", () => {
+    const profile = normalizeProfile({
+      basic: {
+        fullName: "林若晨", email: "lin.ruochen@example.com", phone: "13800001234",
+        city: "上海", targetRole: "AI 产品经理", summary: "做过离线评测与增长分析",
+      },
+      resumeArchive: {
+        projects: [{ projectName: "离线评测框架", projectDescription: "构建 80 题评测集" }],
+        internshipExperiences: [{ internshipCompany: "某厂", internshipPosition: "实习生", description: "负责数据清洗" }],
+      },
+    });
+    const cases: Array<[string, string, string, string]> = [
+      ["所在地区", "基本信息", "上海", "basic.city"],
+      ["求职意向", "基本信息", "AI 产品经理", "basic.targetRole"],
+      ["简介", "基本信息", "做过离线评测与增长分析", "basic.summary"],
+      ["summary", "基本信息", "做过离线评测与增长分析", "basic.summary"],
+      ["描述", "项目经历", "构建 80 题评测集", "resumeArchive.projects.0.projectDescription"],
+    ];
+    const fields: ScannedField[] = cases.map(([label, module], i) => ({
+      fieldId: `alias-${i}`, element: document.createElement("input"), cssPath: "", controlType: "input",
+      frameworkHint: "native", label, semanticLabel: label, moduleName: module, level1Title: module,
+      canonicalKey: `${module}::${label}::${i}`, placeholder: "", name: label.toLowerCase(), options: [],
+      isRequired: false, nearbyText: "", groupSignature: "", structuralHash: "", qualityScore: 50,
+      runtime: { writable: true },
+    }));
+    for (const adapterId of ["unknown", "moka", "feishu", "beisen", "greenhouse", "lever", "workday"] as const) {
+      const adapter = atsRegistry.get(adapterId)!;
+      const candidates = matchFieldsWithRules(fields, profile, adapter.getIntentAliases());
+      cases.forEach(([label, _module, expected, expectedPath], i) => {
+        const candidate = candidates.get(`alias-${i}`);
+        expect(candidate?.value, `${adapterId}: ${label}`).toBe(expected);
+        expect(candidate?.profilePath, `${adapterId}: ${label}`).toBe(expectedPath);
+      });
+    }
+  });
 });
 
 describe("cross-realm same-origin iframe SmartFill", () => {
