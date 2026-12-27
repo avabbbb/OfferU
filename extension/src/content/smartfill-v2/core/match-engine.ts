@@ -6,6 +6,7 @@ import { applyTransform, isCatalogCompatibleWithField, isProfileEntryCompatibleW
 import { textMatchScore, normalizeText, compactText, expandMatchVariants, isJsonStringValue } from "../shared/text-utils.js";
 import { classifyFieldBucket, isBucketCompatible, SemanticBucket } from "./semantic-buckets.js";
 import { findGroupByText } from "./equality-groups.js";
+import { isHardBlockedField } from "./critical-plan.js";
 import { MATCH } from "../shared/constants.js";
 
 // Prohibit cross-category matches that are clearly wrong
@@ -78,13 +79,21 @@ function scoreFieldEntry(
   const fieldCategory = field.level1Title || field.moduleName || "";
   if (!areCategoriesCompatible(fieldCategory, entry.category)) return 0;
 
-  // Direct text match (max across multiple comparisons)
+  // Direct text match (max across multiple comparisons). Short CJK field labels (e.g. 专业)
+  // must match an entry label/alias exactly; otherwise a compound alias such as 专业技能
+  // would make 专业 score 0.58 and leak a skill into the major field in full mode.
+  const compactFieldLabel = compactText(fieldLabel).toLowerCase();
+  const shortCjkLabel = /^[\u4e00-\u9fff]{1,3}$/.test(compactFieldLabel);
+  const compareText = (a: string, b: string): number => {
+    if (!shortCjkLabel) return textMatchScore(a, b);
+    return compactText(a).toLowerCase() === compactText(b).toLowerCase() ? 12 : 0;
+  };
   let directScore = 0;
-  directScore = Math.max(directScore, textMatchScore(fieldCombined, entry.label));
-  directScore = Math.max(directScore, textMatchScore(fieldLabel, entry.label));
+  directScore = Math.max(directScore, compareText(fieldCombined, entry.label));
+  directScore = Math.max(directScore, compareText(fieldLabel, entry.label));
   for (const alias of entry.aliases) {
-    directScore = Math.max(directScore, textMatchScore(fieldCombined, alias));
-    directScore = Math.max(directScore, textMatchScore(fieldLabel, alias));
+    directScore = Math.max(directScore, compareText(fieldCombined, alias));
+    directScore = Math.max(directScore, compareText(fieldLabel, alias));
   }
   if (directScore <= 0) return 0;
 
@@ -265,7 +274,7 @@ export function matchFieldsWithRules(
     }
 
     if (bestEntry && bestScore >= MATCH.minAcceptableConfidence * 10) {
-      candidates.set(field.fieldId, {
+      const candidate: MatchCandidate = {
         fieldId: field.fieldId,
         value: bestEntry.value,
         confidence: Math.min(bestScore / 120, 1.0), // normalize to 0-1
@@ -275,8 +284,12 @@ export function matchFieldsWithRules(
         profilePath: bestEntry.path || bestEntry.key,
         catalogKey: bestEntry.key,
         valueType: bestEntry.valueType,
-      });
-      usedEntries.add(bestEntry.index);
+      };
+      candidates.set(field.fieldId, candidate);
+      // A hard-blocked field (身份证 / 父亲姓名 / References section) may still surface as a
+      // skipped candidate for UI diagnostics, but must never consume a profile entry:
+      // otherwise a sensitive field above the real 姓名/邮箱 halves the real field's score.
+      if (!isHardBlockedField(field, candidate)) usedEntries.add(bestEntry.index);
     }
   }
 

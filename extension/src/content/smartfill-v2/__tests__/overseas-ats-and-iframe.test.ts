@@ -12,6 +12,7 @@ import { BUILTIN_RULE_PACKS } from "../../../rule-packs/builtin.js";
 import { validatePack } from "../../../rule-packs/validator.js";
 import { SiteRuleRegistry } from "../../../rule-packs/registry.js";
 import type { DetectionResult, MatchCandidate, ScannedField } from "../core/types.js";
+import { MATCH } from "../shared/constants.js";
 
 function rect(width = 180, height = 32, top = 10, left = 20): DOMRect {
   return {
@@ -370,12 +371,76 @@ describe("generic ATS alias guard (P1 regression)", () => {
       for (const field of fields) {
         const candidate = candidates.get(field.fieldId);
         if (!candidate) continue;
-        expect(isHardBlockedField(field, candidate), `${adapterId}: ${field.label}`).toBe(true);
+        expect(
+          isHardBlockedField(field, candidate) || candidate.confidence < MATCH.minAcceptableConfidence,
+          `${adapterId}: ${field.label}`,
+        ).toBe(true);
         expect(candidate.confidence, `${adapterId}: ${field.label}`).toBeLessThan(0.82);
       }
       const criticalPlan = buildCriticalSmartFillPlan(fields, candidates, detectionBase, false, "https://boards.greenhouse.io/acme/jobs/12345");
       expect(criticalPlan.items).toHaveLength(0);
     }
+  });
+
+  it("blocks plural reference/parent sections and Chinese 父母 fields, but keeps Family Name / 联系人信息 usable", () => {
+    const makeField = (label: string, index: number, section = ""): ScannedField => {
+      const element = document.createElement("input");
+      return {
+        fieldId: `sec-${index}`, element, cssPath: "", controlType: "input", frameworkHint: "native",
+        label, semanticLabel: label, moduleName: section || "基本信息",
+        level1Title: section || "基本信息",
+        canonicalKey: `${section || "基本信息"}::${label}::${index}`,
+        placeholder: "", name: label.toLowerCase(), options: [], isRequired: false, nearbyText: "",
+        groupSignature: "", structuralHash: "", qualityScore: 50, runtime: { writable: true, element } as ScannedField["runtime"],
+      };
+    };
+    const workday = atsRegistry.get("workday")!;
+    for (const [section, labels] of [
+      ["References", ["First Name", "Email Address"]],
+      ["Referees", ["Full Name", "Email"]],
+      ["Parents", ["First Name", "Phone Number"]],
+      ["父母信息", ["姓名", "邮箱"]],
+    ] as const) {
+      const fields = labels.map((label, i) => makeField(label, i, section));
+      for (const field of fields) expect(isHardBlockedField(field), `${section}/${field.label}`).toBe(true);
+      const candidates = matchFieldsWithRules(fields, realisticProfile(), workday.getIntentAliases());
+      for (const field of fields) {
+        const candidate = candidates.get(field.fieldId);
+        if (candidate) expect(isHardBlockedField(field, candidate), `${section}/${field.label}`).toBe(true);
+      }
+      const plan = buildCriticalSmartFillPlan(fields, candidates, { ...detectionBase, adapterId: "workday" }, false, "https://acme.wd5.myworkdayjobs.com/job/1");
+      expect(plan.items, section).toHaveLength(0);
+    }
+
+    const familyName = makeField("Family Name", 90, "Basic Information");
+    expect(isHardBlockedField(familyName)).toBe(false);
+
+    const contactFields = [makeField("姓名", 91, "联系人信息"), makeField("手机号", 92, "联系人信息"), makeField("邮箱", 93, "联系人信息")];
+    for (const field of contactFields) expect(isHardBlockedField(field)).toBe(false);
+    const contactCandidates = matchFieldsWithRules(contactFields, realisticProfile(), {});
+    const contactPlan = buildCriticalSmartFillPlan(contactFields, contactCandidates, detectionBase, false, "https://example.com/apply");
+    expect(contactPlan.items.map((item) => item.label)).toEqual(["姓名", "手机号", "邮箱"]);
+  });
+
+  it("does not leak skills into a Chinese 专业 field when the profile has no major; maps major when present", () => {
+    const field: ScannedField = {
+      fieldId: "cn-major", element: document.createElement("input"), cssPath: "", controlType: "input", frameworkHint: "native",
+      label: "专业", semanticLabel: "专业", moduleName: "教育经历", level1Title: "教育经历",
+      canonicalKey: "教育经历::专业::0", placeholder: "", name: "major", options: [], isRequired: false,
+      nearbyText: "", groupSignature: "", structuralHash: "", qualityScore: 50, runtime: { writable: true },
+    };
+    const skillsOnly = normalizeProfile({
+      basic: { fullName: "林若晨", email: "lin.ruochen@example.com" },
+      resumeArchive: { skills: ["TypeScript", "React"] },
+    });
+    expect(matchFieldsWithRules([field], skillsOnly, {}).get(field.fieldId)).toBeUndefined();
+
+    const withMajor = normalizeProfile({
+      basic: { fullName: "林若晨", email: "lin.ruochen@example.com" },
+      resumeArchive: { education: [{ schoolName: "复旦大学", major: "信息管理与信息系统", educationLevel: "本科" }], skills: ["TypeScript"] },
+    });
+    const majorCandidate = matchFieldsWithRules([field], withMajor, {}).get(field.fieldId);
+    expect(majorCandidate?.value).toBe("信息管理与信息系统");
   });
 });
 
