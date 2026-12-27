@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { Readable } from "node:stream";
 
 import { ImapFlow, type MessageStructureObject } from "imapflow";
@@ -9,10 +9,10 @@ import {
   CoreError,
   MAIL_PROVIDERS,
   mailAccount,
-  mailAccountView,
   mailHtmlText,
   mailPreview,
   type MailAccount,
+  type MailAccountView,
   type MailAttachmentMeta,
   type MailClient,
   type MailDraftRef,
@@ -23,6 +23,7 @@ import {
 
 import type { MailCheck, MailRuntime, MailStatusView, MailTestResult } from "../mail";
 import { APP_VERSION } from "../../runtime-identity";
+import { createSecretProtector, isEncryptedSecret, type SecretProtector } from "./secret-store";
 
 /**
  * Desktop mailbox: IMAP (imapflow) for reading and the Drafts folder, SMTP (nodemailer) for sending.
@@ -37,19 +38,147 @@ const PREVIEW_BYTES = 4096;
 const READ_BYTES = 10 * 1024 * 1024;
 const CALENDAR_BYTES = 128 * 1024;
 
-export function nodeMailAccountFile(path: string) {
+export type MailAccountFileOptions = {
+  /** Defaults to process.platform; tests can simulate Windows on another OS. */
+  platform?: string;
+  protector?: SecretProtector;
+};
+
+type StoredMailAccountFile = {
+  provider?: unknown;
+  address?: unknown;
+  imap?: unknown;
+  smtp?: unknown;
+  password?: unknown;
+  password_enc?: unknown;
+};
+
+/**
+ * <data>/offeru-mail.json. On Windows the password is stored DPAPI-encrypted as
+ * `password_enc: { scheme: "win-dpapi-v1", value }` (zero plaintext password field); legacy
+ * plaintext files migrate once atomically after protect() succeeds. The decrypted account is
+ * cached by (mtimeMs, size) and `loadView()` answers status polling without spawning PowerShell.
+ */
+export function nodeMailAccountFile(path: string, options: MailAccountFileOptions = {}) {
+  const platform = options.platform ?? process.platform;
+  const protector = options.protector ?? createSecretProtector({ platform });
+  const encryptOnDisk = platform === "win32";
+  let cache: { stamp: string; account: MailAccount } | null = null;
+
+  const fileStamp = (): { stamp: string; mtimeMs: number; size: number } | null => {
+    try {
+      const stat = statSync(path);
+      return { stamp: `${stat.mtimeMs}:${stat.size}`, mtimeMs: stat.mtimeMs, size: stat.size };
+    } catch {
+      return null;
+    }
+  };
+
+  const writeAtomically = (payload: unknown): void => {
+    const tmp = `${path}.tmp`;
+    writeFileSync(tmp, JSON.stringify(payload, null, 2), { encoding: "utf8", mode: 0o600 });
+    renameSync(tmp, path);
+    try { chmodSync(path, 0o600); } catch { /* best effort on Windows */ }
+    cache = null;
+  };
+
+  const readRaw = (): StoredMailAccountFile | null => {
+    if (!existsSync(path)) return null;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(path, "utf8"));
+    } catch {
+      throw new CoreError("邮箱账号文件损坏：读不出已保存的邮箱信息", "invalid");
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new CoreError("邮箱账号文件损坏：内容格式不对", "invalid");
+    }
+    return parsed as StoredMailAccountFile;
+  };
+
+  const buildAccount = (raw: StoredMailAccountFile, password: string): MailAccount => {
+    if (typeof raw.provider !== "string" || typeof raw.address !== "string" || !raw.imap || !raw.smtp) {
+      throw new CoreError("邮箱账号文件损坏：缺少服务商或服务器信息", "invalid");
+    }
+    return {
+      provider: raw.provider as MailAccount["provider"],
+      address: raw.address,
+      password,
+      imap: raw.imap as MailAccount["imap"],
+      smtp: raw.smtp as MailAccount["smtp"],
+    };
+  };
+
+  const decryptStored = (raw: StoredMailAccountFile): MailAccount => {
+    if (isEncryptedSecret(raw.password_enc)) {
+      const account = buildAccount(raw, protector.unprotect(raw.password_enc));
+      if (encryptOnDisk && typeof raw.password === "string") {
+        // Defensive: a hand-edited/hybrid file must not keep a plaintext copy once encrypted.
+        const { password: _plain, ...rest } = raw;
+        writeAtomically(rest);
+      }
+      return account;
+    }
+    if (typeof raw.password === "string") {
+      const account = buildAccount(raw, raw.password);
+      if (encryptOnDisk) {
+        // One-way legacy migration: encrypt first; only overwrite the file after protect() succeeds.
+        const password_enc = protector.protect(raw.password);
+        const { password: _plain, password_enc: _old, ...rest } = raw;
+        writeAtomically({ ...rest, password_enc });
+      }
+      return account;
+    }
+    if (raw.password_enc !== undefined) {
+      throw new CoreError("邮箱密码密文格式不受支持，请重新填写邮箱授权码", "unsupported");
+    }
+    throw new CoreError("邮箱账号文件里没有保存密码，请重新填写邮箱授权码", "invalid");
+  };
+
   return {
     load(): MailAccount | null {
-      if (!existsSync(path)) return null;
-      return JSON.parse(readFileSync(path, "utf8")) as MailAccount;
+      const before = fileStamp();
+      if (!before) {
+        cache = null;
+        return null;
+      }
+      if (cache && cache.stamp === before.stamp) return cache.account;
+      const raw = readRaw();
+      if (!raw) {
+        cache = null;
+        return null;
+      }
+      const account = decryptStored(raw);
+      const after = fileStamp() ?? before;
+      cache = { stamp: after.stamp, account };
+      return account;
+    },
+    /** Non-secret metadata only; never decrypts or spawns PowerShell (safe for 10s status polls). */
+    loadView(): MailAccountView | null {
+      const raw = readRaw();
+      if (!raw) return null;
+      if (typeof raw.provider !== "string" || typeof raw.address !== "string" || !raw.imap || !raw.smtp) {
+        throw new CoreError("邮箱账号文件损坏：缺少服务商或服务器信息", "invalid");
+      }
+      return {
+        provider: raw.provider as MailAccountView["provider"],
+        address: raw.address,
+        imap: raw.imap as MailAccountView["imap"],
+        smtp: raw.smtp as MailAccountView["smtp"],
+      };
     },
     save(account: MailAccount): void {
-      const tmp = `${path}.tmp`;
-      writeFileSync(tmp, JSON.stringify(account, null, 2), { encoding: "utf8", mode: 0o600 });
-      renameSync(tmp, path);
-      try { chmodSync(path, 0o600); } catch { /* best effort on Windows */ }
+      cache = null;
+      if (encryptOnDisk) {
+        const { password, ...rest } = account;
+        const password_enc = protector.protect(password);
+        writeAtomically({ ...rest, password_enc });
+      } else {
+        writeAtomically(account);
+      }
     },
     clear(): void {
+      cache = null;
       rmSync(path, { force: true });
     },
   };
@@ -375,8 +504,9 @@ export async function checkMailAccount(account: MailAccount): Promise<MailTestRe
 export function nodeMail(path: string, connect = imapSmtpMail, verify = checkMailAccount): MailRuntime {
   const file = nodeMailAccountFile(path);
   const status = async (): Promise<MailStatusView> => {
-    const account = file.load();
-    return { connected: Boolean(account), account: mailAccountView(account), providers: MAIL_PROVIDERS };
+    // Non-secret view: 10-second feed polls must never spawn PowerShell/DPAPI.
+    const view = file.loadView();
+    return { connected: Boolean(view), account: view, providers: MAIL_PROVIDERS };
   };
   return {
     status,

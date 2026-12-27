@@ -61,7 +61,7 @@ export interface MailBackgroundDeps {
   openTab(url: string): Promise<{ id?: number }>;
   /** 打开着的 OfferU 网页标签（url 带 origin）。 */
   offeruTabs(): Promise<Array<{ id: number; url: string }>>;
-  /** 打开着的邮箱网页标签（Gmail / QQ / 163），用于只读扫描当前收件箱可见列表。 */
+  /** 打开着的邮箱网页标签（Gmail / QQ / 163 / Outlook），用于只读扫描当前收件箱可见列表。 */
   webmailTabs?(): Promise<Array<{ id: number; url: string }>>;
   /** 向邮箱标签页内容脚本发一次只读扫描请求并拿回结果。 */
   requestTab?(tabId: number, message: unknown): Promise<Record<string, unknown> | null>;
@@ -194,14 +194,16 @@ export async function handleMailMessage(message: unknown, sender: MailSender, de
             gmail: "https://mail.google.com/",
             qq: "https://mail.qq.com/",
             "163": "https://mail.163.com/",
+            outlook: "https://outlook.live.com/mail/",
           };
           await deps.openTab(baseUrls[openProvider]);
           return { ok: true, scanned_tabs: 0, messages: [], opened: true, error: "已为你打开邮箱标签页，加载出收件箱后再点一次「扫描已打开邮箱」即可同步。" };
         }
-        return { ok: false, scanned_tabs: 0, messages: [], error: "未找到已打开的 Gmail / QQ / 163 邮箱标签页。先打开你已登录的邮箱网页再扫描。" };
+        return { ok: false, scanned_tabs: 0, messages: [], error: "未找到已打开的 Gmail / QQ / 163 / Outlook 邮箱标签页。先打开你已登录的邮箱网页再扫描。" };
       }
       const limit = Math.max(1, Math.min(40, Number(message.limit) || 25));
-      const fetchFullBody = message.fetch_full_body !== false;
+      // Strict opt-in: only an explicit fetch_full_body === true opens messages for full bodies.
+      const fetchFullBody = message.fetch_full_body === true;
       const skipMessageIds = Array.isArray(message.skip_message_ids) ? message.skip_message_ids.map(String) : undefined;
       const collected: HandoffMessage[] = [];
       const seen = new Set<string>();

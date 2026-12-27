@@ -182,7 +182,8 @@ export function normalizeIntent(raw: unknown): MailJobEmailIntent | null {
 }
 
 export function normalizeMessageId(raw: unknown): string | null {
-  const value = str(raw).replace(/^</, "").replace(/>$/, "").replace(/\s+/g, "").toLowerCase();
+  // Strip RFC angle brackets, whitespace and case so "<MSG-1@X>" and "msg-1@x" are one identity.
+  const value = str(raw).replace(/[<>]/g, "").replace(/\s+/g, "").trim().toLowerCase();
   return value || null;
 }
 

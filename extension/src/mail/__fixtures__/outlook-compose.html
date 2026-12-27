@@ -1,0 +1,20 @@
+<!-- Outlook 网页版（outlook.live.com / outlook.office.com）写信弹层精简结构：收件人、主题、contenteditable 正文、隐藏文件框、发送按钮。 -->
+<div role="dialog" aria-label="新邮件" class="compose-dialog">
+  <div class="compose-header">
+    <button type="button" data-testid="send" aria-label="发送">发送</button>
+  </div>
+  <div class="compose-row">
+    <label for="owa-to">收件人</label>
+    <input id="owa-to" type="text" aria-label="收件人" autocomplete="off" value="">
+  </div>
+  <div class="compose-row">
+    <input type="text" class="subject-input" aria-label="主题" placeholder="添加主题" value="">
+  </div>
+  <div class="compose-body">
+    <div role="textbox" contenteditable="true" aria-label="邮件正文" aria-multiline="true"></div>
+  </div>
+  <div class="compose-attach">
+    <input type="file" aria-label="附加文件" multiple style="display:none">
+  </div>
+  <button type="button" data-testid="discard" aria-label="放弃">放弃</button>
+</div>
