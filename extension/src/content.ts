@@ -6,16 +6,23 @@
 
 /// <reference types="chrome" />
 
-import { scanFieldsSync } from "./content/smartfill-v2/scan/scanner.js";
+import { scanFields, scanFieldsSync } from "./content/smartfill-v2/scan/scanner.js";
 import {
   applyCriticalSmartFillPlan,
+  applyFullSmartFillPlan,
   prepareCriticalSmartFillPlan,
+  prepareFullSmartFillPlan,
+  restoreFieldSnapshots,
 } from "./content/smartfill-v2/pipeline.js";
+import { captureFieldSnapshots } from "./content/smartfill-v2/write/recovery.js";
+import { uploadResumeFile } from "./content/smartfill-v2/write/file-upload-writer.js";
+import { detectSubmissionReceipt, observeSubmissionReceipts, type SubmissionCandidate } from "./content/smartfill-v2/submit/receipt-detector.js";
+import { detectBoardPlatform, readBoardActivities } from "./content/board-activity-reader.js";
 import { PendingFieldHighlighter } from "./content/smartfill-v2/ui/highlighter.js";
 import { FieldOverlay } from "./content/smartfill-v2/ui/field-overlay.js";
 import { writeBatch } from "./content/smartfill-v2/write/writer.js";
 import { setDebugEnabled, logDebug as logSmartFillDebug } from "./content/smartfill-v2/shared/logger.js";
-import type { CriticalSmartFillPlan, ScannedField } from "./content/smartfill-v2/core/types.js";
+import type { CriticalPlanItem, CriticalSmartFillPlan, FieldSnapshotRecord, FullSmartFillPlan, ScannedField } from "./content/smartfill-v2/core/types.js";
 import { safeExtensionError } from "./lib/safe-error.js";
 import { escapeHtml } from "./lib/html.js";
 import {
@@ -37,8 +44,9 @@ import {
   type SavePageResult,
 } from "./background/save-page-job.js";
 import { installLlmBridge } from "./content/llm-bridge.js";
-import { installMailBridge } from "./content/mail-bridge.js";
+import { installMailBridge, serveLocalWebBridgeRuntimeMessage, type LocalWebBridgeWindow } from "./content/mail-bridge.js";
 import { shouldMountFloatingDock } from "./content/dock-guard.js";
+import { isOfferUOrigin } from "./background/llm-relay.js";
 
 const OFFERU_TOAST_ID = "offeru-ext-toast";
 const FLOATING_DOCK_ID = "offeru-ext-floating-dock";
@@ -509,6 +517,78 @@ function isEditableTarget(target: EventTarget | null): boolean {
   if (target.isContentEditable) return true;
   const tag = target.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+}
+
+interface ApplySessionView {
+  sessionId: string;
+  job_id: number;
+  company: string;
+  title: string;
+  url: string;
+  resume_id: number | null;
+  resume_title: string | null;
+  resume_pdf_url: string | null;
+  stepCount: number;
+  createdAt: number;
+  expiresAt: number;
+}
+
+interface PendingReceiptEntry {
+  receipt: Record<string, unknown>;
+  queuedAt: number;
+}
+
+const PENDING_RECEIPTS_STORAGE_KEY = "offeruPendingReceiptsV1";
+
+function sendBackgroundMessage<T>(message: unknown): Promise<T | null> {
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.sendMessage(message, (response: T | undefined) => {
+        void chrome.runtime.lastError;
+        resolve((response ?? null) as T | null);
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function contentStorageGet(key: string): Promise<unknown> {
+  return new Promise((resolve) => {
+    try {
+      chrome.storage.local.get([key], (result) => {
+        void chrome.runtime.lastError;
+        resolve(result?.[key]);
+      });
+    } catch {
+      resolve(undefined);
+    }
+  });
+}
+
+function contentStorageSet(key: string, value: unknown): Promise<void> {
+  return new Promise((resolve) => {
+    try {
+      chrome.storage.local.set({ [key]: value }, () => {
+        void chrome.runtime.lastError;
+        resolve();
+      });
+    } catch {
+      resolve();
+    }
+  });
+}
+
+async function readPendingReceipts(): Promise<PendingReceiptEntry[]> {
+  const raw = await contentStorageGet(PENDING_RECEIPTS_STORAGE_KEY);
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item): item is PendingReceiptEntry => Boolean(
+    item && typeof item === "object" && typeof (item as PendingReceiptEntry).receipt === "object",
+  ));
+}
+
+async function writePendingReceipts(list: PendingReceiptEntry[]): Promise<void> {
+  await contentStorageSet(PENDING_RECEIPTS_STORAGE_KEY, list.slice(-10));
 }
 
 function createFloatingDock(): void {
@@ -1004,6 +1084,98 @@ function createFloatingDock(): void {
       transform-origin: left bottom;
       transform: translateY(10px) scale(0.94);
     }
+    .dock .hidden {
+      display: none !important;
+    }
+    .panel {
+      max-height: calc(100vh - 120px);
+      overflow-y: auto;
+    }
+    .apply-context-banner {
+      margin-bottom: 8px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: var(--butter);
+      border: 1px solid rgba(32, 34, 38, 0.12);
+      color: var(--ink);
+      font-size: 11px;
+      line-height: 1.4;
+      word-break: break-word;
+    }
+    .apply-context-banner strong {
+      font-weight: 650;
+    }
+    .smart-fill-btn-secondary {
+      background: var(--surface-soft);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      box-shadow: none;
+    }
+    .smart-fill-btn-secondary:hover:not([disabled]) {
+      background: #f0eadb;
+    }
+    .smart-fill-btn-ghost {
+      background: transparent;
+      color: var(--ink);
+      border: 1px solid var(--line);
+      box-shadow: none;
+      font-weight: 550;
+      min-height: 34px;
+    }
+    .smart-fill-btn-ghost:hover:not([disabled]) {
+      background: rgba(15, 23, 42, 0.05);
+    }
+    .smart-fill-full-preview {
+      margin-top: 8px;
+      display: grid;
+      gap: 6px;
+    }
+    .smart-fill-full-preview .inline-actions {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .receipt-bar {
+      margin-top: 10px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--surface-soft);
+      display: grid;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--ink-2);
+    }
+    .receipt-bar .receipt-text {
+      color: var(--ink);
+      font-weight: 600;
+      line-height: 1.35;
+    }
+    .receipt-bar .smart-fill-btn {
+      min-height: 34px;
+      font-size: 12px;
+    }
+    .dock.theme-dark .apply-context-banner {
+      background: #3a3420;
+      border-color: #5b5133;
+      color: #f5e6b8;
+    }
+    .dock.theme-dark .smart-fill-btn-secondary {
+      background: #2c2c2c;
+      border-color: #4b4b4b;
+      color: #f4f4f4;
+    }
+    .dock.theme-dark .smart-fill-btn-secondary:hover:not([disabled]) {
+      background: #363636;
+    }
+    .dock.theme-dark .smart-fill-btn-ghost {
+      border-color: #4b4b4b;
+      color: #f4f4f4;
+    }
+    .dock.theme-dark .receipt-bar {
+      background: #262626;
+      border-color: #4b4b4b;
+    }
   `;
 
   const wrap = document.createElement("div");
@@ -1058,7 +1230,7 @@ function createFloatingDock(): void {
   let smartFillFilledCount = 0;
   let smartFillPendingCount = 0;
   let smartFillStatus: "idle" | "running" | "preview" | "success" | "partial" | "failed" = "idle";
-  let smartFillStatusText = "一键智填";
+  let smartFillStatusText = "一键智填（关键字段）";
   let smartFillSubText = "";
   let smartFillResetTimer: number | null = null;
   let smartFillLastRunAt = 0;
@@ -1068,6 +1240,43 @@ function createFloatingDock(): void {
   let smartFillPlan: CriticalSmartFillPlan | null = null;
   let smartFillPreviewMode = false;
   let smartFillChecklistData: Array<{ fieldId: string; title: string; resolved: boolean; reason: string }> = [];
+
+  // Apply session, full-mode preview, undo snapshots, receipt bar & board sync state.
+  let applySession: ApplySessionView | null = null;
+  let undoSnapshots: FieldSnapshotRecord[] = [];
+  let criticalPreviewSnapshots: FieldSnapshotRecord[] = [];
+  let fullPlan: FullSmartFillPlan | null = null;
+  let fullPreviewMode = false;
+  let receiptCandidate: SubmissionCandidate | null = null;
+  let receiptContext: {
+    job_id: number;
+    resume_id: number | null;
+    resume_title: string | null;
+    company: string;
+    title: string;
+  } | null = null;
+  let receiptSubmitting = false;
+  let receiptSuccess = false;
+  let receiptObserver: { stop(): void } | null = null;
+  let lastReceiptCandidateId = "";
+  let applyBoardPlatform = detectBoardPlatform(window.location.href);
+  let applyBannerEl: HTMLDivElement | null = null;
+  let smartFillStatusEl: HTMLDivElement | null = null;
+  let smartFillFullBtnEl: HTMLButtonElement | null = null;
+  let smartFillUndoBtnEl: HTMLButtonElement | null = null;
+  let smartFillUploadBtnEl: HTMLButtonElement | null = null;
+  let smartFillContinueBtnEl: HTMLButtonElement | null = null;
+  let smartFillSyncBtnEl: HTMLButtonElement | null = null;
+  let uploadStatusEl: HTMLDivElement | null = null;
+  let pdfFallbackEl: HTMLAnchorElement | null = null;
+  let fullPreviewEl: HTMLDivElement | null = null;
+  let fullPreviewTitleEl: HTMLDivElement | null = null;
+  let fullChecklistEl: HTMLDivElement | null = null;
+  let fullConfirmBtnEl: HTMLButtonElement | null = null;
+  let receiptBarEl: HTMLDivElement | null = null;
+  let receiptTextEl: HTMLDivElement | null = null;
+  let receiptConfirmBtnEl: HTMLButtonElement | null = null;
+  let receiptStatusEl: HTMLSpanElement | null = null;
 
   let expanded = false;
   let edgeDocked = false;
@@ -1250,14 +1459,62 @@ function createFloatingDock(): void {
       .join("");
   }
 
+  function hasBoundResume(): boolean {
+    return Boolean(applySession && (applySession.resume_id !== null || applySession.resume_pdf_url));
+  }
+
   function updateSmartFillUi(): void {
     if (!smartFillBtnEl) return;
 
-    smartFillBtnEl.disabled = smartFillBusy;
+    smartFillBtnEl.disabled = smartFillBusy || fullPreviewMode;
     smartFillBtnEl.classList.toggle("is-busy", smartFillBusy);
     smartFillBtnEl.textContent = smartFillBusy
       ? `⏸ ${smartFillStatusText}`
       : smartFillStatusText;
+
+    if (smartFillFullBtnEl) {
+      smartFillFullBtnEl.disabled = smartFillBusy || fullPreviewMode;
+      smartFillFullBtnEl.classList.toggle("is-busy", smartFillBusy && fullPreviewMode);
+    }
+    if (smartFillUndoBtnEl) {
+      smartFillUndoBtnEl.disabled = smartFillBusy || undoSnapshots.length === 0;
+      smartFillUndoBtnEl.dataset.hasSnapshots = undoSnapshots.length > 0 ? "true" : "false";
+    }
+    if (smartFillUploadBtnEl) {
+      const show = hasBoundResume();
+      smartFillUploadBtnEl.classList.toggle("hidden", !show);
+      smartFillUploadBtnEl.disabled = smartFillBusy || !show;
+    }
+    if (smartFillContinueBtnEl) {
+      const show = Boolean(applySession);
+      smartFillContinueBtnEl.classList.toggle("hidden", !show);
+      smartFillContinueBtnEl.disabled = smartFillBusy || !show;
+      smartFillContinueBtnEl.textContent = `继续填写本页（第 ${applySession?.stepCount ?? 1} 步）`;
+    }
+    if (smartFillSyncBtnEl) {
+      const show = Boolean(applyBoardPlatform);
+      smartFillSyncBtnEl.classList.toggle("hidden", !show);
+      smartFillSyncBtnEl.disabled = smartFillBusy || !show;
+    }
+    if (applyBannerEl) {
+      const showBanner = Boolean(applySession);
+      applyBannerEl.classList.toggle("hidden", !showBanner);
+      if (applySession) {
+        const parts = [
+          `${applySession.company || "目标公司"} · ${applySession.title || "目标岗位"}`,
+          `简历：${applySession.resume_title || (applySession.resume_id ? `#${applySession.resume_id}` : "未绑定")}`,
+        ];
+        applyBannerEl.innerHTML = `<strong>正在投递</strong> · ${escapeHtml(parts[0])}<br/>${escapeHtml(parts[1])}`;
+        applyBannerEl.dataset.jobId = String(applySession.job_id);
+        applyBannerEl.dataset.resumeTitle = applySession.resume_title || "";
+      }
+    }
+    if (smartFillStatusEl) {
+      smartFillStatusEl.textContent = smartFillSubText || "先预览再确认 · 不覆盖已填值 · 不自动提交";
+    }
+    if (fullPreviewEl) {
+      fullPreviewEl.classList.toggle("hidden", !fullPreviewMode);
+    }
 
     if (smartFillLinkEl) {
       const showLink = (smartFillPreviewMode && !smartFillBusy) || smartFillPendingCount > 0;
@@ -1284,14 +1541,46 @@ function createFloatingDock(): void {
     smartFillFilledCount = 0;
     smartFillPendingCount = 0;
     smartFillStatus = "idle";
-    smartFillStatusText = "一键智填";
+    smartFillStatusText = "一键智填（关键字段）";
     smartFillSubText = "";
     smartFillPlan = null;
     smartFillPreviewMode = false;
     smartFillChecklistData = [];
+    criticalPreviewSnapshots = [];
+    if (fullPreviewMode) {
+      fullPreviewMode = false;
+      fullPlan = null;
+      if (fullChecklistEl) fullChecklistEl.innerHTML = "";
+    }
     pendingHighlighter.clear();
     fieldOverlay.hide();
     updateSmartFillUi();
+  }
+
+  function mergeUndoSnapshots(snapshots: readonly FieldSnapshotRecord[]): void {
+    for (const snapshot of snapshots) {
+      if (!undoSnapshots.some((existing) => existing.fieldId === snapshot.fieldId)) {
+        undoSnapshots.push(snapshot);
+      }
+    }
+  }
+
+  function renderFullPreview(plan: FullSmartFillPlan): void {
+    if (fullPreviewTitleEl) {
+      const skipped = plan.skipped.length;
+      fullPreviewTitleEl.textContent = `完整填写预览：将填写 ${plan.items.length} 项${skipped ? `，跳过 ${skipped} 项` : ""}`;
+    }
+    if (fullChecklistEl) {
+      fullChecklistEl.innerHTML = plan.items.map((item, index) => {
+        const title = escapeHtml(buildChecklistTitle(item.field));
+        const preview = escapeHtml(item.valuePreview || String(item.candidate.value ?? ""));
+        return `<div class="smart-fill-checklist-item" data-testid="smartfill-full-item" data-resolved="true">#${index + 1} ${title}<br/>将填写：${preview}</div>`;
+      }).join("");
+    }
+    if (fullConfirmBtnEl) {
+      fullConfirmBtnEl.textContent = `确认完整填写 ${plan.items.length} 项`;
+      fullConfirmBtnEl.disabled = false;
+    }
   }
 
   async function runSmartFillFlow(): Promise<void> {
@@ -1361,6 +1650,7 @@ function createFloatingDock(): void {
         }
         smartFillPlan = plan;
         smartFillPreviewMode = true;
+        criticalPreviewSnapshots = captureFieldSnapshots(plan.items.map((item) => item.field));
         smartFillStatus = "preview";
         smartFillStatusText = `确认填写 ${plan.items.length} 项`;
         const protectedCount = plan.skipped.filter((item) => (
@@ -1378,7 +1668,12 @@ function createFloatingDock(): void {
             try {
               const result = await applyCriticalSmartFillPlan({ ...plan, items: [item] });
               const written = result.outcome.results.find((entry) => entry.fieldId === item.field.fieldId);
-              if (written?.verified) return { ok: true };
+              if (written?.verified) {
+                mergeUndoSnapshots(criticalPreviewSnapshots.filter((snapshot) => snapshot.fieldId === item.field.fieldId));
+                smartFillSubText = `已填写 ${undoSnapshots.length} 项，可随时「全部撤销」`;
+                updateSmartFillUi();
+                return { ok: true };
+              }
               return { ok: false, message: written?.written ? "已写入但未通过回读" : "没写进去" };
             } catch (error) {
               return { ok: false, message: safeExtensionError(error, "填写失败") };
@@ -1408,6 +1703,8 @@ function createFloatingDock(): void {
       });
       smartFillPlan = null;
       smartFillPreviewMode = false;
+      if (result.outcome.filledCount > 0) mergeUndoSnapshots(criticalPreviewSnapshots);
+      criticalPreviewSnapshots = [];
 
       if (runToken !== smartFillRunToken) return;
       const { outcome } = result;
@@ -1515,9 +1812,488 @@ function createFloatingDock(): void {
     }
   }
 
+  async function runFullSmartFillFlow(): Promise<void> {
+    if (smartFillBusy || smartFillRunActive || fullPreviewMode) return;
+    clearSmartFillResetTimer();
+    smartFillRunToken += 1;
+    const token = smartFillRunToken;
+    smartFillBusy = true;
+    smartFillStatus = "running";
+    smartFillStatusText = "完整填写准备中";
+    smartFillSubText = "正在准备完整填写计划…";
+    updateSmartFillUi();
+    try {
+      const plan = await prepareFullSmartFillPlan({
+        onProgress: (progress: { detail: string }) => {
+          if (token !== smartFillRunToken) return;
+          smartFillSubText = progress.detail;
+          updateSmartFillUi();
+        },
+      });
+      if (token !== smartFillRunToken) return;
+      if (!plan.items.length) {
+        smartFillStatus = "failed";
+        smartFillStatusText = "没有可填写的字段";
+        smartFillSubText = plan.skipped.length
+          ? `已跳过 ${plan.skipped.length} 项（敏感、只读或无匹配）`
+          : "当前页面暂无可填写内容";
+        fullPlan = null;
+        fullPreviewMode = false;
+        return;
+      }
+      fullPlan = plan;
+      fullPreviewMode = true;
+      smartFillStatus = "preview";
+      smartFillStatusText = `确认完整填写 ${plan.items.length} 项`;
+      smartFillSubText = "先核对预览清单，确认后才会写入，不自动提交";
+      renderFullPreview(plan);
+    } catch (error: unknown) {
+      if (token !== smartFillRunToken) return;
+      smartFillStatus = "failed";
+      smartFillStatusText = "完整填写准备失败";
+      smartFillSubText = safeExtensionError(error, "完整填写准备失败");
+    } finally {
+      if (token === smartFillRunToken) smartFillBusy = false;
+      updateSmartFillUi();
+    }
+  }
+
+  async function confirmFullSmartFill(): Promise<void> {
+    if (!fullPlan || smartFillBusy) return;
+    const plan = fullPlan;
+    const token = smartFillRunToken;
+    smartFillBusy = true;
+    if (fullConfirmBtnEl) {
+      fullConfirmBtnEl.disabled = true;
+      fullConfirmBtnEl.textContent = "正在完整填写…";
+    }
+    smartFillStatus = "running";
+    smartFillStatusText = "正在完整填写";
+    smartFillSubText = `正在完整填写 ${plan.items.length} 项…`;
+    updateSmartFillUi();
+    try {
+      const result = await applyFullSmartFillPlan(plan, {
+        onProgress: (progress: { detail: string }) => {
+          if (token !== smartFillRunToken) return;
+          smartFillSubText = progress.detail;
+          updateSmartFillUi();
+        },
+      });
+      if (token !== smartFillRunToken) return;
+      const snapshots = Array.isArray(result.beforeSnapshots) ? result.beforeSnapshots : plan.beforeSnapshots;
+      if (result.outcome.filledCount > 0 || result.outcome.matchedCount > 0) {
+        mergeUndoSnapshots(snapshots ?? []);
+      }
+      fullPlan = null;
+      fullPreviewMode = false;
+      smartFillFilledCount = result.outcome.filledCount;
+      smartFillPendingCount = result.outcome.pendingCount;
+      smartFillStatus = "success";
+      smartFillStatusText = "一键智填（关键字段）";
+      smartFillSubText = `完整填写完成：已填 ${result.outcome.filledCount} 项${result.outcome.skippedCount ? `，跳过 ${result.outcome.skippedCount} 项` : ""}，可点「全部撤销」还原`;
+      if (fullChecklistEl) fullChecklistEl.innerHTML = "";
+    } catch (error: unknown) {
+      if (token !== smartFillRunToken) return;
+      if (fullConfirmBtnEl) {
+        fullConfirmBtnEl.disabled = false;
+        fullConfirmBtnEl.textContent = `确认完整填写 ${plan.items.length} 项`;
+      }
+      smartFillStatus = "failed";
+      smartFillStatusText = "一键智填（关键字段）";
+      smartFillSubText = `完整填写失败：${safeExtensionError(error, "完整填写失败")}`;
+    } finally {
+      if (token === smartFillRunToken) smartFillBusy = false;
+      updateSmartFillUi();
+    }
+  }
+
+  function cancelFullPreview(): void {
+    fullPlan = null;
+    fullPreviewMode = false;
+    if (fullChecklistEl) fullChecklistEl.innerHTML = "";
+    smartFillStatus = "idle";
+    smartFillStatusText = "一键智填（关键字段）";
+    smartFillSubText = "已取消完整填写";
+    updateSmartFillUi();
+  }
+
+  function undoAllWrites(): void {
+    if (smartFillBusy) return;
+    if (undoSnapshots.length === 0) {
+      smartFillSubText = "没有可撤销的填写";
+      updateSmartFillUi();
+      return;
+    }
+    const result = restoreFieldSnapshots(undoSnapshots);
+    fieldOverlay.hide();
+    pendingHighlighter.clear();
+    smartFillPlan = null;
+    smartFillPreviewMode = false;
+    smartFillPendingCount = 0;
+    smartFillChecklistData = [];
+    criticalPreviewSnapshots = [];
+    if (result.restored) {
+      undoSnapshots = [];
+      smartFillStatus = "success";
+      smartFillStatusText = `已全部撤销 ${result.restoredCount} 项`;
+      smartFillSubText = "已还原为填写前的值（空字段恢复为空）";
+    } else {
+      const failedIds = new Set(result.failed.map((item) => item.fieldId));
+      undoSnapshots = undoSnapshots.filter((snapshot) => failedIds.has(snapshot.fieldId));
+      smartFillStatus = "partial";
+      smartFillStatusText = `已撤销 ${result.restoredCount}/${result.total} 项`;
+      smartFillSubText = "部分字段未能还原，请手动检查";
+    }
+    updateSmartFillUi();
+  }
+
+  function setUploadStatus(text: string, result?: "true" | "false" | ""): void {
+    if (!uploadStatusEl) return;
+    uploadStatusEl.textContent = text;
+    uploadStatusEl.dataset.result = result ?? "";
+  }
+
+  function showUploadFallback(reason: string): void {
+    if (!applySession) return;
+    const url = applySession.resume_pdf_url
+      || (applySession.resume_id ? `/api/resume/${applySession.resume_id}/pdf` : "");
+    if (pdfFallbackEl && url) {
+      pdfFallbackEl.href = url;
+      pdfFallbackEl.classList.remove("hidden");
+      pdfFallbackEl.dataset.resumeId = String(applySession.resume_id ?? "");
+    }
+    setUploadStatus(reason, "false");
+  }
+
+  async function uploadBoundResume(): Promise<void> {
+    if (smartFillBusy) return;
+    if (!applySession) {
+      setUploadStatus("先在本机 OfferU 岗位里点「去官网投递」绑定简历", "false");
+      return;
+    }
+    const session = applySession;
+    if (pdfFallbackEl) pdfFallbackEl.classList.add("hidden");
+    setUploadStatus("正在读取绑定简历 PDF…");
+    let file: File | null = null;
+    let fileName = `OfferU_Resume_${session.resume_id ?? "bound"}.pdf`;
+    if (session.resume_id) {
+      const fetched = await sendBackgroundMessage<{
+        ok?: boolean;
+        base64?: string;
+        fileName?: string;
+        contentType?: string;
+        error?: string;
+      }>({ type: "FETCH_RESUME_PDF", resume_id: session.resume_id });
+      if (fetched?.ok && typeof fetched.base64 === "string") {
+        try {
+          const binary = atob(fetched.base64);
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+          fileName = fetched.fileName || fileName;
+          file = new File([bytes], fileName, { type: fetched.contentType || "application/pdf" });
+        } catch {
+          file = null;
+        }
+      }
+      if (!file) {
+        showUploadFallback(`读取绑定简历 PDF 失败：${fetched?.error || "请下载后手动上传"}`);
+        return;
+      }
+    }
+    if (!file) {
+      showUploadFallback("没有可上传的绑定简历 PDF，请下载后手动上传");
+      return;
+    }
+    try {
+      const fields = await scanFields(document, { expandSections: false });
+      const fileFields = fields.filter((field) => field.controlType === "file-upload");
+      if (fileFields.length === 0) {
+        setUploadStatus("当前页未检测到简历上传控件，请下载规范命名 PDF 手动上传", "false");
+        return;
+      }
+      const field = fileFields[0];
+      const result = await uploadResumeFile(field.element, field, file);
+      if (result.automated && result.verified) {
+        setUploadStatus(`已上传绑定简历 PDF：${fileName}`, "true");
+        if (uploadStatusEl) uploadStatusEl.dataset.fileName = fileName;
+        return;
+      }
+      showUploadFallback("上传未通过页面校验，请点下方链接下载规范命名 PDF 手动上传");
+    } catch (error: unknown) {
+      showUploadFallback(`上传失败：${safeExtensionError(error, "请手动上传简历 PDF")}`);
+    }
+  }
+
+  async function continueApplyStep(): Promise<void> {
+    if (!applySession || smartFillBusy) return;
+    const advanced = await sendBackgroundMessage<{ ok?: boolean; session?: ApplySessionView | null }>({
+      type: "ADVANCE_APPLY_SESSION_STEP",
+      url: window.location.href,
+    });
+    if (advanced?.ok && advanced.session) {
+      applySession = advanced.session;
+      updateSmartFillUi();
+    }
+    await runSmartFillFlow();
+  }
+
+  async function syncBoardProgress(): Promise<void> {
+    if (smartFillBusy) return;
+    const platform = detectBoardPlatform(window.location.href);
+    if (!platform) {
+      smartFillSubText = "当前页面不是 BOSS / 智联 / 猎聘 / 前程无忧站内页";
+      updateSmartFillUi();
+      return;
+    }
+    const read = readBoardActivities(document, { platform, url: window.location.href });
+    if (read.records.length === 0) {
+      smartFillSubText = "本页未识别到可同步的站内进度卡片";
+      if (smartFillSyncBtnEl) smartFillSyncBtnEl.dataset.result = "false";
+      updateSmartFillUi();
+      return;
+    }
+    smartFillBusy = true;
+    smartFillSubText = `正在同步本页 ${read.records.length} 条站内进度…`;
+    updateSmartFillUi();
+    const resp = await sendBackgroundMessage<{
+      ok?: boolean;
+      total?: number;
+      created?: number;
+      updated?: number;
+      unchanged?: number;
+      pending_confirmation?: number;
+      skipped?: number;
+      error?: string;
+    }>({ type: "SYNC_BOARD_ACTIVITY", items: read.records });
+    smartFillBusy = false;
+    if (resp?.ok) {
+      const parts = [`已同步本页 ${read.records.length} 条站内进度`];
+      if (resp.updated) parts.push(`更新 ${resp.updated}`);
+      if (resp.created) parts.push(`新建 ${resp.created}`);
+      if (resp.pending_confirmation) parts.push(`待确认 ${resp.pending_confirmation}`);
+      smartFillSubText = parts.join("，");
+      if (smartFillSyncBtnEl) {
+        smartFillSyncBtnEl.dataset.result = "true";
+        smartFillSyncBtnEl.dataset.synced = String(read.records.length);
+      }
+    } else {
+      smartFillSubText = `同步失败：${resp?.error || "后台无响应"}`;
+      if (smartFillSyncBtnEl) smartFillSyncBtnEl.dataset.result = "false";
+    }
+    updateSmartFillUi();
+  }
+
+  function renderReceiptBar(): void {
+    if (!receiptBarEl) return;
+    if (!receiptCandidate || !receiptContext) {
+      receiptBarEl.classList.add("hidden");
+      return;
+    }
+    receiptBarEl.classList.remove("hidden");
+    if (receiptTextEl) {
+      receiptTextEl.textContent = receiptContext.resume_title
+        ? `已提交？一键记为已投递并绑定《${receiptContext.resume_title}》`
+        : "已提交？一键记为已投递";
+    }
+    if (receiptConfirmBtnEl) {
+      receiptConfirmBtnEl.disabled = receiptSubmitting || receiptSuccess;
+      if (receiptSuccess) receiptConfirmBtnEl.textContent = "已记为已投递";
+      else if (receiptSubmitting) receiptConfirmBtnEl.textContent = "记录中…";
+      else receiptConfirmBtnEl.textContent = receiptContext.resume_title
+        ? `一键记为已投递并绑定《${receiptContext.resume_title}》`
+        : "一键记为已投递";
+    }
+  }
+
+  function onReceiptCandidate(candidate: SubmissionCandidate): void {
+    if (!applySession) return;
+    if (candidate.candidateId === lastReceiptCandidateId && receiptCandidate) return;
+    lastReceiptCandidateId = candidate.candidateId;
+    receiptCandidate = candidate;
+    receiptContext = {
+      job_id: applySession.job_id,
+      resume_id: applySession.resume_id,
+      resume_title: applySession.resume_title,
+      company: applySession.company,
+      title: applySession.title,
+    };
+    receiptSuccess = false;
+    if (receiptStatusEl) {
+      receiptStatusEl.textContent = "";
+      receiptStatusEl.dataset.result = "";
+    }
+    renderReceiptBar();
+  }
+
+  function startReceiptObserver(): void {
+    if (!applySession) return;
+    try {
+      receiptObserver?.stop();
+    } catch { /* ignore */ }
+    const options = {
+      requireSubmitIntent: false,
+      jobId: applySession.job_id,
+      company: applySession.company,
+      role: applySession.title,
+    };
+    try {
+      const immediate = detectSubmissionReceipt(document, options);
+      if (immediate) onReceiptCandidate(immediate);
+    } catch { /* ignore */ }
+    try {
+      receiptObserver = observeSubmissionReceipts(document, (candidate) => {
+        onReceiptCandidate(candidate);
+      }, options);
+    } catch {
+      receiptObserver = null;
+    }
+  }
+
+  async function enqueuePendingReceipt(receipt: Record<string, unknown>): Promise<void> {
+    const list = await readPendingReceipts();
+    const key = String(receipt.idempotency_key ?? "");
+    if (!list.some((item) => String(item.receipt?.idempotency_key ?? "") === key)) {
+      list.push({ receipt, queuedAt: Date.now() });
+    }
+    await writePendingReceipts(list);
+  }
+
+  async function sendReceiptWithRuntime(receipt: Record<string, unknown>): Promise<{
+    ok?: boolean;
+    status?: string;
+    job_status?: string;
+    applied_resume_id?: number | null;
+    error?: string;
+  } | null> {
+    return sendBackgroundMessage({
+      type: "SUBMIT_RECEIPT",
+      receipt,
+    });
+  }
+
+  async function flushPendingReceipts(): Promise<void> {
+    const list = await readPendingReceipts();
+    if (list.length === 0) return;
+    const remaining: PendingReceiptEntry[] = [];
+    for (const entry of list) {
+      const resp = await sendReceiptWithRuntime(entry.receipt);
+      if (!resp?.ok) {
+        remaining.push(entry);
+      } else if (receiptContext && String(entry.receipt.job_id ?? "") === String(receiptContext.job_id)) {
+        receiptSuccess = true;
+        if (receiptStatusEl) receiptStatusEl.textContent = "离线回执已补记成功";
+        renderReceiptBar();
+      }
+    }
+    await writePendingReceipts(remaining);
+  }
+
+  async function confirmReceipt(): Promise<void> {
+    if (receiptSubmitting || receiptSuccess || !receiptCandidate || !receiptContext) return;
+    receiptSubmitting = true;
+    if (receiptStatusEl) receiptStatusEl.dataset.result = "";
+    renderReceiptBar();
+    const ctx = receiptContext;
+    const receipt: Record<string, unknown> = {
+      job_id: ctx.job_id,
+      applied_resume_id: ctx.resume_id,
+      source_url: receiptCandidate.evidence.sourceUrl || window.location.href,
+      company: ctx.company || receiptCandidate.evidence.company || "",
+      role: ctx.title || receiptCandidate.evidence.role || "",
+      ...(receiptCandidate.evidence.applicationId
+        ? { application_id: receiptCandidate.evidence.applicationId }
+        : {}),
+      occurred_at: receiptCandidate.evidence.occurredAt || Date.now(),
+      idempotency_key: receiptCandidate.idempotencyKey,
+    };
+    const resp = await sendReceiptWithRuntime(receipt);
+    receiptSubmitting = false;
+    if (resp?.ok) {
+      receiptSuccess = true;
+      if (receiptStatusEl) {
+        receiptStatusEl.dataset.result = "true";
+        receiptStatusEl.textContent = resp.status === "already-processed"
+          ? `此前已记录过（当前状态：${resp.job_status || "已投递"}）`
+          : `已记为已投递${ctx.resume_title ? `，绑定《${ctx.resume_title}》` : ""}`;
+      }
+      applySession = null;
+      updateSmartFillUi();
+    } else {
+      await enqueuePendingReceipt(receipt);
+      if (receiptStatusEl) {
+        receiptStatusEl.dataset.result = "queued";
+        receiptStatusEl.textContent = "后端暂不可用，已存入离线重试队列（稍后自动重试）";
+      }
+      if (receiptConfirmBtnEl) receiptConfirmBtnEl.dataset.result = "queued";
+    }
+    renderReceiptBar();
+  }
+
+  let sessionRetryDone = false;
+  async function loadApplySession(isRetry = false): Promise<void> {
+    const resp = await sendBackgroundMessage<{ ok?: boolean; session?: ApplySessionView | null }>({
+      type: "GET_APPLY_SESSION",
+      url: window.location.href,
+    });
+    if (resp?.ok && resp.session) {
+      applySession = resp.session;
+    }
+    applyBoardPlatform = detectBoardPlatform(window.location.href);
+    updateSmartFillUi();
+    if (applySession) {
+      startReceiptObserver();
+      void flushPendingReceipts();
+      return;
+    }
+    if (!isRetry && !sessionRetryDone) {
+      sessionRetryDone = true;
+      window.setTimeout(() => { if (!applySession) void loadApplySession(true); }, 900);
+    }
+  }
+
   function handlePanelAction(action: string, trigger?: HTMLElement | null): void {
     if (action === "smart-fill") {
       void runSmartFillFlow();
+      return;
+    }
+
+    if (action === "smart-fill-full") {
+      void runFullSmartFillFlow();
+      return;
+    }
+
+    if (action === "smart-fill-full-confirm") {
+      void confirmFullSmartFill();
+      return;
+    }
+
+    if (action === "smart-fill-full-cancel") {
+      cancelFullPreview();
+      return;
+    }
+
+    if (action === "smart-fill-undo-all") {
+      undoAllWrites();
+      return;
+    }
+
+    if (action === "smart-fill-upload-resume") {
+      void uploadBoundResume();
+      return;
+    }
+
+    if (action === "smart-fill-continue-step") {
+      void continueApplyStep();
+      return;
+    }
+
+    if (action === "smart-fill-sync-board") {
+      void syncBoardProgress();
+      return;
+    }
+
+    if (action === "receipt-confirm") {
+      void confirmReceipt();
       return;
     }
 
@@ -1582,10 +2358,26 @@ function createFloatingDock(): void {
     const nextPanel = document.createElement("div");
     nextPanel.className = "panel";
     nextPanel.innerHTML = `
+      <div class="apply-context-banner hidden" data-testid="apply-context-banner"></div>
       <div class="smart-fill-card">
-        <button class="smart-fill-btn" data-action="smart-fill" type="button">一键智填</button>
+        <button class="smart-fill-btn" data-action="smart-fill" data-testid="smartfill-critical" type="button">一键智填（关键字段）</button>
+        <button class="smart-fill-btn smart-fill-btn-secondary" data-action="smart-fill-full" data-testid="smartfill-full" type="button">完整填写（含经历与下拉）</button>
+        <button class="smart-fill-btn smart-fill-btn-ghost" data-action="smart-fill-undo-all" data-testid="smartfill-undo-all" type="button">全部撤销</button>
+        <button class="smart-fill-btn smart-fill-btn-ghost hidden" data-action="smart-fill-upload-resume" data-testid="smartfill-upload-resume" type="button">上传绑定简历 PDF</button>
+        <button class="smart-fill-btn smart-fill-btn-ghost hidden" data-action="smart-fill-continue-step" data-testid="smartfill-continue-step" type="button">继续填写本页（第 1 步）</button>
+        <button class="smart-fill-btn smart-fill-btn-ghost hidden" data-action="smart-fill-sync-board" data-testid="smartfill-sync-board" type="button">同步本页站内进度</button>
         <button class="smart-fill-link hidden" data-action="smart-fill-focus" type="button">查看待补字段 ›</button>
-        <div class="meta meta-secondary">先预览再确认 · 不覆盖已填值 · 不自动提交</div>
+        <div class="meta meta-secondary" data-testid="smartfill-status-row">先预览再确认 · 不覆盖已填值 · 不自动提交</div>
+        <div class="meta meta-secondary" data-testid="smartfill-upload-status" data-result=""></div>
+        <a class="smart-fill-link hidden" data-testid="smartfill-resume-pdf-fallback" data-action="smart-fill-download-pdf" href="#" target="_blank" rel="noopener">下载规范命名简历 PDF 手动上传</a>
+      </div>
+      <div class="smart-fill-full-preview hidden" data-testid="smartfill-full-preview">
+        <div class="meta meta-secondary" data-testid="smartfill-full-preview-title"></div>
+        <div class="smart-fill-checklist" data-testid="smartfill-full-checklist"></div>
+        <div class="inline-actions">
+          <button class="smart-fill-btn" data-action="smart-fill-full-confirm" data-testid="smartfill-full-confirm" type="button">确认完整填写</button>
+          <button class="smart-fill-link" data-action="smart-fill-full-cancel" data-testid="smartfill-full-cancel" type="button">取消</button>
+        </div>
       </div>
       <div class="smart-fill-nav hidden" id="offeruSmartFillNav">
         <span>待补导航</span>
@@ -1595,6 +2387,11 @@ function createFloatingDock(): void {
         <button type="button" class="exit" data-action="smart-fill-exit">退出高亮</button>
       </div>
       <div class="smart-fill-checklist hidden" id="offeruSmartFillChecklist"></div>
+      <div class="receipt-bar hidden" data-testid="receipt-bar">
+        <div class="receipt-text" data-testid="receipt-text">已提交？一键记为已投递</div>
+        <button class="smart-fill-btn" data-action="receipt-confirm" data-testid="receipt-confirm" type="button">一键记为已投递</button>
+        <span class="meta meta-secondary" data-testid="receipt-status" data-result=""></span>
+      </div>
       <div class="meta meta-secondary" id="offeruFloatingCollectability">${latestCollectabilityText}</div>
     `;
 
@@ -1603,14 +2400,16 @@ function createFloatingDock(): void {
       "click",
       (event) => {
         const target = event.target as HTMLElement;
+        if (target.closest("a[data-action]")) return;
         if (target.closest("[data-action='smart-fill-focus-item']")) {
           const node = target.closest<HTMLElement>("[data-action='smart-fill-focus-item']");
           handlePanelAction("smart-fill-focus-item", node);
           return;
         }
-        const action = target.closest<HTMLButtonElement>("button[data-action]")?.dataset.action;
+        const actionEl = target.closest<HTMLElement>("[data-action]");
+        const action = actionEl?.dataset.action;
         if (!action) return;
-        handlePanelAction(action, target);
+        handlePanelAction(action, actionEl);
       },
       { signal: panelController.signal },
     );
@@ -1619,12 +2418,31 @@ function createFloatingDock(): void {
 
     panel = nextPanel;
     collectabilityEl = panel.querySelector("#offeruFloatingCollectability") as HTMLDivElement | null;
-    smartFillBtnEl = panel.querySelector(".smart-fill-btn") as HTMLButtonElement | null;
-    smartFillLinkEl = panel.querySelector(".smart-fill-link") as HTMLButtonElement | null;
+    applyBannerEl = panel.querySelector('[data-testid="apply-context-banner"]') as HTMLDivElement | null;
+    smartFillBtnEl = panel.querySelector('[data-testid="smartfill-critical"]') as HTMLButtonElement | null;
+    smartFillFullBtnEl = panel.querySelector('[data-testid="smartfill-full"]') as HTMLButtonElement | null;
+    smartFillUndoBtnEl = panel.querySelector('[data-testid="smartfill-undo-all"]') as HTMLButtonElement | null;
+    smartFillUploadBtnEl = panel.querySelector('[data-testid="smartfill-upload-resume"]') as HTMLButtonElement | null;
+    smartFillContinueBtnEl = panel.querySelector('[data-testid="smartfill-continue-step"]') as HTMLButtonElement | null;
+    smartFillSyncBtnEl = panel.querySelector('[data-testid="smartfill-sync-board"]') as HTMLButtonElement | null;
+    smartFillStatusEl = panel.querySelector('[data-testid="smartfill-status-row"]') as HTMLDivElement | null;
+    uploadStatusEl = panel.querySelector('[data-testid="smartfill-upload-status"]') as HTMLDivElement | null;
+    pdfFallbackEl = panel.querySelector('[data-testid="smartfill-resume-pdf-fallback"]') as HTMLAnchorElement | null;
+    fullPreviewEl = panel.querySelector('[data-testid="smartfill-full-preview"]') as HTMLDivElement | null;
+    fullPreviewTitleEl = panel.querySelector('[data-testid="smartfill-full-preview-title"]') as HTMLDivElement | null;
+    fullChecklistEl = panel.querySelector('[data-testid="smartfill-full-checklist"]') as HTMLDivElement | null;
+    fullConfirmBtnEl = panel.querySelector('[data-testid="smartfill-full-confirm"]') as HTMLButtonElement | null;
+    smartFillLinkEl = panel.querySelector('button.smart-fill-link[data-action="smart-fill-focus"]') as HTMLButtonElement | null;
     smartFillNavEl = panel.querySelector("#offeruSmartFillNav") as HTMLDivElement | null;
     smartFillNavIndexEl = panel.querySelector("#offeruSmartFillNavIndex") as HTMLSpanElement | null;
     smartFillChecklistEl = panel.querySelector("#offeruSmartFillChecklist") as HTMLDivElement | null;
+    receiptBarEl = panel.querySelector('[data-testid="receipt-bar"]') as HTMLDivElement | null;
+    receiptTextEl = panel.querySelector('[data-testid="receipt-text"]') as HTMLDivElement | null;
+    receiptConfirmBtnEl = panel.querySelector('[data-testid="receipt-confirm"]') as HTMLButtonElement | null;
+    receiptStatusEl = panel.querySelector('[data-testid="receipt-status"]') as HTMLSpanElement | null;
     syncPanelSummaryText();
+    if (fullPreviewMode && fullPlan) renderFullPreview(fullPlan);
+    renderReceiptBar();
     updateSmartFillUi();
     return nextPanel;
   }
@@ -1638,11 +2456,28 @@ function createFloatingDock(): void {
     panel.remove();
     panel = null;
     collectabilityEl = null;
+    applyBannerEl = null;
     smartFillBtnEl = null;
+    smartFillFullBtnEl = null;
+    smartFillUndoBtnEl = null;
+    smartFillUploadBtnEl = null;
+    smartFillContinueBtnEl = null;
+    smartFillSyncBtnEl = null;
+    smartFillStatusEl = null;
+    uploadStatusEl = null;
+    pdfFallbackEl = null;
+    fullPreviewEl = null;
+    fullPreviewTitleEl = null;
+    fullChecklistEl = null;
+    fullConfirmBtnEl = null;
     smartFillLinkEl = null;
     smartFillNavEl = null;
     smartFillNavIndexEl = null;
     smartFillChecklistEl = null;
+    receiptBarEl = null;
+    receiptTextEl = null;
+    receiptConfirmBtnEl = null;
+    receiptStatusEl = null;
   }
 
   function currentPeekTransform(): string {
@@ -2082,6 +2917,9 @@ function createFloatingDock(): void {
   loadThemePreference();
   loadShortcutPreference();
   updatePeek();
+  void loadApplySession();
+  void flushPendingReceipts();
+  window.addEventListener("online", () => { void flushPendingReceipts(); });
   // Defer DOM field scanning until the user actually expands the floating panel
   // so idle pages never pay synchronous DOM-walk overhead at page load.
 }
@@ -2158,4 +2996,24 @@ try {
   });
 } catch {
   // extension context gone (reloaded)
+}
+
+// OfferU web page only (local-web): background forwards SmartFill profile reads, submission
+// receipts and board activity sync here; this content script bridges them to the page window
+// where ExtensionMailInbox.tsx handles them via the page's IndexedDB backend.
+if (window.top === window && isOfferUOrigin(window.location.origin)) {
+  try {
+    chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+      if (sender.id !== chrome.runtime.id) return undefined;
+      const pending = serveLocalWebBridgeRuntimeMessage(window as unknown as LocalWebBridgeWindow, message);
+      if (!pending) return undefined;
+      pending.then(
+        (reply) => sendResponse(reply),
+        (error) => sendResponse({ ok: false, error: safeExtensionError(error, "网页版 OfferU 桥接失败") }),
+      );
+      return true;
+    });
+  } catch {
+    // extension context gone (reloaded)
+  }
 }

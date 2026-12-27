@@ -5,6 +5,19 @@ export const DEFAULT_OFFERU_FRONTEND_URL = `http://127.0.0.1:${DEFAULT_OFFERU_FR
 export const OFFERU_WEB_APP_URL = "https://offeru.avabbbb.com/";
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "tauri.localhost"]);
+/** Old local ports that never served the backend (or served the old web UI): migrate to 8766. */
+const LEGACY_DEAD_LOCAL_PORTS = new Set(["8080", "8000", "7410"]);
+const MIN_LOCAL_PORT = 1024;
+const MAX_LOCAL_PORT = 65535;
+
+function verifiedLocalPort(raw: string): number | null {
+  if (!raw) return null; // implicit :80 is a legacy dead default
+  if (LEGACY_DEAD_LOCAL_PORTS.has(raw)) return null;
+  if (!/^\d+$/.test(raw)) return null;
+  const port = Number(raw);
+  if (!Number.isInteger(port) || port < MIN_LOCAL_PORT || port > MAX_LOCAL_PORT) return null;
+  return port;
+}
 
 export function normalizeOfferUServerUrl(input: unknown): string {
   const value = typeof input === "string" && input.trim()
@@ -15,10 +28,16 @@ export function normalizeOfferUServerUrl(input: unknown): string {
     if (!/^https?:$/i.test(parsed.protocol)) {
       return DEFAULT_OFFERU_SERVER_URL;
     }
-    if (LOCAL_HOSTS.has(parsed.hostname)) {
-      // OfferU's local backend has one public origin; this also repairs old
-      // stored values such as :8080, :8000, :7410 and an implicit :80.
-      return DEFAULT_OFFERU_SERVER_URL;
+    const host = parsed.hostname.toLowerCase();
+    if (LOCAL_HOSTS.has(host)) {
+      if (parsed.protocol !== "http:" || host === "tauri.localhost") {
+        return DEFAULT_OFFERU_SERVER_URL;
+      }
+      // Verified local custom ports (1024..65535) are preserved and localhost is
+      // canonicalized to 127.0.0.1; dead legacy defaults keep migrating to 8766.
+      const port = verifiedLocalPort(parsed.port);
+      if (port === null) return DEFAULT_OFFERU_SERVER_URL;
+      return `http://127.0.0.1:${port}`;
     }
     return parsed.origin;
   } catch {

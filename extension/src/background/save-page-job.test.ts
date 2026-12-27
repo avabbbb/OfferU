@@ -98,4 +98,14 @@ describe("savePageAsJob", () => {
     const result = await savePageAsJob(undefined, SERVER, snapshot);
     expect(result).toMatchObject({ ok: false, needsPairing: true, message: expect.stringContaining("打开一次本机 OfferU 页面") });
   });
+
+  it("points pairing recovery at a verified custom local port", async () => {
+    const custom = "http" + "://127.0.0.1:18818";
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 403, json: async () => ({ detail: "请求被拒绝", code: "forbidden", reason: "needs_pairing" }) });
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await savePageAsJob(undefined, custom, snapshot);
+    expect(result).toMatchObject({ ok: false, needsPairing: true });
+    expect(result.message).toContain("http://127.0.0.1:18818");
+    expect(fetchMock.mock.calls[0][0]).toBe(custom + "/api/companion/ingest/jobs");
+  });
 });

@@ -91,15 +91,39 @@ function allowed(card: ListCard): boolean {
   }
 }
 
-export async function saveListJobs(serverUrl: string, cards: ListCard[], ingestToken?: string): Promise<SaveListResult> {
+export interface SaveListWebFallback {
+  enqueue(job: { data: Record<string, unknown>; deadline?: string | null }): Promise<{ ok: true; delivered: "tab" | "opened" }>;
+}
+
+export async function saveListJobs(
+  serverUrl: string,
+  cards: ListCard[],
+  ingestToken?: string,
+  webFallback?: SaveListWebFallback,
+): Promise<SaveListResult> {
   const picked = cards.filter(allowed).slice(0, MAX_BATCH);
   if (!picked.length) return { ok: false, message: "没有可存的岗位：只支持 BOSS 直聘和小红书的卡片" };
+  const enqueueAll = async (list: ListCard[], skipped: number): Promise<SaveListResult> => {
+    if (!webFallback) return { ok: false, message: "连不上 OfferU（" + serverUrl + "），后端启动了吗？" };
+    let queued = 0;
+    for (const card of list) {
+      const result = await webFallback.enqueue({ data: cardToJob(card) }).catch(() => null);
+      if (result?.ok) queued += 1;
+    }
+    if (queued <= 0) return { ok: false, message: "连不上 OfferU（" + serverUrl + "），也没能转交线上 OfferU 网页保存" };
+    let message = `已发送到线上 OfferU 网页保存 ${queued} 个岗位`;
+    if (queued < list.length) message += `，${list.length - queued} 个没发出去`;
+    if (skipped) message += `，跳过 ${skipped} 个（不是 BOSS / 小红书卡片或超过一次 ${MAX_BATCH} 个）`;
+    return { ok: true, message };
+  };
+
+  const skipped = cards.length - picked.length;
   let consent: { agreed?: boolean };
   try {
     const resp = await fetch(serverUrl + "/api/consent/platform-collect");
     consent = await resp.json();
   } catch {
-    return { ok: false, message: "连不上 OfferU（" + serverUrl + "），后端启动了吗？" };
+    return enqueueAll(picked, skipped);
   }
   if (!consent.agreed) {
     return { ok: false, message: "登录态平台采集还没开启：先在 OfferU 设置里读完风险告知并同意" };
@@ -108,6 +132,7 @@ export async function saveListJobs(serverUrl: string, cards: ListCard[], ingestT
   if (ingestToken) headers["x-offeru-ingest-token"] = ingestToken;
   const ids: number[] = [];
   const failed: string[] = [];
+  const queuedTitles: string[] = [];
   let existed = 0;
   for (const card of picked) {
     try {
@@ -124,13 +149,21 @@ export async function saveListJobs(serverUrl: string, cards: ListCard[], ingestT
       }
       else failed.push(card.title);
     } catch {
+      if (webFallback) {
+        const queued = await webFallback.enqueue({ data: cardToJob(card) }).catch(() => null);
+        if (queued?.ok) {
+          queuedTitles.push(card.title);
+          continue;
+        }
+      }
       failed.push(card.title);
     }
   }
-  const skipped = cards.length - picked.length;
+  const savedCount = ids.length + queuedTitles.length;
   let message = "已存 " + ids.length + " 个岗位";
+  if (queuedTitles.length) message += `，${queuedTitles.length} 个已发送到线上 OfferU 网页保存`;
   if (existed) message += "（其中 " + existed + " 个之前存过，已合并到原记录）";
   if (failed.length) message += "，" + failed.length + " 个没存上：" + failed.slice(0, 3).join("、");
   if (skipped) message += "，跳过 " + skipped + " 个（不是 BOSS / 小红书卡片或超过一次 " + MAX_BATCH + " 个）";
-  return { ok: ids.length > 0, message, ids };
+  return { ok: savedCount > 0, message, ids };
 }

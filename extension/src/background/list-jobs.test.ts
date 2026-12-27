@@ -64,4 +64,23 @@ describe("saveListJobs", () => {
     expect(body).toMatchObject({ type: "job", data: { title: "A", company: "C", source: "boss" } });
     expect(body.data.notes).toContain("列表页");
   });
+
+  it("falls back to the online OfferU web queue when the local companion is offline", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("ECONNREFUSED")));
+    const enqueue = vi.fn().mockResolvedValue({ ok: true, delivered: "tab" });
+    const result = await saveListJobs(SERVER, cards, "ingest-secret", { enqueue });
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain("线上 OfferU 网页");
+    expect(result.message).toContain("跳过 1 个");
+    expect(enqueue).toHaveBeenCalledTimes(2);
+    expect(enqueue.mock.calls[0][0].data).toMatchObject({ title: "A", source: "boss" });
+  });
+
+  it("does not fall back to the web queue without platform consent", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ agreed: false }) }));
+    const enqueue = vi.fn().mockResolvedValue({ ok: true, delivered: "tab" });
+    const result = await saveListJobs(SERVER, cards, "ingest-secret", { enqueue });
+    expect(result.ok).toBe(false);
+    expect(enqueue).not.toHaveBeenCalled();
+  });
 });

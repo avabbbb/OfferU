@@ -32,7 +32,6 @@ const EXPAND: Record<string, string[]> = {
  */
 const KNOWN_UNSERVED: Record<string, "python_never"> = {
   "/api/": "python_never", // apiAsset / local backend prefix checks, not a call
-  "/api/profile/1_ts=1": "python_never", // extension: /api/profile/?_ts=… (served via /api/profile/)
 };
 
 function files(path: string): string[] {
