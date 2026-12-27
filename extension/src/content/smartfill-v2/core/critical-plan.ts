@@ -10,7 +10,7 @@ import { tagNameOf } from "../shared/dom-utils.js";
 
 const CRITICAL_CONFIDENCE = 0.82;
 const CRITICAL_FIELD = /姓名|中文名|英文名|邮箱|手机|电话|所在城市|现居地|个人网站|学校|院校|专业|学历|学位|毕业时间|(?:^|[\s/_.-])(?:name|full.?name|email|e-mail|phone|mobile|current.?city|location|website|github|linkedin|school|university|major|degree|graduation)(?:$|[\s/_.-])/i;
-const SENSITIVE_FIELD = /密码|口令|身份证|证件号|护照|薪资|工资|期望月薪|婚姻|性别|民族|政治面貌|健康|残疾|宗教|出生|年龄|公民|国籍|工作许可|犯罪|背景调查|家庭|亲属|紧急联系人|推荐人|内推|同意|授权|条款|隐私|\b(?:password|passport|salary|compensation|marital|gender|sex|ethnicity|disability|religion|birthday|birth.?date|age|citizen|nationality|criminal|emergency|referral|consent|agreement|privacy|ssn)\b|\bid[\s_.-]*(?:number|card|no\.?)\b|\bwork[\s_.-]*authorization\b|\bbackground[\s_.-]*check\b/i;
+const SENSITIVE_FIELD = /密码|口令|身份证|证件号|护照|薪资|工资|期望月薪|婚姻|性别|民族|政治面貌|健康|残疾|宗教|出生|年龄|公民|国籍|工作许可|犯罪|背景调查|家庭|亲属|家属|证明人|紧急联系人|推荐人|内推|同意|授权|条款|隐私|\b(?:password|passport|salary|compensation|marital|gender|sex|ethnicity|disability|religion|birthday|birth.?date|age|citizen|nationality|criminal|emergency|referral|consent|agreement|privacy|ssn)\b|\bid[\s_.-]*(?:number|card|no\.?)\b|\bwork[\s_.-]*authorization\b|\bbackground[\s_.-]*check\b/i;
 
 function inputTypeOf(element: HTMLElement): string {
   if (tagNameOf(element) !== "INPUT") return "";

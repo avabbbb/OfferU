@@ -21,6 +21,14 @@ const WEAK_FIELD_LABEL = /^(时间|日期|开始时间|结束时间|起止时间
 
 // Generic single-word aliases are only allowed on an exact field-label match.
 // They must never bridge substrings like "Award Name" / "Reference Name" -> full_name.
+// Ambiguous single-word aliases only match an exact label and are capped below the
+// critical-plan threshold (0.82). Specific identity/education aliases (email, phone,
+// school, major, degree, ...) may reach critical-grade confidence on strict matches.
+const DANGEROUS_EXACT_ALIASES = new Set([
+  "name", "title", "position", "company", "employer", "address", "city",
+  "location", "summary", "skills", "skill", "cover letter",
+]);
+
 const GENERIC_ASCII_ALIASES = new Set([
   "name", "title", "position", "company", "employer", "address", "city", "location",
   "email", "phone", "mobile", "summary", "website", "github", "linkedin", "school",
@@ -253,6 +261,7 @@ export function matchFieldsWithRules(
     // Adapter alias matching: token/phrase-exact only, with generic words requiring exact label match.
     const fieldLabelNorm = normalizeText(field.label || field.semanticLabel).toLowerCase();
     let aliasMatchedIntent = "";
+    let aliasMatchedText = "";
     let aliasMatch: AliasMatchKind | null = null;
     let aliasMatchLength = 0;
     for (const [atsLabel, intent] of Object.entries(adapterAliases)) {
@@ -266,6 +275,7 @@ export function matchFieldsWithRules(
         aliasMatch = kind;
         aliasMatchLength = aliasNorm.length;
         aliasMatchedIntent = intent;
+        aliasMatchedText = aliasNorm;
       }
     }
 
@@ -277,15 +287,17 @@ export function matchFieldsWithRules(
       let score = scoreFieldEntry(field, entry);
 
       // Strict adapter alias bridge: token-exact alias + exact target entry label/alias only.
-      // Never a forced critical-confidence floor; bounded bonus on positive score or a modest
-      // compatible base score for explicit ATS alias -> profile entry mappings.
+      // Strong explicit matches may reach critical-grade confidence; dangerous generic
+      // single-word exact matches are capped below critical (0.82).
       if (aliasMatchedIntent && aliasMatch) {
         const aliasTargets = reverseAliases.get(aliasMatchedIntent) || [];
         if (matchesAliasTarget(entry, aliasTargets)) {
-          if (score > 0) {
-            score = Math.min(score + (aliasMatch === "exact" ? 18 : 12), 120);
+          if (aliasMatch === "exact" && DANGEROUS_EXACT_ALIASES.has(aliasMatchedText)) {
+            score = Math.min(Math.max(score, 66) + 12, 96);
+          } else if (aliasMatch === "exact") {
+            score = Math.max(score + 18, 108);
           } else {
-            score = aliasMatch === "exact" ? 72 : 66;
+            score = Math.max(score + 12, 108);
           }
         }
       }

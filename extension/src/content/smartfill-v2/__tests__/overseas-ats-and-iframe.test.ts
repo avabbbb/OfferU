@@ -144,6 +144,15 @@ describe("overseas ATS rule packs & adapters", () => {
     expect(fields.length).toBeGreaterThanOrEqual(4);
 
     const candidates = matchFieldsWithRules(fields, realisticProfile(), adapter!.getIntentAliases());
+    const criticalPlan = buildCriticalSmartFillPlan(fields, candidates, detection, false, url);
+    const criticalLabels = criticalPlan.items.map((item) => item.label);
+    expect(criticalPlan.items.length).toBeGreaterThanOrEqual(4);
+    expect(criticalLabels.some((label) => /^(First Name|Full Name)$/i.test(label))).toBe(true);
+    expect(criticalLabels.some((label) => /^Email( Address)?$/i.test(label))).toBe(true);
+    for (const generic of ["Award Name", "Certificate Name", "Reference Name", "Contact Name", "Referee Name", "Nickname"]) {
+      expect(criticalLabels).not.toContain(generic);
+    }
+
     const results = await writeBatch(fields, candidates, {
       adapterId: id,
       preserveExistingValues: true,
@@ -246,23 +255,60 @@ describe("generic ATS alias guard (P1 regression)", () => {
       };
     });
 
-    const adapter = atsRegistry.get("greenhouse")!;
-    const candidates = matchFieldsWithRules(fields, realisticProfile(), adapter.getIntentAliases());
+    for (const adapterId of ["greenhouse", "lever", "workday"] as const) {
+      const adapter = atsRegistry.get(adapterId)!;
+      const candidates = matchFieldsWithRules(fields, realisticProfile(), adapter.getIntentAliases());
 
-    for (const field of fields) {
-      const candidate = candidates.get(field.fieldId);
-      expect(candidate, `${field.label} must not match 姓名`).toBeUndefined();
+      for (const field of fields) {
+        const candidate = candidates.get(field.fieldId);
+        expect(candidate, `${adapterId}: ${field.label} must not match 姓名`).toBeUndefined();
+      }
+
+      const criticalPlan = buildCriticalSmartFillPlan(
+        fields,
+        candidates,
+        detectionBase,
+        false,
+        "https://boards.greenhouse.io/acme/jobs/12345",
+      );
+      expect(criticalPlan.items).toHaveLength(0);
+      expect(criticalPlan.skipped.every((item) => item.reason === "not_critical")).toBe(true);
     }
+  });
 
-    const criticalPlan = buildCriticalSmartFillPlan(
-      fields,
-      candidates,
-      detectionBase,
-      false,
-      "https://boards.greenhouse.io/acme/jobs/12345",
-    );
-    expect(criticalPlan.items).toHaveLength(0);
-    expect(criticalPlan.skipped.every((item) => item.reason === "not_critical")).toBe(true);
+  it("caps dangerous generic exact aliases below critical confidence", () => {
+    for (const label of ["Name", "Title", "Company", "Address", "City", "Location"]) {
+      const element = document.createElement("input");
+      const field: ScannedField = {
+        fieldId: `generic-exact-${label}`,
+        element,
+        cssPath: "",
+        controlType: "input",
+        frameworkHint: "native",
+        label,
+        semanticLabel: label,
+        moduleName: "基本信息",
+        canonicalKey: `基本信息::${label}::input`,
+        placeholder: "",
+        name: label.toLowerCase(),
+        options: [],
+        isRequired: false,
+        nearbyText: "",
+        groupSignature: "",
+        structuralHash: "",
+        qualityScore: 50,
+        runtime: { writable: true },
+      };
+      const candidates = matchFieldsWithRules(
+        [field],
+        realisticProfile(),
+        atsRegistry.get("greenhouse")!.getIntentAliases(),
+      );
+      const candidate = candidates.get(field.fieldId);
+      if (candidate) {
+        expect(candidate.confidence, label).toBeLessThanOrEqual(0.82);
+      }
+    }
   });
 
   it("still maps explicit First/Full Name fields on the Greenhouse fixture", () => {
