@@ -210,6 +210,75 @@ describe("overseas ATS rule packs & adapters", () => {
   });
 });
 
+describe("generic ATS alias guard (P1 regression)", () => {
+  it("does not map Award/Certificate/Reference/Contact/Referee Name or Nickname to 姓名", () => {
+    const labels = [
+      "Award Name",
+      "Certificate Name",
+      "Reference Name",
+      "Contact Name",
+      "Referee Name",
+      "Nickname",
+    ];
+    const fields: ScannedField[] = labels.map((label, index) => {
+      const element = document.createElement("input");
+      element.id = `generic-${index}`;
+      element.name = label.toLowerCase().replace(/\s+/g, "_");
+      return {
+        fieldId: `generic-${index}`,
+        element,
+        cssPath: "",
+        controlType: "input",
+        frameworkHint: "native",
+        label,
+        semanticLabel: label,
+        moduleName: "附加信息",
+        canonicalKey: `附加信息::${label}::input`,
+        placeholder: "",
+        name: element.name,
+        options: [],
+        isRequired: false,
+        nearbyText: "",
+        groupSignature: "",
+        structuralHash: "",
+        qualityScore: 50,
+        runtime: { writable: true },
+      };
+    });
+
+    const adapter = atsRegistry.get("greenhouse")!;
+    const candidates = matchFieldsWithRules(fields, realisticProfile(), adapter.getIntentAliases());
+
+    for (const field of fields) {
+      const candidate = candidates.get(field.fieldId);
+      expect(candidate, `${field.label} must not match 姓名`).toBeUndefined();
+    }
+
+    const criticalPlan = buildCriticalSmartFillPlan(
+      fields,
+      candidates,
+      detectionBase,
+      false,
+      "https://boards.greenhouse.io/acme/jobs/12345",
+    );
+    expect(criticalPlan.items).toHaveLength(0);
+    expect(criticalPlan.skipped.every((item) => item.reason === "not_critical")).toBe(true);
+  });
+
+  it("still maps explicit First/Full Name fields on the Greenhouse fixture", () => {
+    document.body.innerHTML = fixtureBody("greenhouse");
+    makeVisible(document);
+    const adapter = atsRegistry.get("greenhouse")!;
+    const fields = scanFieldsSync(document, { expandSections: false });
+    const candidates = matchFieldsWithRules(fields, realisticProfile(), adapter.getIntentAliases());
+    const firstName = fields.find((field) => field.element.id === "gh-first-name")!;
+    const email = fields.find((field) => field.element.id === "gh-email")!;
+    expect(candidates.get(firstName.fieldId)?.value).toBe("林若晨");
+    expect(candidates.get(firstName.fieldId)?.intent).toBe("姓名");
+    expect(candidates.get(email.fieldId)?.value).toBe("lin.ruochen@example.com");
+  });
+});
+
 describe("cross-realm same-origin iframe SmartFill", () => {
   it("scans cross-realm controls with labels, ordering, cross-origin count, writes and blocks passwords", async () => {
     document.body.innerHTML = `

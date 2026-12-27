@@ -19,6 +19,79 @@ const INCOMPATIBLE_CATEGORY_PAIRS: Array<[RegExp, RegExp]> = [
 
 const WEAK_FIELD_LABEL = /^(时间|日期|开始时间|结束时间|起止时间|名称|描述|职责|内容|证明人)$/;
 
+// Generic single-word aliases are only allowed on an exact field-label match.
+// They must never bridge substrings like "Award Name" / "Reference Name" -> full_name.
+const GENERIC_ASCII_ALIASES = new Set([
+  "name", "title", "position", "company", "employer", "address", "city", "location",
+  "email", "phone", "mobile", "summary", "website", "github", "linkedin", "school",
+  "college", "university", "major", "degree", "education", "skills", "skill",
+  "start date", "end date", "gpa", "portfolio",
+]);
+
+function hasCjk(text: string): boolean {
+  return /[\u4e00-\u9fff]/.test(text);
+}
+
+function tokenizeAscii(text: string): string[] {
+  return text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+function containsTokenPhrase(haystack: string, needle: string): boolean {
+  if (haystack === needle) return true;
+  if (hasCjk(needle)) return haystack.includes(needle);
+  const needleTokens = tokenizeAscii(needle);
+  if (needleTokens.length === 0) return false;
+  const hayTokens = tokenizeAscii(haystack);
+  if (hayTokens.length < needleTokens.length) return false;
+  for (let i = 0; i <= hayTokens.length - needleTokens.length; i += 1) {
+    let matched = true;
+    for (let j = 0; j < needleTokens.length; j += 1) {
+      if (hayTokens[i + j] !== needleTokens[j]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
+}
+
+type AliasMatchKind = "exact" | "phrase";
+
+function aliasMatchKind(fieldLabelNorm: string, aliasNorm: string): AliasMatchKind | null {
+  if (!aliasNorm) return null;
+  if (fieldLabelNorm === aliasNorm) return "exact";
+  if (hasCjk(aliasNorm)) {
+    // Chinese aliases ("姓名", "学校") are safe phrase tokens, but single-char aliases require exact.
+    if (aliasNorm.length < 2) return null;
+    return fieldLabelNorm.includes(aliasNorm) ? "phrase" : null;
+  }
+  // Generic words ("name", "title", "address", "city", "company", ...) require an exact full-label match.
+  if (GENERIC_ASCII_ALIASES.has(aliasNorm)) return null;
+  const aliasTokens = tokenizeAscii(aliasNorm);
+  if (aliasTokens.length === 0) return null;
+  if (aliasTokens.length === 1 && GENERIC_ASCII_ALIASES.has(aliasTokens[0])) return null;
+  return containsTokenPhrase(fieldLabelNorm, aliasNorm) ? "phrase" : null;
+}
+
+function matchesAliasTarget(entry: ProfileEntry, aliasTargets: string[]): boolean {
+  if (aliasTargets.length === 0) return false;
+  const labelNorm = normalizeText(entry.label).toLowerCase();
+  const aliasNorms = entry.aliases.map((alias) => normalizeText(alias).toLowerCase()).filter(Boolean);
+  return aliasTargets.some((rawTarget) => {
+    const target = rawTarget.toLowerCase();
+    if (!target) return false;
+    if (labelNorm === target || aliasNorms.includes(target)) return true;
+    if (hasCjk(target)) {
+      if (target.length < 2) return false;
+      return labelNorm.includes(target) || aliasNorms.some((alias) => alias.includes(target));
+    }
+    if (GENERIC_ASCII_ALIASES.has(target)) return false;
+    return containsTokenPhrase(labelNorm, target)
+      || aliasNorms.some((alias) => containsTokenPhrase(alias, target));
+  });
+}
+
 function areCategoriesCompatible(a: string, b: string): boolean {
   if (!a || !b) return true;
   if (a === b) return true;
@@ -177,30 +250,23 @@ export function matchFieldsWithRules(
     let bestEntry: ProfileEntry | null = null;
     let bestScore = 0;
 
-    // Pre-compute adapter alias match: does the field label match any ATS alias?
-    // Collect all matching intents, prefer longest alias match for disambiguation
+    // Adapter alias matching: token/phrase-exact only, with generic words requiring exact label match.
     const fieldLabelNorm = normalizeText(field.label || field.semanticLabel).toLowerCase();
-    const matchedIntents = new Map<string, number>(); // intent → alias length
+    let aliasMatchedIntent = "";
+    let aliasMatch: AliasMatchKind | null = null;
+    let aliasMatchLength = 0;
     for (const [atsLabel, intent] of Object.entries(adapterAliases)) {
       const aliasNorm = normalizeText(atsLabel).toLowerCase();
-      if (!aliasNorm) continue;
-      // Short aliases (< 3 chars normalized): exact match only to avoid false positives
-      // (e.g., "名" matching "姓名" would be wrong; "家属姓名" containing "姓名" is fine)
-      if (aliasNorm.length < 3) {
-        if (fieldLabelNorm === aliasNorm) {
-          matchedIntents.set(intent, Math.max(matchedIntents.get(intent) || 0, aliasNorm.length));
-        }
-      } else {
-        if (fieldLabelNorm === aliasNorm || fieldLabelNorm.includes(aliasNorm)) {
-          matchedIntents.set(intent, Math.max(matchedIntents.get(intent) || 0, aliasNorm.length));
-        }
+      const kind = aliasMatchKind(fieldLabelNorm, aliasNorm);
+      if (!kind) continue;
+      const better = !aliasMatch
+        || (kind === "exact" && aliasMatch !== "exact")
+        || (kind === aliasMatch && aliasNorm.length > aliasMatchLength);
+      if (better) {
+        aliasMatch = kind;
+        aliasMatchLength = aliasNorm.length;
+        aliasMatchedIntent = intent;
       }
-    }
-    // Pick the intent with the longest matching alias (most specific match)
-    let aliasMatchedIntent = "";
-    let aliasMaxLen = 0;
-    for (const [intent, len] of matchedIntents) {
-      if (len > aliasMaxLen) { aliasMaxLen = len; aliasMatchedIntent = intent; }
     }
 
     for (const entry of profile.entries) {
@@ -210,14 +276,17 @@ export function matchFieldsWithRules(
 
       let score = scoreFieldEntry(field, entry);
 
-      // Adapter alias bonus: if field label matches ATS alias and entry label matches the alias target intent.
-      // A deterministic adapter alias bridge (e.g. "First Name" -> 姓名) is a strong signal, not just a tie-breaker.
-      if (aliasMatchedIntent) {
-        const entryLabelNorm = normalizeText(entry.label).toLowerCase();
+      // Strict adapter alias bridge: token-exact alias + exact target entry label/alias only.
+      // Never a forced critical-confidence floor; bounded bonus on positive score or a modest
+      // compatible base score for explicit ATS alias -> profile entry mappings.
+      if (aliasMatchedIntent && aliasMatch) {
         const aliasTargets = reverseAliases.get(aliasMatchedIntent) || [];
-        if (aliasTargets.some((t) => entryLabelNorm.includes(t) || t.includes(entryLabelNorm))
-          || entry.aliases.some((a) => aliasTargets.includes(normalizeText(a).toLowerCase()))) {
-          score = Math.max(score + 12, 108);
+        if (matchesAliasTarget(entry, aliasTargets)) {
+          if (score > 0) {
+            score = Math.min(score + (aliasMatch === "exact" ? 18 : 12), 120);
+          } else {
+            score = aliasMatch === "exact" ? 72 : 66;
+          }
         }
       }
 
