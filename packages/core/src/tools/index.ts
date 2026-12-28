@@ -190,6 +190,15 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
       additionalProperties: false,
       properties: {
         job_id: { description: "要执行岗位情报对标研究的目标岗位 id", minimum: 1, title: "Job Id", type: "integer" },
+        extra_samples: {
+          anyOf: [
+            { items: { type: "string" }, maxItems: 5, type: "array" },
+            { type: "null" },
+          ],
+          default: null,
+          description: "可选：用户粘贴的 1–5 条高阶同行 JD 原文（每条 40–12000 字），无搜索 Key 时补充 +1/+2 对照",
+          title: "Extra Samples",
+        },
       },
       required: ["job_id"],
       title: "RunRoleIntelligenceIn",
@@ -646,10 +655,10 @@ function saveWarning(args: Record<string, unknown>, actor: string): string | nul
 export * from "./catalog";
 export * from "./preflight";
 export { TOOL_INSTRUCTIONS, TOOL_SPECS } from "./specs";
-export { cleanHtml, cleanText, guard as guardPosting, guardCounts, guardWarning, unescapeHtml } from "./posting-guard";
+export { cleanHtml, cleanText, guard as guardPosting, guardCounts, guardWarning, stripPageChromeHtml, unescapeHtml } from "./posting-guard";
 export type { GuardCounts, GuardFindings } from "./posting-guard";
-export { createSearchClient, fetchPage, webSearch, NO_SEARCH, PASTE_ONLY_DOMAINS, RESTRICTED_DOMAINS } from "./net";
-export type { FetchPageResult, HttpFetch, SearchClient, SearchKeys, SearchResult } from "./net";
+export { createSearchClient, fetchPage, hostIn, isPublicHttpUrl, normalizeHttpHost, webSearch, NO_SEARCH, PASTE_ONLY_DOMAINS, RESTRICTED_DOMAINS } from "./net";
+export type { FetchPageOptions, FetchPageResult, HttpFetch, SearchClient, SearchKeys, SearchResult, SpaRenderer } from "./net";
 export { autoTags, extractIntake, guessIntake, hireFromUrl, normalizeIntake, postingOf } from "./job-intake";
 export { findViaApi, parseWant, splitName } from "./job-sources";
 export { addJob, enrichJobs } from "./jobs";
@@ -748,7 +757,7 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
   },
   changes: (a, d) => changesView(d.store, num(a.limit) ?? 20),
   web_search: (a, d) => webSearch(d.search, String(a.query), num(a.limit) ?? 8),
-  fetch_page: (a, d) => fetchPage(d.fetch, String(a.url)),
+  fetch_page: (a, d) => fetchPage(d.fetch, String(a.url), { spaRender: d.spaRender ?? null }),
   split_resume: (a, d) => splitResume(d, a.text as string | null | undefined, a.path as string | null | undefined),
   add_job: (a, d) => addJob(d, String(a.text), a.source_url as string | null | undefined, {
     discovered_at: a.discovered_at as string | null | undefined,
@@ -818,7 +827,12 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
     Number(a.job_id),
     llmClientToReasoningEngine(d.llm),
     d.ctx,
-    { search: d.search ?? null, fetch: d.fetch ?? null },
+    {
+      search: d.search ?? null,
+      fetch: d.fetch ?? null,
+      spaRender: d.spaRender ?? null,
+      extra_samples: Array.isArray(a.extra_samples) ? a.extra_samples as string[] : (a.extra_samples as null | undefined),
+    },
   ),
   tailor_resume_grounded: async (a, d) => {
     const result = await runGroundedResumeWorkflow(
@@ -829,6 +843,7 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
       {
         search: d.search ?? null,
         fetch: d.fetch ?? null,
+        spaRender: d.spaRender ?? null,
         refreshRoleIntelligence: Boolean(a.refresh_role_intelligence),
         skills: parseSkillOverride(a.skills),
       },

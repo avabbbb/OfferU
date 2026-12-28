@@ -133,7 +133,11 @@ export function cleanHtml(input: string): [string, string[], string] {
     removed.push(unescapeHtml(whole.replace(/<!--|-->/g, " ").replace(/<[^>]+>/g, " ")));
     return " ";
   };
-  const markup = input.replace(COMMENT, collect).replace(DROP_BLOCKS, collect);
+  const markup = input
+    .replace(COMMENT, collect)
+    .replace(DROP_BLOCKS, collect)
+    .replace(/<!DOCTYPE\b[^>]*>/gi, " ")
+    .replace(/<\?xml\b[\s\S]*?\?>/gi, " ");
   const visible: string[] = [];
   const hiddenBuf: string[] = [];
   const stack: string[] = [];
@@ -233,6 +237,77 @@ export function guardCounts(findings: GuardFindings): GuardCounts {
     invisible: findings.invisible,
     tampered: findings.tampered,
   };
+}
+
+const CHROME_TAGS = new Set(["nav", "footer", "aside"]);
+
+/**
+ * Post-audit display refinement: drop navigation/footer/aside chrome and plain
+ * page-level headers while keeping real JD content (a header carrying <h1>/<h2>
+ * or sitting inside <main>/<article> is kept). Always audit the full raw HTML
+ * with guard(raw, true) BEFORE calling this — hidden/injection text inside
+ * stripped chrome must still be counted in findings.
+ */
+export function stripPageChromeHtml(raw: string): string {
+  const input = String(raw ?? "");
+  if (!input) return input;
+  // Mask comments + raw-text script/style blocks with same-length spaces so a literal
+  // "</nav>" inside JavaScript can never confuse the tag scanner (indices stay aligned).
+  const blank = (match: string) => " ".repeat(match.length);
+  const masked = input
+    .replace(/<!--[\s\S]*?-->/g, blank)
+    .replace(/<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, blank);
+  const tokens: Array<{ start: number; end: number; closing: boolean; name: string }> = [];
+  const tagRe = /<(\/?)([a-zA-Z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
+  for (const match of masked.matchAll(tagRe)) {
+    tokens.push({
+      start: match.index!,
+      end: match.index! + match[0].length,
+      closing: match[1] === "/",
+      name: match[2].toLowerCase(),
+    });
+  }
+  const ranges: Array<[number, number]> = [];
+  const stack: Array<{ name: string; start: number; contentStart: number; insideMain: boolean }> = [];
+  for (const token of tokens) {
+    if (!token.closing) {
+      if (VOID.has(token.name)) continue;
+      const insideMain = token.name === "main" || token.name === "article"
+        || stack.some((frame) => frame.name === "main" || frame.name === "article");
+      stack.push({ name: token.name, start: token.start, contentStart: token.end, insideMain });
+      continue;
+    }
+    let index = -1;
+    for (let i = stack.length - 1; i >= 0; i -= 1) {
+      if (stack[i].name === token.name) { index = i; break; }
+    }
+    if (index < 0) continue;
+    const frame = stack[index];
+    stack.splice(index);
+    if (CHROME_TAGS.has(frame.name)) {
+      ranges.push([frame.start, token.end]);
+    } else if (frame.name === "header") {
+      const inner = masked.slice(frame.contentStart, token.start);
+      const hasHeading = /<h[12]\b/i.test(inner);
+      if (!hasHeading && !frame.insideMain) ranges.push([frame.start, token.end]);
+    }
+  }
+  if (!ranges.length) return input;
+  ranges.sort((a, b) => a[0] - b[0]);
+  const merged: Array<[number, number]> = [];
+  for (const range of ranges) {
+    const last = merged[merged.length - 1];
+    if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+    else merged.push([range[0], range[1]]);
+  }
+  let out = "";
+  let cursor = 0;
+  for (const [start, end] of merged) {
+    out += `${input.slice(cursor, start)} `;
+    cursor = end;
+  }
+  out += input.slice(cursor);
+  return out;
 }
 
 /** 有可疑信号时给用户的一句话；干净就返回 null。 */

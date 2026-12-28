@@ -13,7 +13,7 @@ import { label } from "../labels";
 import { saveRecord } from "../operations";
 import { CoreError, type CoreContext, type CoreStore, type StoredRecord } from "../types";
 import { checkResumeFacts } from "../resume/verify";
-import { AI_FLUFF_PATTERNS, isConfirmedFactMemory } from "./role-intelligence";
+import { AI_FLUFF_PATTERNS, isConfirmedFactMemory, latestFreshRoleIntelligence, type PeerBenchmarkMode, type SeniorBenchmarkMode } from "./role-intelligence";
 
 export interface ProvenanceCitation {
   memory_id: number;
@@ -48,8 +48,53 @@ export interface ResumeDiffHunk {
 
 export interface RoleIntelBriefCard {
   common_ground: Array<{ skill: string; why: string }>;
-  senior_plus_one: Array<{ level: "+1" | "+2"; capability: string; phrasing: string }>;
+  senior_plus_one: Array<{ level: "+1" | "+2"; capability: string; phrasing: string; inferred_without_samples?: boolean }>;
   evidence_gaps: Array<{ requirement: string; honest_question: string }>;
+  source_mode?: "verified_ri" | "heuristic_fallback";
+  sample_count?: number;
+  valid_full_jd_count?: number;
+  confidence?: "high" | "medium" | "low";
+  senior_benchmark_mode?: SeniorBenchmarkMode;
+  peer_benchmark_mode?: PeerBenchmarkMode;
+  doc_id?: number;
+  citations?: Array<{ sample_id: string; label: string; url?: string; quote: string; is_target_jd?: boolean }>;
+  role_delta?: Array<{ skill: string; why_differentiating: string; is_inference: boolean }>;
+}
+
+/**
+ * Resolve the truthful Role Intelligence card for a job: prefer the newest fresh (<= 14 days)
+ * Role Intelligence doc via latestFreshRoleIntelligence() (NaN-safe, falls back to updated_at),
+ * else return the caller's heuristic fallback explicitly tagged heuristic_fallback.
+ */
+export async function resolveRoleIntelligenceCard(
+  store: CoreStore,
+  job: StoredRecord,
+  fallback: RoleIntelBriefCard,
+  nowMs: number = Date.now(),
+): Promise<RoleIntelBriefCard> {
+  const fresh = job.id ? await latestFreshRoleIntelligence(store, job.id, nowMs) : null;
+  if (!fresh) return { ...fallback, source_mode: "heuristic_fallback" };
+  const spec = fresh.spec;
+  const citations = (spec.capability_matrix ?? []).flatMap((row) => row.citations ?? []).slice(0, 8);
+  return {
+    common_ground: (spec.common_ground ?? []).map((item) => ({ skill: item.skill, why: item.evidence_note })),
+    senior_plus_one: (spec.senior_benchmark ?? []).map((item) => ({
+      level: item.level,
+      capability: item.capability,
+      phrasing: item.authentic_phrasing,
+      ...(item.inferred_without_samples ? { inferred_without_samples: true } : {}),
+    })),
+    evidence_gaps: (spec.evidence_gaps ?? []).map((gap) => ({ requirement: gap.requirement, honest_question: gap.mining_question })),
+    source_mode: "verified_ri",
+    sample_count: spec.sample_count,
+    valid_full_jd_count: spec.sample_quality?.valid_full_jd_count ?? Math.max(0, spec.sample_count - 1),
+    confidence: spec.confidence,
+    ...(spec.senior_benchmark_mode ? { senior_benchmark_mode: spec.senior_benchmark_mode } : {}),
+    ...(spec.peer_benchmark_mode ? { peer_benchmark_mode: spec.peer_benchmark_mode } : {}),
+    doc_id: fresh.doc_id,
+    ...(citations.length ? { citations } : {}),
+    ...(spec.role_delta?.length ? { role_delta: spec.role_delta.map((item) => ({ ...item })) } : {}),
+  };
 }
 
 export interface ResumeDiffPreviewResult {
@@ -295,6 +340,13 @@ export async function buildGroundedResumeDiff(
       honest_question: "你的核心技术证据已覆盖岗位主干；面试官常追问“异常流量或模型超时怎么兜底”，建议准备 1 个真实排障故事。",
     });
   }
+  const heuristicCard: RoleIntelBriefCard = {
+    common_ground: commonGround,
+    senior_plus_one: seniorPlusOne,
+    evidence_gaps: evidenceGaps.slice(0, 2),
+    source_mode: "heuristic_fallback",
+  };
+  const roleIntelCard = await resolveRoleIntelligenceCard(store, job, heuristicCard);
 
   // Extract editable bullets from doc.resume (or fallback to doc.body lines)
   const rawResume = (doc.resume && typeof doc.resume === "object" ? doc.resume : null) as RawResume | null;
@@ -513,11 +565,7 @@ export async function buildGroundedResumeDiff(
       factuality_score: checkedHunks ? Math.round(((checkedHunks - blockedClaims) / checkedHunks) * 100) : null,
       checked_hunks: checkedHunks,
     },
-    role_intelligence: {
-      common_ground: commonGround,
-      senior_plus_one: seniorPlusOne,
-      evidence_gaps: evidenceGaps.slice(0, 2),
-    },
+    role_intelligence: roleIntelCard,
     hunks,
   };
 }

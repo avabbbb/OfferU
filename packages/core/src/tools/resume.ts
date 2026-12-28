@@ -36,6 +36,7 @@ export async function tailorResume(deps: ToolDeps, args: Args): Promise<Json> {
     llm: deps.llm,
     search: deps.search ?? null,
     fetch: deps.fetch ?? null,
+    spaRender: deps.spaRender ?? null,
     ensureRoleIntelligence: true,
     files: deps.files ?? null,
     measure: deps.measure ?? null,
