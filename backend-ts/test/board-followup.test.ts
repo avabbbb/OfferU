@@ -17,6 +17,7 @@ import {
   emptyAcquisitionState,
   reconcileBoardActivities,
   saveRecord,
+  todayIso,
   undoChange,
   USER_ACTOR,
   type BoardActivityItem,
@@ -483,14 +484,18 @@ describe("board follow-up HTTP routes", () => {
       expect(denied.status).toBe(403);
       expect(await denied.json()).toMatchObject({ reason: "needs_pairing" });
 
+      // HTTP sync-status uses the real clock (todayIso()), so bracket the call to avoid midnight flakes.
+      const beforeToday = todayIso();
       const ok = await post(app, "/api/boards/sync-status", EXT, { items: [validItem] });
+      const afterToday = todayIso();
       expect(ok.status).toBe(200);
       const result = await ok.json() as { ok: boolean; change_ids: number[]; updated: number; op: string };
       expect(result).toMatchObject({ ok: true, updated: 1 });
       expect(result.op).toMatch(/^ext_board_sync:/);
       expect(result.change_ids.length).toBeGreaterThanOrEqual(1);
       const updated = await store.get("job", job.id);
-      expect(updated).toMatchObject({ status: "applied", applied_at: TODAY });
+      expect(updated).toMatchObject({ status: "applied" });
+      expect([beforeToday, afterToday]).toContain(updated?.applied_at);
       expect((updated as { board_sync?: Record<string, unknown> }).board_sync).toMatchObject({
         platform: "boss", board_status: "delivered", hr_name: "王经理", last_message: "请发简历",
       });
