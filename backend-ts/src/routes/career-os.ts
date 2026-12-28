@@ -11,6 +11,7 @@
 import type { Hono } from "hono";
 import {
   AGENT_ACTOR,
+  USER_ACTOR,
   BackgroundTaskLedger,
   CAREER_LIFECYCLE_LABELS,
   type BackgroundTask,
@@ -63,6 +64,8 @@ import {
   runInstantZeroTokenTriage,
   runProactiveReasoningLoop,
   runRoleIntelligence,
+  computeTriageDiff,
+  normalizeScreeningRules,
   runZeroTokenJobTriage,
   saveDynamicPanel,
   saveRecord,
@@ -95,6 +98,7 @@ import {
   agentContext,
   jsonBody,
   requestContext,
+  requireUserActor,
   type AppDeps,
   type AppEnv,
   type AutonomySchedulerController,
@@ -707,8 +711,101 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
   // ---- 9. P1 CareerOps Two-Stage Zero-Token Triage & Daily Focus Budget ----
 
   app.get("/api/agent/triage", async (c) => {
-    const limit = Number(c.req.query("daily_focus_limit") || c.req.query("limit") || 1);
-    return c.json(await runZeroTokenJobTriage(c.get("deps").store, { dailyFocusLimit: limit }));
+    const ctx = requestContext(c);
+    const limitQuery = c.req.query("daily_focus_limit");
+    const limitRaw = limitQuery !== undefined && limitQuery !== "" ? limitQuery : c.req.query("limit");
+    const limit = limitRaw !== undefined && limitRaw !== "" ? Number(limitRaw) : undefined;
+    return c.json(await runZeroTokenJobTriage(c.get("deps").store, {
+      today: ctx.today,
+      ...(limit !== undefined && Number.isFinite(limit) ? { dailyFocusLimit: limit } : {}),
+    }));
+  });
+
+  app.post("/api/agent/triage/preview", async (c) => {
+    const deps = c.get("deps");
+    const ctx = requestContext(c);
+    const parsed = await jsonBody(c);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return c.json({ detail: "请求体需要是 JSON 对象", code: "bad_request" }, 400);
+    }
+    const body = parsed as Json;
+    if (Object.prototype.hasOwnProperty.call(body, "screening_rules")
+      && (!body.screening_rules || typeof body.screening_rules !== "object" || Array.isArray(body.screening_rules))) {
+      return c.json({ detail: "screening_rules 需要是 JSON 对象", code: "bad_request" }, 400);
+    }
+    const rawRules = body.screening_rules && typeof body.screening_rules === "object" && !Array.isArray(body.screening_rules)
+      ? body.screening_rules as Record<string, unknown>
+      : body;
+    const limit = body.daily_focus_limit !== undefined ? Number(body.daily_focus_limit) : undefined;
+    const topCities = Array.isArray(body.preferred_cities)
+      ? body.preferred_cities.map((x) => String(x ?? "").trim()).filter(Boolean)
+      : undefined;
+    const rules = normalizeScreeningRules({
+      ...rawRules,
+      ...(limit !== undefined && Number.isFinite(limit) ? { daily_focus_limit: limit } : {}),
+      ...(topCities !== undefined ? { preferred_cities: topCities } : {}),
+    });
+    const overrideTargetRoles = Array.isArray(body.target_roles)
+      ? body.target_roles.map((x) => String(x ?? "").trim()).filter(Boolean)
+      : undefined;
+    const current = await runZeroTokenJobTriage(deps.store, { today: ctx.today });
+    const preview = await runZeroTokenJobTriage(deps.store, {
+      today: ctx.today,
+      dailyFocusLimit: rules.daily_focus_limit,
+      screeningRules: rules,
+      ...(overrideTargetRoles !== undefined ? { overrideTargetRoles } : {}),
+      ...(topCities !== undefined ? { overrideProfileCity: rules.preferred_cities.join(" / ") } : {}),
+    });
+    return c.json({
+      current,
+      preview,
+      diff: computeTriageDiff(current, preview),
+    });
+  });
+
+  app.put("/api/agent/triage/rules", async (c) => {
+    requireUserActor(c, "修改分桶筛选规则只能由用户本人发起");
+    const deps = c.get("deps");
+    const ctx = requestContext(c, USER_ACTOR);
+    const parsed = await jsonBody(c);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return c.json({ detail: "请求体需要是 JSON 对象", code: "bad_request" }, 400);
+    }
+    const body = parsed as Json;
+    if (Object.prototype.hasOwnProperty.call(body, "screening_rules")
+      && (!body.screening_rules || typeof body.screening_rules !== "object" || Array.isArray(body.screening_rules))) {
+      return c.json({ detail: "screening_rules 需要是 JSON 对象", code: "bad_request" }, 400);
+    }
+    const rawRules = body.screening_rules && typeof body.screening_rules === "object" && !Array.isArray(body.screening_rules)
+      ? body.screening_rules as Record<string, unknown>
+      : body;
+    const limit = body.daily_focus_limit !== undefined ? Number(body.daily_focus_limit) : undefined;
+    const topCities = Array.isArray(body.preferred_cities)
+      ? body.preferred_cities.map((x) => String(x ?? "").trim()).filter(Boolean)
+      : undefined;
+    const rules = normalizeScreeningRules({
+      ...rawRules,
+      ...(limit !== undefined && Number.isFinite(limit) ? { daily_focus_limit: limit } : {}),
+      ...(topCities !== undefined ? { preferred_cities: topCities } : {}),
+    });
+    const existing = await deps.store.first("profile");
+    const profilePatch: Json = { screening_rules: rules };
+    if (Array.isArray(body.target_roles)) {
+      const roles = body.target_roles.map((x) => String(x ?? "").trim()).filter(Boolean);
+      // 显式传 [] 表示用户清空目标方向（不能静默保留旧值）；不传 target_roles 才表示不改 profile.target。
+      profilePatch.target = roles.length ? roles.join(" / ") : "";
+    }
+    if (topCities !== undefined) {
+      // 显式传 preferred_cities（含 []）时同步 profile.city，空数组清空；与 preview 的 overrideProfileCity 保持一致。
+      profilePatch.city = rules.preferred_cities.join(" / ");
+    }
+    await saveRecord(deps.store, {
+      type: "profile",
+      ...(existing ? { id: existing.id } : {}),
+      data: profilePatch,
+    }, { ...ctx, actor: USER_ACTOR });
+    const triage = await runZeroTokenJobTriage(deps.store, { today: ctx.today, dailyFocusLimit: rules.daily_focus_limit });
+    return c.json({ screening_rules: rules, triage });
   });
 
   // ---- 10. P2 Evidence-Grounded Role Intelligence & 「原汤化原食」 Tailoring Workflow ----
@@ -820,7 +917,11 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
   });
 
   app.post("/api/agent/schedules", async (c) => {
-    const body = await jsonBody(c) as Json;
+    const parsed = await jsonBody(c);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return c.json({ detail: "请求体需要是 JSON 对象", code: "bad_request" }, 400);
+    }
+    const body = parsed as Json;
     const ctx = requestContext(c);
     const result = await upsertCareerSchedule(c.get("deps").store, {
       id: typeof body.id === "number" ? body.id : undefined,
@@ -959,7 +1060,11 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
 
   app.post("/api/agent/triage/instant", async (c) => {
     const deps = c.get("deps");
-    const body = await jsonBody(c) as Json;
+    const parsed = await jsonBody(c);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return c.json({ detail: "请求体需要是 JSON 对象", code: "bad_request" }, 400);
+    }
+    const body = parsed as Json;
     const text = String(body.text ?? "").trim();
     const url = typeof body.url === "string" ? body.url.trim() : "";
     if (!text && !url) throw new CoreError("请粘贴一段岗位 JD 或招聘链接", "invalid");
@@ -967,14 +1072,18 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const result = await runInstantZeroTokenTriage(
       deps.store,
       { text: text || url, url, save },
-      save ? requestContext(c) : undefined,
+      requestContext(c),
     );
     return c.json(result);
   });
 
   app.post("/api/agent/ag-ui/stream", async (c) => {
     const deps = c.get("deps");
-    const body = await jsonBody(c) as Json;
+    const parsed = await jsonBody(c);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return c.json({ detail: "请求体需要是 JSON 对象", code: "bad_request" }, 400);
+    }
+    const body = parsed as Json;
     const text = String(body.text ?? "").trim();
     const url = typeof body.url === "string" ? body.url.trim() : "";
     if (!text && !url) throw new CoreError("请提供待流式分析的岗位文本或链接", "invalid");
@@ -982,7 +1091,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const result = await runInstantZeroTokenTriage(
       deps.store,
       { text: text || url, url, save },
-      save ? requestContext(c) : undefined,
+      requestContext(c),
     );
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({

@@ -26,7 +26,7 @@ function isJobName(text: string): boolean {
 type Page = (FetchPageResult | OfficialPosting) & { guard?: GuardCounts | null; warning?: string | null };
 
 /** 线索来源字段（演示闭环 M2）：发现时间、核验级别及其证据、演示标记。都是可选的，不给就不写。 */
-export type LeadInput = { discovered_at?: string | null; verification?: string | null; verification_evidence?: Json | null; demo?: boolean | null };
+export type LeadInput = { discovered_at?: string | null; verification?: string | null; verification_evidence?: Json | null; demo?: boolean | null; skip_llm?: boolean | null };
 
 /** 校验线索字段。演示种子 / official 证据的规范化在 saveRecord 里统一做（lead-policy normalizeVerification）。 */
 function leadFields(lead: LeadInput | undefined): Json {
@@ -179,7 +179,7 @@ export async function addJob(deps: ToolDeps, rawText: string, sourceUrl?: string
     }
   }
   const known = await knownTags(store);
-  const fields: Json = deps.llm ? await extractIntake(deps.llm, source, known) : { ...guessIntake(source), ...guessHead(source) };
+  const fields: Json = deps.llm && !lead?.skip_llm ? await extractIntake(deps.llm, source, known) : { ...guessIntake(source), ...guessHead(source) };
   const posting = (fields.posting ?? {}) as Json;
   const hire = url && !posting.hire_type ? hireFromUrl(url) : "";
   if (hire) fields.posting = { ...posting, hire_type: hire };

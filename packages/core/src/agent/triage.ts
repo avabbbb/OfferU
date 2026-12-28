@@ -1,20 +1,29 @@
-// P1 Attention Management & Two-Stage Zero-Token Triage (CareerOps pattern + MASTER GOAL V3):
+// P1 Attention Management & Two-Stage Zero-Token Triage (CareerOps pattern + MASTER GOAL V3 + Module C v2):
 // Stage 1: Pure deterministic, ZERO-TOKEN triage over all saved jobs against the user's
-//          active CareerGoal, Profile, confirmed Memories, deadlines, expiry/duplicates,
-//          and hard preference exclusions.
-//          CRITICAL INVARIANT (V3 §5): Uncertain or borderline jobs (missing JD, unclear rank,
-//          non-standard title without hard exclusions) are NEVER silently dropped — they route
-//          to `uncertain` for explicit review instead of silent rejection!
+//          active CareerGoal, Profile, confirmed Memories, screening rules, deadlines,
+//          canonical expiry/duplicates, and non-negated preference exclusions.
+//          Shared engine: triage-engine.ts + lead-policy.ts + triage-rules.ts.
 // Stage 2: Daily Focus Attention Budget (1 / 2 / 3 jobs per day) — surfaces ONLY the highest-value
-//          roles worthy of deep bespoke tailoring today so users never drown in 20+ low-value JDs.
+//          roles worthy of deep bespoke tailoring today.
 
 import { label, todayIso } from "../labels";
-import { jobUrlKey } from "../operations";
-import type { CoreStore, StoredRecord } from "../types";
+import type { CoreStore } from "../types";
 import { getActiveCareerGoal } from "./goals";
+import { cityMatchesPreferred, isOfficialCareerUrl, normalizeScreeningRules, readScreeningRulesFromProfile } from "./triage-rules";
+import {
+  applyFocusTodayBucket,
+  buildDuplicateMap,
+  buildTriageContext,
+  isJobExpiredForDedupe,
+  scoreAndBucketJob,
+  type TriageBucket,
+  type TriageConfidence,
+  type TriageExpiryKind,
+  type TriageScreeningRules,
+  type TriageSignalLevel,
+} from "./triage-engine";
 
-export type TriageBucket = "focus_today" | "worth_eval" | "uncertain" | "low_priority";
-export type TriageConfidence = "high" | "medium" | "low";
+export type { TriageBucket, TriageConfidence, TriageExpiryKind, TriageScreeningRules, TriageSignalLevel };
 
 export interface TriagedJobItem {
   job_id: number;
@@ -29,15 +38,29 @@ export interface TriagedJobItem {
   confidence: TriageConfidence;
   matched_signals: string[];
   risk_flags: string[];
+  review_reasons: import("./triage-rules").TriageReviewReason[];
   has_tailored_resume: boolean;
   expired: boolean;
+  expiry_kind: TriageExpiryKind;
+  expiry_evidence?: string | null;
+  rescued: boolean;
+  lead_status: "stale" | "needs_review" | null;
+  lead_evidence: string[];
+  verification: string | null;
   duplicate_of_job_id: number | null;
   is_official_source: boolean;
+  salary_summary: string | null;
+  salary_parsed: import("./triage-rules").ParsedSalary | null;
+  schedule_signal: import("./triage-rules").ParsedSchedule;
 }
 
 export interface DailyTriageReport {
   daily_focus_limit: 1 | 2 | 3;
   total_saved_jobs: number;
+  signal_level: TriageSignalLevel;
+  hint?: string | null;
+  screening_rules: Required<TriageScreeningRules>;
+  review_category_counts: Record<string, number>;
   focus_today: TriagedJobItem[];
   worth_eval: TriagedJobItem[];
   uncertain: TriagedJobItem[];
@@ -46,77 +69,82 @@ export interface DailyTriageReport {
   summary: string;
 }
 
-const EXPIRED_JD_RE = /岗位已下线|职位已下线|职位已关闭|岗位已关闭|已停止招聘|停止投递|招聘已结束|position\s+(?:is\s+)?(?:closed|filled)|no\s+longer\s+accepting\s+applications|job\s+expired/i;
-const SENIOR_ONLY_RE = /(?:[5-9]|1\d)\s*年以上(?:相关)?(?:工作)?经验|至少\s*[5-9]\s*年|(?:5|6|7|8|10)\+\s*years?\s+of\s+experience|(?:技术|研发|产品)?总监|VP\b|Principal\s+(?:Engineer|PM)|Staff\s+Engineer|架构师（P8|P9）/i;
-const INTERN_OR_GRAD_RE = /实习|校招|应届|202[5-8]届|intern|new\s+grad|campus/i;
-const RANK_UNCERTAIN_RE = /管培|综合岗|专项|方向待定|职级面议|level\s+tbd|open\s+level/i;
-const OFFICIAL_CAREER_HOST_RE = /(?:^|\.)(?:jobs\.|careers\.|campus\.|join\.|hire\.|mokahr\.com$|zhiye\.com$|feishu\.cn$|greenhouse\.io$|lever\.co$|ashbyhq\.com$|workday\.com$|myworkdayjobs\.com$|bytedance\.com$|tencent\.com$|mihoyo\.com$|alibaba\.com$|alibabagroup\.com$|meituan\.com$|huawei\.com$|stripe\.com$|linear\.app$|notion\.so$|openai\.com$|anthropic\.com$)/i;
-
-function splitTerms(values: readonly string[]): string[] {
-  return [...new Set(
-    values
-      .flatMap((v) => String(v ?? "").toLowerCase().split(/[\s/+、，,·|()-]+/))
-      .map((s) => s.trim())
-      .filter((s) => s.length >= 2),
-  )];
+export interface TriageDiffItem {
+  job_id: number;
+  label: string;
+  from_bucket: TriageBucket;
+  to_bucket: TriageBucket;
+  from_score: number;
+  to_score: number;
+  reasons: string[];
 }
 
-/** Extract negative preference keywords like "不看外包" -> ["外包"] */
-function extractExcludedTerms(memories: readonly StoredRecord[]): string[] {
-  const out: string[] = [];
-  for (const m of memories) {
-    if (m.confirmed === false || m.kind !== "preference") continue;
-    const text = `${String(m.title ?? "")} ${String(m.body ?? "")}`;
-    for (const match of text.matchAll(/(?:不看|不要|避免|拒绝|不投|排除)([\u4e00-\u9fffA-Za-z0-9]{2,10})/g)) {
-      out.push(match[1].toLowerCase());
+export interface TriagePreviewDiff {
+  counts_before: Record<TriageBucket, number>;
+  counts_after: Record<TriageBucket, number>;
+  bucket_deltas: Record<TriageBucket, number>;
+  moved: TriageDiffItem[];
+}
+
+function bucketCounts(report: DailyTriageReport): Record<TriageBucket, number> {
+  return {
+    focus_today: report.focus_today.length,
+    worth_eval: report.worth_eval.length,
+    uncertain: report.uncertain.length,
+    low_priority: report.low_priority.length,
+  };
+}
+
+function flattenReport(report: DailyTriageReport): TriagedJobItem[] {
+  return [...report.focus_today, ...report.worth_eval, ...report.uncertain, ...report.low_priority];
+}
+
+export function computeTriageDiff(before: DailyTriageReport, after: DailyTriageReport): TriagePreviewDiff {
+  const beforeMap = new Map(flattenReport(before).map((it) => [it.job_id, it]));
+  const moved: TriageDiffItem[] = [];
+  for (const next of flattenReport(after)) {
+    const prev = beforeMap.get(next.job_id);
+    if (!prev) continue;
+    if (prev.bucket !== next.bucket) {
+      moved.push({
+        job_id: next.job_id,
+        label: next.label,
+        from_bucket: prev.bucket,
+        to_bucket: next.bucket,
+        from_score: prev.triage_score,
+        to_score: next.triage_score,
+        reasons: next.risk_flags.length ? next.risk_flags.slice(0, 2) : next.matched_signals.slice(0, 2),
+      });
     }
   }
-  return [...new Set(out)];
+  const counts_before = bucketCounts(before);
+  const counts_after = bucketCounts(after);
+  return {
+    counts_before,
+    counts_after,
+    bucket_deltas: {
+      focus_today: counts_after.focus_today - counts_before.focus_today,
+      worth_eval: counts_after.worth_eval - counts_before.worth_eval,
+      uncertain: counts_after.uncertain - counts_before.uncertain,
+      low_priority: counts_after.low_priority - counts_before.low_priority,
+    },
+    moved,
+  };
 }
 
-function isOfficialUrl(url: unknown): boolean {
-  const raw = String(url ?? "").trim();
-  if (!raw) return false;
-  try {
-    const host = new URL(raw).hostname.toLowerCase();
-    return OFFICIAL_CAREER_HOST_RE.test(host);
-  } catch {
-    return false;
-  }
-}
-
-const TRACKING_PARAM_RE = /^(?:utm_|ref$|from$|share_id$|source$|spm$|channel$|fbclid$|gclid$)/i;
-
-function canonicalJobUrlKey(url: unknown): string {
-  const raw = String(url ?? "").trim();
-  if (!raw) return "";
-  try {
-    const parsed = new URL(raw);
-    const kept = [...parsed.searchParams.entries()]
-      .filter(([k]) => !TRACKING_PARAM_RE.test(k))
-      .sort(([a], [b]) => a.localeCompare(b));
-    parsed.search = "";
-    for (const [k, v] of kept) parsed.searchParams.append(k, v);
-    // hash 留给 jobUrlKey 判断：#/position/7783 这类 hash 路由是不同岗位，普通锚点它会丢掉（冷启动复测 2026-12-05：
-    // 米哈游 7783 / 9912 被当成 9030 的重复，降进低优先）。
-    return jobUrlKey(parsed.toString()) || parsed.toString().toLowerCase().replace(/\/+$/, "");
-  } catch {
-    return jobUrlKey(raw);
-  }
-}
-
-function normalizedJobSignature(job: StoredRecord): string {
-  const c = String(job.company ?? "").toLowerCase().replace(/[\s\-_/·・.,，。()（）【】[\]]+/g, "");
-  const t = String(job.title ?? "").toLowerCase().replace(/[\s\-_/·・.,，。()（）【】[\]]+/g, "");
-  return c && t ? `${c}::${t}` : "";
+export interface RunTriageOptions {
+  dailyFocusLimit?: number;
+  today?: string;
+  screeningRules?: TriageScreeningRules;
+  overrideTargetRoles?: string[];
+  /** 仅用于只读预览：模拟 profile.city 被清空 / 改写后的结果，保证与 PUT 保存后一致。 */
+  overrideProfileCity?: string | null;
 }
 
 export async function runZeroTokenJobTriage(
   store: CoreStore,
-  options: { dailyFocusLimit?: number; today?: string } = {},
+  options: RunTriageOptions = {},
 ): Promise<DailyTriageReport> {
-  const limitRaw = Math.trunc(Number(options.dailyFocusLimit) || 1);
-  const dailyFocusLimit = (limitRaw >= 3 ? 3 : limitRaw === 2 ? 2 : 1) as 1 | 2 | 3;
   const todayStr = options.today || todayIso();
 
   const [goal, profile, jobs, memories, docs, events] = await Promise.all([
@@ -127,6 +155,15 @@ export async function runZeroTokenJobTriage(
     store.all("doc"),
     store.all("event"),
   ]);
+
+  const storedRules = readScreeningRulesFromProfile(profile);
+  const effectiveRules = options.screeningRules
+    ? normalizeScreeningRules({ ...storedRules, ...options.screeningRules })
+    : storedRules;
+  const requestedLimit = options.dailyFocusLimit ?? options.screeningRules?.daily_focus_limit ?? effectiveRules.daily_focus_limit;
+  const requestedLimitNum = Math.trunc(Number(requestedLimit));
+  const dailyFocusLimit = (Number.isFinite(requestedLimitNum) ? Math.min(3, Math.max(1, requestedLimitNum)) : 3) as 1 | 2 | 3;
+  effectiveRules.daily_focus_limit = dailyFocusLimit;
 
   const expiredEventDeadlineByJob = new Map<number, string>();
   for (const ev of events) {
@@ -142,173 +179,91 @@ export async function runZeroTokenJobTriage(
   const tailoredJobIds = new Set(
     docs.filter((d) => d.kind === "resume" && typeof d.job_id === "number").map((d) => d.job_id!),
   );
-  const confirmedMemories = memories.filter((m) => m.confirmed !== false && m.kind !== "preference");
-  const excludedTerms = extractExcludedTerms(memories);
 
-  const candidateIsJunior = INTERN_OR_GRAD_RE.test(
-    `${String(profile?.target ?? "")} ${String(goal?.title ?? "")} ${(goal?.spec.target_roles ?? []).join(" ")}`,
-  );
+  const context = buildTriageContext({
+    goal,
+    profile,
+    memories,
+    rules: effectiveRules,
+    today: todayStr,
+    ...(options.overrideTargetRoles !== undefined ? { overrideTargetRoles: options.overrideTargetRoles } : {}),
+    ...(options.overrideProfileCity !== undefined ? { overrideProfileCity: options.overrideProfileCity } : {}),
+  });
+  const signalLevel = context.signalLevel;
 
-  const roleTerms = splitTerms([
-    ...(goal?.spec.target_roles ?? []),
-    ...(profile?.target ? [String(profile.target)] : []),
-  ]);
-  const focusTerms = splitTerms(goal?.spec.priority_focus ?? []);
-  const memoryTerms = splitTerms(
-    confirmedMemories.flatMap((m) => [String(m.title ?? ""), ...(Array.isArray(m.tags) ? m.tags.map(String) : [])]),
-  ).slice(0, 40);
-  const preferredCities = splitTerms(profile?.city ? [String(profile.city)] : []);
-
-  // Duplicate detection across saved jobs (URL key OR exact company+title)
-  const seenUrlOwner = new Map<string, number>();
-  const seenSigOwner = new Map<string, number>();
-  const orderedForDedup = [...savedJobs].sort((a, b) => a.id - b.id);
-  const duplicateOf = new Map<number, number>();
-  for (const job of orderedForDedup) {
-    const uKey = canonicalJobUrlKey(job.url);
-    const sig = normalizedJobSignature(job);
-    if (uKey && seenUrlOwner.has(uKey)) {
-      duplicateOf.set(job.id, seenUrlOwner.get(uKey)!);
-      continue;
-    }
-    if (sig && seenSigOwner.has(sig)) {
-      duplicateOf.set(job.id, seenSigOwner.get(sig)!);
-      continue;
-    }
-    if (uKey) seenUrlOwner.set(uKey, job.id);
-    if (sig) seenSigOwner.set(sig, job.id);
-  }
+  // Deduplicate across saved jobs: keep higher-signal record (non-expired > official > preferred city > longer JD > lower id).
+  const orderedForDedup = [...savedJobs].sort((a, b) => {
+    const aExp = Number(isJobExpiredForDedupe(a, todayStr, expiredEventDeadlineByJob));
+    const bExp = Number(isJobExpiredForDedupe(b, todayStr, expiredEventDeadlineByJob));
+    if (aExp !== bExp) return aExp - bExp;
+    const aOff = Number(isOfficialCareerUrl(a.url));
+    const bOff = Number(isOfficialCareerUrl(b.url));
+    if (aOff !== bOff) return bOff - aOff;
+    const aCity = Number(cityMatchesPreferred(a.city, context.preferredCities));
+    const bCity = Number(cityMatchesPreferred(b.city, context.preferredCities));
+    if (aCity !== bCity) return bCity - aCity;
+    const aLen = String(a.jd ?? "").trim().length;
+    const bLen = String(b.jd ?? "").trim().length;
+    if (aLen !== bLen) return bLen - aLen;
+    return a.id - b.id;
+  });
+  const duplicateOf = buildDuplicateMap(orderedForDedup);
 
   const triaged: TriagedJobItem[] = savedJobs.map((job) => {
-    const titleHay = `${String(job.company ?? "")} ${String(job.title ?? "")}`.toLowerCase();
+    const companyStr = String(job.company ?? "");
+    const titleStr = String(job.title ?? "");
     const jdText = String(job.jd ?? "");
-    const fullHay = `${titleHay} ${jdText} ${(Array.isArray(job.tags) ? job.tags.join(" ") : "")}`.toLowerCase();
-    const cityHay = String(job.city ?? "").toLowerCase();
-
-    let score = 40;
-    const matchedSignals: string[] = [];
-    const riskFlags: string[] = [];
-    let hardRejected = false;
-    let uncertainSignal = false;
-
-    const dupId = duplicateOf.get(job.id) ?? null;
-    if (dupId !== null) {
-      hardRejected = true;
-      score = 10;
-      riskFlags.push(`与岗位 #${dupId} 重复`);
-    }
-
-    const deadlineStr = typeof job.deadline === "string" ? job.deadline.slice(0, 10) : "";
-    const jobDeadlinePassed = Boolean(deadlineStr && /^\d{4}-\d{2}-\d{2}$/.test(deadlineStr) && deadlineStr < todayStr);
-    const eventDeadlineStr = expiredEventDeadlineByJob.get(job.id) ?? "";
-    const deadlinePassed = jobDeadlinePassed || Boolean(eventDeadlineStr);
-    const expired = EXPIRED_JD_RE.test(fullHay) || deadlinePassed;
-    if (expired) {
-      hardRejected = true;
-      score = Math.min(score, 15);
-      riskFlags.push(deadlinePassed ? `投递已截止（${jobDeadlinePassed ? deadlineStr : eventDeadlineStr}）` : "岗位已下线/停止招聘");
-    }
-
-    // Official source boost
-    const official = isOfficialUrl(job.url);
-    if (official) {
-      score += 5;
-      matchedSignals.push("官方招聘来源");
-    }
-
-    // 1. Target role title alignment (up to +25)
-    const roleHits = roleTerms.filter((t) => titleHay.includes(t));
-    if (roleHits.length) {
-      score += Math.min(25, roleHits.length * 12);
-      matchedSignals.push(`方向命中：${roleHits.slice(0, 3).join("/")}`);
-    }
-
-    // 2. Goal priority focus alignment (up to +20)
-    const focusHits = focusTerms.filter((t) => fullHay.includes(t));
-    if (focusHits.length) {
-      score += Math.min(20, focusHits.length * 10);
-      matchedSignals.push(`重点能力命中：${focusHits.slice(0, 3).join("/")}`);
-    }
-
-    // 3. Confirmed memory overlap (up to +15)
-    const memHits = memoryTerms.filter((t) => fullHay.includes(t));
-    if (memHits.length) {
-      score += Math.min(15, memHits.length * 4);
-      matchedSignals.push(`已有 ${memHits.length} 项经历关键词对应`);
-    }
-
-    // 4. Preferred city match (+8)
-    if (preferredCities.length && preferredCities.some((c) => cityHay.includes(c))) {
-      score += 8;
-      matchedSignals.push(`意向城市：${String(job.city)}`);
-    }
-
-    // 5. Existing LLM evaluation bonus/blend
+    const posting = job.posting && typeof job.posting === "object" && !Array.isArray(job.posting)
+      ? (job.posting as Record<string, unknown>)
+      : {};
     const llmScore = typeof job.score === "number" && Number.isFinite(job.score) ? job.score : null;
-    if (llmScore !== null) {
-      score = Math.round(score * 0.45 + llmScore * 0.55);
-      matchedSignals.push(`已深评 ${llmScore} 分`);
-    }
-
-    // 6. Hard preference exclusions
-    for (const bad of excludedTerms) {
-      if (fullHay.includes(bad)) {
-        hardRejected = true;
-        score -= 35;
-        riskFlags.push(`命中排除偏好「${bad}」`);
-      }
-    }
-
-    // 7. Severe seniority mismatch for intern/new-grad targets
-    if (candidateIsJunior && SENIOR_ONLY_RE.test(fullHay) && !INTERN_OR_GRAD_RE.test(fullHay)) {
-      hardRejected = true;
-      score -= 30;
-      riskFlags.push("资历门槛明显高于当前校招/实习目标");
-    }
-
-    // 8. Uncertainty detection (NEVER silently reject when info is incomplete or rank/title is unclear!)
-    if (!jdText.trim()) {
-      uncertainSignal = true;
-      riskFlags.push("缺少完整 JD 正文，建议补全后再决策");
-    }
-    if (RANK_UNCERTAIN_RE.test(fullHay)) {
-      uncertainSignal = true;
-      riskFlags.push("职级/方向表述宽泛，需人工或深度评估确认");
-    }
-    if (!hardRejected && score < 55 && (matchedSignals.length > 0 || !jdText.trim() || roleHits.length === 0)) {
-      // No hard negative signal, yet weak/partial lexical match -> preserve as uncertain instead of silent drop!
-      uncertainSignal = true;
-      if (!riskFlags.some((f) => f.includes("缺少完整 JD") || f.includes("职级"))) {
-        riskFlags.push("关键词匹配不充分但无硬性冲突，保留待确认以防误杀");
-      }
-    }
-
-    score = Math.max(0, Math.min(100, Math.round(score)));
-    const confidence: TriageConfidence = hardRejected
-      ? "high"
-      : uncertainSignal
-        ? "low"
-        : score >= 68
-          ? "high"
-          : "medium";
+    const eventDeadlineStr = expiredEventDeadlineByJob.get(job.id) ?? "";
+    const evaluation = scoreAndBucketJob({
+      company: companyStr,
+      title: titleStr,
+      city: String(job.city ?? ""),
+      jd: jdText,
+      tags: Array.isArray(job.tags) ? job.tags : [],
+      url: job.url,
+      posting,
+      lead_status: job.lead_status,
+      lead_evidence: Array.isArray(job.lead_evidence) ? job.lead_evidence : [],
+      closed: job.closed === true,
+      deadline: job.deadline,
+      deadline_passed: Boolean(eventDeadlineStr),
+      event_deadline_label: eventDeadlineStr || undefined,
+      triage_override: job.triage_override,
+      duplicate_of_job_id: duplicateOf.get(job.id) ?? null,
+      llm_score: llmScore,
+    }, context);
 
     return {
       job_id: job.id,
       label: label(job),
-      company: String(job.company ?? ""),
-      title: String(job.title ?? ""),
+      company: companyStr,
+      title: titleStr,
       city: String(job.city ?? ""),
       status: String(job.status ?? "saved"),
-      triage_score: score,
+      triage_score: evaluation.score,
       existing_llm_score: llmScore,
-      bucket: hardRejected ? "low_priority" : uncertainSignal && score < 58 ? "uncertain" : "worth_eval",
-      confidence,
-      matched_signals: matchedSignals,
-      risk_flags: riskFlags,
+      bucket: evaluation.bucket,
+      confidence: evaluation.confidence,
+      matched_signals: evaluation.matched_signals,
+      risk_flags: evaluation.risk_flags,
+      review_reasons: evaluation.review_reasons,
       has_tailored_resume: tailoredJobIds.has(job.id),
-      expired,
-      duplicate_of_job_id: dupId,
-      is_official_source: official,
+      expired: evaluation.expired,
+      expiry_kind: evaluation.expiry_kind,
+      expiry_evidence: evaluation.expiry_evidence,
+      rescued: evaluation.rescued,
+      lead_status: job.lead_status === "stale" || job.lead_status === "needs_review" ? job.lead_status : null,
+      lead_evidence: Array.isArray(job.lead_evidence) ? job.lead_evidence.map(String).filter(Boolean) : [],
+      verification: typeof job.verification === "string" ? job.verification : null,
+      duplicate_of_job_id: evaluation.duplicate_of_job_id,
+      is_official_source: evaluation.is_official_source,
+      salary_summary: evaluation.salary_summary,
+      salary_parsed: evaluation.salary_parsed,
+      schedule_signal: evaluation.schedule_signal,
     };
   });
 
@@ -324,12 +279,26 @@ export async function runZeroTokenJobTriage(
       lowPriority.push(item);
     } else if (item.bucket === "uncertain") {
       uncertain.push(item);
-    } else if (focusToday.length < dailyFocusLimit && item.triage_score >= 55) {
-      item.bucket = "focus_today";
+    } else if (focusToday.length < dailyFocusLimit && applyFocusTodayBucket(item)) {
       focusToday.push(item);
     } else {
       item.bucket = "worth_eval";
       worthEval.push(item);
+    }
+  }
+
+  // Prioritize official sources and partial hits inside uncertain so highest-value unknowns float up.
+  uncertain.sort((a, b) => (
+    Number(b.is_official_source) - Number(a.is_official_source)
+    || Number(b.matched_signals.length > 0) - Number(a.matched_signals.length > 0)
+    || b.triage_score - a.triage_score
+    || a.job_id - b.job_id
+  ));
+
+  const reviewCategoryCounts: Record<string, number> = {};
+  for (const item of uncertain) {
+    for (const r of item.review_reasons) {
+      reviewCategoryCounts[r] = (reviewCategoryCounts[r] ?? 0) + 1;
     }
   }
 
@@ -339,11 +308,17 @@ export async function runZeroTokenJobTriage(
 
   const summary = savedJobs.length === 0
     ? "当前没有待处理的「想投」岗位。"
-    : `零 Token 初筛已评估 ${savedJobs.length} 个待投岗位：今日精修 ${focusToday.length} 个、待深评 ${worthEval.length} 个、不确定待确认 ${uncertain.length} 个（零静默误杀）、明确过滤 ${lowPriority.length} 个（节省约 ${savedTokensPct}% 深度评估 Token）。`;
+    : signalLevel === "none"
+      ? `冷启动模式：尚未配置职业目标与已确认经历，已保留全部 ${savedJobs.length} 个在招岗位供人工确认（过滤 ${lowPriority.length} 个明显重复/失效岗）。`
+      : `零 Token 初筛已评估 ${savedJobs.length} 个待投岗位：今日精修 ${focusToday.length} 个、待深评 ${worthEval.length} 个、不确定待确认 ${uncertain.length} 个、低优先 ${lowPriority.length} 个（节省约 ${savedTokensPct}% 深度评估 Token）。`;
 
   return {
     daily_focus_limit: dailyFocusLimit,
     total_saved_jobs: savedJobs.length,
+    signal_level: signalLevel,
+    hint: signalLevel === "none" ? "建档后可开启精准方向分桶" : null,
+    screening_rules: effectiveRules,
+    review_category_counts: reviewCategoryCounts,
     focus_today: focusToday,
     worth_eval: worthEval,
     uncertain,

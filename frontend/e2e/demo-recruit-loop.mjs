@@ -61,6 +61,7 @@ try {
   await step("1 录入线索（链接 + 发现时间 + 核验级别 + 演示种子）", async () => {
     await page.getByTestId("jobs-add-toggle").click();
     await page.getByLabel("岗位链接或 JD").fill(LEAD.text);
+    await page.getByRole("button", { name: /来源与核验选项（可选）/ }).click();
     await page.getByLabel("来源链接").fill(LEAD.source_url);
     await page.getByLabel("发现时间").fill(LEAD.discovered_at);
     await page.getByRole("switch", { name: "演示种子" }).click();

@@ -308,6 +308,19 @@ export const TOOL_SPECS: ToolSpec[] = [
           "default": null,
           "description": "可选：说明为什么执行这一步，仅展示在确认卡上",
           "title": "Reason"
+        },
+        "batch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "可选：同一批批量删除共享的批次 id；在「最近改动」里一次撤销整批",
+          "title": "Batch"
         }
       },
       "required": [
@@ -666,6 +679,19 @@ export const TOOL_SPECS: ToolSpec[] = [
           "default": null,
           "description": "演示种子 / 合成线索传 true：存成 job.demo=true，核验级别一律记 unverified",
           "title": "Demo"
+        },
+        "skip_llm": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "只抓取正文并用 0-Token 规则拆字段，不调用模型（批量补 JD 等不想花 Token 的场景传 true）",
+          "title": "Skip Llm"
         }
       },
       "required": [

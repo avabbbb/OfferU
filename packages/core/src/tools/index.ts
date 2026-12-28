@@ -170,8 +170,8 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
       additionalProperties: false,
       properties: {
         daily_focus_limit: {
-          default: 1,
-          description: "每日精修聚焦岗位名额上限（1 到 3，默认 1）",
+          default: 3,
+          description: "每日精修聚焦岗位名额上限（1 到 3；不传时沿用档案筛选规则，未设置默认 3）",
           maximum: 3,
           minimum: 1,
           title: "Daily Focus Limit",
@@ -736,7 +736,7 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
     const warning = [saveWarning(a, d.ctx.actor), ...notes].filter(Boolean).join("\n") || null;
     return warning ? { ...out, warning } : out;
   },
-  delete: (a, d) => deleteRecord(d.store, a, d.ctx),
+  delete: (a, d) => deleteRecord(d.store, a, typeof a.batch === "string" && a.batch.trim() ? { ...d.ctx, op: a.batch.trim() } : d.ctx),
   undo: async (a, d) => {
     if (d.ctx.actor === USER_ACTOR) return undoChange(d.store, a, d.ctx);
     // Anyone but the user may only undo their own changes, and leaves a receipt row.
@@ -755,6 +755,7 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
     verification: a.verification as string | null | undefined,
     verification_evidence: a.verification_evidence as Record<string, unknown> | null | undefined,
     demo: a.demo as boolean | null | undefined,
+    skip_llm: a.skip_llm as boolean | null | undefined,
   }),
   evaluate_jobs: (a, d) => evaluateJobs(d.store, d.llm, a, {
     signal: d.signal,
@@ -809,7 +810,8 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
   },
   promote_memory: (a, d) => promoteMemoryToGlobal(d.store, Number(a.id), d.ctx),
   triage_jobs: (a, d) => runZeroTokenJobTriage(d.store, {
-    dailyFocusLimit: typeof a.daily_focus_limit === "number" ? a.daily_focus_limit : 1,
+    today: d.ctx.today,
+    ...(typeof a.daily_focus_limit === "number" ? { dailyFocusLimit: a.daily_focus_limit } : {}),
   }),
   run_role_intelligence: (a, d) => runRoleIntelligence(
     d.store,

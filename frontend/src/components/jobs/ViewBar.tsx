@@ -41,6 +41,8 @@ export function ViewBar({ state, jobs, search, adding, setActive, setSearch, pat
   const table = state.active === "table";
   // 看板有自己的一排工具（BoardToolbar，在视图 tab 下面）；日历按周看事项；表格和甘特用这排；字段和行高只对表格有意义。
   const listing = state.active === "table" || state.active === "gantt";
+  const calendar = state.active === "calendar";
+  const filterable = listing || calendar;
   const [searching, setSearching] = useState(false);
   const showSearch = searching || search.length > 0;
   return (
@@ -58,11 +60,15 @@ export function ViewBar({ state, jobs, search, adding, setActive, setSearch, pat
         </div>
       )}
       <div className="ou-button-group ml-auto flex-wrap">
-        {listing && (
+        {filterable && (
           <>
             <Popover label={icon(ListFilter, "筛选", n.filter)} active={n.filter > 0} width={480}><FilterPanel view={view} jobs={jobs} patch={patch} /></Popover>
-            <Popover label={icon(Layers, "分组", n.group)} active={n.group > 0} width={300}><GroupPanel view={view} patch={patch} /></Popover>
-            <Popover label={icon(ArrowUpDown, "排序", n.sort)} active={n.sort > 0} width={340}><SortPanel view={view} patch={patch} /></Popover>
+            {listing && (
+              <>
+                <Popover label={icon(Layers, "分组", n.group)} active={n.group > 0} width={300}><GroupPanel view={view} patch={patch} /></Popover>
+                <Popover label={icon(ArrowUpDown, "排序", n.sort)} active={n.sort > 0} width={340}><SortPanel view={view} patch={patch} /></Popover>
+              </>
+            )}
             {showSearch
               ? <input type="search" autoFocus value={search} onChange={(e) => setSearch(e.target.value)} onBlur={() => setSearching(false)}
                   onKeyDown={(e) => { if (e.key === "Escape") { setSearch(""); setSearching(false); } }}

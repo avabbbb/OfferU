@@ -12,6 +12,7 @@
 //     - Unified with official Resume Editor (`runTailor` / `doc.resume`) + Socratic asks + Fact Veto Gate.
 
 import { label } from "../labels";
+import { isJobExpiredText } from "../lead-policy";
 import { ungroundedClaims, unsourcedKeywords } from "../research/fact-guard";
 import { gateResumeClaims, jobKeywords } from "../resume/claim-gate";
 import { saveRecord } from "../operations";
@@ -180,7 +181,6 @@ export const AI_FLUFF_PATTERNS = [
 
 // ---------- Deterministic JD Sample Validation & Multi-Tier Web Fetching ----------
 
-const EXPIRED_JD_RE = /(岗位已下线|职位已下线|职位已关闭|岗位已关闭|已停止招聘|该职位已招满|招聘已结束|job\s+(?:is\s+)?closed|no longer accepting applications|position has been filled|listing expired)/i;
 const JD_STRUCTURE_RE = /(岗位职责|工作职责|职位描述|任职要求|任职资格|岗位要求|加分项|responsibilities|requirements|qualifications|what you['’]?ll do)/i;
 const PLUS2_TIER_RE = /(专家|负责人|总监|首席|架构师|技术总监|产品总监|staff\b|principal\b|director\b|head of|lead\b|p8|p9|t11|t12|8年以上|10年以上)/i;
 const PLUS1_TIER_RE = /(高级|资深|高阶|senior\b|sr\.?\b|p6|p7|t9|t10|3-5年|3年以上|5年以上)/i;
@@ -283,8 +283,10 @@ export function validateJdSample(params: {
   sourceVerified: boolean;
   fetchedFullPage: boolean;
 }): RoleIntelligenceSample {
-  const cleanText = params.text.replace(/\s+/g, " ").trim();
-  const expired = EXPIRED_JD_RE.test(cleanText);
+  const rawText = String(params.text ?? "");
+  // 失效扫描必须在原始换行上跑：独立的状态行 / 页脚边界被压成空格后会落进 600 字截断区而漏检。
+  const expired = isJobExpiredText(rawText).expired;
+  const cleanText = rawText.replace(/\s+/g, " ").trim();
   const hasJdStructure = JD_STRUCTURE_RE.test(cleanText) && cleanText.length >= 90;
   const fullJdFetched = params.kind === "target_jd"
     || params.kind === "local_peer_jd"

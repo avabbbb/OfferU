@@ -11,10 +11,20 @@ export const DAY_PX: Record<Scale, number> = { week: 32, month: 10 };
 const MS_DAY = 86_400_000;
 const ENDED: Record<string, true> = { offer: true, rejected: true, closed: true };
 
-// "2026-11-06" 或 "2026-11-06T10:00:00" → 天序号；格式不对返回 null。
+// "2026-11-06" / "2026/11/06" / "2026年11月6日"（可带时刻）→ 天序号；格式或日历日期不对返回 null。
 export function toDay(at?: string | null): number | null {
-  const m = at ? /^(\d{4})-(\d{2})-(\d{2})/.exec(at) : null;
-  return m ? Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3]) / MS_DAY) : null;
+  const text = String(at ?? "").trim();
+  if (!text) return null;
+  const m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s]|$)/.exec(text)
+    ?? /^(\d{4})年(\d{1,2})月(\d{1,2})日/.exec(text);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const ms = Date.UTC(year, month - 1, day);
+  const date = new Date(ms);
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  return Math.floor(ms / MS_DAY);
 }
 
 export function fromDay(day: number): string {
@@ -82,8 +92,13 @@ export function dragDays(dx: number, px: number): number {
   return Math.round(dx / px) || 0;
 }
 
-// 事项时间挪 days 天，保留时刻部分（"2026-11-06T14:00:00" -> "2026-11-08T14:00:00"）；格式不对原样返回。
+// 事项时间挪 days 天，保留时刻部分（"2026-11-06T14:00:00" -> "2026-11-08T14:00:00"；非 ISO 日期也输出合法 ISO）；格式不对原样返回。
 export function shiftAt(at: string, days: number): string {
-  const day = toDay(at);
-  return day == null ? at : fromDay(day + days) + at.slice(10);
+  const text = String(at ?? "").trim();
+  const day = toDay(text);
+  if (day == null) return at;
+  const m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(.*)$/.exec(text)
+    ?? /^(\d{4})年(\d{1,2})月(\d{1,2})日(.*)$/.exec(text);
+  const suffix = (m ? m[4] ?? "" : "").replace(/^\s*(\d{1,2}):(\d{2})/, (_all, hh: string, mm: string) => `T${hh.padStart(2, "0")}:${mm}`);
+  return fromDay(day + days) + suffix;
 }

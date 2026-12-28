@@ -14,6 +14,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { liteToken } from "./liteSession";
 import { parseAgentAttachment, type AgentAttachment } from "./agentAttachments";
 import type { AgentInputAnswerBody, AgentInputAnswerResult, AgentPermissionMode } from "./agentAsk";
+import type { DailyTriageReport, TriagePreviewDiff, TriageScreeningRules, TriagedJobItem } from "@offeru/core";
 export interface AgentContextRequest {
   scope: string;
   route: string;
@@ -60,6 +61,15 @@ function buildQuery(params?: Record<string, unknown>) {
     sp.set(key, String(value));
   }
   return sp.toString();
+}
+
+function browserTimeZoneHeaders(): Record<string, string> {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return tz ? { "X-OfferU-TZ": tz } : {};
+  } catch {
+    return {};
+  }
 }
 
 export async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -1197,6 +1207,26 @@ export interface JobAcquisitionTaskList {
   latest_notification_failure: { task_id: string; error: string } | null;
 }
 
+export const triageApi = {
+  get: (dailyFocusLimit?: number) =>
+    request<DailyTriageReportView>(
+      dailyFocusLimit ? `/api/agent/triage?daily_focus_limit=${dailyFocusLimit}` : "/api/agent/triage",
+      { headers: browserTimeZoneHeaders() },
+    ),
+  preview: (payload: TriagePreviewPayload) =>
+    request<TriagePreviewView>("/api/agent/triage/preview", {
+      method: "POST",
+      body: JSON.stringify(payload),
+      headers: browserTimeZoneHeaders(),
+    }),
+  saveRules: (payload: TriageRulesPayload) =>
+    request<TriageRulesSaveResult>("/api/agent/triage/rules", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+      headers: browserTimeZoneHeaders(),
+    }),
+};
+
 export const careerOsApi = {
   backgroundTasks: (params: { conversation_id?: string; kind?: string; limit?: number } = {}) => {
     const query = buildQuery({
@@ -1340,8 +1370,9 @@ export const careerOsApi = {
       method: "POST",
       body: JSON.stringify({ email_key: emailKey }),
     }),
-  triage: (dailyFocusLimit = 1) =>
-    request<DailyTriageReportView>(`/api/agent/triage?daily_focus_limit=${dailyFocusLimit}`),
+  triage: (dailyFocusLimit?: number) => triageApi.get(dailyFocusLimit),
+  triagePreview: (payload: TriagePreviewPayload) => triageApi.preview(payload),
+  saveTriageRules: (payload: TriageRulesPayload) => triageApi.saveRules(payload),
   roleIntelligence: (jobId: number) =>
     request<{ doc_id: number; spec: RoleIntelligenceSpecView; duration_ms: number }>(`/api/agent/jobs/${jobId}/role-intelligence`, {
       method: "POST",
@@ -1810,34 +1841,33 @@ export interface InboxSyncReportView {
   summary: string;
 }
 
-export interface TriagedJobItemView {
-  job_id: number;
-  label: string;
-  company: string;
-  title: string;
-  city: string;
-  status: string;
-  triage_score: number;
-  existing_llm_score: number | null;
-  bucket: "focus_today" | "worth_eval" | "uncertain" | "low_priority";
-  confidence?: "high" | "medium" | "low";
-  matched_signals: string[];
-  risk_flags: string[];
-  has_tailored_resume: boolean;
-  expired?: boolean;
-  duplicate_of_job_id?: number | null;
-  is_official_source?: boolean;
+// 零 Token 分桶契约直接复用 @offeru/core 的形状，避免前后端各自手写一份漂移。
+export type TriagedJobItemView = TriagedJobItem;
+export type DailyTriageReportView = DailyTriageReport;
+
+export interface TriageRulesPayload {
+  screening_rules: TriageScreeningRules;
+  target_roles?: string[];
+  preferred_cities?: string[];
+  daily_focus_limit?: 1 | 2 | 3;
 }
 
-export interface DailyTriageReportView {
-  daily_focus_limit: 1 | 2 | 3;
-  total_saved_jobs: number;
-  focus_today: TriagedJobItemView[];
-  worth_eval: TriagedJobItemView[];
-  uncertain?: TriagedJobItemView[];
-  low_priority: TriagedJobItemView[];
-  estimated_token_savings_pct: number;
-  summary: string;
+export interface TriagePreviewPayload {
+  screening_rules: TriageScreeningRules;
+  target_roles?: string[];
+  preferred_cities?: string[];
+  daily_focus_limit?: 1 | 2 | 3;
+}
+
+export interface TriagePreviewView {
+  current: DailyTriageReport;
+  preview: DailyTriageReport;
+  diff: TriagePreviewDiff;
+}
+
+export interface TriageRulesSaveResult {
+  screening_rules: TriageScreeningRules;
+  triage: DailyTriageReport;
 }
 
 export interface RoleIntelligenceSpecView {

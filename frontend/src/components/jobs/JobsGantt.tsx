@@ -40,6 +40,9 @@ export function JobsGantt({ jobs, events, view, openId, onOpen }: {
   // 拖菱形改事项日期：drag 是正在拖的那个（dx 像素，saving 时等写回），undo 是上一次改期，可撤销。
   const [drag, setDrag] = useState<{ id: number; x0: number; dx: number; saving?: boolean } | null>(null);
   const [undo, setUndo] = useState<{ id: number; title: string; from: string; to: string } | null>(null);
+  const [undoBusy, setUndoBusy] = useState(false);
+  const undoBusyRef = useRef(false);
+  const [ganttError, setGanttError] = useState("");
   // 点时间轴空白处：在那天给这个岗位加事项。
   const [adding, setAdding] = useState<{ jobId: number; day: number } | null>(null);
   // 左侧岗位列可折叠成一条窄边（« / »）；scrollX 跟着横向滚动，用来判断哪些条跑出了可视区。
@@ -95,7 +98,7 @@ export function JobsGantt({ jobs, events, view, openId, onOpen }: {
 
   const moveEvent = (id: number, at: string) => write("save", { type: "event", id, data: { at } });
   const startDrag = (e: PointerEvent<HTMLElement>, id: number) => {
-    if (e.button !== 0 || drag?.saving) return;
+    if (e.button !== 0 || drag?.saving || undoBusyRef.current) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     setDrag({ id, x0: e.clientX, dx: 0 });
   };
@@ -105,22 +108,37 @@ export function JobsGantt({ jobs, events, view, openId, onOpen }: {
   // 松手：挪了整天才写回 event.at（保留时刻）；写回期间菱形停在新位置，刷新后由数据接管。
   const endDrag = async () => {
     if (!drag || drag.saving) return;
+    if (undoBusyRef.current) { setDrag(null); return; }
     const ev = eventById.get(drag.id);
     const days = dragDays(drag.dx, px);
     if (!ev?.at || !days) { setDrag(null); return; }
     const to = shiftAt(ev.at, days);
     setDrag({ ...drag, saving: true });
     try {
+      setGanttError("");
       await moveEvent(ev.id, to);
-      setUndo({ id: ev.id, title: ev.title, from: ev.at, to });
+      setUndo({ id: ev.id, title: ev.title, from: shiftAt(ev.at, 0), to });
+    } catch (cause) {
+      setGanttError(cause instanceof Error && cause.message ? cause.message : "没能改期，请重试");
     } finally {
       setDrag(null);
     }
   };
   const revert = async () => {
-    if (!undo) return;
-    await moveEvent(undo.id, undo.from);
-    setUndo(null);
+    if (!undo || undoBusyRef.current || drag?.saving) return;
+    undoBusyRef.current = true;
+    setUndoBusy(true);
+    try {
+      setGanttError("");
+      await moveEvent(undo.id, undo.from);
+      setUndo(null);
+    } catch (cause) {
+      setGanttError(cause instanceof Error && cause.message ? cause.message : "撤销失败，请重试");
+      setUndo(null);
+    } finally {
+      undoBusyRef.current = false;
+      setUndoBusy(false);
+    }
   };
   // 只认直接点在行背景上（条、菱形、表单本身不算），换算成那一天。
   const addAt = (e: MouseEvent<HTMLDivElement>, jobId: number) => {
@@ -140,11 +158,12 @@ export function JobsGantt({ jobs, events, view, openId, onOpen }: {
         </div>
         <button type="button" className={ghost + " inline-flex items-center gap-1"} onClick={toToday} title="滚到今天"><CalendarCheck size={14} strokeWidth={1.75} />今天</button>
         {undo && (
-          <span role="status" className="flex items-center gap-1">
-            已把「{undo.title}」改到 {undo.to.slice(5, 10)}
-            <button type="button" className={ghost} onClick={revert}>撤销</button>
+          <span className="flex items-center gap-1">
+            <span role="status">已把「{undo.title}」改到 {undo.to.slice(5, 10)}</span>
+            <button type="button" className={ghost} disabled={undoBusy || Boolean(drag?.saving)} onClick={() => void revert()}>撤销</button>
           </span>
         )}
+        {ganttError && <span role="alert" className="jb-error">{ganttError}</span>}
         <span className="ml-auto flex flex-wrap items-center gap-3">
           {(["deadline", "test", "interview", "todo"] as const).map((k) => (
             <span key={k} className="flex items-center gap-1">
@@ -249,7 +268,7 @@ export function JobsGantt({ jobs, events, view, openId, onOpen }: {
                             className="pointer-events-none absolute left-1/2 top-full mt-1.5 hidden w-max max-w-[240px] -translate-x-1/2 rounded-md border border-[var(--border)] bg-[var(--surface-opaque)] px-2 py-1 text-left text-[12px] leading-[18px] shadow-sm group-hover:block">
                             <span className="block font-medium text-[var(--foreground)]">{m.title}</span>
                             <span className="block tabular-nums text-[var(--foreground-muted)]">
-                              {EVENT_KIND[m.kind]} · {(eventById.get(m.id)?.at ?? fromDay(m.day)).replace("T", " ").slice(0, 16)}{m.done ? " · 已完成" : ""}
+                              {EVENT_KIND[m.kind]} · {shiftAt(eventById.get(m.id)?.at ?? fromDay(m.day), 0).replace("T", " ").slice(0, 16)}{m.done ? " · 已完成" : ""}
                             </span>
                             {eventById.get(m.id)?.notes && <span className="line-clamp-3 block text-[var(--foreground-soft)]">{eventById.get(m.id)?.notes}</span>}
                             <span className="block text-[11px] text-[var(--foreground-faint)]">拖动改日期</span>
@@ -280,9 +299,21 @@ const inFloating = (el: EventTarget | null) => el instanceof Element && !!el.clo
 function AddEvent({ jobId, day, left, onDone }: { jobId: number; day: number; left: number; onDone: () => void }) {
   const [title, setTitle] = useState("");
   const [kind, setKind] = useState<EventKind>("todo");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
   const save = async () => {
-    if (title.trim()) await write("save", { type: "event", data: { title: title.trim(), kind, at: fromDay(day), job_id: jobId } });
-    onDone();
+    if (saving) return;
+    if (!title.trim()) { onDone(); return; }
+    setSaving(true);
+    setError("");
+    try {
+      await write("save", { type: "event", data: { title: title.trim(), kind, at: fromDay(day), job_id: jobId } });
+      onDone();
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message ? cause.message : "没能添加事项，请重试");
+    } finally {
+      setSaving(false);
+    }
   };
   return (
     <form data-testid="gantt-add-event" aria-label="加事项"
@@ -298,6 +329,7 @@ function AddEvent({ jobId, day, left, onDone }: { jobId: number; day: number; le
       <Select size="sm" aria-label="事项类型" value={kind} options={KIND_OPTIONS} onValueChange={(k) => setKind(k as EventKind)} className="shrink-0" />
       <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="事项标题，回车保存" aria-label="事项标题"
         className="w-44 bg-transparent outline-none" />
+      {error && <span role="alert" className="jb-error">{error}</span>}
     </form>
   );
 }
