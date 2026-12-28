@@ -1,7 +1,7 @@
 import type { RawJob } from "@offeru/core";
 
 import type { BoardSiteProfile } from "../types";
-import { asArray, firstString, obj, primaryLocation } from "./common";
+import { asArray, firstString, normalizeCityName, obj, primaryLocation } from "./common";
 
 function parseList(raw: unknown): { items: RawJob[]; has_more: boolean } {
   const root = obj(raw);
@@ -40,7 +40,7 @@ export const JOB51_SITE_PROFILE: BoardSiteProfile = {
   enable_env_key: "OFFERU_ENABLE_JOB51",
   profile_dir: "job51",
   search_url: ({ keyword, location, page }) =>
-    `https://we.51job.com/pc/search?keyword=${encodeURIComponent(keyword)}&jobArea=${encodeURIComponent(AREA[location.trim()] ?? "000000")}&pageNum=${page}`,
+    `https://we.51job.com/pc/search?keyword=${encodeURIComponent(keyword)}&jobArea=${encodeURIComponent(AREA[normalizeCityName(location)] ?? "000000")}&pageNum=${page}`,
   list_mode: "xhr_json",
   list_url_pattern: /51job\.com\/api\/job\/search-pc/i,
   detail_url_pattern: /51job\.com\/.*\/\d+\.html/i,
@@ -69,6 +69,8 @@ export const JOB51_SITE_PROFILE: BoardSiteProfile = {
   pacing: { min_delay_ms: 20_000, max_delay_ms: 40_000, serial_per_account: true, risk_cooldown_minutes: 240, calibrated: false },
   max_pages: 6,
   selectors: { list_ready: ".joblist", card_item: ".joblist-item", detail_body: ".job-detail", next_page: ".pagination" },
+  known_cities: Object.keys(AREA),
+  traffic: { daily_limit: 120, per_run_limit: 16, active_hours: [8, 22] },
   field_map: { parse_list: parseList },
   verification_status: "pending_verification",
 };

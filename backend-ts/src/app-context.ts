@@ -10,6 +10,7 @@ import {
   nowIso,
   todayIso,
   type AgentRunStore,
+  type AcquisitionSourceId,
   type BackgroundTask,
   type BackgroundTaskLedger,
   type BackupFiles,
@@ -53,6 +54,76 @@ export type BoardLoginSession = {
   cancel(): Promise<BoardLoginView>;
   logout(): Promise<BoardLoginView>;
 };
+
+/** One row of GET /api/acquisition/config (pinned contract shared with Part B-5). */
+export type AcquisitionSourceConfigView = {
+  id: AcquisitionSourceId;
+  label: string;
+  enabled: boolean;
+  default_enabled: boolean;
+  requires_login: boolean;
+  ready: boolean;
+  note: string;
+  verification_status?: string;
+  badges: string[];
+  consent_required: boolean;
+  consent_agreed: boolean;
+  manual_resume_required: boolean;
+  locked_until: string | null;
+  daily_ops: number;
+  daily_day: string;
+  daily_limit: number;
+};
+
+export type AcquisitionPreferencesView = {
+  preferred_industries: string[];
+  expand_cross_industry: boolean;
+};
+
+export type AcquisitionTenantView = {
+  source_id: AcquisitionSourceId;
+  key: string;
+  name: string;
+  industry?: string;
+  custom: boolean;
+  enabled: boolean;
+  last_verified_at: string | null;
+  slug?: string;
+  org?: string;
+  siteId?: string;
+  site?: string;
+  host?: string;
+  region?: string;
+};
+
+export type ParsedAcquisitionTenant = {
+  source_id: AcquisitionSourceId;
+  key: string;
+  name?: string;
+  tenant: Record<string, unknown>;
+};
+
+export type AcquisitionConfigView = {
+  sources: AcquisitionSourceConfigView[];
+  preferences: AcquisitionPreferencesView;
+  industries: Array<{ id: string; label: string }>;
+  tenants: AcquisitionTenantView[];
+  consent: { agreed: boolean };
+};
+
+/** Companion-only /api/acquisition/* service (SQLite-backed in routes/companion/acquisition/config-store.ts). */
+export interface AcquisitionConfigService {
+  view(): Promise<AcquisitionConfigView>;
+  setSourceEnabled(id: AcquisitionSourceId, enabled: boolean): Promise<AcquisitionSourceConfigView>;
+  setPreferences(preferences: AcquisitionPreferencesView): Promise<AcquisitionPreferencesView>;
+  parseUrl(url: string): ParsedAcquisitionTenant | null;
+  addTenant(input: Record<string, unknown>): Promise<AcquisitionTenantView>;
+  updateTenant(source_id: AcquisitionSourceId, key: string, patch: Record<string, unknown>): Promise<AcquisitionTenantView>;
+  deleteTenant(source_id: AcquisitionSourceId, key: string): Promise<void>;
+  resumeBoard(id: BoardLoginSource): Promise<{ ok: true; source: AcquisitionSourceConfigView }>;
+  /** Live effective switch (env override > persisted toggle > source default). */
+  isSourceEnabled?(id: AcquisitionSourceId): boolean;
+}
 
 /** What the companion implements (routes/companion/agent-board.ts). */
 export interface AgentBoardService {
@@ -253,6 +324,8 @@ export interface AppDeps {
   jobAcquisitionFetcher?: JobAcquisitionFetcher | null;
   /** Companion-only tool adapter for job acquisition (sources/enqueue/status). */
   jobAcquisition?: JobAcquisitionToolDeps | null;
+  /** Companion-only persisted acquisition config (/api/acquisition/*). Absent = 501. */
+  acquisitionConfig?: AcquisitionConfigService | null;
   /** Outbound fetch for fetch_page / add_job (global fetch on Node and Workers). */
   fetch?: HttpFetch;
   /** Node companion only: local-file tools (read_file, find_files). */

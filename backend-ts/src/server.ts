@@ -25,9 +25,11 @@ import { NodeSuperAgentRuntime } from "./routes/companion/super-agent";
 import { SqliteBackgroundTaskStore } from "./routes/companion/background-store";
 import { CompanionAutonomyScheduler } from "./routes/companion/scheduler";
 import { ShixisengFetcher } from "./routes/companion/shixiseng";
-import { createAcquisitionRuntime, envSourceEnabled } from "./routes/companion/acquisition";
+import { createAcquisitionRuntime } from "./routes/companion/acquisition";
+import { createAcquisitionConfigService, effectiveSourceEnabled, SqliteAcquisitionConfigStore } from "./routes/companion/acquisition/config-store";
+import { createNodeAcquisitionCatalogProvider, readNodeTenantRoutingConfig } from "./routes/companion/acquisition/node-wiring";
 import { resolveReasoningEngine } from "./routes/career-os";
-import { CoreError, TaskNotifier, consentStatus, defaultAutonomyPolicy, isRiskLocked, normalizeAutonomyPolicy, routeAcquisitionSources, syncUserTimeZoneFromStore, withHotCache, type AcquisitionInput } from "@offeru/core";
+import { CoreError, TaskNotifier, consentStatus, defaultAutonomyPolicy, isRiskLocked, normalizeAutonomyPolicy, routeAcquisitionSources, syncUserTimeZoneFromStore, withHotCache, type AcquisitionInput, type AcquisitionSourceId } from "@offeru/core";
 import { llmFromEnv } from "./llm-env";
 import { openStore } from "./store";
 import { createMcpHttpHandler } from "./mcpHttp";
@@ -87,7 +89,12 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
     ...overrides,
   };
   if (!("autonomyScheduler" in overrides)) {
-    const sourceEnabled = (id: Parameters<typeof envSourceEnabled>[0]) => envSourceEnabled(id);
+    const configStore = new SqliteAcquisitionConfigStore(store.db);
+    const sourceEnabled = (id: AcquisitionSourceId) => effectiveSourceEnabled(id, configStore);
+    const consentAgreed = async () => {
+      const record = deps.consent ? await deps.consent.load().catch(() => null) : null;
+      return consentStatus(record).agreed === true;
+    };
     const acquisition = createAcquisitionRuntime({
       store: hotStore,
       db: store.db,
@@ -95,11 +102,22 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
       sourceEnabled,
       sourceTimeoutMs: 15 * 60_000,
       dataDir: dirname(dbPath()),
-      consent: async () => {
-        const record = deps.consent ? await deps.consent.load().catch(() => null) : null;
-        return consentStatus(record).agreed === true;
-      },
+      consent: consentAgreed,
+      // Re-read persisted preferences/tenant overrides on each run so Settings
+      // toggles and subscriptions take effect immediately without restart.
+      tenantRouting: () => readNodeTenantRoutingConfig(configStore),
     });
+    if (!("acquisitionConfig" in overrides)) {
+      deps.acquisitionConfig = createAcquisitionConfigService({
+        db: store.db,
+        store: configStore,
+        consent: consentAgreed,
+        state: acquisition.state,
+        sourceEnabled,
+        sourceList: () => acquisition.sources(),
+        catalog: createNodeAcquisitionCatalogProvider(),
+      });
+    }
     deps.boardLogin = async (source) => {
       const profile = acquisition.boardProfile(source);
       if (!profile) throw new CoreError(`未知登录态来源：${source}`, "not_found");

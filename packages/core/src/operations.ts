@@ -269,6 +269,10 @@ export function jobUrlKey(value: unknown): string {
       ? /^\/(?!company(?:\/|$))[a-z0-9_-]+\/([0-9]{6,})\.html$/i.exec(path)
       : null;
     if (job51) return `job51:${job51[1]}`;
+    if (host === "we.51job.com" && /^\/pc\/jobdetail\/?$/i.test(path)) {
+      const jobId = url.searchParams.get("jobId") ?? url.searchParams.get("jobid") ?? "";
+      if (/^[0-9]{6,}$/.test(jobId)) return `job51:${jobId}`;
+    }
     const liepin = host.endsWith("liepin.com") ? /\/(?:job|a)\/([0-9]+)\.shtml$/i.exec(path) : null;
     if (liepin) return `liepin:${liepin[1]}`;
     const tracking: Record<string, true> = {

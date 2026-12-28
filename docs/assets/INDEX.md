@@ -39,6 +39,12 @@
 
 `golden-3s-2026-12/naiwa-thinking.webp` 同时被前端页面引用（`frontend/src/app/page.tsx` 等），移动前先改代码。
 
+## 红队审计阶段验收（`docs/reports/2026-12-24-redteam-audit/`）
+
+| 功能 | 版本 | 路径 | 用途 | 来源 |
+| --- | --- | --- | --- | --- |
+| Module B v2 多源岗位采集验收（B01–B14：WOFF 解码 / 北森与 9 公开 ATS / 4 登录站 / SQLite 配置 API / 60 家 9 行业目录 / 9-ATS 解析 / 两层路由 / Settings & `/jobs` UI / Live Smoke） | 2026-12-25 · `fix/module-b-acquisition`（`0fc91815` + 复审修复） | [assets/wave-b/](../reports/2026-12-24-redteam-audit/assets/wave-b/)（before/after 截图、Before/After `ui-flow.gif`、`report.json`、`live-smoke.json`） | [wave-b-verify.html](../reports/2026-12-24-redteam-audit/wave-b-verify.html)（Human Gate #2 验收）；回放 35/35、Live Smoke exit 0 | 真实渲染（独立 companion `:18770` + 隔离数据目录 Playwright 录制）· 公开岗位目录与示例数据；无用户私有数据 |
+
 ## 设计、评测与归档
 
 | 功能 | 版本 | 路径 | 用途 | 来源 |

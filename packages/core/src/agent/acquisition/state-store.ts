@@ -1,7 +1,13 @@
 // Persistence boundary for per-source acquisition state. The companion backs
 // this with SQLite (`acquisition_source_state`); tests/web use memory.
 
-import type { AcquisitionSourceId, AcquisitionState, AcquisitionStateStore } from "./types";
+import type {
+  AcquisitionSourceId,
+  AcquisitionState,
+  AcquisitionStateStore,
+  BoardTraffic,
+  TenantHealth,
+} from "./types";
 
 export function emptyAcquisitionState(source: AcquisitionSourceId, now: string): AcquisitionState {
   return {
@@ -36,6 +42,8 @@ export function isRiskLocked(state: AcquisitionState | null, now: string): boole
 
 export class MemoryAcquisitionStateStore implements AcquisitionStateStore {
   private readonly states = new Map<AcquisitionSourceId, AcquisitionState>();
+  private readonly tenantHealth = new Map<string, TenantHealth>();
+  private readonly boardTraffic = new Map<AcquisitionSourceId, BoardTraffic>();
 
   async get(source: AcquisitionSourceId): Promise<AcquisitionState | null> {
     const state = this.states.get(source);
@@ -54,5 +62,23 @@ export class MemoryAcquisitionStateStore implements AcquisitionStateStore {
 
   async delete(source: AcquisitionSourceId): Promise<void> {
     this.states.delete(source);
+  }
+
+  async getTenantHealth(key: string): Promise<TenantHealth | null> {
+    const health = this.tenantHealth.get(key);
+    return health ? structuredClone(health) : null;
+  }
+
+  async putTenantHealth(health: TenantHealth): Promise<void> {
+    this.tenantHealth.set(health.key, structuredClone(health));
+  }
+
+  async getBoardTraffic(source: AcquisitionSourceId): Promise<BoardTraffic | null> {
+    const traffic = this.boardTraffic.get(source);
+    return traffic ? structuredClone(traffic) : null;
+  }
+
+  async putBoardTraffic(record: BoardTraffic): Promise<void> {
+    this.boardTraffic.set(record.source, structuredClone(record));
   }
 }

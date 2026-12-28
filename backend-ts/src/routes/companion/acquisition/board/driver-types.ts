@@ -28,6 +28,8 @@ export interface BoardPage {
   content(): Promise<string>;
   /** True when the rendered DOM actually contains the selector (not just HTML text). */
   hasSelector?(selector: string): Promise<boolean>;
+  /** Poll until the selector appears; resolves false on timeout instead of throwing. */
+  waitForSelector?(selector: string, timeoutMs?: number): Promise<boolean>;
 }
 
 export interface BoardContext {

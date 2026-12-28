@@ -12,7 +12,7 @@ import { newBatchId } from "../../job-identity";
 import { jobConflicts, jobUrlKey, mergeSavedJob, saveRecordInTx } from "../../operations";
 import type { BackgroundTask } from "../background-tasks";
 import { safeRedact } from "../safe-redact";
-import { batchTag, canonicalJobKey, isPlaceholderCompany, isPlaceholderTitle, normalizeJob } from "./normalizer";
+import { batchTag, canonicalJobKey, isPlaceholderCompany, isPlaceholderTitle, normalizeCompanyName, normalizeJob } from "./normalizer";
 import { AcquisitionResilienceGuard } from "./resilience";
 import { sourceLabel } from "./registry";
 import type { AcquisitionSourceRegistry } from "./registry";
@@ -25,11 +25,13 @@ import type {
   AcquisitionStateStore,
   ActionRequired,
   AdapterFetchResult,
+  BoardTrafficStore,
   JobAcquisitionResult,
   JobSourceAdapter,
   NormalizedJob,
   RawJob,
   SourceRunSummary,
+  TenantHealthStore,
 } from "./types";
 
 export interface AcquisitionServiceOptions {
@@ -45,10 +47,48 @@ export interface AcquisitionServiceOptions {
   sourceTimeoutMs?: number;
 }
 
+/** Minimum cleaned JD length for a job to be persisted without `list_summary_only`. */
+export const MIN_FULL_JD_LENGTH = 15;
+/** Minimum trimmed JD length before cross-company body fingerprints are compared. */
+export const SPAM_JD_MIN_LENGTH = 80;
+
+const JD_BOILERPLATE_LINE = /^(?:岗位职责|职位描述|工作职责|岗位要求|任职要求|任职资格|工作内容|职位要求)\s*[:：]?$/u;
+const SPAM_TAG = "疑似模板JD";
+const TEXT_ENCODER = new TextEncoder();
+
+/** Trim and drop lines that are only boilerplate section labels. */
+export function cleanJdForGate(rawJd: unknown): string {
+  if (typeof rawJd !== "string") return "";
+  return rawJd
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !JD_BOILERPLATE_LINE.test(line))
+    .join("\n")
+    .trim();
+}
+
+async function jdFingerprint(rawJd: unknown): Promise<string | null> {
+  if (typeof rawJd !== "string") return null;
+  const body = rawJd.trim();
+  if (body.length < SPAM_JD_MIN_LENGTH) return null;
+  const normalized = body.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
+  if (!normalized) return null;
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(normalized));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function spamCompanyKey(company: unknown): string {
+  const normalized = normalizeCompanyName(company);
+  if (normalized) return normalized;
+  return String(company ?? "").trim().toLowerCase();
+}
+
 interface PersistStats {
   created: number;
   updated: number;
   skipped: number;
+  skipped_missing_jd: number;
+  skipped_closed: number;
   warnings: string[];
 }
 
@@ -121,6 +161,8 @@ export class AcquisitionService {
           created_count: 0,
           updated_count: 0,
           skipped_count: 0,
+          skipped_missing_jd: 0,
+          skipped_closed: 0,
           warnings: [`${label}运行状态异常，已隔离：${message}`],
           error: message,
           actions_required: [],
@@ -152,6 +194,8 @@ export class AcquisitionService {
       created_count: results.reduce((sum, result) => sum + result.created_count, 0),
       updated_count: results.reduce((sum, result) => sum + result.updated_count, 0),
       skipped_count: results.reduce((sum, result) => sum + result.skipped_count, 0),
+      skipped_missing_jd: results.reduce((sum, result) => sum + (result.skipped_missing_jd ?? 0), 0),
+      skipped_closed: results.reduce((sum, result) => sum + (result.skipped_closed ?? 0), 0),
       batch_tag: tag,
       warnings,
       error: failed.map((result) => result.error).filter(Boolean).join("；").slice(0, 400),
@@ -178,6 +222,8 @@ export class AcquisitionService {
       created_count: 0,
       updated_count: 0,
       skipped_count: 0,
+      skipped_missing_jd: 0,
+      skipped_closed: 0,
       warnings: [],
       error: "",
       actions_required: [],
@@ -256,6 +302,30 @@ export class AcquisitionService {
 
     let fetched: AdapterFetchResult;
     try {
+      const knownKeys = new Set<string>();
+      for (const job of await this.options.store.all("job")) {
+        const urlKey = jobUrlKey(job.url);
+        if (urlKey) knownKeys.add(urlKey);
+        if (typeof job.source === "string" && job.source.length > 0
+          && typeof job.source_job_id === "string" && job.source_job_id.length > 0) {
+          knownKeys.add(`${job.source}:${job.source_job_id}`);
+        }
+        const rawId = job.source_job_id === undefined || job.source_job_id === null
+          ? ""
+          : String(job.source_job_id);
+        if (rawId) knownKeys.add(rawId);
+      }
+      const deadlineAt = Date.now() + Math.max(0, this.sourceTimeoutMs - 30_000);
+      const tenantHealth = this.tenantHealthStore();
+      const boardTraffic = this.boardTrafficStore();
+      const adapterCtx: AcquisitionRunContext = {
+        ...runCtx,
+        known_keys: knownKeys,
+        deadline_at: deadlineAt,
+        source_state: before.state ?? null,
+        ...(tenantHealth ? { tenant_health: tenantHealth } : {}),
+        ...(boardTraffic ? { board_traffic: boardTraffic } : {}),
+      };
       fetched = await this.withSourceTimeout(label, (signal) => adapter.fetch({
         keywords: input.keywords,
         location: input.location,
@@ -263,7 +333,7 @@ export class AcquisitionService {
         hire_type: input.hire_type,
         cursor: before.state?.cursor ?? null,
         signal,
-      }, { ...runCtx, signal }));
+      }, { ...adapterCtx, signal }));
     } catch (cause) {
       const message = warning(cause instanceof Error ? cause.message : String(cause));
       await this.guard.recordFailure(source, message, { now: runCtx.now });
@@ -331,6 +401,8 @@ export class AcquisitionService {
       created_count: persisted.created,
       updated_count: persisted.updated,
       skipped_count: persisted.skipped,
+      skipped_missing_jd: persisted.skipped_missing_jd,
+      skipped_closed: persisted.skipped_closed,
       warnings: [...warnings, ...persisted.warnings],
       error: fetched.error ? warning(fetched.error) : "",
       actions_required: actions,
@@ -345,7 +417,14 @@ export class AcquisitionService {
     tag: string,
     writeCtx: CoreContext,
   ): Promise<PersistStats> {
-    const stats: PersistStats = { created: 0, updated: 0, skipped: 0, warnings: [] };
+    const stats: PersistStats = {
+      created: 0,
+      updated: 0,
+      skipped: 0,
+      skipped_missing_jd: 0,
+      skipped_closed: 0,
+      warnings: [],
+    };
     if (!items.length) return stats;
 
     return this.options.store.transaction(async () => {
@@ -353,6 +432,7 @@ export class AcquisitionService {
       const byUrl = new Map<string, StoredRecord>();
       const bySourceJob = new Map<string, StoredRecord>();
       const byCanonical = new Map<string, StoredRecord[]>();
+      const spamIndex = new Map<string, Set<string>>();
       for (const job of existing) {
         const urlKey = jobUrlKey(job.url);
         if (urlKey) byUrl.set(urlKey, job);
@@ -364,12 +444,29 @@ export class AcquisitionService {
           list.push(job);
           byCanonical.set(canonical, list);
         }
+        const fingerprint = await jdFingerprint(job.jd);
+        if (fingerprint) {
+          const companies = spamIndex.get(fingerprint) ?? new Set<string>();
+          companies.add(spamCompanyKey(job.company));
+          spamIndex.set(fingerprint, companies);
+        }
       }
 
+      let spamClones = 0;
       for (const raw of items) {
+        if (raw?.closed === true) {
+          stats.skipped_closed += 1;
+          continue;
+        }
         const url = typeof raw?.url === "string" ? raw.url.trim() : "";
         if (!url) {
           stats.skipped += 1;
+          continue;
+        }
+        const rawJd = typeof raw.jd === "string" ? raw.jd : "";
+        const effectiveJd = cleanJdForGate(rawJd);
+        if (effectiveJd.length < MIN_FULL_JD_LENGTH && raw?.list_summary_only !== true) {
+          stats.skipped_missing_jd += 1;
           continue;
         }
         const data = normalizeJob({ ...raw, url }, {
@@ -378,6 +475,19 @@ export class AcquisitionService {
           now: runCtx.now,
           sourceLabel: sourceLabel(raw.source),
         });
+        const fingerprint = await jdFingerprint(rawJd);
+        if (fingerprint) {
+          const companyKey = spamCompanyKey(data.company);
+          const priorCompanies = spamIndex.get(fingerprint);
+          if (priorCompanies && [...priorCompanies].some((prior) => prior !== companyKey)) {
+            if (!data.tags.includes(SPAM_TAG)) {
+              data.tags = [...new Set([SPAM_TAG, ...data.tags])].slice(0, 12);
+            }
+            spamClones += 1;
+          }
+          if (priorCompanies) priorCompanies.add(companyKey);
+          else spamIndex.set(fingerprint, new Set([companyKey]));
+        }
         const urlKey = jobUrlKey(url);
         // A synthetic ID (derived from the URL) is not authoritative enough to
         // merge by itself; only explicit adapter IDs get that power.
@@ -511,8 +621,39 @@ export class AcquisitionService {
       if (stats.skipped > 0) {
         stats.warnings.push(`有 ${stats.skipped} 条岗位缺少链接或与已有记录完全相同，已跳过。`);
       }
+      if (stats.skipped_missing_jd > 0) {
+        stats.warnings.push(`有 ${stats.skipped_missing_jd} 条岗位正文缺失或过短（<${MIN_FULL_JD_LENGTH} 字），已跳过未入库。`);
+      }
+      if (stats.skipped_closed > 0) {
+        stats.warnings.push(`已跳过 ${stats.skipped_closed} 条已关闭岗位。`);
+      }
+      if (spamClones > 0) {
+        stats.warnings.push(`发现 ${spamClones} 条跨公司相同正文（正文指纹一致）的疑似模板/刷屏岗位，已标记「${SPAM_TAG}」。`);
+      }
       return stats;
     });
+  }
+
+  private tenantHealthStore(): TenantHealthStore | undefined {
+    const store = this.options.state;
+    if (typeof store.getTenantHealth !== "function" || typeof store.putTenantHealth !== "function") {
+      return undefined;
+    }
+    return {
+      get: (key) => store.getTenantHealth!(key),
+      put: (health) => store.putTenantHealth!(health),
+    };
+  }
+
+  private boardTrafficStore(): BoardTrafficStore | undefined {
+    const store = this.options.state;
+    if (typeof store.getBoardTraffic !== "function" || typeof store.putBoardTraffic !== "function") {
+      return undefined;
+    }
+    return {
+      get: (source) => store.getBoardTraffic!(source),
+      put: (record) => store.putBoardTraffic!(record),
+    };
   }
 
   private applyRiskLock(actions: ActionRequired[], lockedUntil: string | null): ActionRequired[] {

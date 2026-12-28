@@ -191,7 +191,7 @@ function quoteCookies(cookies: BoardCookie[]): Array<Record<string, unknown>> {
   }));
 }
 
-class NativeCdpPage implements BoardPage {
+export class NativeCdpPage implements BoardPage {
   private lastUrl = "about:blank";
   private readonly finished = new Set<string>();
   private readonly waiters = new Map<string, Array<() => void>>();
@@ -347,6 +347,28 @@ class NativeCdpPage implements BoardPage {
     } catch {
       // Navigation can invalidate the document between the two DOM calls.
       return false;
+    }
+  }
+
+  async waitForSelector(selector: string, timeoutMs = 10_000, intervalMs = 200): Promise<boolean> {
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+    const pollMs = Math.max(1, intervalMs);
+    for (;;) {
+      const remaining = deadline - Date.now();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timedOut = new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), Math.max(0, remaining));
+      });
+      try {
+        const found = await Promise.race([this.hasSelector(selector), timedOut]);
+        if (found) return true;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      const left = deadline - Date.now();
+      if (left <= 0) return false;
+      await sleep(Math.min(pollMs, left));
+      if (Date.now() >= deadline) return false;
     }
   }
 }

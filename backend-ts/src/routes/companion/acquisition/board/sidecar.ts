@@ -133,6 +133,7 @@ type PlaywrightPage = {
   goto(url: string, options?: Record<string, unknown>): Promise<unknown>;
   waitForResponse(predicate: (response: PlaywrightResponse) => boolean, options?: Record<string, unknown>): Promise<PlaywrightResponse>;
   waitForTimeout(ms: number): Promise<void>;
+  waitForSelector(selector: string, options?: { timeout?: number }): Promise<unknown>;
   url(): string;
   content(): Promise<string>;
   locator(selector: string): { count(): Promise<number> };
@@ -192,6 +193,17 @@ export class PlaywrightBoardDriver implements BoardDriver {
           url: () => page.url(),
           content: () => page.content(),
           hasSelector: async (selector) => (await page.locator(selector).count()) > 0,
+          waitForSelector: async (selector, timeoutMs) => {
+            if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs <= 0)) {
+              return (await page.locator(selector).count()) > 0;
+            }
+            try {
+              await page.waitForSelector(selector, timeoutMs === undefined ? undefined : { timeout: timeoutMs });
+              return true;
+            } catch {
+              return false;
+            }
+          },
         };
       },
       cookies: () => ctx.cookies(),

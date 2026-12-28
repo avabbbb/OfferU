@@ -2232,3 +2232,168 @@ export function testLlmConfig() {
 }
 
 /** 100-Agent Canvas batch orchestration endpoints (replaces raw fetch in canvas page). */
+
+// ---- Multi-source acquisition config & batch launcher ----
+
+export interface AcquisitionConfigSource {
+  id: string;
+  label: string;
+  enabled: boolean;
+  default_enabled: boolean;
+  requires_login: boolean;
+  ready: boolean;
+  note: string;
+  verification_status?: string;
+  badges: string[];
+  consent_required: boolean;
+  consent_agreed: boolean;
+  manual_resume_required: boolean;
+  locked_until?: string | null;
+  daily_ops: number;
+  daily_day?: string;
+  daily_limit: number;
+}
+
+export interface AcquisitionPreferences {
+  preferred_industries: string[];
+  expand_cross_industry: boolean;
+}
+
+export interface AcquisitionIndustry {
+  id: string;
+  label: string;
+}
+
+export interface AcquisitionConfigTenant {
+  source_id: string;
+  key: string;
+  name: string;
+  industry?: string | null;
+  custom: boolean;
+  enabled: boolean;
+  last_verified_at?: string | null;
+  slug?: string;
+  org?: string;
+  siteId?: string;
+  site?: string;
+  host?: string;
+  region?: string;
+}
+
+export interface AcquisitionConfig {
+  sources: AcquisitionConfigSource[];
+  preferences: AcquisitionPreferences;
+  industries: AcquisitionIndustry[];
+  tenants: AcquisitionConfigTenant[];
+  consent: { agreed: boolean };
+}
+
+export interface ParsedPortalUrl {
+  source_id: string;
+  key: string;
+  name: string;
+  tenant: Record<string, unknown>;
+}
+
+export interface AcquisitionTenantPatch {
+  enabled?: boolean;
+  name?: string;
+}
+
+export interface AcquisitionLaunchPayload {
+  source_ids: string[];
+  keywords: string[];
+  query: string;
+  location: string;
+  max_results: number;
+  hire_type: "intern" | "campus" | "experienced" | "any";
+  include_login_sources: boolean;
+  include_boss: boolean;
+}
+
+export interface EnqueueBackgroundTaskBody {
+  kind: string;
+  title: string;
+  trigger?: "schedule" | "event" | "manual";
+  dedup_key?: string;
+  payload?: Record<string, unknown>;
+  requires_approval?: boolean;
+}
+
+export interface EnqueueBackgroundTaskResult {
+  task?: BackgroundTaskView;
+  deduplicated?: boolean;
+}
+
+export const acquisitionApi = {
+  config: () => request<AcquisitionConfig>("/api/acquisition/config"),
+  setSource: (id: string, enabled: boolean) =>
+    request<{ ok?: boolean; source?: AcquisitionConfigSource }>(`/api/acquisition/sources/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ enabled }),
+    }),
+  setPreferences: (preferences: AcquisitionPreferences) =>
+    request<{ preferences: AcquisitionPreferences }>("/api/acquisition/preferences", {
+      method: "PUT",
+      body: JSON.stringify({
+        preferred_industries: preferences.preferred_industries,
+        expand_cross_industry: preferences.expand_cross_industry,
+      }),
+    }),
+  parseUrl: (url: string) =>
+    request<{ parsed: ParsedPortalUrl }>("/api/acquisition/tenants/parse-url", {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    }),
+  addTenant: (body: Record<string, unknown>) =>
+    request<{ tenant: AcquisitionConfigTenant }>("/api/acquisition/tenants", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  patchTenant: (sourceId: string, key: string, patch: AcquisitionTenantPatch) =>
+    request<{ tenant: AcquisitionConfigTenant }>(
+      `/api/acquisition/tenants/${encodeURIComponent(sourceId)}/${encodeURIComponent(key)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    ),
+  removeTenant: (sourceId: string, key: string) =>
+    request<{ ok: true }>(
+      `/api/acquisition/tenants/${encodeURIComponent(sourceId)}/${encodeURIComponent(key)}`,
+      { method: "DELETE" },
+    ),
+  resumeBoard: (id: string) =>
+    request<{ ok: true; source?: AcquisitionConfigSource }>(
+      `/api/acquisition/boards/${encodeURIComponent(id)}/resume`,
+      { method: "POST" },
+    ),
+  enqueueBackgroundTask: (body: EnqueueBackgroundTaskBody) =>
+    request<EnqueueBackgroundTaskResult>("/api/agent/background/tasks", {
+      method: "POST",
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15000),
+    }),
+  enqueueAcquisition: (input: Partial<AcquisitionLaunchPayload> & { title?: string; dedup_key?: string }) => {
+    const keywords = (input.keywords ?? []).map((keyword) => keyword.trim()).filter(Boolean);
+    const query = (input.query ?? keywords.join("、")).trim();
+    return acquisitionApi.enqueueBackgroundTask({
+      kind: "job_acquisition",
+      title: input.title ?? `采集岗位：${query || "关键词"}`,
+      trigger: "manual",
+      dedup_key: input.dedup_key ?? `job_acquisition:manual:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}`,
+      payload: {
+        source_ids: input.source_ids ?? [],
+        keywords,
+        query,
+        location: input.location ?? "",
+        max_results: input.max_results ?? 30,
+        hire_type: input.hire_type ?? "any",
+        include_login_sources: Boolean(input.include_login_sources),
+        include_boss: Boolean(input.include_boss),
+      },
+    });
+  },
+  wakeScheduler: () =>
+    request<{ processed?: unknown[]; enqueued?: unknown[]; skipped_reason?: string }>("/api/agent/background/tick", {
+      method: "POST",
+      body: JSON.stringify({ force: false }),
+    }),
+};
