@@ -94,6 +94,9 @@ describe("A12: AgentDoneList sample-workspace hygiene", () => {
 
   it("renders >= 1 real activity item with 0 __offeru_* entries", () => {
     const now = new Date("2026-12-24T12:00:00");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    try {
     mocks.changes = [
       {
         id: 1,
@@ -150,6 +153,9 @@ describe("A12: AgentDoneList sample-workspace hygiene", () => {
     expect(section.textContent).toContain("字节跳动后端一面");
     expect(section.textContent).toContain("米哈游 · AI 生态工具链研发实习生");
     expect(section.textContent).not.toContain("共 2 项改动");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("renders nothing when only internal __offeru_* changes exist", () => {

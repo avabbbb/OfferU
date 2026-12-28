@@ -607,25 +607,31 @@ describe("A12: internal __offeru_* system documents are hidden from Today activi
   });
 
   it("hides __offeru_* entries from Agent 已经替你做了 and TodayMore RecentChanges", () => {
-    mocks.profileItems = [{ name: "林沐" }];
-    mocks.overview = {
-      ...EMPTY_OVERVIEW,
-      stage: "preparing",
-      jobs: { saved: 1, ready: 0, applied: 0, test: 0, interview: 0, offer: 0, rejected: 0, closed: 0 },
-      recent_changes: sampleChanges,
-    };
-    mocks.changes = sampleChanges;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    try {
+      mocks.profileItems = [{ name: "林沐" }];
+      mocks.overview = {
+        ...EMPTY_OVERVIEW,
+        stage: "preparing",
+        jobs: { saved: 1, ready: 0, applied: 0, test: 0, interview: 0, offer: 0, rejected: 0, closed: 0 },
+        recent_changes: sampleChanges,
+      };
+      mocks.changes = sampleChanges;
 
-    renderToday();
-    const done = screen.getByTestId("agent-done");
-    expect(done.textContent).not.toContain("__offeru_inbox_sync_state__");
-    expect(done.textContent).not.toContain("__offeru_custom_flag_2__");
-    expect(done.textContent).toContain("字节跳动二面");
-    expect(done.textContent).toContain("米哈游");
-    expect(done.textContent).not.toContain("共 2 项改动");
+      renderToday();
+      const done = screen.getByTestId("agent-done");
+      expect(done.textContent).not.toContain("__offeru_inbox_sync_state__");
+      expect(done.textContent).not.toContain("__offeru_custom_flag_2__");
+      expect(done.textContent).toContain("字节跳动二面");
+      expect(done.textContent).toContain("米哈游");
+      expect(done.textContent).not.toContain("共 2 项改动");
 
-    fireEvent.click(screen.getByRole("button", { name: "全部改动" }));
-    expect(document.body.textContent).not.toContain("__offeru_inbox_sync_state__");
-    expect(document.body.textContent).not.toContain("__offeru_custom_flag_2__");
+      fireEvent.click(screen.getByRole("button", { name: "全部改动" }));
+      expect(document.body.textContent).not.toContain("__offeru_inbox_sync_state__");
+      expect(document.body.textContent).not.toContain("__offeru_custom_flag_2__");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
