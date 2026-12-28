@@ -47,6 +47,7 @@
 | HIG 审计改前 / 改后 | 2026-11-13 | `docs/design/assets/before-2026-11-13.png`、`after-2026-11-13.png` | 对应 [hig-audit-2026-11-13.md](../design/hig-audit-2026-11-13.md)，目前没有文档直接引用 | 真实渲染 |
 | 定制简历 → 编辑 → 改动记录 → 撤销 端到端 | 2026-11-04 | [e2e-2026-11-04/](./e2e-2026-11-04/) | 归档的 ITERATION-2026-11-04 | 真实渲染 |
 | 数据安全评测截图 | 2026-08 | `docs/archive/pre-2026-10/evals/reports/artifacts/` | 归档的 data-safety 评测报告 | 真实渲染 |
+| Module E 简历工作台（E01–E17）Before/After 验收 | 2026-12-28 | [wave-e-verify.html](../reports/2026-12-24-redteam-audit/wave-e-verify.html) · [assets/wave-e/](../reports/2026-12-24-redteam-audit/assets/wave-e/) | Module E 红队修复验收：同一脚本 before/after report.json（clean SHA `714b4ea8`, `distHasLocalWeb: false`）、PDF 像素/字体校验、16 张 Before/After 真实渲染截图与 PDF | 真实渲染（Playwright Chromium）· 示例数据 |
 | 纸感简历对比、重新定制交互 | 2026-10 前 | `docs/archive/pre-2026-11/product/assets/` | 归档的产品设计文档 | `tailor-regenerate-mock.png` 为 mock；另一张来源未标注 |
 
 ## 待用户决定的清理候选
