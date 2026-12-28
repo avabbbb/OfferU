@@ -89,7 +89,7 @@ export async function seedDemo(dir: string, options: { leads?: string[]; force?:
       model: { provider: llm.provider, model: llm.model, mock: true },
       timings_ms: timings,
       next: wanted.includes("ali_demo") ? null : {
-        how: "在浏览器「岗位 › 添加」里贴下面的文字，来源链接 / 发现时间 / 核验级别按下面填，并打开「演示种子」",
+        how: "在浏览器「岗位 › 添加」里贴下面的文字，点开「来源与核验选项（可选）」，来源链接 / 发现时间 / 核验级别按下面填，并打开「演示种子」",
         text: main.text,
         source_url: main.source_url,
         discovered_at: main.discovered_at,

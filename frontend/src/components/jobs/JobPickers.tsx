@@ -29,9 +29,10 @@ export function StatusPicker({ job, trigger, onPick, align, tones }: {
     <LabelPicker label="投递状态" placeholder="改成…" multiple={false} align={align} options={options} value={[job.status]}
       trigger={trigger}
       onChange={([s]) => {
-        if (!s || s === job.status) return;
-        if (onPick) onPick(s as JobStatus);
-        else void moveJobStatus(job, s as JobStatus); // 终态先确认（lib/jobStatusMove）
+        if (!s) return;
+        if (onPick) { onPick(s as JobStatus); return; }
+        if (s === job.status) return;
+        void moveJobStatus(job, s as JobStatus); // 终态先确认（lib/jobStatusMove）
       }} />
   );
 }

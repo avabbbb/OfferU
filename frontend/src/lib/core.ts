@@ -33,6 +33,10 @@ export type Job = Base & { company?: string; title?: string; status: JobStatus; 
   /** 线索来源（演示闭环 M2）：发现时间、核验级别及其证据、演示种子标记、失效 / 待复核及证据、Agent 挂的待确认项。 */
   discovered_at?: string; verification?: LeadVerification; verification_evidence?: { url?: string; excerpt?: string; fetched_at?: string; source?: string };
   demo?: boolean; lead_status?: "stale" | "needs_review"; lead_evidence?: string[]; applied_reported?: string;
+  /** 0-Token 初筛结果留在岗位上的独立字段；与深度评估 job.score 分开，互不污染。 */
+  triage_score?: number | null; triage_bucket?: "focus_today" | "worth_eval" | "uncertain" | "low_priority";
+  /** 人工否定 0-Token 硬筛 / 文本失效判断后写回；核心引擎据此救回。 */
+  triage_override?: "rescue" | null;
   pending_confirmation?: { kind: "job_status"; to: JobStatus; from: JobStatus | null; requested_by: string; requested_at: string; reason?: string; user_said?: string } };
 export type Event = Base & { title: string; kind?: EventKind; at?: string; done?: boolean; notes?: string; url?: string; job_label?: string };
 export const MEMORY_KIND: Record<MemoryKind, string> = {

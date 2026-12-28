@@ -545,6 +545,9 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
   }
 
   await checkRecord(type, data, id === undefined, store);
+  if (type === "profile" && ctx.actor !== USER_ACTOR && data.screening_rules !== undefined) {
+    throw new CoreError("筛选规则只能由用户本人修改：Agent 可读取分桶结果，但不能改 profile.screening_rules", "forbidden");
+  }
   if (type === "memory" && options.fromResume) {
     data = { ...data, source: "resume", confirmed: true };
   } else if (type === "memory") {

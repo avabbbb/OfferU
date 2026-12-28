@@ -31,6 +31,8 @@ export * from "./job-acquisition";
 export * from "./rsi";
 export * from "./discovery-jobs";
 export * from "./inbox-sync";
+export * from "./triage-rules";
+export * from "./triage-engine";
 export * from "./triage";
 export * from "./role-intelligence";
 export * from "./interview-evolution";

@@ -125,7 +125,7 @@ export function useTodayActions(overview: Overview) {
   const { data: proactive, mutate: mutateProactive } = useSWR<ProactiveSnapshot>("agent-proactive", () => agentSupportApi.proactive(), {
     refreshInterval: 8000,
   });
-  const { data: triage, mutate: mutateTriage } = useSWR<DailyTriageReportView>(["career-os-triage", 1], () => careerOsApi.triage(1), {
+  const { data: triage, mutate: mutateTriage } = useSWR<DailyTriageReportView>(["career-os-triage"], () => careerOsApi.triage(), {
     refreshInterval: 10000,
   });
   const [dismissed, setDismissed] = useState<Record<string, boolean>>({});

@@ -11,7 +11,23 @@ vi.mock("@/lib/core", async (importOriginal) => ({
 }));
 vi.mock("@/lib/api", async (importOriginal) => {
   const mod = await importOriginal<typeof import("@/lib/api")>();
-  return { ...mod, careerOsApi: { ...mod.careerOsApi, backgroundTasks: vi.fn(async () => ({ tasks: [] })) } };
+  return {
+    ...mod,
+    careerOsApi: {
+      ...mod.careerOsApi,
+      backgroundTasks: vi.fn(async () => ({ tasks: [] })),
+      triage: vi.fn(async () => ({
+        daily_focus_limit: 3, total_saved_jobs: 0, signal_level: "none",
+        screening_rules: {
+          daily_focus_limit: 3, min_monthly_salary: null, max_monthly_salary: null, min_daily_intern_salary: null,
+          work_schedule: "any", candidate_degree: null, max_intern_days_per_week: null, min_company_size: null,
+          preferred_cities: [], excluded_terms: [], allow_review_categories: [],
+        },
+        review_category_counts: {}, focus_today: [], worth_eval: [], uncertain: [], low_priority: [],
+        estimated_token_savings_pct: 0, summary: "",
+      })),
+    },
+  };
 });
 
 import JobsPage from "./page";

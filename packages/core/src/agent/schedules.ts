@@ -143,9 +143,9 @@ export function parseScheduleInstruction(
     else actionKind = "custom_prompt";
   }
 
-  const focusMatch = /(\d)\s*个?岗位/.exec(text);
+  const focusMatch = /(\d+)\s*个?岗位/.exec(text);
   const dailyFocusLimit = (overrides.daily_focus_limit
-    ?? (focusMatch ? Math.min(3, Math.max(1, Number(focusMatch[1]))) : 2)) as 1 | 2 | 3;
+    ?? (focusMatch ? Math.min(3, Math.max(1, Number(focusMatch[1]))) : undefined)) as 1 | 2 | 3 | undefined;
 
   const spec: CareerScheduleSpec = {
     cadence,
@@ -155,7 +155,7 @@ export function parseScheduleInstruction(
     action_kind: actionKind,
     instruction: text,
     enabled: overrides.enabled !== false,
-    daily_focus_limit: dailyFocusLimit,
+    ...(dailyFocusLimit !== undefined ? { daily_focus_limit: dailyFocusLimit } : {}),
     run_count: overrides.run_count ?? 0,
     last_run_at: overrides.last_run_at ?? null,
     next_run_at: computeNextRunIso({ cadence, time_of_day: timeOfDay, day_of_week: dayOfWeek, interval_hours: intervalHours }, nowIso),
@@ -201,7 +201,7 @@ export function scheduleFromRecord(doc: StoredRecord): CareerScheduleView | null
       action_kind: actionKind,
       instruction: String(raw.instruction ?? doc.title ?? ""),
       enabled: raw.enabled !== false,
-      daily_focus_limit: ([1, 2, 3].includes(Number(raw.daily_focus_limit)) ? Number(raw.daily_focus_limit) : 2) as 1 | 2 | 3,
+      ...([1, 2, 3].includes(Number(raw.daily_focus_limit)) ? { daily_focus_limit: Number(raw.daily_focus_limit) as 1 | 2 | 3 } : {}),
       run_count: Math.max(0, Math.trunc(Number(raw.run_count) || 0)),
       last_run_at: typeof raw.last_run_at === "string" ? raw.last_run_at : null,
       next_run_at: String(raw.next_run_at ?? ""),
@@ -307,7 +307,10 @@ export async function runCareerScheduleNow(
   let details: Record<string, unknown> = {};
 
   if (current.spec.action_kind === "triage_focus") {
-    const triage = await runZeroTokenJobTriage(store, { dailyFocusLimit: current.spec.daily_focus_limit ?? 2 });
+    const triage = await runZeroTokenJobTriage(store, {
+      today: ctx.today,
+      ...(typeof current.spec.daily_focus_limit === "number" ? { dailyFocusLimit: current.spec.daily_focus_limit } : {}),
+    });
     const topLabels = triage.focus_today.map((j) => j.label).join("、") || "暂无新聚焦岗位";
     summary = `今日聚焦 ${triage.focus_today.length} 个岗位（${topLabels}）；不确定待确认 ${triage.uncertain.length} 个，已过滤低优 ${triage.low_priority.length} 个。`;
     details = { focus_today: triage.focus_today.map((j) => ({ id: j.job_id, label: j.label, score: j.triage_score })), uncertain_count: triage.uncertain.length };
@@ -344,7 +347,10 @@ export async function runCareerScheduleNow(
     // daily_briefing (and zero-LLM fallback for custom_prompt)
     const [view, triage, goal] = await Promise.all([
       overview(store, ctx),
-      runZeroTokenJobTriage(store, { dailyFocusLimit: current.spec.daily_focus_limit ?? 2 }),
+      runZeroTokenJobTriage(store, {
+        today: ctx.today,
+        ...(typeof current.spec.daily_focus_limit === "number" ? { dailyFocusLimit: current.spec.daily_focus_limit } : {}),
+      }),
       getActiveCareerGoal(store),
     ]);
     const upcomingCount = view.todos.overdue.length + view.todos.today.length;

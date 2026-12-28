@@ -8,6 +8,26 @@ import { deleteRecord, saveRecord } from "../operations";
 import type { CoreContext, CoreStore, StoredRecord } from "../types";
 import { buildReCapContextGraph, type ReCapContextGraph } from "./compaction";
 import { getActiveCareerGoal } from "./goals";
+import {
+  detectCityFromText,
+  detectCompanySmart,
+  detectTitleSmart,
+  extractExcludedTerms,
+  isOfficialCareerUrl,
+  matchesExcludedTermNonNegated,
+  readScreeningRulesFromProfile,
+  type ParsedSalary,
+  type ParsedSchedule,
+  type TriageReviewReason,
+  type TriageSignalLevel,
+} from "./triage-rules";
+import {
+  applyFocusTodayBucket,
+  buildTriageContext,
+  extractSkillSignals,
+  findDuplicateJobId,
+  scoreAndBucketJob,
+} from "./triage-engine";
 import { ingestJobEmails } from "./inbox-sync";
 import type { PromptCacheStats } from "./prompt-cache";
 import { curateRsiFeedback, listDistilledSkills, listRsiFeedback } from "./rsi";
@@ -73,11 +93,17 @@ export interface InstantTriageResult {
   bucket: "focus_today" | "worth_eval" | "uncertain" | "low_priority";
   bucket_label: string;
   confidence: "high" | "medium" | "low";
+  signal_level: TriageSignalLevel;
+  hint?: string | null;
   tokens_used: 0;
   elapsed_ms: number;
   extracted_skills: string[];
   matched_signals: string[];
   risk_flags: string[];
+  review_reasons: TriageReviewReason[];
+  expired: boolean;
+  salary_parsed: ParsedSalary | null;
+  schedule_signal: ParsedSchedule;
   role_delta_preview: {
     common_ground: string[];
     senior_plus_one: string[];
@@ -94,95 +120,45 @@ export interface InstantTriageResult {
   a2ui_surface: A2UiSurfaceMessage;
 }
 
-const KNOWN_COMPANY_HOSTS: Array<[RegExp, string]> = [
-  [/bytedance\.com|feishu\.cn/i, "字节跳动"],
-  [/antgroup\.com|alipay\.com/i, "蚂蚁集团"],
-  [/mihoyo\.com/i, "米哈游"],
-  [/xiaohongshu\.com/i, "小红书"],
-  [/qq\.com|tencent\.com/i, "腾讯"],
-  [/alibaba\.com|alibabagroup\.com/i, "阿里巴巴"],
-  [/meituan\.com/i, "美团"],
-  [/huawei\.com/i, "华为"],
-  [/pinduoduo\.com/i, "拼多多"],
-  [/jd\.com/i, "京东"],
-  [/baidu\.com/i, "百度"],
-  [/bilibili\.com/i, "哔哩哔哩"],
-  [/openai\.com/i, "OpenAI"],
-  [/anthropic\.com/i, "Anthropic"],
-  [/google\.com/i, "Google"],
-];
-
-const KNOWN_COMPANY_NAMES = [
-  "字节跳动", "蚂蚁集团", "米哈游", "小红书", "腾讯", "阿里巴巴", "阿里云",
-  "美团", "华为", "拼多多", "京东", "百度", "网易", "哔哩哔哩", "快手",
-  "蔚来", "理想汽车", "小鹏", "大疆", "OpenAI", "Anthropic", "Google", "DeepSeek", "月之暗面", "智谱",
-];
-
-const KNOWN_CITIES = ["杭州", "北京", "上海", "深圳", "广州", "成都", "南京", "苏州", "武汉", "西安", "厦门", "远程", "Remote"];
-
-const SKILL_PATTERNS: Array<[RegExp, string]> = [
-  [/\bgo(?:lang)?\b/i, "Go"],
-  [/\bpython\b/i, "Python"],
-  [/\bjava\b/i, "Java"],
-  [/\btypescript\b|\bts\b/i, "TypeScript"],
-  [/\breact\b/i, "React"],
-  [/\bc\+\+\b|\bcpp\b/i, "C++"],
-  [/\brust\b/i, "Rust"],
-  [/agent|智能体/i, "AI Agent"],
-  [/llm|大模型/i, "LLM"],
-  [/rag|检索增强/i, "RAG"],
-  [/mcp|tool\s*call|工具链/i, "工具链/MCP"],
-  [/高并发|分布式|微服务/i, "高并发/分布式"],
-  [/评测|eval|benchmark/i, "评测体系"],
-  [/sql|mysql|postgres|redis|消息队列|kafka/i, "存储与中间件"],
-  [/产品经理|需求分析|增长|商业化/i, "产品设计"],
-  [/算法|pytorch|rlhf|微调|推理优化|kv\s*cache/i, "算法/推理优化"],
-];
-
-const OFFICIAL_HOST_RE = /(?:^|\.)(?:jobs\.|careers\.|campus\.|join\.|hire\.|talent\.|mokahr\.com$|zhiye\.com$|feishu\.cn$|greenhouse\.io$|lever\.co$|ashbyhq\.com$|bytedance\.com$|tencent\.com$|mihoyo\.com$|antgroup\.com$|xiaohongshu\.com$|alibaba\.com$|meituan\.com$|huawei\.com$)/i;
-const EXPIRED_RE = /岗位已下线|职位已关闭|停止投递|招聘已结束|position\s+(?:is\s+)?(?:closed|filled)|job\s+expired/i;
-const OUTSOURCE_RE = /外包|驻场|劳务派遣|OD外包/i;
-const SENIOR_RE = /(?:[5-9]|1\d)\s*年以上|5\+\s*years|技术总监|Staff\s+Engineer|Principal/i;
-
 function extractUrl(raw: string): string {
   const m = raw.match(/https?:\/\/[^\s)）\]】"'<>]+/i);
   return m ? m[0] : "";
 }
 
-function detectCompany(text: string, url: string): string {
-  const bracket = text.match(/【([^【】]{2,18})】/);
-  if (bracket) return bracket[1].trim();
-  for (const name of KNOWN_COMPANY_NAMES) {
-    if (text.toLowerCase().includes(name.toLowerCase())) return name;
-  }
-  if (url) {
-    for (const [re, name] of KNOWN_COMPANY_HOSTS) {
-      if (re.test(url)) return name;
+function firstResumeBullet(doc: StoredRecord | null | undefined): string {
+  if (!doc) return "";
+  const resume = doc.resume && typeof doc.resume === "object" && !Array.isArray(doc.resume)
+    ? doc.resume as Record<string, unknown>
+    : null;
+  const sections = Array.isArray(resume?.sections) ? resume.sections : [];
+  const preferred: string[] = [];
+  const fallback: string[] = [];
+  for (const rawSection of sections) {
+    if (!rawSection || typeof rawSection !== "object") continue;
+    const section = rawSection as Record<string, unknown>;
+    const sectionKind = `${String(section.type ?? "")} ${String(section.title ?? "")}`.toLowerCase();
+    const isEducation = /education|教育/.test(sectionKind);
+    const items = Array.isArray(section.items) ? section.items : [];
+    for (const rawItem of items) {
+      if (!rawItem || typeof rawItem !== "object") continue;
+      const item = rawItem as Record<string, unknown>;
+      const bullets = Array.isArray(item.bullets) ? item.bullets : [];
+      for (const rawBullet of bullets) {
+        const text = String(rawBullet ?? "").replace(/^[-•*]\s*/, "").trim();
+        if (text.length < 6) continue;
+        (isEducation ? fallback : preferred).push(text);
+      }
+      const text = String(item.text ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      if (text.length >= 6) (isEducation ? fallback : preferred).push(text);
     }
-    try {
-      const host = new URL(url).hostname.replace(/^www\./, "");
-      const parts = host.split(".");
-      if (parts.length >= 2) return parts[parts.length - 2].toUpperCase();
-    } catch { /* ignore */ }
   }
-  const firstToken = text.trim().split(/[\s\-·|/：:，,]+/).find((s) => s.length >= 2 && s.length <= 14 && !/^https?:/i.test(s));
-  return firstToken || "待确认公司";
-}
-
-function detectTitle(text: string, company: string): string {
-  const clean = text.replace(/https?:\/\/\S+/g, " ").replace(/【[^】]*】/g, " ").trim();
-  const roleMatch = clean.match(/((?:AI|LLM|Agent|后端|前端|全栈|服务端|客户端|算法|数据|产品|研发|测试|运维|安全)[\u4e00-\u9fffA-Za-z0-9/\s-]{1,20}(?:实习生|实习|工程师|开发|研发|产品经理|管培生|专家))/i);
-  if (roleMatch) return roleMatch[1].trim().replace(/\s+/g, " ");
-  const withoutCompany = company !== "待确认公司" ? clean.replace(new RegExp(company.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"), "").trim() : clean;
-  const head = withoutCompany.split(/[·|\n。；;，,]/).map((s) => s.trim()).find((s) => s.length >= 3);
-  return head ? head.slice(0, 26) : "校招 / 实习目标岗位";
-}
-
-function detectCity(text: string): string {
-  for (const c of KNOWN_CITIES) {
-    if (text.toLowerCase().includes(c.toLowerCase())) return c;
+  const picked = [...preferred, ...fallback][0];
+  if (picked) return picked;
+  for (const line of String(doc.body ?? "").split(/\r?\n/)) {
+    const text = line.replace(/^[\s>*#\-•]+/, "").trim();
+    if (text.length >= 8 && !/^(教育|实习|项目|技能|荣誉|基本信息)/.test(text)) return text;
   }
-  return "城市待确认";
+  return "";
 }
 
 export async function runInstantZeroTokenTriage(
@@ -202,21 +178,12 @@ export async function runInstantZeroTokenTriage(
     { type: "STEP_STARTED", stepId: "parse", label: "零 Token 解析岗位与技能信号", detail: "纯本地规则提取公司、岗位、城市与官网来源", timestamp: ts() },
   ];
 
-  const company = detectCompany(rawText, url);
-  const title = detectTitle(rawText, company);
-  const city = detectCity(combined);
-  let isOfficial = false;
-  if (url) {
-    try { isOfficial = OFFICIAL_HOST_RE.test(new URL(url).hostname); } catch { isOfficial = false; }
-  }
-  const extractedSkills = SKILL_PATTERNS.filter(([re]) => re.test(combined)).map(([, name]) => name);
+  const company = detectCompanySmart(rawText, url);
+  const title = detectTitleSmart(rawText, company);
+  const city = detectCityFromText(rawText);
+  const extractedSkills = extractSkillSignals(combined);
 
-  events.push({
-    type: "TOOL_CALL_START",
-    toolCallId: "tc-parse",
-    toolName: "zero_token_jd_extract",
-    timestamp: ts(),
-  });
+  events.push({ type: "TOOL_CALL_START", toolCallId: "tc-parse", toolName: "zero_token_jd_extract", timestamp: ts() });
   events.push({
     type: "TOOL_CALL_RESULT",
     toolCallId: "tc-parse",
@@ -228,137 +195,116 @@ export async function runInstantZeroTokenTriage(
   events.push({ type: "TOOL_CALL_END", toolCallId: "tc-parse", timestamp: ts() });
   events.push({ type: "STEP_FINISHED", stepId: "parse", label: "零 Token 解析岗位与技能信号", elapsedMs: Math.max(1, Date.now() - t0), timestamp: ts() });
 
-  // Step 2: Cross-check existing local Vault (Profile + Confirmed Memories + Jobs + Active Goal)
   events.push({ type: "STEP_STARTED", stepId: "match", label: "对照本机档案与历史去重", detail: "永不静默淘汰模糊岗位", timestamp: ts() });
 
-  const [profiles, memories, jobs, activeGoal] = await Promise.all([
+  const [profiles, memories, jobs, docs, activeGoal] = await Promise.all([
     store.all("profile"),
     store.all("memory"),
     store.all("job"),
+    store.all("doc"),
     getActiveCareerGoal(store).catch(() => null),
   ]);
 
   const profile = profiles[0] ?? null;
-  const confirmedMemories = memories.filter((m) => m.confirmed !== false);
-  const profileHaystack = [
-    profile?.target,
-    profile?.city,
-    profile?.about,
-    profile?.major,
-    activeGoal?.title,
-    ...confirmedMemories.map((m) => `${String(m.title ?? "")} ${String(m.body ?? "")}`),
-  ].filter(Boolean).join(" ").toLowerCase();
+  const today = ctx?.today ?? todayIso();
+  const savedRules = readScreeningRulesFromProfile(profile);
+  const confirmedNonPref = memories.filter((m) => m.confirmed !== false && m.kind !== "preference");
+  const experienceMemories = confirmedNonPref.filter((m) => m.kind === "experience" || m.kind === "project");
+  const excludedTerms = extractExcludedTerms(memories, savedRules);
+  const context = buildTriageContext({
+    goal: activeGoal,
+    profile,
+    memories,
+    rules: savedRules,
+    today,
+  });
+  const signalLevel = context.signalLevel;
+  const isOfficial = isOfficialCareerUrl(url);
+  const cityValue = city === "城市待确认" ? "" : city;
+  const duplicateJobId = findDuplicateJobId({ url, company, title, city: cityValue }, jobs);
+  const richColdStart = signalLevel === "none" && isOfficial && extractedSkills.length >= 3;
 
-  let score = 62;
-  const matchedSignals: string[] = [];
-  const riskFlags: string[] = [];
-
-  if (extractedSkills.length > 0) {
-    const hits = extractedSkills.filter((sk) => profileHaystack.includes(sk.toLowerCase()) || sk === "AI Agent" || sk === "Go" || sk === "Python");
-    if (profileHaystack.length > 10) {
-      const realHits = extractedSkills.filter((sk) => profileHaystack.includes(sk.toLowerCase()));
-      if (realHits.length > 0) {
-        score += Math.min(20, realHits.length * 7);
-        matchedSignals.push(`命中档案技能：${realHits.slice(0, 3).join(" / ")}`);
-      }
-    } else if (hits.length > 0) {
-      score += Math.min(18, extractedSkills.length * 5);
-      matchedSignals.push(`核心技术栈：${extractedSkills.slice(0, 3).join(" / ")}`);
-    }
-  }
-
-  if (city !== "城市待确认") {
-    if (profile?.city && String(profile.city).includes(city)) {
-      score += 8;
-      matchedSignals.push(`目标城市吻合（${city}）`);
-    } else {
-      score += 4;
-      matchedSignals.push(`工作地点：${city}`);
-    }
-  }
-  if (/实习|校招|应届|202[6-8]届|intern|campus/i.test(combined)) {
-    score += 7;
-    matchedSignals.push("校招 / 实习通道明确");
-  }
-  if (isOfficial) {
-    score += 5;
-    matchedSignals.push("官方招聘直投来源");
-  }
-
-  // Risk & duplicate detection
-  let duplicateJobId: number | null = null;
-  const sig = `${company}::${title}`.toLowerCase().replace(/\s+/g, "");
-  for (const j of jobs) {
-    const jsig = `${String(j.company ?? "")}::${String(j.title ?? "")}`.toLowerCase().replace(/\s+/g, "");
-    if ((url && j.url && String(j.url).trim() === url) || (sig && jsig === sig)) {
-      duplicateJobId = j.id;
-      riskFlags.push(`与已有岗位 #${j.id} 重复`);
-      score -= 12;
-      break;
-    }
-  }
-  if (EXPIRED_RE.test(combined)) {
-    riskFlags.push("检测到岗位已关闭/截止信号");
-    score -= 35;
-  }
-  if (OUTSOURCE_RE.test(combined)) {
-    riskFlags.push("疑似外包/驻场岗位（默认标红提示）");
-    score -= 22;
-  }
-  if (SENIOR_RE.test(combined)) {
-    riskFlags.push("要求 5 年+ 社招资深经验，与校招/实习可能错配");
-    score -= 18;
-  }
-  if (rawText.length < 18 && !url) {
-    riskFlags.push("JD 文本较短，已自动保护性归入「待确认」绝不误删");
-  }
-
-  score = Math.max(18, Math.min(96, Math.round(score)));
-  let bucket: InstantTriageResult["bucket"] = "worth_eval";
-  let bucketLabel = "值得深评";
-  let confidence: InstantTriageResult["confidence"] = "medium";
-
-  if (rawText.length < 18 && !url) {
-    bucket = "uncertain";
-    bucketLabel = "待确认（不静默淘汰）";
-    confidence = "low";
-  } else if (score >= 80 && riskFlags.length === 0) {
-    bucket = "focus_today";
-    bucketLabel = "今日精修优先";
-    confidence = "high";
-  } else if (score < 55 || EXPIRED_RE.test(combined)) {
-    bucket = "low_priority";
-    bucketLabel = "低优先 / 谨慎投递";
-    confidence = "high";
-  }
+  // 与批量 triage 共用同一套 scoreAndBucketJob 打分、硬规则、岗位族守卫与分桶。
+  // 唯一保留的差异是 ag-ui-recap 的冷启动 signal_level==="none" 富 JD 分支（rich_cold_start）。
+  const evaluation = scoreAndBucketJob({
+    company,
+    title,
+    city: cityValue,
+    jd: rawText,
+    url,
+    duplicate_of_job_id: duplicateJobId,
+    rich_cold_start: richColdStart,
+  }, context);
+  const score = evaluation.score;
+  const reviewReasons = evaluation.review_reasons;
+  const matchedSignals = evaluation.matched_signals;
+  const riskFlags = evaluation.risk_flags;
+  const bucketState: {
+    bucket: InstantTriageResult["bucket"];
+    triage_score: number;
+    review_reasons: TriageReviewReason[];
+    confidence: "high" | "medium" | "low";
+  } = {
+    bucket: evaluation.bucket,
+    triage_score: score,
+    review_reasons: reviewReasons,
+    confidence: evaluation.confidence,
+  };
+  applyFocusTodayBucket(bucketState);
+  const bucket = bucketState.bucket;
+  const confidence = bucketState.confidence;
+  const bucketLabel = bucket === "focus_today"
+    ? "今日精修优先"
+    : bucket === "low_priority"
+      ? (duplicateJobId !== null ? "低优先 / 重复岗位" : evaluation.expired ? "低优先 / 已失效" : "低优先 / 谨慎投递")
+      : bucket === "worth_eval"
+        ? "值得深评"
+        : "待确认（信息待补全）";
 
   if (matchedSignals.length === 0) {
     matchedSignals.push("已提取基础岗位结构，导入 PDF 简历后可精准对齐每条真实经历");
   }
 
   const topSkills = extractedSkills.length ? extractedSkills.slice(0, 3) : ["工程落地", "问题排查", "跨团队协作"];
-  const firstEvidence = confirmedMemories[0];
-  const evidenceBadge = firstEvidence ? `出处：已确认档案记忆 #${firstEvidence.id}` : "事实门控：仅改写你确认的经历，绝不虚构数字";
+  const firstEvidence = experienceMemories[0] ?? null;
+  const masterResumeDoc = docs
+    .filter((doc) => doc.kind === "resume" && doc.job_id == null)
+    .sort((a, b) => b.id - a.id)[0] ?? null;
+  const masterResumeBullet = firstResumeBullet(masterResumeDoc);
+  const evidenceBadge = firstEvidence
+    ? `出处：已确认${firstEvidence.kind === "project" ? "项目" : "经历"} #${firstEvidence.id}`
+    : masterResumeDoc && masterResumeBullet
+      ? `出处：主简历 #${masterResumeDoc.id}`
+      : "事实门控：仅改写你确认的项目/实习经历，绝不虚构数字";
+  const rawEvidenceBody = firstEvidence
+    ? (String(firstEvidence.body ?? "").trim() || String(firstEvidence.title ?? "").trim())
+    : masterResumeBullet;
+  const beforeLine = rawEvidenceBody
+    ? rawEvidenceBody.slice(0, 96)
+    : "待导入你的真实项目或实习经历（不生成占位模板句）";
   const roleDeltaPreview = {
     common_ground: topSkills.slice(0, 2).map((s) => `扎实掌握 ${s} 并在真实项目里闭环交付`),
     senior_plus_one: [
       `+1 标尺：不仅写“做过 ${topSkills[0]}”，需说清架构取舍与可量化指标（延迟/吞吐/准确率）`,
       "面试深挖高频：边界故障兜底、评测基准与真实业务收益",
     ],
-    evidence_gap: confirmedMemories.length
-      ? `你的本机档案已有 ${confirmedMemories.length} 条已确认证据；针对「${topSkills[0]}」可一键生成原汤定制简历 Diff。`
-      : "尚未导入个人简历：拖入 PDF 后即可自动对齐你的真实项目数字，零编造生成简历 Diff。",
+    evidence_gap: experienceMemories.length
+      ? `你的本机档案已有 ${experienceMemories.length} 条已确认项目/实习证据；针对「${topSkills[0]}」可一键生成原汤定制简历 Diff。`
+      : masterResumeBullet
+        ? `已从本机主简历读取真实经历要点；针对「${topSkills[0]}」可一键生成原汤定制简历 Diff。`
+        : "尚未导入项目/实习经历：拖入 PDF 后即可自动对齐你的真实数字，零编造生成简历 Diff。",
   };
   const resumeDiffPreview = {
-    before_line: `参与 ${topSkills[0]} 相关模块开发，完成了日常功能需求。`,
+    before_line: beforeLine,
     after_line: firstEvidence
-      ? `围绕「${title}」核心诉求重构 ${String(firstEvidence.title ?? topSkills[0])}：突出真实量化结果与 ${topSkills.slice(0, 2).join(" / ")} 工程闭环。`
+      ? `围绕「${title}」核心诉求重构「${String(firstEvidence.title ?? topSkills[0]).slice(0, 36)}」：突出真实量化结果与 ${topSkills.slice(0, 2).join(" / ")} 工程闭环。`
       : `围绕「${title}」提炼 ${topSkills.slice(0, 2).join(" / ")} 核心贡献（待补充你的真实量化指标，不自动编造数字）。`,
     evidence_badge: evidenceBadge,
   };
 
   let savedJobId: number | null = null;
   if (input.save && ctx && !duplicateJobId) {
+    const safeTags = extractedSkills.filter((tag) => !excludedTerms.some((bad) => matchesExcludedTermNonNegated(tag, bad)));
     const saved = await saveRecord(
       store,
       {
@@ -370,10 +316,12 @@ export async function runInstantZeroTokenTriage(
           status: "saved",
           url,
           jd: rawText,
-          score,
+          triage_score: score,
+          triage_bucket: bucket,
           reasons: matchedSignals.slice(0, 3),
-          tags: extractedSkills.slice(0, 4),
-          auto_tags: ["0-Token初筛", ...extractedSkills.slice(0, 2)],
+          tags: safeTags.slice(0, 4),
+          auto_tags: ["0-Token初筛", ...safeTags.slice(0, 2)],
+          ...(evaluation.expired ? { lead_status: "stale", lead_evidence: [evaluation.expiry_evidence || "JD 标注已失效/已招满"] } : {}),
         },
       },
       ctx,
@@ -381,7 +329,7 @@ export async function runInstantZeroTokenTriage(
     savedJobId = saved.record.id;
     events.push({
       type: "STATE_DELTA",
-      delta: [{ op: "add", path: `/jobs/${savedJobId}`, value: { id: savedJobId, company, title, score, status: "saved" } }],
+      delta: [{ op: "add", path: `/jobs/${savedJobId}`, value: { id: savedJobId, company, title, triage_score: score, status: "saved" } }],
       timestamp: ts(),
     });
   }
@@ -394,30 +342,17 @@ export async function runInstantZeroTokenTriage(
     surfaceId: `instant-triage-${runId}`,
     rootId: "root",
     components: [
-      { id: "root", type: "Card", props: { title: `${company} · ${title}`, subtitle: `${city} · ${bucketLabel}`, tone: bucket === "focus_today" ? "butter" : "sky" }, children: ["score", "signals", "diff"] },
+      { id: "root", type: "Card", props: { title: `${company} · ${title}`, subtitle: `${city} · ${bucketLabel}`, tone: bucket === "focus_today" ? "butter" : bucket === "low_priority" ? "rose" : "sky" }, children: ["score", "signals", "diff"] },
       { id: "score", type: "Metric", props: { label: "0-Token 初筛分", value: score, unit: "分", tokensUsed: 0, elapsedMs } },
       { id: "signals", type: "EvidenceChip", props: { matched: matchedSignals, risks: riskFlags, skills: extractedSkills } },
       { id: "diff", type: "DiffLine", props: { before: resumeDiffPreview.before_line, after: resumeDiffPreview.after_line, badge: resumeDiffPreview.evidence_badge } },
     ],
-    dataModel: { company, title, city, score, bucket, bucketLabel, extractedSkills, matchedSignals, riskFlags, savedJobId },
+    dataModel: { company, title, city, score, bucket, bucketLabel, signalLevel, extractedSkills, matchedSignals, riskFlags, savedJobId },
   };
 
   events.push({ type: "A2UI_SURFACE_UPDATE", surface, timestamp: ts() });
-  events.push({
-    type: "KV_TELEMETRY",
-    prefixHitRate: 1,
-    tokensSaved: 2400,
-    effectiveCostMultiplier: 0,
-    recapHandles: 0,
-    timestamp: ts(),
-  });
-  events.push({
-    type: "RUN_FINISHED",
-    runId,
-    summary: `0 Token 完成初筛：${company} · ${title}（${score} 分 · ${bucketLabel}）`,
-    elapsedMs,
-    timestamp: ts(),
-  });
+  events.push({ type: "KV_TELEMETRY", prefixHitRate: 1, tokensSaved: 2400, effectiveCostMultiplier: 0, recapHandles: 0, timestamp: ts() });
+  events.push({ type: "RUN_FINISHED", runId, summary: `0 Token 完成初筛：${company} · ${title}（${score} 分 · ${bucketLabel}）`, elapsedMs, timestamp: ts() });
 
   return {
     company,
@@ -429,11 +364,17 @@ export async function runInstantZeroTokenTriage(
     bucket,
     bucket_label: bucketLabel,
     confidence,
+    signal_level: signalLevel,
+    hint: signalLevel === "none" ? "已按 JD 信号秒测，建档后可对照个人经历精准打分" : null,
     tokens_used: 0,
     elapsed_ms: elapsedMs,
     extracted_skills: extractedSkills,
     matched_signals: matchedSignals,
     risk_flags: riskFlags,
+    review_reasons: reviewReasons,
+    expired: evaluation.expired,
+    salary_parsed: evaluation.salary_parsed,
+    schedule_signal: evaluation.schedule_signal,
     role_delta_preview: roleDeltaPreview,
     resume_diff_preview: resumeDiffPreview,
     duplicate_job_id: duplicateJobId,
@@ -652,8 +593,8 @@ export async function seedSampleCareerWorkspace(
   // Upcoming calendar events (lights up 7-day calendar strip + HomeActionDeck urgent card!)
   await saveRecord(store, {
     type: "event",
-    job_id: jobAnt.record.id,
     data: {
+      job_id: jobAnt.record.id,
       title: "蚂蚁集团 AI 应用在线笔试",
       kind: "test",
       at: `${shiftIsoDate(today, 2)}T19:00:00`,
@@ -665,8 +606,8 @@ export async function seedSampleCareerWorkspace(
 
   await saveRecord(store, {
     type: "event",
-    job_id: jobMihoyo.record.id,
     data: {
+      job_id: jobMihoyo.record.id,
       title: "米哈游 AI 生态岗精修简历投递截止",
       kind: "deadline",
       at: `${shiftIsoDate(today, 4)}T23:59:00`,

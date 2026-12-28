@@ -9,7 +9,7 @@ vi.mock("@/lib/core", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/core")>();
   return {
     ...real,
-    write: vi.fn(async (name: string, args: Record<string, unknown>) => { calls.write.push([name, args]); return { record: { id: 1 } }; }),
+    write: vi.fn(async (name: string, args: Record<string, unknown>) => { calls.write.push([name, args]); return { record: { id: 1 }, warning: "这个链接之前存过，已合并到原记录" }; }),
     tool: vi.fn(async (name: string, args: Record<string, unknown>) => {
       calls.tool.push([name, args]);
       return {
@@ -138,15 +138,38 @@ describe("添加框的线索字段", () => {
       .toEqual({ verification: "official", verification_evidence: { url: "https://careers.invalid/1", excerpt: "招聘中" } });
   });
 
-  it("添加框有来源链接、发现时间、核验级别、演示种子，提交时一起传给 add_job，并显示 warning", async () => {
+  it("添加框默认折叠来源与核验选项；展开后填写并提交，载荷不变且显示 warning", async () => {
     render(<AddJob />);
+    expect(screen.queryByLabelText("来源链接")).toBeNull();
+    expect(screen.queryByRole("switch", { name: "演示种子" })).toBeNull();
     fireEvent.change(screen.getByLabelText("岗位链接或 JD"), { target: { value: "某测试公司 产品实习生\n任职要求：\n1. 写 PRD" } });
+    fireEvent.click(screen.getByRole("button", { name: /来源与核验选项（可选）/ }));
+    expect(screen.getByLabelText("来源链接")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("来源链接"), { target: { value: "https://demo-seed.offeru.invalid/x" } });
     fireEvent.change(screen.getByLabelText("发现时间"), { target: { value: "2026-12-09T10:00" } });
     fireEvent.click(screen.getByRole("switch", { name: "演示种子" }));
     expect(screen.getByLabelText("核验级别")).toBeTruthy();
     fireEvent.click(screen.getByText("添加"));
     await waitFor(() => expect(calls.write[0]?.[0]).toBe("add_job"));
-    expect(calls.write[0][1]).toMatchObject({ source_url: "https://demo-seed.offeru.invalid/x", discovered_at: "2026-12-09T10:00", verification: "unverified", demo: true });
+    expect(calls.write[0][1]).toEqual({
+      text: "某测试公司 产品实习生\n任职要求：\n1. 写 PRD",
+      source_url: "https://demo-seed.offeru.invalid/x",
+      discovered_at: "2026-12-09T10:00",
+      verification: "unverified",
+      demo: true,
+    });
+    expect((await screen.findByTestId("jobs-add-notice")).textContent).toContain("已合并到原记录");
+  });
+
+  it("添加框折叠时直接提交也带默认来源时间与未核验级别", async () => {
+    render(<AddJob />);
+    fireEvent.change(screen.getByLabelText("岗位链接或 JD"), { target: { value: "某测试公司 产品实习生" } });
+    fireEvent.click(screen.getByText("添加"));
+    await waitFor(() => expect(calls.write[0]?.[0]).toBe("add_job"));
+    expect(calls.write[0][1]).toEqual({
+      text: "某测试公司 产品实习生",
+      discovered_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}/),
+      verification: "unverified",
+    });
   });
 });
