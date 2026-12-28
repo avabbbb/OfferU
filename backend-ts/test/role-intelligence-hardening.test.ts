@@ -385,4 +385,82 @@ describe("D05 grounding gate, extra_samples supplement & 14-day freshness helper
     expect(await latestFreshRoleIntelligence(fakeStore([badDoc]), 1, now)).toBeNull();
     expect(await latestFreshRoleIntelligence(fakeStore([freshDoc]), 1, Number.NaN)).toBeNull();
   });
+
+  it("strips non-http(s) URLs from samples, sources and citations while preserving valid https URLs", async () => {
+    const store = makeStore();
+    const target = (await saveRecord(store, {
+      type: "job",
+      data: {
+        company: "飞书",
+        title: "AI 产品经理",
+        status: "saved",
+        url: "javascript:alert(1)",
+        jd: "岗位职责：负责 AI Agent 编排、Eval 评测和工具链落地。",
+      },
+    }, CTX)).record;
+    await saveRecord(store, {
+      type: "job",
+      data: {
+        company: "星河",
+        title: "AI 产品经理",
+        status: "saved",
+        url: "data:text/html,<script>alert(1)</script>",
+        jd: "岗位职责：负责大模型应用产品设计与评测指标体系搭建，推动线上质量迭代与跨团队协作交付。",
+      },
+    }, CTX);
+    await saveRecord(store, {
+      type: "job",
+      data: {
+        company: "云端",
+        title: "高级 AI 产品经理",
+        status: "saved",
+        url: "https://jobs.example.com/safe-senior",
+        jd: "岗位职责：负责企业级 AI Agent 平台与自动化评测体系建设，推动大模型能力规模化落地。",
+      },
+    }, CTX);
+
+    const { engine } = fakeEngine(({ userPrompt }) => {
+      const dataId = userPrompt.match(/\[(S\d+)\][^\n]*星河/)?.[1] ?? "S2";
+      const safeId = userPrompt.match(/\[(S\d+)\][^\n]*云端/)?.[1] ?? "S3";
+      return JSON.stringify({
+        common_ground: [{ skill: "Agent 编排", evidence_note: "S1" }],
+        role_delta: [],
+        senior_benchmark: [],
+        evidence_gaps: [],
+        capability_matrix: [{
+          capability: "Agent 编排",
+          peer_frequency: "1/1",
+          senior_frequency: "1/1",
+          tier_signal: "common_ground",
+          citations: [
+            { sample_id: "S1", quote: "负责 AI Agent 编排、Eval 评测和工具链落地" },
+            { sample_id: dataId, quote: "负责大模型应用产品设计与评测指标体系搭建" },
+            { sample_id: safeId, quote: "负责企业级 AI Agent 平台与自动化评测体系建设" },
+          ],
+        }],
+      });
+    });
+    const out = await runRoleIntelligence(store, target.id, engine, CTX, { search: null, fetch: null });
+    const samples = out.spec.samples ?? [];
+    const sTarget = samples.find((s) => s.kind === "target_jd");
+    const sData = samples.find((s) => s.label.includes("星河"));
+    const sSafe = samples.find((s) => s.label.includes("云端"));
+    expect(sTarget?.url).toBeUndefined();
+    expect(sData).toBeDefined();
+    expect(sData?.url).toBeUndefined();
+    expect(sData?.source_verified).toBe(false);
+    expect(sSafe?.url).toBe("https://jobs.example.com/safe-senior");
+    for (const src of out.spec.sources) {
+      if (src.url) expect(src.url).toMatch(/^https?:\/\//i);
+    }
+    const cites = out.spec.capability_matrix?.[0]?.citations ?? [];
+    const cTarget = cites.find((c) => c.sample_id === sTarget?.sample_id);
+    const cData = cites.find((c) => c.sample_id === sData?.sample_id);
+    const cSafe = cites.find((c) => c.sample_id === sSafe?.sample_id);
+    expect(cTarget).toBeDefined();
+    expect(cTarget?.url).toBeUndefined();
+    expect(cData).toBeDefined();
+    expect(cData?.url).toBeUndefined();
+    expect(cSafe?.url).toBe("https://jobs.example.com/safe-senior");
+  });
 });

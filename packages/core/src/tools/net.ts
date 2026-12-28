@@ -173,7 +173,11 @@ export async function fetchPage(fetcher: HttpFetch | undefined, url: string, opt
         await discardResponse(response);
         if (!location) throw new CoreError(`抓取失败：HTTP ${response.status}`);
         if (hop === 3) throw new CoreError("抓取失败：跳转次数过多");
-        currentUrl = new URL(location, currentUrl).toString();
+        try {
+          currentUrl = new URL(location, currentUrl).toString();
+        } catch {
+          throw new CoreError("抓取失败：跳转地址无效", "invalid");
+        }
         continue;
       }
       break;

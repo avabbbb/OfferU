@@ -5,9 +5,18 @@
 // settle instead of 12s networkidle, bounded by pool concurrency (max 2) and caller signal.
 
 import { lookup } from "node:dns/promises";
-import { isPublicHttpUrl, normalizeHttpHost, type SpaRenderer } from "@offeru/core";
+import {
+  hostIn,
+  isPublicHttpUrl,
+  normalizeHttpHost,
+  PASTE_ONLY_DOMAINS,
+  RESTRICTED_DOMAINS,
+  type SpaRenderer,
+} from "@offeru/core";
 
 import { sharedBrowserPool, type BrowserPool, type PoolPage, type PoolRoute } from "./acquisition/browser/pool";
+
+type ResolveHostFn = (hostname: string) => Promise<Array<{ address: string }>>;
 
 export interface CompanionSpaRendererOptions {
   /** Injectable pool for tests (defaults to sharedBrowserPool()). */
@@ -69,7 +78,23 @@ function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-async function installRouteGuard(page: PoolPage, targetUrl: string, testHosts: ReadonlySet<string>): Promise<boolean> {
+async function resolveHostIsPublic(host: string, resolveHost: ResolveHostFn, signal: AbortSignal): Promise<boolean> {
+  try {
+    const addresses = await raceAbort(resolveHost(host), signal);
+    if (!Array.isArray(addresses) || addresses.length === 0) return false;
+    return addresses.every((entry) => !isPrivateResolvedIp(String(entry?.address ?? "")));
+  } catch {
+    return false;
+  }
+}
+
+async function installRouteGuard(
+  page: PoolPage,
+  targetUrl: string,
+  testHosts: ReadonlySet<string>,
+  resolveHost: ResolveHostFn,
+  signal: AbortSignal,
+): Promise<boolean> {
   if (typeof page.route !== "function") return false;
   let target: URL;
   try {
@@ -77,6 +102,11 @@ async function installRouteGuard(page: PoolPage, targetUrl: string, testHosts: R
   } catch {
     return false;
   }
+  const targetHost = normalizeHttpHost(target.hostname);
+  if (!targetHost) return false;
+  // Pre-seed only the initial target host (already DNS-verified or explicitly allowed in tests).
+  // Every other hostname (redirects and subresources) must pass fail-closed DNS resolution.
+  const dnsAllowedCache = new Map<string, Promise<boolean>>([[targetHost, Promise.resolve(true)]]);
   let mainAllowed = false;
   try {
     // MUST be awaited before goto: a rejected/failed registration fails closed (never navigate blind).
@@ -87,7 +117,11 @@ async function installRouteGuard(page: PoolPage, targetUrl: string, testHosts: R
         const parsed = new URL(requestUrl);
         const resourceType = String(request.resourceType?.() ?? "");
         if (BLOCKED_RESOURCE_TYPES.has(resourceType)) {
-          await route.abort();
+          await route.abort("blockedbyclient");
+          return;
+        }
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          await route.abort("blockedbyclient");
           return;
         }
         const isMainNavigation = Boolean(request.isNavigationRequest?.()) && !mainAllowed && parsed.origin === target.origin;
@@ -96,29 +130,45 @@ async function installRouteGuard(page: PoolPage, targetUrl: string, testHosts: R
           await route.continue();
           return;
         }
-        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-          await route.abort();
+        if (parsed.username || parsed.password) {
+          await route.abort("blockedbyclient");
           return;
         }
-        // Subresource hostnames are checked against literal private ranges here; the main document
-        // hostname also passed a pre-navigation dns.lookup(..., { all: true }) public-IP check.
         const host = normalizeHttpHost(parsed.hostname);
+        if (!host) {
+          await route.abort("blockedbyclient");
+          return;
+        }
         if (isLiteralPrivateHost(host)) {
           // Explicit test-harness exception: same-origin resources of an allowHostsForTest host.
           if (testHosts.has(host) && parsed.origin === target.origin) {
             await route.continue();
             return;
           }
-          await route.abort();
+          await route.abort("blockedbyclient");
           return;
         }
         if (!isPublicHttpUrl(requestUrl)) {
-          await route.abort();
+          await route.abort("blockedbyclient");
+          return;
+        }
+        if (request.isNavigationRequest?.() && (hostIn(host, RESTRICTED_DOMAINS) || hostIn(host, PASTE_ONLY_DOMAINS))) {
+          await route.abort("blockedbyclient");
+          return;
+        }
+        let pending = dnsAllowedCache.get(host);
+        if (!pending) {
+          pending = resolveHostIsPublic(host, resolveHost, signal);
+          dnsAllowedCache.set(host, pending);
+        }
+        const allowed = await pending;
+        if (!allowed || signal.aborted) {
+          await route.abort("blockedbyclient");
           return;
         }
         await route.continue();
       } catch {
-        await route.abort().catch(() => undefined);
+        await route.abort("blockedbyclient").catch(() => undefined);
       }
     });
     return true;
@@ -167,7 +217,7 @@ export function createCompanionSpaRenderer(options: CompanionSpaRendererOptions 
     if (signal.aborted) return null;
     try {
       return await pool.withPage(async (page) => {
-        const guarded = await installRouteGuard(page, parsed.toString(), testHosts);
+        const guarded = await installRouteGuard(page, parsed.toString(), testHosts, resolveHost, signal);
         if (!guarded) return null;
         await raceAbort(page.goto(parsed.toString(), {
           waitUntil: "domcontentloaded",

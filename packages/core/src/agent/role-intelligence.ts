@@ -347,6 +347,18 @@ export function classifyBenchmarkTier(title: string, text: string, hint: RoleBen
   return hint === "target" ? "peer" : hint;
 }
 
+function safeHttpUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function isRestrictedUrl(rawUrl: string): boolean {
   try {
     const host = new URL(rawUrl).hostname.toLowerCase().replace(/\.$/, "");
@@ -644,7 +656,7 @@ export async function runRoleIntelligence(
       label: `目标岗位 #${job.id} ${label(job)}`,
       kind: "target_jd",
       tierHint: "target",
-      url: typeof job.url === "string" ? job.url : undefined,
+      url: safeHttpUrl(job.url),
       date: job.updated_at.slice(0, 10),
       targetTitle,
       targetJd,
@@ -728,12 +740,12 @@ export async function runRoleIntelligence(
       label: `本地对照岗位 #${p.id} ${label(p)}`,
       kind: "local_peer_jd",
       tierHint: "peer",
-      url: typeof p.url === "string" ? p.url : undefined,
+      url: safeHttpUrl(p.url),
       date: p.updated_at.slice(0, 10),
       targetTitle,
       targetJd,
       text: pJd,
-      sourceVerified: Boolean(p.url),
+      sourceVerified: Boolean(safeHttpUrl(p.url)),
       fetchedFullPage: true,
     }));
   }
@@ -869,7 +881,7 @@ export async function runRoleIntelligence(
 
       // Round 2 dedicated 3-URL backfill when full-JD or senior coverage is insufficient.
       const round1Check = computeSampleQuality(samples, { webSearchUsed, backfillRounds: 0 });
-      if (!shouldStop() && (round1Check.quality.valid_full_jd_count < 2 || (round1Check.quality.plus1_count + round1Check.quality.plus2_count) === 0)) {
+      if (!shouldStop() && !overall.signal.aborted && (round1Check.quality.valid_full_jd_count < 2 || (round1Check.quality.plus1_count + round1Check.quality.plus2_count) === 0)) {
         backfillRounds = 1;
         const backfillQueries: Array<{ q: string; tierHint: RoleBenchmarkTier }> = [
           { q: `"${coreRole}" 字节 OR 腾讯 OR 阿里 OR 美团 招聘 岗位职责`, tierHint: "peer" },
@@ -918,7 +930,7 @@ export async function runRoleIntelligence(
   const sources: RoleIntelligenceSpec["sources"] = validSamples.map((s) => ({
     label: s.label,
     kind: s.kind === "public_search_snippet" ? "public_search" : s.kind,
-    url: s.url,
+    url: safeHttpUrl(s.url),
     date: s.date,
     tier: s.tier,
     full_jd_fetched: s.full_jd_fetched,
@@ -1002,10 +1014,11 @@ export async function runRoleIntelligence(
       const quote = String(cit.quote ?? "").trim().slice(0, 180);
       if (!quote || !quoteSupportedByExcerpt(quote, matched.excerpt)) continue;
       const isTarget = matched.kind === "target_jd";
+      const safeUrl = safeHttpUrl(matched.url);
       out.push({
         sample_id: matched.sample_id,
         label: matched.label,
-        ...(matched.url ? { url: matched.url } : {}),
+        ...(safeUrl ? { url: safeUrl } : {}),
         quote,
         ...(isTarget ? { is_target_jd: true } : {}),
       });

@@ -5,9 +5,22 @@ import { useMemo, useState } from "react";
 import useSWR from "swr";
 import { ExternalLink, RefreshCw, Target } from "lucide-react";
 
+import { ExternalUrlLink } from "@/components/ExternalUrlLink";
 import { Button, Drawer, Pill, Textarea } from "@/components/ui";
 import { careerOsApi, type RoleIntelligenceSpecView } from "@/lib/api";
 import { refreshAll, type Doc, type Job } from "@/lib/core";
+
+function safeHttpUrl(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Partition research docs: Role Intelligence docs vs plain company research (zero double-render). */
 export function splitResearchDocs(docs: Doc[]): { riDocs: Doc[]; companyResearch: Doc[] } {
@@ -179,21 +192,23 @@ export function RoleIntelligencePanel({ job, docs, onChanged }: { job: Job; docs
                       同级 {row.peer_frequency} · 高阶 {row.senior_frequency}
                     </span>
                   </p>
-                  {row.citations.map((cite, citeIndex) => (
-                    <div key={citeIndex} className="space-y-0.5">
-                      {cite.url ? (
-                        <a href={cite.url} target="_blank" rel="noreferrer" className="jb-text">
-                          <ExternalLink size={12} aria-hidden="true" />
-                          {cite.is_target_jd ? "目标 JD 原文" : `样本 ${cite.sample_id} 原话`}
-                        </a>
-                      ) : (
-                        <span className="text-[var(--ou-text-tertiary)]">
-                          {cite.is_target_jd ? "目标 JD 原文" : `样本 ${cite.sample_id} 原话`}
-                        </span>
-                      )}
-                      <blockquote className="jb-paper m-0 p-1 text-[var(--ou-text-secondary)]">「{cite.quote}」</blockquote>
-                    </div>
-                  ))}
+                  {row.citations.map((cite, citeIndex) => {
+                    const safeUrl = safeHttpUrl(cite.url);
+                    const citeLabel = cite.is_target_jd ? "目标 JD 原文" : `样本 ${cite.sample_id} 原话`;
+                    return (
+                      <div key={citeIndex} className="space-y-0.5">
+                        {safeUrl ? (
+                          <ExternalUrlLink href={safeUrl} className="jb-text">
+                            <ExternalLink size={12} aria-hidden="true" />
+                            {citeLabel}
+                          </ExternalUrlLink>
+                        ) : (
+                          <span className="text-[var(--ou-text-tertiary)]">{citeLabel}</span>
+                        )}
+                        <blockquote className="jb-paper m-0 p-1 text-[var(--ou-text-secondary)]">「{cite.quote}」</blockquote>
+                      </div>
+                    );
+                  })}
                 </div>
               ))}
             </div>

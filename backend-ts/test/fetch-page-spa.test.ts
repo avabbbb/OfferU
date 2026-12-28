@@ -206,6 +206,13 @@ describe("D02 fetchPage SSR clean path, SPA fallback and SSRF hardening", () => 
     });
     await expect(fetchPage(loopFetch as unknown as HttpFetch, "https://jobs.example.com/start")).rejects.toThrow("跳转次数过多");
     expect(loopFetch).toHaveBeenCalledTimes(4);
+
+    // Malformed redirect Location throws invalid CoreError without triggering SPA fallback.
+    const malformedSpa = vi.fn(async () => "<html>bad</html>");
+    const malformedFetch = vi.fn(async () => new Response(null, { status: 302, headers: { Location: "http://[invalid" } }));
+    await expect(fetchPage(malformedFetch as unknown as HttpFetch, "https://jobs.example.com/bad-redir", { spaRender: malformedSpa as SpaRenderer }))
+      .rejects.toMatchObject({ code: "invalid", message: expect.stringContaining("跳转地址无效") });
+    expect(malformedSpa).not.toHaveBeenCalled();
   });
 });
 
@@ -448,5 +455,77 @@ describe("D02 companion spa-fetcher DNS check + route guard + domcontentloaded s
     const mcp = fakeRoute("http://127.0.0.1:8766/mcp", "fetch", false);
     await handlers[0](mcp.route);
     expect(mcp.state.aborted).toBe(true);
+  });
+
+  it("DNS-checks non-literal redirects and subresources fail-closed, blocks restricted navigations, and caches public hosts", async () => {
+    const handlers: PoolRouteHandler[] = [];
+    const fakePage: PoolPage = {
+      async goto() { return null; },
+      async evaluate(fn) {
+        const source = String(fn);
+        if (source.includes("outerHTML")) return "<html><body><main>rendered</main></body></html>" as never;
+        return 300 as never;
+      },
+      route(_pattern, handler) { handlers.push(handler); },
+      async close() {},
+    };
+    const pool = fakePool(fakePage);
+    const dnsCalls: string[] = [];
+    const resolveHost = vi.fn(async (hostname: string) => {
+      dnsCalls.push(hostname);
+      if (hostname === "jobs.example.com") return [{ address: "93.184.216.34" }];
+      if (hostname === "127.0.0.1.nip.io") return [{ address: "127.0.0.1" }];
+      if (hostname === "loopback.attacker.example") return [{ address: "127.0.0.1" }];
+      if (hostname === "metadata.attacker.example") return [{ address: "169.254.169.254" }];
+      if (hostname === "ipv4mapped.attacker.example") return [{ address: "::ffff:127.0.0.1" }];
+      if (hostname === "mixed.attacker.example") return [{ address: "93.184.216.34" }, { address: "10.0.0.5" }];
+      if (hostname === "empty.attacker.example") return [];
+      if (hostname === "nxdomain.attacker.example") throw new Error("ENOTFOUND");
+      if (hostname === "cdn.public.example") return [{ address: "93.184.216.34" }];
+      return [];
+    });
+    const renderer = createCompanionSpaRenderer({ pool, timeoutMs: 3000, resolveHost });
+    const out = await renderer("https://jobs.example.com/jd");
+    expect(out).toBeTruthy();
+    expect(handlers).toHaveLength(1);
+    const guard = handlers[0];
+
+    // Main document allowed without redundant DNS lookup.
+    const main = fakeRoute("https://jobs.example.com/jd", "document", true);
+    await guard(main.route);
+    expect(main.state.continued).toBe(true);
+    expect(dnsCalls).toEqual(["jobs.example.com"]);
+
+    // Blocked subresource & navigation redirects via non-literal DNS aliases + DNS errors.
+    const blockedCases = [
+      { url: "http://127.0.0.1.nip.io:8766/mcp", type: "fetch", nav: false },
+      { url: "http://127.0.0.1.nip.io.:8766/mcp", type: "xhr", nav: false },
+      { url: "http://loopback.attacker.example:8766/api/pairing", type: "document", nav: true },
+      { url: "http://metadata.attacker.example/latest/meta-data/", type: "document", nav: true },
+      { url: "http://ipv4mapped.attacker.example/mcp", type: "fetch", nav: false },
+      { url: "http://mixed.attacker.example/mcp", type: "fetch", nav: false },
+      { url: "http://empty.attacker.example/a.js", type: "script", nav: false },
+      { url: "http://nxdomain.attacker.example/a.js", type: "script", nav: false },
+      // Restricted / paste-only navigation redirects blocked without even resolving DNS.
+      { url: "https://www.zhipin.com/job_detail/123", type: "document", nav: true },
+      { url: "https://www.linkedin.com./jobs/123", type: "document", nav: true },
+    ];
+    for (const item of blockedCases) {
+      const r = fakeRoute(item.url, item.type, item.nav);
+      await guard(r.route);
+      expect(r.state.aborted, `${item.url} (${item.type})`).toBe(true);
+      expect(r.state.continued, `${item.url} (${item.type})`).toBe(false);
+    }
+    expect(dnsCalls).not.toContain("www.zhipin.com");
+    expect(dnsCalls).not.toContain("www.linkedin.com");
+
+    // Positive control: external public subresource allowed & cached across concurrent calls.
+    const pub1 = fakeRoute("https://cdn.public.example/a.js", "script", false);
+    const pub2 = fakeRoute("https://cdn.public.example/b.js", "fetch", false);
+    await Promise.all([guard(pub1.route), guard(pub2.route)]);
+    expect(pub1.state.continued).toBe(true);
+    expect(pub2.state.continued).toBe(true);
+    expect(dnsCalls.filter((h) => h === "cdn.public.example")).toHaveLength(1);
+    expect(dnsCalls.filter((h) => h === "127.0.0.1.nip.io")).toHaveLength(1);
   });
 });

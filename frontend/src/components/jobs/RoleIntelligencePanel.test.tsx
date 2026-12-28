@@ -149,4 +149,33 @@ describe("RoleIntelligencePanel", () => {
     expect(titles.filter((t) => t === "岗位三维标尺")).toHaveLength(1);
     expect(titles.filter((t) => t === "公司调研")).toHaveLength(1);
   });
+
+  it("blocks javascript: and data: citation URLs while keeping valid https:// links as anchors", async () => {
+    autonomyMock.mockResolvedValue({ active_executor: { origin: "builtin_llm", name: "fake", model: "m" } } as never);
+    const unsafeSpec: RoleIntelligenceSpecView = {
+      ...riSpec,
+      capability_matrix: [{
+        capability: "SQL 与指标分析",
+        peer_frequency: "1/1",
+        senior_frequency: "0/0（无实证高阶样本）",
+        tier_signal: "common_ground",
+        citations: [
+          { sample_id: "S1", label: "目标岗位", url: "javascript:alert(1)", quote: "危险脚本引用", is_target_jd: true },
+          { sample_id: "S2", label: "恶意样本", url: "data:text/html,<script>alert(1)</script>", quote: "数据协议引用" },
+          { sample_id: "S3", label: "安全样本", url: "https://example.com/jd", quote: "安全链接引用" },
+        ],
+      }],
+    };
+    const unsafeDoc = { ...base, id: 33, kind: "research", title: "岗位情报对标", body: "", role_intelligence: unsafeSpec } as unknown as Doc;
+    const { container } = render(<MemoryRouter><RoleIntelligencePanel job={job} docs={[unsafeDoc]} /></MemoryRouter>);
+    await screen.findByTestId("role-intel-panel");
+    const anchors = [...container.querySelectorAll("a")];
+    expect(anchors).toHaveLength(1);
+    expect(anchors[0].getAttribute("href")).toBe("https://example.com/jd");
+    expect(anchors[0].textContent).toContain("样本 S3 原话");
+    expect(container.textContent).toContain("目标 JD 原文");
+    expect(container.textContent).toContain("样本 S2 原话");
+    expect(container.innerHTML).not.toContain("javascript:");
+    expect(container.innerHTML).not.toContain("data:text/html");
+  });
 });
