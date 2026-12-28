@@ -7,7 +7,7 @@ import { todayIso } from "@offeru/core";
 import { Button, Dialog, Field, Input, StatusLine, Switch, type IslandState } from "@/components/ui";
 import { dataExportApi, type DataExportSummary, type DataImportReport } from "@/lib/api";
 import { applyUiPrefs, collectUiPrefs, saveBlob } from "@/lib/dataExport";
-import { LOCAL_WEB } from "@/lib/local/mode";
+import { isLocalWebRuntime } from "@/lib/local/mode";
 import { safeClientErrorMessage } from "@/lib/safe-error";
 import { DisclosurePanel, SettingsGroup, SettingsItem } from "./SettingsLayout";
 
@@ -49,6 +49,7 @@ function PassphraseField({ value, onChange, label, hint, testId }: { value: stri
  * 「从导出恢复」 brings an export back (desktop: a folder path; web: the zip).
  */
 export function DataExportCard() {
+  const localWeb = isLocalWebRuntime();
   const switchId = useId();
   const [dir, setDir] = useState("");
   const [withSecrets, setWithSecrets] = useState(false);
@@ -60,15 +61,15 @@ export function DataExportCard() {
   const blocked = busy || (withSecrets && passphrase.length < MIN_PASSPHRASE);
 
   useEffect(() => {
-    if (LOCAL_WEB) return;
+    if (localWeb) return;
     dataExportApi.target().then((target) => setDir((current) => current || target.dir)).catch(() => undefined);
-  }, []);
+  }, [localWeb]);
 
   const run = async () => {
     const body = { passphrase: withSecrets ? passphrase : undefined, ui: collectUiPrefs() };
-    setStatus({ state: "busy", text: LOCAL_WEB ? "正在打包…" : "正在写入文件夹…" });
+    setStatus({ state: "busy", text: localWeb ? "正在打包…" : "正在写入文件夹…" });
     try {
-      if (LOCAL_WEB) {
+      if (localWeb) {
         const { blob, summary } = await dataExportApi.zip(body);
         saveBlob(blob, `OfferU-数据-${todayIso().replace(/-/g, "")}.zip`);
         setStatus({ state: "done", text: [`已下载 zip：${countText(summary.counts, summary.attachments)}`, secretsText(summary)].filter(Boolean).join("；") });
@@ -81,7 +82,7 @@ export function DataExportCard() {
       setPassphrase("");
       setWithSecrets(false);
     } catch (cause) {
-      setStatus({ state: "error", text: safeClientErrorMessage(cause, LOCAL_WEB ? "打包失败，请稍后重试" : "导出失败，请换一个空文件夹再试") });
+      setStatus({ state: "error", text: safeClientErrorMessage(cause, localWeb ? "打包失败，请稍后重试" : "导出失败，请换一个空文件夹再试") });
     }
   };
 
@@ -121,7 +122,7 @@ export function DataExportCard() {
           />
         </div>
       </DisclosurePanel>
-      {!LOCAL_WEB && (
+      {!localWeb && (
         <div className="px-4 pb-2">
           <Field label="导出到" hint="空文件夹，或之前导出过的文件夹；旁边会另存一份同名 .zip">
             {(id) => (
@@ -141,7 +142,7 @@ export function DataExportCard() {
       <div className="flex flex-col gap-2 px-4 pb-3">
         <div className="ou-settings-actions">
           <Button data-testid="data-export-run" onClick={() => void run()} disabled={blocked}>
-            {LOCAL_WEB ? "下载 zip" : "导出到文件夹"}
+            {localWeb ? "下载 zip" : "导出到文件夹"}
           </Button>
         </div>
         {status && <StatusLine key={status.text} state={status.state} testId="data-export-status">{status.text}</StatusLine>}
@@ -152,6 +153,7 @@ export function DataExportCard() {
 }
 
 function RestoreDialog({ open, onOpenChange, defaultDir }: { open: boolean; onOpenChange: (open: boolean) => void; defaultDir: string }) {
+  const localWeb = isLocalWebRuntime();
   const fileRef = useRef<HTMLInputElement>(null);
   const [dir, setDir] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -169,7 +171,7 @@ function RestoreDialog({ open, onOpenChange, defaultDir }: { open: boolean; onOp
   const restore = async () => {
     setStatus({ state: "busy", text: "正在恢复…" });
     try {
-      const report = LOCAL_WEB
+      const report = localWeb
         ? await dataExportApi.importZip(file!, passphrase || undefined)
         : await dataExportApi.importFolder({ dir: dir.trim(), passphrase: passphrase || undefined });
       applyUiPrefs(report.ui);
@@ -181,7 +183,7 @@ function RestoreDialog({ open, onOpenChange, defaultDir }: { open: boolean; onOp
     }
   };
 
-  const ready = LOCAL_WEB ? Boolean(file) : Boolean(dir.trim());
+  const ready = localWeb ? Boolean(file) : Boolean(dir.trim());
   return (
     <Dialog
       open={open}
@@ -196,7 +198,7 @@ function RestoreDialog({ open, onOpenChange, defaultDir }: { open: boolean; onOp
       }
     >
       <div className="mt-3 flex flex-col gap-3">
-        {LOCAL_WEB ? (
+        {localWeb ? (
           <Field label="导出的 zip" hint={file ? file.name : "选「导出全部数据」下载的那个 .zip"}>
             {(id) => (
               <div className="ou-settings-actions">

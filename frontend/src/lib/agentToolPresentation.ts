@@ -64,6 +64,17 @@ const TOOL_VERBS: Record<string, { running: string; done: string }> = {
   apply_answer: { running: "正在生成网申回答", done: "已生成网申回答" },
   draft_email: { running: "正在起草投递邮件", done: "已生成邮件草稿" },
   reconcile_memory: { running: "正在核对记忆一致性", done: "已完成记忆核对" },
+  export_data: { running: "正在导出备份数据", done: "已导出备份数据" },
+  mail: { running: "正在处理邮箱", done: "已处理邮箱" },
+  import_media_asset: { running: "正在导入图片素材", done: "已导入图片素材" },
+  set_resume_media: { running: "正在更新简历配图样式", done: "已更新简历配图样式" },
+  search_school_logos: { running: "正在检索高校校徽", done: "已检索高校校徽" },
+  measure_resume_page: { running: "正在测算简历单页排版", done: "已完成简历单页测算" },
+  share_byoa_turn: { running: "正在同步外部助手对话", done: "已同步外部助手对话" },
+  run_canvas_batch: { running: "正在执行画布批量任务", done: "已完成画布批量任务" },
+  job_acquisition_status: { running: "正在查看岗位采集状态", done: "已读取岗位采集状态" },
+  run_job_acquisition: { running: "正在启动岗位采集任务", done: "已启动岗位采集任务" },
+  control_acquisition_task: { running: "正在调整岗位采集任务", done: "已调整岗位采集任务" },
   delegate_research: { running: "正在并行调研核查", done: "已完成并行调研" },
   request_user_input: { running: "等待你的确认", done: "已发起确认提问" },
   compact_context: { running: "正在压缩上下文", done: "已压缩上下文" },
@@ -142,7 +153,9 @@ function formatToolStepBase(
   const input = record(args) ?? {};
   const payload = parseToolPayload(result);
   const verb = TOOL_VERBS[toolName];
-  const base = verb ? (status === "running" ? verb.running : verb.done) : toolName;
+  const base = verb
+    ? (status === "running" ? verb.running : verb.done)
+    : (status === "running" ? "正在执行辅助步骤" : "已完成辅助步骤");
 
   if (toolName === "search" && input.query) {
     const count = Array.isArray(payload?.items) ? payload.items.length : null;
@@ -152,7 +165,7 @@ function formatToolStepBase(
     };
   }
   if (toolName === "list" && input.type) {
-    const typeLabel = RECORD_TYPE_LABEL[String(input.type)] ?? String(input.type);
+    const typeLabel = RECORD_TYPE_LABEL[String(input.type)] ?? "记录";
     const count = Array.isArray(payload?.items) ? payload.items.length : null;
     return {
       title: `${status === "running" ? "正在查看" : "已读取"}${typeLabel}`,
@@ -160,7 +173,7 @@ function formatToolStepBase(
     };
   }
   if (toolName === "get" && input.type) {
-    const typeLabel = RECORD_TYPE_LABEL[String(input.type)] ?? String(input.type);
+    const typeLabel = RECORD_TYPE_LABEL[String(input.type)] ?? "记录";
     const idNote = input.id ? ` #${input.id}` : "";
     return { title: `${status === "running" ? "正在读取" : "已读取"}${typeLabel}${idNote}` };
   }

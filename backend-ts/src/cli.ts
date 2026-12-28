@@ -164,6 +164,14 @@ function payloadOf(raw: string | undefined, stdinText?: string): unknown {
   return JSON.parse(text.replace(/^\uFEFF/, "") || "{}");
 }
 
+/** Format the hosted pairing link for `offeru start --web`, appending `?port=` for non-default ports. */
+export function formatStartWebUrl(webOrigin: string, port: number, webCode?: string): string {
+  const base = webOrigin.replace(/\/+$/, "");
+  if (!webCode) return `${base}/`;
+  const portQuery = port !== 8766 ? `?port=${port}` : "";
+  return `${base}/#/pair/${webCode}${portQuery}`;
+}
+
 export async function runCli(argv: string[] = process.argv.slice(2), stdinText?: string): Promise<number> {
   const args = [...argv];
   // Python `offeru --data-dir <dir> ...`: the Skill command pins the database of this install.
@@ -433,7 +441,7 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
       const webCode = info?.mintPairCode?.();
       const localUrl = `http://127.0.0.1:${port}/${localCode ? `#/pair/${localCode}` : ""}`;
       const webOrigin = (process.env.OFFERU_WEB_ORIGIN || process.env.OFFERU_WEB_URL || "https://offeru.avabbbb.com").replace(/\/+$/, "");
-      const webUrl = `${webOrigin}/${webCode ? `#/pair/${webCode}` : ""}`;
+      const webUrl = formatStartWebUrl(webOrigin, port, webCode);
       if (webDir) process.stdout.write(`OfferU: ${localUrl}\n`);
       process.stdout.write(`Web: ${webUrl}\n`);
       if (!noBrowser) openBrowser(webMode ? webUrl : localUrl);

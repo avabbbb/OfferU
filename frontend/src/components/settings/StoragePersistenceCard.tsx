@@ -13,17 +13,17 @@ const LABEL: Record<PersistenceState, { tone: "green" | "orange" | "gray"; text:
   persisted: {
     tone: "green",
     text: "已持久化",
-    detail: "浏览器已承诺保留 OfferU 的数据，磁盘紧张时也不会自动清理。清除浏览器数据或卸载浏览器仍会删除，定期导出一份更稳妥。",
+    detail: "浏览器已承诺保留 OfferU 的 IndexedDB 数据，磁盘紧张时也不会自动清理。清除浏览器数据或卸载浏览器仍会删除，定期导出一份更稳妥。",
   },
   "best-effort": {
     tone: "orange",
     text: "可能被清理",
-    detail: "浏览器还没同意长期保留：磁盘紧张，或 Safari 一段时间没打开时，岗位、档案和简历可能被清掉。建议现在导出一份 JSON，或开启云同步。",
+    detail: "浏览器还没同意长期保留 IndexedDB 数据：磁盘紧张，或 Safari 一段时间没打开时，岗位、档案和简历可能被清掉。建议现在导出一份 JSON，或开启云同步。",
   },
   unsupported: {
     tone: "gray",
     text: "无法确认",
-    detail: "这个浏览器不支持查询存储持久化。数据仍在本机，建议定期导出一份 JSON。",
+    detail: "这个浏览器不支持查询存储持久化。数据仍在本机 IndexedDB，建议定期导出一份 JSON。",
   },
 };
 
@@ -65,7 +65,7 @@ export function StoragePersistenceCard() {
         <span className="ou-tile" aria-hidden="true"><HardDrive size={16} /></span>
         <div className="ou-settings-item-text">
           <span className="ou-settings-item-label flex flex-wrap items-center gap-2">
-            浏览器存储
+            浏览器存储（IndexedDB）
             {label ? <Pill tone={label.tone}>{label.text}</Pill> : <span className="ou-skeleton inline-block h-5 w-16" />}
           </span>
           <span className="ou-settings-item-desc">

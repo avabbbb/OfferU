@@ -19,7 +19,17 @@
 //
 // No node:* imports: this bundles for workerd without nodejs_compat.
 
-import { PROVIDER_PRESETS } from "@offeru/core";
+import {
+  FORWARD_REQUEST_HEADERS,
+  FORWARD_RESPONSE_HEADERS,
+  LLM_PROXY_MAX_BODY_BYTES,
+  RELAY_PATH_HOSTS,
+  relayAllowed,
+  relayHosts,
+  validateLlmProxyTarget,
+} from "@offeru/core";
+
+export { RELAY_PATH_HOSTS, relayAllowed, relayHosts };
 
 export interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -27,40 +37,6 @@ export interface Env {
   LLM_PROXY_EXTRA_HOSTS?: string;
   /** "off" disables the relay entirely. */
   LLM_PROXY?: string;
-}
-
-const FORWARD_REQUEST_HEADERS = ["authorization", "x-api-key", "x-opencode-session", "anthropic-version", "anthropic-beta", "content-type", "accept"];
-const FORWARD_RESPONSE_HEADERS = ["content-type", "cache-control", "retry-after", "x-request-id", "request-id"];
-const MAX_BODY_BYTES = 8 * 1024 * 1024;
-
-/**
- * Gateways that are not built-in presets but are common for user keys and send no CORS on
- * their completion endpoints (OpenCode Zen answers the preflight with 404). Path-restricted,
- * mirroring Flovart's server/llmProxy.ts allowlist.
- */
-export const RELAY_PATH_HOSTS: Record<string, readonly string[]> = {
-  "opencode.ai": ["/zen/", "/inference/"],
-};
-
-/** True when the relay may reach this https URL (preset host, extra host, or an allowed gateway path). */
-export function relayAllowed(target: URL, extra = ""): boolean {
-  const host = target.hostname.toLowerCase();
-  if (relayHosts(extra).has(host)) return true;
-  const prefixes = RELAY_PATH_HOSTS[host];
-  return !!prefixes && prefixes.some((prefix) => target.pathname.startsWith(prefix));
-}
-
-/** Hosts of the built-in provider presets (https only; local endpoints never go through the Worker). */
-export function relayHosts(extra = ""): Set<string> {
-  const hosts = new Set<string>(["api.anthropic.com"]);
-  for (const preset of PROVIDER_PRESETS) {
-    try {
-      const url = new URL(preset.default_base_url);
-      if (url.protocol === "https:") hosts.add(url.hostname);
-    } catch { /* custom preset has no default URL */ }
-  }
-  for (const host of extra.split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)) hosts.add(host);
-  return hosts;
 }
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), {
@@ -77,26 +53,22 @@ export async function relayLlm(request: Request, env: Env): Promise<Response> {
   const self = new URL(request.url).origin;
   if (origin && origin !== self) return json(403, { detail: "只转发本站页面的请求", code: "forbidden" });
 
-  let target: URL;
-  try {
-    target = new URL(request.headers.get("x-offeru-llm-url") || "");
-  } catch {
-    return json(400, { detail: "缺少 X-OfferU-LLM-URL", code: "invalid" });
-  }
-  if (target.protocol !== "https:" || target.username || target.password) return json(400, { detail: "只转发 https 模型接口", code: "invalid" });
-  if (request.method === "GET" && !/\/models\/?$/.test(target.pathname)) return json(405, { detail: "GET 只用于获取模型列表", code: "invalid" });
-  if (!relayAllowed(target, env.LLM_PROXY_EXTRA_HOSTS)) {
-    return json(403, { detail: `不转发到 ${target.hostname}：只支持内置的模型服务商`, code: "forbidden" });
-  }
+  // Worker stays strictly https-only (never allowLoopbackHttp).
+  const check = validateLlmProxyTarget(
+    request.headers.get("x-offeru-llm-url") || "",
+    request.method,
+    env.LLM_PROXY_EXTRA_HOSTS,
+  );
+  if (!check.ok) return json(check.status, { detail: check.detail, code: check.code });
   const length = Number(request.headers.get("content-length") || 0);
-  if (length > MAX_BODY_BYTES) return json(413, { detail: "请求体太大", code: "invalid" });
+  if (length > LLM_PROXY_MAX_BODY_BYTES) return json(413, { detail: "请求体太大", code: "invalid" });
 
   const headers = new Headers();
   for (const name of FORWARD_REQUEST_HEADERS) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
-  const upstream = await fetch(target.toString(), {
+  const upstream = await fetch(check.target.toString(), {
     method: request.method,
     headers,
     body: request.method === "POST" ? request.body : undefined,

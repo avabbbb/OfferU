@@ -18,6 +18,7 @@ export * from "./research";
 export * from "./tools";
 export * from "./resume";
 export * from "./llm-presets";
+export * from "./llm-proxy-policy";
 export * from "./llm-config";
 export * from "./agent";
 export * from "./attachments";

@@ -32,8 +32,9 @@ export function ContextUsageRing({ used, limit, nearAt, onCompact, compactDisabl
   /** 按钮上方的一句说明。 */
   compactHint?: string;
 }) {
-  const { percent, tone, label, remaining } = contextUsage(used, limit, nearAt);
   const [open, setOpen] = useState(false);
+  if (!Number.isFinite(used) || used <= 0 || !Number.isFinite(limit) || limit <= 0) return null;
+  const { percent, tone, label, remaining } = contextUsage(used, limit, nearAt);
   const arc = Math.min(Math.max(percent, 0), 100) / 100;
   return (
     <RadixPopover.Root open={open} onOpenChange={setOpen}>

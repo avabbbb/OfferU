@@ -5,7 +5,12 @@ import path from "node:path";
 import { render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/local/mode", () => ({ LOCAL_WEB: true, OFFERU_MODE: "local-web" }));
+vi.mock("@/lib/local/mode", () => ({
+  LOCAL_WEB: true,
+  OFFERU_MODE: "local-web",
+  isCompanionServedRuntime: () => false,
+  isLocalWebRuntime: () => true,
+}));
 
 import { ApiImg, isInPageApiUrl } from "./apiAsset";
 

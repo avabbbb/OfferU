@@ -18,6 +18,7 @@ import { WorkbenchProvider, useWorkbench } from "@/lib/workbench";
 import { AgentConnectionProvider } from "@/lib/agentConnection";
 import { AgentConnectionDialog, AgentConnectionStatus } from "./AgentConnectionPanel";
 import { DemoModeBar } from "./DemoModeBar";
+import { ExtensionInstallPrompt } from "@/components/settings/ExtensionInstallPrompt";
 import { AgentActionsInbox } from "./AgentActionsInbox";
 import { resolveApiBase } from "@/lib/apiBase";
 
@@ -199,6 +200,7 @@ function WorkbenchFrame({ children }: { children: React.ReactNode }) {
           <FocusTopBar rule={focusRule} agentOpen={agentOpen} />
           <main onScroll={revealScrollbar} className="workbench-main relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-4 md:px-6">
             <DemoModeBar />
+            <ExtensionInstallPrompt />
             {children}
           </main>
         </div>
@@ -215,6 +217,7 @@ function WorkbenchFrame({ children }: { children: React.ReactNode }) {
         <main onScroll={onMainScroll} className="workbench-main relative h-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 pb-[calc(9rem+env(safe-area-inset-bottom,0px))] md:px-6 md:py-6 md:pb-8">
           <div className="mx-auto max-w-[1600px]">
             <DemoModeBar />
+            <ExtensionInstallPrompt />
             <SectionTabs />
             <div key={pathname} className="ou-page-enter">{children}</div>
           </div>

@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Plug, RefreshCw } from "lucide-react";
 import { Button, Pill, type Tone } from "@/components/ui";
 import { boardLoginApi, connectionsApi, type BoardLoginSource, type BoardLoginView, type JobSourceConnection } from "@/lib/api";
+import { getBridgeState, subscribeBridge } from "@/lib/bridge";
+import { isLocalWebRuntime } from "@/lib/local/mode";
 import { SettingsGroup } from "./SettingsLayout";
 
 const STATUS_LABEL: Record<JobSourceConnection["status"], string> = {
@@ -31,6 +33,8 @@ const CAP_LABELS: Record<string, string> = {
 };
 
 export function JobSourceConnectionsCard() {
+  const bridge = useSyncExternalStore(subscribeBridge, getBridgeState, getBridgeState);
+  const unbridgedLocalWeb = isLocalWebRuntime() && !bridge.active;
   const [connections, setConnections] = useState<JobSourceConnection[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -44,7 +48,7 @@ export function JobSourceConnectionsCard() {
     try {
       const res = await connectionsApi.list();
       setConnections(res.connections || []);
-      const sources: BoardLoginSource[] = ["boss", "zhilian", "job51", "liepin"];
+      const sources: BoardLoginSource[] = unbridgedLocalWeb ? [] : ["boss", "zhilian", "job51", "liepin"];
       const views = await Promise.all(sources.map(async (source) => {
         try {
           return [source, await boardLoginApi.status(source)] as const;
@@ -62,7 +66,7 @@ export function JobSourceConnectionsCard() {
 
   useEffect(() => {
     void load();
-  }, []);
+  }, [unbridgedLocalWeb]);
 
   const loginSource = (id: string): BoardLoginSource | null =>
     id === "boss" || id === "zhilian" || id === "job51" || id === "liepin" ? id : null;
@@ -137,9 +141,10 @@ export function JobSourceConnectionsCard() {
         <p className="ou-settings-item ou-settings-status">暂无已注册的数据源。</p>
       ) : (
         connections.map((conn) => {
+          const companionOnly = unbridgedLocalWeb && conn.source_id !== "manual" && conn.source_id !== "web";
           const source = loginSource(conn.source_id);
           const view = source ? loginViews[source] : undefined;
-          const loggedIn = view?.logged_in === true;
+          const loggedIn = !companionOnly && view?.logged_in === true;
           const status = source && loggedIn ? "READY" : conn.status;
           return (
             <div key={conn.source_id} className="ou-settings-item">
@@ -159,8 +164,12 @@ export function JobSourceConnectionsCard() {
                 )}
               </div>
               <div className="ou-settings-item-control">
-                <Pill tone={STATUS_TONE[status] || "gray"}>{loggedIn ? "已登录" : STATUS_LABEL[status] || status}</Pill>
-                {source && (loggedIn ? (
+                {companionOnly ? (
+                  <Pill tone="gray">需本机伴侣</Pill>
+                ) : (
+                  <Pill tone={STATUS_TONE[status] || "gray"}>{loggedIn ? "已登录" : STATUS_LABEL[status] || status}</Pill>
+                )}
+                {!companionOnly && source && (loggedIn ? (
                   <Button size="sm" variant="ghost" disabled={opening === conn.source_id} onClick={() => void endLogin(conn.source_id)}>
                     {opening === conn.source_id ? "退出中…" : "退出登录"}
                   </Button>

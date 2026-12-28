@@ -164,6 +164,87 @@ describe("Agent 自己决定调用 compact_context", () => {
     expect(usageNow.used).toBeGreaterThan(1_000);
   });
 
+  it("失败且无真实 provider usage 的轮次不伪造 context_usage（避免新对话圆环误显 4%）", async () => {
+    const failingClient: LlmClient = {
+      provider: "fake",
+      model: "fake-1",
+      async chat() { return null; },
+      async *completeStream(): AsyncIterable<LlmStreamEvent> {
+        yield {
+          type: "done",
+          result: {
+            provider: "fake",
+            model: "fake-1",
+            content: "",
+            reasoning: "",
+            toolCalls: [],
+            finishReason: "error",
+            error: "HTTP 400 invalid request",
+            usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0, estimated: true },
+          },
+        };
+      },
+    };
+    const agent = runtime(() => failingClient);
+    const result = await agent.conversationTurn({ message: "测试失败" });
+    const events = await agent.state.listEvents(result.run.id);
+    const turn = events.find((event) => event.type === "runtime.turn_completed");
+    expect(turn).toBeTruthy();
+    expect((turn?.payload as Record<string, unknown> | undefined)?.context_usage).toBeUndefined();
+
+    // Error turn in a conversation that already succeeded must also omit context_usage (never overwriting prior usage).
+    const seen: ChatRequest[] = [];
+    let callIdx = 0;
+    const okThenFail: LlmClient = {
+      provider: "fake",
+      model: "fake-1",
+      async chat() { return null; },
+      async *completeStream(request: ChatRequest): AsyncIterable<LlmStreamEvent> {
+        seen.push(request);
+        callIdx += 1;
+        if (callIdx === 1) {
+          yield {
+            type: "done",
+            result: {
+              provider: "fake",
+              model: "fake-1",
+              content: "ok",
+              reasoning: "",
+              toolCalls: [],
+              finishReason: "stop",
+              usage: { input_tokens: 120, output_tokens: 18, total_tokens: 138, estimated: false },
+            },
+          };
+          return;
+        }
+        yield {
+          type: "done",
+          result: {
+            provider: "fake",
+            model: "fake-1",
+            content: "",
+            reasoning: "",
+            toolCalls: [],
+            finishReason: "error",
+            error: "HTTP 400 invalid request",
+            usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0, estimated: true },
+          },
+        };
+      },
+    };
+    const agent2 = runtime(() => okThenFail);
+    const first = await agent2.conversationTurn({ message: "成功一轮" });
+    const firstTurn = (await agent2.state.listEvents(first.run.id)).find((e) => e.type === "runtime.turn_completed");
+    expect((firstTurn?.payload as { context_usage?: { used?: number; estimated?: boolean } })?.context_usage).toMatchObject({
+      used: 138,
+      estimated: false,
+    });
+    const second = await agent2.conversationTurn({ message: "随后失败", conversation_id: first.conversation_id });
+    const secondTurn = (await agent2.state.listEvents(second.run.id)).find((e) => e.type === "runtime.turn_completed");
+    expect(secondTurn).toBeTruthy();
+    expect((secondTurn?.payload as Record<string, unknown> | undefined)?.context_usage).toBeUndefined();
+  });
+
   it("接近上限时系统兜底自动压缩，trace 记 trigger=system", async () => {
     const seen: ChatRequest[] = [];
     const agent = runtime(() => scripted([{ text: "好。" }], seen, "moonshot-v1-32k"));
