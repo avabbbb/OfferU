@@ -42,8 +42,12 @@ export function jobKeywords(job: Record<string, unknown>): string[] {
 const LIST_PREFIX = /^(\s*(?:[-+*•·]|\d+[、.)）])\s*)/u;
 const CONTENT = /[\p{L}\p{Nd}]/u;
 const CLAUSE = /(?<=[，,；;。！!？?])/u;
-/** 同一分句里的并列小句（「460 人、满意度 4.6/5.0」「…且…」「…并…」「…与…」）；「参与」「合并」里的字不算分隔。 */
-const MIXED_SPLIT = /([、]|并且|(?<!而)且|(?<!合)(?!行)并|(?<!参给赋授)与)/u;
+/** 同一分句里的并列小句（「460 人、满意度 4.6/5.0」「…且…」「…并…」「…与…」）；词内的「且/并/与」不算分隔。 */
+const MIXED_SPLIT = /([、]|并且|(?<![而暂况尚苟姑权过并])(?<=\S)且|(?<![合兼吞归裁一])(?<=\S)并(?!(?:[行入列购网肩排举存重称非未不无进论蒂轨案线拢驾流口力表]|发(?!布)|茂|蓄|吞|立(?!即)|包(?![括含])|联(?!系|络)))|(?<![参给赋授赠相])(?<=\S)与(?!(?:其(?!他|余|它)|会(?!议)|共(?!享|建)|众(?!多)|世(?!界)|日俱|时俱|生俱|人为善|虎|狼|闻|赛|伦|媲)))/u;
+const TRAILING_CLAUSE_PUNCT = /[，,；;。！!？?]+$/u;
+const MIN_KEPT_SEGMENT_CHARS = 4;
+/** 单字连词可能只是词内字；只有紧邻这些分隔符的短中文段才按误拆残片处理（`、`/`并且` 是明确分隔）。 */
+const AMBIGUOUS_SPLIT = new Set(["并", "与", "且"]);
 const REVERT_MIN_OVERLAP = 0.4;
 
 const norm = (text: string) => text.replace(LIST_PREFIX, "").replace(/\*\*/g, "").replace(/\s+/g, "").trim();
@@ -74,6 +78,7 @@ function pruneMixedClause(
   whole: Unsupported,
   record: (why: Unsupported, text: string) => void,
 ): string {
+  const trailing = piece.match(TRAILING_CLAUSE_PUNCT)?.[0] ?? "";
   const tokens = piece.split(MIXED_SPLIT);
   const segs: string[] = [];
   const delims: string[] = [];
@@ -85,26 +90,44 @@ function pruneMixedClause(
     record(whole, piece.trim());
     return "";
   }
-  const contentIdx = segs.map((seg, index) => (CONTENT.test(seg) ? index : -1)).filter((index) => index >= 0);
-  const keep = segs.map((seg) => {
-    if (!CONTENT.test(seg)) return false;
+  const checked = segs.map((seg) => {
+    if (!CONTENT.test(seg)) return { content: false, keep: false, why: null as Unsupported | null };
     const why = unsupported(seg, sources, keywords);
-    if (!why) return true;
-    record(why, seg.trim());
-    return false;
+    return { content: true, keep: !why, why };
   });
-  if (!contentIdx.length || contentIdx.every((index) => keep[index])) {
+  const contentIdx = checked.map((item, index) => (item.content ? index : -1)).filter((index) => index >= 0);
+  if (!contentIdx.length || contentIdx.every((index) => checked[index].keep)) {
     record(whole, piece.trim());
     return "";
+  }
+  // 拆分只用于有把握的中文并列小句；若单字连词拆出的短中文段（如「协助」「参与兼」）像词内残片，就整体删掉，
+  // 但不误伤「Go」「SQL」等合法短技术词或 `、` 列表里的短项。
+  const cutFragment = segs.some((seg, index) => {
+    if (!checked[index].keep) return false;
+    const visible = [...seg.replace(/[\s\p{P}\p{S}]/gu, "")];
+    if (visible.length >= MIN_KEPT_SEGMENT_CHARS || !/\p{Script=Han}/u.test(seg)) return false;
+    const before = delims[index - 1];
+    const after = delims[index];
+    return (before !== undefined && AMBIGUOUS_SPLIT.has(before)) || (after !== undefined && AMBIGUOUS_SPLIT.has(after));
+  });
+  if (cutFragment) {
+    record(whole, piece.trim());
+    return "";
+  }
+  for (let i = 0; i < segs.length; i += 1) {
+    const item = checked[i];
+    if (item.content && !item.keep && item.why) record(item.why, segs[i].trim());
   }
   let out = "";
   let last = -1;
   for (let i = 0; i < segs.length; i += 1) {
-    if (!keep[i]) continue;
+    if (!checked[i].keep) continue;
     if (last >= 0) out += delims[i - 1];
     out += segs[i].trim();
     last = i;
   }
+  // 末尾被删的小句可能连同分句标点（，。；）一起被删；补回标点，避免和下一分句黏在一起。
+  if (out && trailing && !TRAILING_CLAUSE_PUNCT.test(out)) out += trailing;
   return out;
 }
 

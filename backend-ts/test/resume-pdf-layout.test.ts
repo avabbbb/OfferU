@@ -4,6 +4,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import {
+  checkStyle,
   FONTS,
   inlineHtml,
   normalizeResume,
@@ -19,7 +20,7 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createApp } from "../src/app";
-import { bundledFontCss, fontDir } from "../src/routes/companion/resume";
+import { bundledFontCss, fontDir, waitFontsReady } from "../src/routes/companion/resume";
 import { SqliteCoreStore } from "../src/store";
 import { callTool } from "../src/tools";
 
@@ -94,18 +95,17 @@ describe("Part E-3: PDF layout rules", () => {
   it("renders concrete @page margins, print rules, page-break controls and kami paper background", () => {
     const resume = normalizeResume(baseResume);
     const classic = renderResumeHtml(resume, { template: "classic" });
-    expect(classic).toContain("@page { size: A4; margin: 7mm 8mm 7mm 8mm; }");
+    expect(classic).toContain("@page { size: A4; margin: 7mm 0 7mm 0; background: #fff; }");
     expect(classic).toContain("@media print");
     expect(classic).toContain(".resume h2, .resume h3 { break-after: avoid; page-break-after: avoid; }");
     expect(classic).toContain(".resume .item, .resume li { break-inside: avoid; page-break-inside: avoid; }");
-    expect(classic).toContain(".resume { width: auto; min-height: 0; padding: 0;");
-    expect(classic).toContain("background: #fff;");
+    expect(classic).toContain(".resume { min-height: 0; padding-top: 0; padding-bottom: 0; background: #fff; }");
     expect(classic).toContain("-webkit-print-color-adjust: exact; print-color-adjust: exact;");
 
     const kami = renderResumeHtml(resume, { template: "kami" });
-    expect(kami).toContain("@page { size: A4; margin: 11mm 13mm 11mm 13mm; }");
+    expect(kami).toContain("@page { size: A4; margin: 11mm 0 11mm 0; background: #f5f4ed; }");
     expect(kami).toContain("@media print { html, body { background: #f5f4ed;");
-    expect(kami).toContain(".resume { width: auto; min-height: 0; padding: 0; background: #f5f4ed; }");
+    expect(kami).toContain(".resume { min-height: 0; padding-top: 0; padding-bottom: 0; background: #f5f4ed; }");
     expect(kami).toContain("--font: \"Source Han Serif SC\", \"Noto Serif SC\", \"Noto Serif CJK SC\", \"Songti SC\", \"STSong\", \"SimSun\", Georgia, serif");
     expect(kami).not.toContain("OfferU Noto Sans SC");
   });
@@ -138,21 +138,46 @@ describe("Part E-3: contacts linkify + wrap-safe links", () => {
 
     expect(inlineHtml("[https://a.dev](https://b.dev)")).toBe('<a href="https://b.dev">https://a.dev</a>');
     expect(inlineHtml("见 https://a.dev/x。")).toBe('见 <a href="https://a.dev/x">https://a.dev/x</a>。');
+    expect(inlineHtml("负责 https://github.com/foo/bar，获 200 star。"))
+      .toBe('负责 <a href="https://github.com/foo/bar">https://github.com/foo/bar</a>，获 200 star。');
+    expect(inlineHtml("见 https://a.dev/x、文档 https://b.dev/y。"))
+      .toBe('见 <a href="https://a.dev/x">https://a.dev/x</a>、文档 <a href="https://b.dev/y">https://b.dev/y</a>。');
+    expect(inlineHtml("见 https://a.dev/x，联系我"))
+      .toBe('见 <a href="https://a.dev/x">https://a.dev/x</a>，联系我');
+    expect(inlineHtml("见 https://en.wikipedia.org/wiki/Go_(programming_language)。"))
+      .toBe('见 <a href="https://en.wikipedia.org/wiki/Go_(programming_language)">https://en.wikipedia.org/wiki/Go_(programming_language)</a>。');
+    expect(inlineHtml("(见 https://a.dev/x)")).toBe('(见 <a href="https://a.dev/x">https://a.dev/x</a>)');
+    expect(inlineHtml("见 https://en.wikipedia.org/wiki/Go_(programming_language))。"))
+      .toBe('见 <a href="https://en.wikipedia.org/wiki/Go_(programming_language)">https://en.wikipedia.org/wiki/Go_(programming_language)</a>)。');
   });
 
   it("links wrap safely in base, notion and linkStyle overlays while classic separators stay intact", () => {
-    expect(templateCss("classic")).toContain(".resume h3 .sep::before { content: \"-\"; margin: 0; color: #000; }");
+    expect(templateCss("classic")).toContain(".resume h3 .sep::before { content: \"-\"; margin: 0 1.4mm; color: #000; }");
     for (const name of ["classic", "notion"]) {
       const css = templateCss(name);
       expect(css).toContain(".resume a {");
       expect(css).toMatch(/\.resume a \{[^}]*overflow-wrap:\s*anywhere/);
       expect(css).not.toMatch(/\.resume a \{[^}]*white-space:\s*nowrap/);
     }
-    const pill = renderResumeHtml(normalizeResume(baseResume), { linkStyle: "pill" });
+    const notionCss = templateCss("notion");
+    expect(notionCss).toMatch(/\.resume a \{[^}]*display:\s*inline;/);
+    expect(notionCss).not.toMatch(/\.resume a \{[^}]*inline-flex/);
+    expect(notionCss).toMatch(/\.resume a \{[^}]*box-decoration-break:\s*clone/);
+    const longUrl = `https://example.com/portfolio/${"very-long-segment-".repeat(8)}end`;
+    const longResume = normalizeResume({
+      ...baseResume,
+      basics: { ...baseResume.basics, contacts: [{ label: "作品集", value: longUrl }] },
+    });
+    const pill = renderResumeHtml(longResume, { template: "notion", linkStyle: "pill" });
+    expect(pill).toContain(`<a href="${longUrl}">${longUrl}</a>`);
+    expect(pill).toMatch(/\.resume\.ou-link-pill a \{[^}]*display:\s*inline;/);
+    expect(pill).not.toMatch(/\.resume\.ou-link-pill a \{[^}]*inline-flex/);
+    expect(pill).toMatch(/\.resume\.ou-link-pill a \{[^}]*box-decoration-break:\s*clone/);
     expect(pill).toMatch(/\.resume\.ou-link-pill a \{[^}]*overflow-wrap:\s*anywhere/);
     expect(pill).not.toMatch(/\.resume\.ou-link-pill a \{[^}]*white-space:\s*nowrap/);
-    const underline = renderResumeHtml(normalizeResume(baseResume), { linkStyle: "underline" });
+    const underline = renderResumeHtml(longResume, { linkStyle: "underline" });
     expect(underline).toMatch(/\.resume\.ou-link-underline a \{[^}]*overflow-wrap:\s*anywhere/);
+    expect(underline).toMatch(/\.resume\.ou-link-underline a \{[^}]*box-decoration-break:\s*clone/);
     expect(underline).not.toMatch(/\.resume\.ou-link-underline a \{[^}]*white-space:\s*nowrap/);
   });
 });
@@ -164,6 +189,27 @@ describe("Part E-3: CJK font wiring", () => {
     expect(FONTS.kai.startsWith('"Kaiti SC"')).toBe(true);
     expect(resolveStyle({ template: "kami" }).font).toBe("serif");
     expect(resolveStyle({ template: "classic" }).font).toBe("sans");
+  });
+
+  it("waits for document.fonts.ready through a real evaluate function before PDF/PNG/pageCount", async () => {
+    let passed: unknown;
+    let ready = false;
+    const g = globalThis as { document?: unknown };
+    const previous = g.document;
+    try {
+      g.document = { fonts: { ready: new Promise<void>((resolve) => setTimeout(() => { ready = true; resolve(); }, 5)) } };
+      await waitFontsReady({
+        evaluate: async <R>(fn: () => R | Promise<R>): Promise<R> => {
+          passed = fn;
+          return await fn();
+        },
+      });
+    } finally {
+      if (previous === undefined) delete g.document;
+      else g.document = previous;
+    }
+    expect(typeof passed).toBe("function");
+    expect(ready).toBe(true);
   });
 
   it("bundles Noto Sans SC 400/700 WOFF2 subsets <= 2.5MB with OFL license and injects @font-face", async () => {
@@ -185,6 +231,8 @@ describe("Part E-3: CJK font wiring", () => {
     const license = readFileSync(join(root, "LICENSE-OFL.txt"), "utf8");
     expect(license).toContain("SIL Open Font License");
     expect(license).toContain("Version 1.1");
+    expect(license).toContain("© 2014-2021 Adobe");
+    expect(license).toContain("Reserved Font Name 'Source'");
   });
 });
 
@@ -226,6 +274,13 @@ describe("Part E-3: file names, export name and template CSS 400", () => {
     const bad = await app.request("/api/resume/templates/nope.css");
     expect(bad.status).toBe(400);
     expect(((await bad.json()) as { detail: string }).detail).toContain("未知模板");
+    for (const inherited of ["toString", "__proto__", "constructor"]) {
+      const res = await app.request(`/api/resume/templates/${inherited}.css`);
+      expect(res.status, inherited).toBe(400);
+      expect(templateCss(inherited)).toBe(templateCss("classic"));
+      expect(resolveStyle({ template: inherited }).template).toBe("classic");
+      expect(() => checkStyle({ template: inherited }), inherited).toThrow();
+    }
     const ok = await app.request("/api/resume/templates/kami.css");
     expect(ok.status).toBe(200);
     expect(await ok.text()).toBe(templateCss("kami"));

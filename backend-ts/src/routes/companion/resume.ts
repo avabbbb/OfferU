@@ -128,10 +128,11 @@ type ResumeElement = {
   style: { minHeight: string; removeProperty(name: string): void };
   scrollHeight: number;
 };
+type FontsReadyPage = { evaluate<R>(fn: () => R | Promise<R>): Promise<R> };
 type Page = {
   setContent(html: string, options?: Record<string, unknown>): Promise<void>;
   pdf(options: Record<string, unknown>): Promise<Uint8Array>;
-  evaluate(script: string): Promise<unknown>;
+  evaluate<R>(fn: () => R | Promise<R>): Promise<R>;
   locator(selector: string): {
     screenshot(options: Record<string, unknown>): Promise<Uint8Array>;
     evaluate(fn: string | ((el: ResumeElement) => unknown)): Promise<unknown>;
@@ -182,13 +183,21 @@ async function launch(): Promise<Browser> {
   }
 }
 
+/** Wait for bundled webfonts to finish loading before PDF, PNG, or page measurement. */
+export async function waitFontsReady(page: FontsReadyPage): Promise<void> {
+  await page.evaluate(async () => {
+    const doc = (globalThis as { document?: { fonts?: { ready?: Promise<unknown> } } }).document;
+    await doc?.fonts?.ready;
+  });
+}
+
 async function withPage<T>(viewport: Record<string, unknown> | undefined, html: string, fn: (page: Page) => Promise<T>): Promise<T> {
   const browser = await launch();
   try {
     const page = await browser.newPage(viewport);
     const css = await bundledFontCss();
     await page.setContent(injectFontCss(html, css), { waitUntil: "load" });
-    await page.evaluate("async () => { await document.fonts?.ready; }");
+    await waitFontsReady(page);
     return await fn(page);
   } finally {
     await browser.close();

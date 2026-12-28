@@ -59,7 +59,7 @@ export function sheet(style: ResumeStyle): string {
 
 /** A template's stylesheet with its default style. Old names (single / photo) still resolve; unknown → classic. */
 export function templateCss(template: string): string {
-  return sheet(template in LEGACY_TEMPLATE ? resolveStyle(null, template) : resolveStyle({ template }));
+  return sheet(Object.hasOwn(LEGACY_TEMPLATE, template) ? resolveStyle(null, template) : resolveStyle({ template }));
 }
 
 const LINE = /^( *)(?:\{(center|right|justify)\} )?(- |\d+\. )?/;
@@ -82,8 +82,23 @@ const ITALIC = /(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g;
 // 下划线 ++词++：前面不能紧挨字母数字或 +（「C++、C++11」不算），两头不能是空白；\w 只认 ASCII，与 Python re.ASCII、前端 richMarkup 一致。
 const UNDER = /(?<![A-Za-z0-9_+])\+\+(?=[^ \t\n\r\f\v])(.+?)(?<=[^ \t\n\r\f\v])\+\+(?![A-Za-z0-9_+])/g;
 const METHOD = /https?:\/\//i;
-const URL_OR_LINK = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`]+)/gu;
-const TRAILING_PUNCT = /[.,;:!?)\]}>，。；：！？、）】》]+$/u;
+const URL_OR_LINK = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`，。；：！？（）【】、]+)/gu;
+const TRAILING_PUNCT = /[.,;:!?)\]}>，。；：！？、）】》]/u;
+
+/** 去掉裸 URL 末尾的句读；URL 内已有的成对 `()` 保留，只剥多余的右括号。 */
+function trimUrlPunct(url: string): string {
+  let end = url.length;
+  while (end > 0 && TRAILING_PUNCT.test(url[end - 1])) {
+    if (url[end - 1] === ")") {
+      const kept = url.slice(0, end);
+      const opens = (kept.match(/\(/g) ?? []).length;
+      const closes = (kept.match(/\)/g) ?? []).length;
+      if (opens >= closes) break;
+    }
+    end -= 1;
+  }
+  return url.slice(0, end);
+}
 
 function formatInline(text: string): string {
   return escapeHtml(text, false)
@@ -110,9 +125,7 @@ export function inlineHtml(text: string): string {
       last = start + match[0].length;
       continue;
     }
-    let url = match[3];
-    const trailing = TRAILING_PUNCT.exec(url)?.[0] ?? "";
-    if (trailing) url = url.slice(0, -trailing.length);
+    const url = trimUrlPunct(match[3]);
     if (!METHOD.test(url) || url.length <= url.indexOf("://") + 3) continue;
     out += formatInline(text.slice(last, start)) + anchorHtml(url);
     last = start + url.length;
@@ -210,11 +223,11 @@ export function renderResumeHtml(resume: Resume, style?: unknown, figures: Figur
     ...(resolved.linkStyle ? [`ou-link-${resolved.linkStyle}`] : []),
   ].join(" ");
   const paper = resolved.template === "kami" ? "#f5f4ed" : "#fff";
-  const margins = `${resolved.margin.top}mm ${resolved.margin.right}mm ${resolved.margin.bottom}mm ${resolved.margin.left}mm`;
+  const margins = `${resolved.margin.top}mm 0 ${resolved.margin.bottom}mm 0`;
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>`
-    + `<style>@page { size: A4; margin: ${margins}; } html, body { margin: 0; }${sheet(resolved)}`
+    + `<style>@page { size: A4; margin: ${margins}; background: ${paper}; } html, body { margin: 0; }${sheet(resolved)}`
     + `@media print { html, body { background: ${paper}; -webkit-print-color-adjust: exact; print-color-adjust: exact; } `
-    + `.resume { width: auto; min-height: 0; padding: 0; background: ${paper}; } `
+    + `.resume { min-height: 0; padding-top: 0; padding-bottom: 0; background: ${paper}; } `
     + `.resume h2, .resume h3 { break-after: avoid; page-break-after: avoid; } `
     + `.resume .item, .resume li { break-inside: avoid; page-break-inside: avoid; } }</style></head>`
     + `<body><main class="${classes}">${tags}${resumeHtml(resume)}</main></body></html>`;

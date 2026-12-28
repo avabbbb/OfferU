@@ -176,6 +176,21 @@ describe("omittedMemories reads any distinctive part of the title", () => {
 });
 
 describe("prefix count nouns and bilingual keywords", () => {
+  it("handles comma-formatted and trailing-zero prefix counts consistently", () => {
+    expect(ungroundedClaims("人数 460 人", "人数 460,000").metrics).toEqual(["460 人"]);
+    expect(ungroundedClaims("人数 1 人", "人数 1,200").metrics).toEqual(["1 人"]);
+    expect(ungroundedClaims("人数 460", "人数 460.0").metrics).toEqual([]);
+    expect(ungroundedClaims("人数 460,000", "人数 460000").metrics).toEqual([]);
+  });
+
+  it("normalizes comma grouping and trailing zeros on explicit-unit metrics too", () => {
+    expect(ungroundedClaims("460,000 人", "人数 460,000").metrics).toEqual([]);
+    expect(ungroundedClaims("人数 460,000", "460,000 人").metrics).toEqual([]);
+    expect(ungroundedClaims("460.0 人", "人数 460").metrics).toEqual([]);
+    expect(ungroundedClaims("1,200 名", "人数 1200").metrics).toEqual([]);
+    expect(checkResumeFacts("- 服务 460,000 人", "服务人数 460,000").block).toEqual([]);
+  });
+
   it("reads 人数 / 次数 / 篇数 … as their unit only when no explicit unit follows", () => {
     expect(ungroundedClaims("服务 460 人", "活动参与人数 460").metrics).toEqual([]);
     expect(ungroundedClaims("参与人数 460", "覆盖 460 人").metrics).toEqual([]);
@@ -194,5 +209,8 @@ describe("prefix count nouns and bilingual keywords", () => {
     expect(unsourcedKeywords("点击率提升 20%", ["点击率（CTR）"], "负责投放，点击率提升 20%")).toEqual([]);
     expect(unsourcedKeywords("DAU 提升 20%", ["DAU"], "负责投放，日活跃用户提升 20%")).toEqual([]);
     expect(unsourcedKeywords("点击率提升 20%", ["CTR"], "负责投放，转化率提升 20%")).toEqual(["CTR"]);
+    // Prototype keys in JD keywords must not throw on lookup.
+    expect(unsourcedKeywords("参与活动，负责接口开发", ["constructor", "__proto__"], "参与活动，负责接口开发")).toEqual([]);
+    expect(() => unsourcedKeywords("参与活动", ["constructor", "__proto__", "toString"], "参与活动")).not.toThrow();
   });
 });

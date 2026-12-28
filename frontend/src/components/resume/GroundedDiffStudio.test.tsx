@@ -103,6 +103,7 @@ describe("GroundedDiffStudio original-resume preservation confirmation", () => {
     // Confirming calls applyResumeDiff with preserveOriginal: true and forwards the cloned doc_id
     fireEvent.click(screen.getByTestId("diff-confirm-apply"));
     await waitFor(() => expect(applyMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId("diff-score-live")).toHaveTextContent("简历关键词覆盖分 74 → 86"));
     expect(applyMock).toHaveBeenCalledWith(
       1,
       [

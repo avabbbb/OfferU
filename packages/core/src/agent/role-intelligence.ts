@@ -1125,7 +1125,11 @@ export async function materializeGroundedResumeDoc(
     ? (masterResumeRaw.sections as unknown[]).filter((s): s is Record<string, unknown> => Boolean(s && typeof s === "object" && !Array.isArray(s)))
     : [];
   const masterItemsFor = (type: GroundedSectionType): Array<Record<string, unknown>> => masterSections
-    .filter((s) => !s.hidden && (String(s.type ?? "") === type || (type === "education" && /教育|学历/.test(String(s.title ?? "")))))
+    .filter((s) => !s.hidden && (
+      String(s.type ?? "") === type
+      || (type === "education" && /教育|学历/.test(String(s.title ?? "")))
+      || (type === "skills" && /技能|证书|语言能力/.test(String(s.title ?? "")))
+    ))
     .flatMap((s) => Array.isArray(s.items)
       ? (s.items as unknown[]).filter((it): it is Record<string, unknown> => Boolean(it && typeof it === "object" && !Array.isArray(it)))
       : []);
@@ -1233,6 +1237,21 @@ export async function materializeGroundedResumeDoc(
     }));
     if (masterEducation.length) {
       sections.unshift({ type: "education", title: GROUNDED_SECTION_TITLE.education, hidden: false, items: masterEducation });
+    }
+  }
+
+  // 有原版主简历时：若档案里没有技能记忆，保留主简历的专业技能。
+  if (!sections.some((s) => s.type === "skills")) {
+    const masterSkills = masterItemsFor("skills").map((item) => ({
+      title: String(item.title ?? ""),
+      subtitle: String(item.subtitle ?? ""),
+      date: String(item.date ?? ""),
+      location: String(item.location ?? ""),
+      text: typeof item.text === "string" ? item.text : "",
+      bullets: stringList(item.bullets),
+    }));
+    if (masterSkills.length) {
+      sections.push({ type: "skills", title: GROUNDED_SECTION_TITLE.skills, hidden: false, items: masterSkills });
     }
   }
 

@@ -462,6 +462,10 @@ async function seedGroundedStore(store: SqliteCoreStore, withMaster: boolean) {
               id: "exp1", title: "某云科技", subtitle: "后端开发实习生", date: "2025.06 – 2025.09", location: "北京",
               bullets: ["负责日常接口开发，参与了部分服务维护。"], text: "",
             }] },
+            { id: "skills", type: "skills", title: "专业技能", hidden: false, items: [{
+              id: "sk1", title: "语言与工具", subtitle: "", date: "", location: "",
+              bullets: ["Go、Python、Redis、MySQL"], text: "",
+            }] },
           ],
         },
       },
@@ -527,6 +531,9 @@ describe("c) tailor-grounded retries truncated JSON once and preserves master re
       const serialized = JSON.stringify(resume);
       expect(serialized).toContain("北京测试大学");
       expect(serialized).toContain("GPA 3.8/4.0");
+      const skillsSection = (resume.sections as Any[]).find((s) => s.type === "skills");
+      expect(skillsSection?.title).toBe("专业技能");
+      expect(skillsSection?.items?.[0]?.bullets).toContain("Go、Python、Redis、MySQL");
       const expItem = (resume.sections as Any[]).flatMap((s) => s.items as Any[]).find((it) => String(it.title).includes("某云科技"));
       expect(expItem?.subtitle).toContain("后端开发实习生");
       expect(expItem?.date).toContain("2025.06");

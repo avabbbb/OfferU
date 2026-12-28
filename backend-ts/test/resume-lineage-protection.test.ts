@@ -255,6 +255,9 @@ describe("applied_resume_id 血缘与跨岗校验", () => {
     const jobF = (await saveRecord(fallbackSeam.store, { type: "job", data: { company: "戊", title: "测试" } }, USER_CTX)).record;
     const appliedF = (await saveRecord(fallbackSeam.store, { type: "job", id: jobF.id, data: { status: "applied" } }, USER_CTX)).record;
     expect(appliedF.applied_resume_id).toBe(onlyClone.id);
+    // Creating an already-applied job also falls back to the unassigned copy when no original master exists.
+    const createdF = (await saveRecord(fallbackSeam.store, { type: "job", data: { company: "己", title: "测试", status: "applied" } }, USER_CTX)).record;
+    expect(createdF.applied_resume_id).toBe(onlyClone.id);
   });
 
   it("explicit cross-job applied_resume_id returns 400 invalid over HTTP; same-job and vault restore are allowed", async () => {

@@ -67,16 +67,18 @@ const SANS_OLD = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sa
 const SANS_NEW = '"OfferU Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif';
 const LINK_RULE_OLD = ".resume a { color: inherit; text-decoration: none; }";
 const LINK_RULE_NEW = ".resume a { color: inherit; text-decoration: none; overflow-wrap: anywhere; word-break: break-word; }\n.resume p.contact { overflow-wrap: anywhere; }";
+const CLASSIC_SEP_OLD = '.resume h3 .sep::before { content: "-"; margin: 0; color: #000; }';
+const CLASSIC_SEP_NEW = '.resume h3 .sep::before { content: "-"; margin: 0 1.4mm; color: #000; }';
 
 function expectedCss(oldCss: string): string {
-  return oldCss.replaceAll(SANS_OLD, SANS_NEW).replace(LINK_RULE_OLD, LINK_RULE_NEW);
+  return oldCss.replaceAll(SANS_OLD, SANS_NEW).replace(LINK_RULE_OLD, LINK_RULE_NEW).replace(CLASSIC_SEP_OLD, CLASSIC_SEP_NEW);
 }
 
 function printRules(style: unknown): string {
   const resolved = resolveStyle(style);
   const paper = resolved.template === "kami" ? "#f5f4ed" : "#fff";
   return `@media print { html, body { background: ${paper}; -webkit-print-color-adjust: exact; print-color-adjust: exact; } `
-    + `.resume { width: auto; min-height: 0; padding: 0; background: ${paper}; } `
+    + `.resume { min-height: 0; padding-top: 0; padding-bottom: 0; background: ${paper}; } `
     + `.resume h2, .resume h3 { break-after: avoid; page-break-after: avoid; } `
     + `.resume .item, .resume li { break-inside: avoid; page-break-inside: avoid; } }`;
 }
@@ -84,11 +86,12 @@ function printRules(style: unknown): string {
 function expectedHtml(oldHtml: string, style: unknown): string {
   const resolved = resolveStyle(style);
   const m = resolved.margin;
+  const paper = resolved.template === "kami" ? "#f5f4ed" : "#fff";
   let html = oldHtml.replace(
     "<style>@page { size: A4; margin: 0; } html, body { margin: 0; }",
-    `<style>@page { size: A4; margin: ${m.top}mm ${m.right}mm ${m.bottom}mm ${m.left}mm; } html, body { margin: 0; }`,
+    `<style>@page { size: A4; margin: ${m.top}mm 0 ${m.bottom}mm 0; background: ${paper}; } html, body { margin: 0; }`,
   );
-  html = html.replaceAll(SANS_OLD, SANS_NEW).replace(LINK_RULE_OLD, LINK_RULE_NEW);
+  html = html.replaceAll(SANS_OLD, SANS_NEW).replace(LINK_RULE_OLD, LINK_RULE_NEW).replace(CLASSIC_SEP_OLD, CLASSIC_SEP_NEW);
   html = html.replace("</style>", `${printRules(style)}</style>`);
   return html.replace(/(<p class="contact"[^>]*>)([\s\S]*?)(<\/p>)/, (_m, open: string, body: string, close: string) =>
     open + body.replace(/(^|[^\w"'=/])(https?:\/\/[^\s<]+)/g, (_all, pre: string, url: string) => `${pre}<a href="${url}">${url}</a>`) + close);
@@ -145,6 +148,14 @@ function fakeLlm(replies: string[]): LlmClient & { calls: LlmMessage[][] } {
 describe("resume contract: templates, markdown, normalize, style", () => {
   it("template CSS matches Python byte-for-byte (plus intentional deltas)", () => {
     for (const [name, css] of Object.entries(G.css)) expect(templateCss(name), name).toBe(expectedCss(css as string));
+  });
+
+  it("E06 prompts pin header-link / GPA / education retention and no redundant education asks", () => {
+    expect(TAILOR_PROMPT).toContain("保留抬头信息");
+    expect(TAILOR_PROMPT).toContain("GitHub、个人网站、作品集等链接要原样保留");
+    expect(TAILOR_PROMPT).toContain("保留教育背景与 GPA");
+    expect(REVIEW_PROMPT).toContain("保留抬头里的 GitHub / 个人网站 / 作品集链接，以及教育背景和 GPA");
+    expect(REVIEW_PROMPT).toContain("不要对简历或档案里已经提供的教育信息（学校、专业、学历、时间、GPA）重复发起追问");
   });
 
   it("markdown → structure → markdown", () => {

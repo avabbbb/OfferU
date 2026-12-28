@@ -1882,7 +1882,7 @@ export class AgentHost {
           });
           continue;
         }
-        results.push(await executeCheckedTool(item, args, true));
+        results.push(await executeCheckedTool(item, args, item.rule === "main_resume"));
       } else {
         if (store && mode !== "read_only") {
           const reclassified = await classifyHighRisk(store, item.tool, args);

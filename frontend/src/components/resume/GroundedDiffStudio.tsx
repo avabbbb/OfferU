@@ -179,11 +179,16 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied, is
     }
   };
 
+  const totalGain = (preview?.hunks ?? []).reduce((sum, h) => sum + h.score_gain, 0);
   const acceptedGain = (preview?.hunks ?? []).reduce(
     (sum, h) => sum + (decisions[h.id] === "accepted" ? h.score_gain : 0),
     0,
   );
-  const currentScore = preview ? Math.min(98, preview.score_before + acceptedGain) : 0;
+  const currentScore = preview
+    ? totalGain > 0
+      ? Math.round(preview.score_before + (preview.score_after_all - preview.score_before) * (acceptedGain / totalGain))
+      : preview.score_before
+    : 0;
   const acceptedCount = (preview?.hunks ?? []).filter((h) => decisions[h.id] === "accepted").length;
   const pendingHunks = (preview?.hunks ?? []).filter((h) => (decisions[h.id] ?? "pending") === "pending");
 

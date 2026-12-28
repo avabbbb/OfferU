@@ -631,8 +631,9 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
     && ctx.actor === USER_ACTOR && !options.createdAt && !options.allowCrossJobResume
   ) {
     const resumes = (await store.all("doc")).filter((doc) => doc.kind === "resume").sort((a, b) => b.id - a.id);
-    const master = resumes.find((doc) => isOriginalMasterResume(doc));
-    if (master) data.applied_resume_id = master.id;
+    const used = resumes.find((doc) => isOriginalMasterResume(doc))
+      ?? resumes.find((doc) => doc.job_id === null || doc.job_id === undefined);
+    if (used) data.applied_resume_id = used.id;
   }
   if (type === "job" && id !== undefined && typeof data.status === "string" && ctx.actor !== USER_ACTOR) {
     const error = statusMoveError(existing?.status as JobStatus | undefined, data.status as JobStatus);

@@ -26,7 +26,7 @@ export const RESUME_INFLATION_TERMS = [...INFLATION_TERMS, "负责", "推动"] a
 export type UngroundedClaims = { metrics: string[]; inflated: string[] };
 
 /** Units that make a number a claim. Dates (年/月/日) and versions stay out on purpose. */
-const METRIC_RE = /(?<![0-9.])\d+(?:\.\d+)?\s*(?:%|％|倍|[xX×](?![a-zA-Z])|[kKwW](?![a-zA-Z])|万|亿|个|名|人|次|家|位|场|条|项|篇|款|份|所)\+?/g;
+const METRIC_RE = /(?<![0-9.])(?<!\d,)(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:%|％|倍|[xX×](?![a-zA-Z])|[kKwW](?![a-zA-Z])|万|亿|个|名|人|次|家|位|场|条|项|篇|款|份|所)\+?/g;
 /** Chinese-numeral headcounts (三人, 十余名, 三十三人): a model upgrades "参与" to "带领三人小组" without digits. 「一名」 stays out (作为一名产品经理). */
 const CN_HEADCOUNT_RE = /(?<![一二两三四五六七八九十百千数几零〇])([二两三四五六七八九十百千][一二两三四五六七八九十百千]*[余多]?)\s*(人|名|位)/g;
 /** Managing a team / headcount: 管理 alone is everyday wording (Memory 管理, 项目管理), 管理 + a team or people is a claim. */
@@ -70,15 +70,24 @@ const PREFIX_NOUN_UNITS: Record<string, string> = {
 };
 const EXPLICIT_UNIT_AHEAD = String.raw`\s*(?:%|％|倍|[xX×](?![a-zA-Z])|[kKwW](?![a-zA-Z])|万|亿|千|百|个|名|人|次|家|位|场|条|项|篇|款|份|所)`;
 const PREFIX_NOUN_RE = new RegExp(
-  `(?<![0-9.])(人数|用户数|客户数|粉丝数|观众数|学员数|成员数|次数|场次|人次|条数|篇数|项数|家数|个数|份数|款数)\\s*[:：]?\\s*(\\d+(?:\\.\\d+)?)(?![0-9.])(?!${EXPLICIT_UNIT_AHEAD})`,
+  `(?<![0-9.])(人数|用户数|客户数|粉丝数|观众数|学员数|成员数|次数|场次|人次|条数|篇数|项数|家数|个数|份数|款数)\\s*[:：]?\\s*(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?![0-9.])(?![,]\\d)(?!${EXPLICIT_UNIT_AHEAD})`,
   "g",
 );
+/** 「460,000」「460.0」与「460」是同一个数：去掉千分位和多余的小数零。 */
+const canonicalNumber = (raw: string): string => {
+  const n = Number(raw.replace(/,/g, ""));
+  return Number.isFinite(n) ? String(n) : raw.replace(/,/g, "");
+};
 const prefixMetrics = (text: string): Array<{ raw: string; key: string }> =>
-  [...text.matchAll(PREFIX_NOUN_RE)].map((m) => ({ raw: m[0].trim(), key: `${m[2]}${PREFIX_NOUN_UNITS[m[1]]}` }));
+  [...text.matchAll(PREFIX_NOUN_RE)].map((m) => ({ raw: m[0].trim(), key: `${canonicalNumber(m[2])}${PREFIX_NOUN_UNITS[m[1]]}` }));
 const metricKey = (raw: string) => {
   const key = squash(raw).replace(/\+$/, "");
-  const unit = key.slice(-1);
-  return UNIT_SYNONYM[unit] ? key.slice(0, -1) + UNIT_SYNONYM[unit] : key;
+  const matched = /^([0-9][0-9,]*(?:\.[0-9]+)?)(.+)$/u.exec(key);
+  if (!matched) return key;
+  const [, number, rest] = matched;
+  const unit = rest.slice(-1);
+  const normalizedRest = UNIT_SYNONYM[unit] ? rest.slice(0, -1) + UNIT_SYNONYM[unit] : rest;
+  return `${canonicalNumber(number)}${normalizedRest}`;
 };
 
 /** Distinctive words of a text: latin/digit runs and CJK bigrams, minus generic ones and inflation terms. */
@@ -194,11 +203,13 @@ const KEYWORD_ALIASES: Record<string, string[]> = {
 };
 const latinWord = (hay: string, word: string) => new RegExp(`(?<![a-z0-9])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`).test(hay);
 
+const aliasesFor = (key: string): readonly string[] => (Object.hasOwn(KEYWORD_ALIASES, key) ? KEYWORD_ALIASES[key] : []);
+
 function addKeywordAliases(forms: Set<string>, text: string): void {
   const key = squash(text);
   if (!key) return;
   forms.add(key);
-  for (const alias of KEYWORD_ALIASES[key] ?? []) forms.add(squash(alias));
+  for (const alias of aliasesFor(key)) forms.add(squash(alias));
   for (const [abbr, aliases] of Object.entries(KEYWORD_ALIASES)) {
     if (abbr === key || aliases.some((alias) => squash(alias) === key)) {
       forms.add(abbr);
@@ -223,10 +234,10 @@ function keywordForms(raw: string, claim: string): Set<string> {
     const matched = zhForms.some((form) => form.length >= 2 && zh.endsWith(form));
     if (matched) {
       forms.add(abbr);
-      for (const alias of KEYWORD_ALIASES[abbr] ?? []) forms.add(squash(alias));
+      for (const alias of aliasesFor(abbr)) forms.add(squash(alias));
     }
     if (forms.has(abbr)) {
-      const aliases = KEYWORD_ALIASES[abbr] ?? [];
+      const aliases = aliasesFor(abbr);
       const suffix = aliases.map(squash).find((alias) => zh.endsWith(alias));
       if (suffix) forms.add(suffix);
       else if (!aliases.length && [...zh].length >= 2 && [...zh].length <= 8) forms.add(zh);
