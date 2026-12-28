@@ -3,6 +3,12 @@
 import type { CriticalPlanItem, CriticalSmartFillPlan, ScannedField } from "../core/types.js";
 import { readCurrentFieldValue } from "../core/critical-plan.js";
 import { setNativeValue as applyNativeElementValue } from "../write/event-simulator.js";
+import {
+  dispatchRealmEvent,
+  ownerDocumentOf,
+  ownerWindowOf,
+  tagNameOf,
+} from "../shared/dom-utils.js";
 
 export type FieldFillResult = { ok: boolean; message?: string };
 
@@ -32,29 +38,83 @@ interface ChipView {
 const HOST_ID = "offeru-ext-field-overlay";
 const CHIP_WIDTH = 264;
 
+interface ViewportRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  right: number;
+  bottom: number;
+}
+
+/**
+ * Map an element's client rect into the top-level viewport by accumulating
+ * ancestor `frameElement.getBoundingClientRect()` offsets for same-origin frames.
+ */
+function getTopLevelRect(element: HTMLElement): ViewportRect {
+  const own = element.getBoundingClientRect();
+  let left = own.left;
+  let top = own.top;
+  const width = own.width;
+  const height = own.height;
+  let doc: Document | null = ownerDocumentOf(element);
+  let guard = 0;
+  while (doc && doc !== document && guard < 10) {
+    let frame: Element | null = null;
+    try {
+      frame = doc.defaultView?.frameElement ?? null;
+    } catch {
+      frame = null;
+    }
+    if (!frame) break;
+    const frameRect = frame.getBoundingClientRect();
+    left += frameRect.left;
+    top += frameRect.top;
+    doc = frame.ownerDocument ?? null;
+    guard += 1;
+  }
+  return {
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+  };
+}
+
 function setNativeValue(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string): void {
   applyNativeElementValue(element, value);
-  element.dispatchEvent(new Event("input", { bubbles: true }));
-  element.dispatchEvent(new Event("change", { bubbles: true }));
+  dispatchRealmEvent(element, "input", { bubbles: true });
+  dispatchRealmEvent(element, "change", { bubbles: true });
 }
 
 function setNativeChecked(element: HTMLInputElement, checked: boolean): void {
-  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "checked")?.set;
-  if (setter) setter.call(element, checked);
-  else element.checked = checked;
-  element.dispatchEvent(new Event("change", { bubbles: true }));
+  try {
+    const win = ownerWindowOf(element) as unknown as { HTMLInputElement?: typeof HTMLInputElement };
+    const proto = win.HTMLInputElement?.prototype ?? Object.getPrototypeOf(element);
+    const setter = Object.getOwnPropertyDescriptor(proto, "checked")?.set;
+    if (setter) setter.call(element, checked);
+    else element.checked = checked;
+  } catch {
+    try { element.checked = checked; } catch { /* ignore */ }
+  }
+  dispatchRealmEvent(element, "change", { bubbles: true });
 }
 
 export function captureFieldState(field: ScannedField): FieldSnapshot {
   const element = field.element;
-  if (element instanceof HTMLInputElement) {
-    return { kind: "input", type: element.type, value: element.value, checked: element.checked };
+  const tag = tagNameOf(element);
+  if (tag === "INPUT") {
+    const input = element as HTMLInputElement;
+    return { kind: "input", type: input.type, value: input.value, checked: input.checked };
   }
-  if (element instanceof HTMLTextAreaElement) {
-    return { kind: "textarea", value: element.value };
+  if (tag === "TEXTAREA") {
+    return { kind: "textarea", value: (element as HTMLTextAreaElement).value };
   }
-  if (element instanceof HTMLSelectElement) {
-    return { kind: "select", value: element.value, index: element.selectedIndex };
+  if (tag === "SELECT") {
+    const select = element as HTMLSelectElement;
+    return { kind: "select", value: select.value, index: select.selectedIndex };
   }
   if (element.isContentEditable) {
     return { kind: "editable", text: element.innerText || element.textContent || "" };
@@ -64,36 +124,45 @@ export function captureFieldState(field: ScannedField): FieldSnapshot {
 
 export function restoreFieldState(field: ScannedField, snapshot: FieldSnapshot): boolean {
   const element = field.element;
+  const tag = tagNameOf(element);
   try {
-    if (snapshot.kind === "input" && element instanceof HTMLInputElement) {
-      setNativeValue(element, snapshot.value);
+    if (snapshot.kind === "input" && tag === "INPUT") {
+      const input = element as HTMLInputElement;
+      setNativeValue(input, snapshot.value);
       if (snapshot.type === "checkbox" || snapshot.type === "radio") {
-        setNativeChecked(element, snapshot.checked);
+        setNativeChecked(input, snapshot.checked);
       }
       return true;
     }
-    if (snapshot.kind === "textarea" && element instanceof HTMLTextAreaElement) {
-      setNativeValue(element, snapshot.value);
+    if (snapshot.kind === "textarea" && tag === "TEXTAREA") {
+      setNativeValue(element as HTMLTextAreaElement, snapshot.value);
       return true;
     }
-    if (snapshot.kind === "select" && element instanceof HTMLSelectElement) {
-      element.selectedIndex = snapshot.index >= 0 ? snapshot.index : -1;
-      element.value = snapshot.value;
-      element.dispatchEvent(new Event("input", { bubbles: true }));
-      element.dispatchEvent(new Event("change", { bubbles: true }));
+    if (snapshot.kind === "select" && tag === "SELECT") {
+      const select = element as HTMLSelectElement;
+      applyNativeElementValue(select, snapshot.value);
+      if (select.value !== snapshot.value) {
+        select.selectedIndex = snapshot.index >= 0 ? snapshot.index : -1;
+      } else if (snapshot.value === "" && snapshot.index >= 0 && select.selectedIndex !== snapshot.index) {
+        const candidate = select.options[snapshot.index];
+        if (candidate && candidate.value === "") select.selectedIndex = snapshot.index;
+      }
+      dispatchRealmEvent(select, "input", { bubbles: true });
+      dispatchRealmEvent(select, "change", { bubbles: true });
       return true;
     }
     if (snapshot.kind === "editable" && element.isContentEditable) {
-      element.focus({ preventScroll: true });
+      try { element.focus({ preventScroll: true }); } catch { /* ignore */ }
       let replaced = false;
       try {
-        replaced = document.execCommand("selectAll", false, undefined) && document.execCommand("insertText", false, snapshot.text);
+        const doc = ownerDocumentOf(element);
+        replaced = Boolean(doc.execCommand?.("selectAll", false, undefined) && doc.execCommand?.("insertText", false, snapshot.text));
       } catch {
         replaced = false;
       }
       if (!replaced) {
         element.textContent = snapshot.text;
-        element.dispatchEvent(new Event("input", { bubbles: true }));
+        dispatchRealmEvent(element, "input", { bubbles: true });
       }
       return true;
     }
@@ -382,6 +451,7 @@ export class FieldOverlay {
     this.updateToolbar();
     window.addEventListener("scroll", this.onViewportChange, true);
     window.addEventListener("resize", this.onViewportChange, true);
+    this.position();
     this.schedulePosition();
   }
 
@@ -430,7 +500,7 @@ export class FieldOverlay {
         chip.el.style.display = "none";
         continue;
       }
-      const rect = element.getBoundingClientRect();
+      const rect = getTopLevelRect(element);
       const visible = rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < viewportHeight
         && rect.right > 0 && rect.left < viewportWidth;
       if (!visible) {
@@ -459,7 +529,7 @@ export class FieldOverlay {
   private positionSpot(): void {
     if (!this.spot) return;
     const element = this.active ? this.chips.get(this.active)?.item.field.element : null;
-    const rect = element?.isConnected ? element.getBoundingClientRect() : null;
+    const rect = element?.isConnected ? getTopLevelRect(element) : null;
     if (!rect || rect.width === 0 || rect.height === 0) {
       this.spot.classList.remove("is-on");
       return;

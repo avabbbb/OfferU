@@ -1,0 +1,274 @@
+{
+  "schema_version": "offeru.wave_f.verify.v1",
+  "phase": "after",
+  "worktree": "E:\\work\\Projects\\OfferU\\wt-f-int",
+  "commit": "241b0b171531080e525ff33e15cef36c0a366ecd",
+  "dirty": false,
+  "dirty_files": [],
+  "generated_at": "2026-12-27T14:11:05.133Z",
+  "ports": {
+    "app": 18818,
+    "fixture": 18819
+  },
+  "checks": {
+    "known_unserved": [
+      "/api/"
+    ],
+    "known_unserved_count": 1,
+    "approval_ttl_ms": 86400000,
+    "route_probe_count": 16,
+    "route_probe_200_count": 16,
+    "route_probe_non_200_count": 0,
+    "routes": {
+      "profile": {
+        "method": "GET",
+        "path": "/api/profile/",
+        "status": 200
+      },
+      "smartfill_ping": {
+        "method": "POST",
+        "path": "/api/profile/smart-fill/ping",
+        "status": 200
+      },
+      "smartfill_catalog": {
+        "method": "GET",
+        "path": "/api/profile/smart-fill/catalog",
+        "status": 200,
+        "catalog_count": 23
+      },
+      "smartfill_map": {
+        "method": "POST",
+        "path": "/api/profile/smart-fill/map",
+        "status": 200,
+        "mapping_count": 2
+      },
+      "smartfill_option_match": {
+        "method": "POST",
+        "path": "/api/profile/smart-fill/option-match",
+        "status": 200
+      },
+      "smartfill_field_map": {
+        "method": "POST",
+        "path": "/api/profile/smart-fill/field-map",
+        "status": 200
+      },
+      "smartfill_module_count": {
+        "method": "POST",
+        "path": "/api/profile/smart-fill/module-count",
+        "status": 200
+      },
+      "smartfill_cache_get_miss": {
+        "method": "POST",
+        "path": "/api/profile/smart-fill/cache/get",
+        "status": 200
+      },
+      "smartfill_cache_set": {
+        "method": "POST",
+        "path": "/api/profile/smart-fill/cache/set",
+        "status": 200
+      },
+      "smartfill_cache_get_hit": {
+        "method": "POST",
+        "path": "/api/profile/smart-fill/cache/get",
+        "status": 200,
+        "hit": true,
+        "mappings": [
+          {
+            "fieldId": "f1",
+            "profilePath": "basic.fullName",
+            "catalogKey": "basic.fullName",
+            "confidence": 0.9,
+            "transform": {
+              "type": "date_part",
+              "part": "month"
+            },
+            "source": "plugin-direct"
+          }
+        ]
+      },
+      "smartfill_runs_log": {
+        "method": "POST",
+        "path": "/api/profile/smart-fill/runs/log",
+        "status": 200
+      },
+      "resume_list": {
+        "method": "GET",
+        "path": "/api/resume/",
+        "status": 200,
+        "count": 1
+      },
+      "resume_detail": {
+        "method": "GET",
+        "path": "/api/resume/5",
+        "status": 200
+      },
+      "resume_export_image": {
+        "method": "GET",
+        "path": "/api/resume/5/export/image?scale=1.5",
+        "status": 200,
+        "content_type": "image/png"
+      },
+      "feedback": {
+        "method": "POST",
+        "path": "/api/feedback",
+        "status": 200
+      },
+      "extension_version": {
+        "method": "GET",
+        "path": "/api/extension/version",
+        "status": 200,
+        "body": {
+          "version": "0.2.0",
+          "latest_version": "0.2.0",
+          "min_supported_version": "0.1.0",
+          "download_url": null
+        }
+      }
+    },
+    "profile_projection_ok": true,
+    "profile_privacy_ok": true,
+    "zero_llm_calls": true,
+    "zero_llm_calls_scope": "extension contract routes (profile, SmartFill, resume, feedback, version)",
+    "llm_calls": 1,
+    "llm_calls_extension_contract": 0,
+    "llm_calls_by_scope": {
+      "local-tool:undo": 1
+    },
+    "llm_calls_route_probes": {},
+    "cache_privacy_ok": true,
+    "cache_hit_mapping": [
+      {
+        "fieldId": "f1",
+        "profilePath": "basic.fullName",
+        "catalogKey": "basic.fullName",
+        "confidence": 0.9,
+        "transform": {
+          "type": "date_part",
+          "part": "month"
+        },
+        "source": "plugin-direct"
+      }
+    ],
+    "feedback_count": 1,
+    "feedback_persisted": true,
+    "approval_queue_status": 202,
+    "approval_persisted_across_reopen": true,
+    "approvals_has_expired_key": true,
+    "receipt_first_status": 200,
+    "receipt_first_body": {
+      "ok": true,
+      "status": "processed",
+      "job_id": 4,
+      "job_status": "applied",
+      "applied_resume_id": 5,
+      "change_id": 6,
+      "idempotency_key": "wave-f-receipt-1"
+    },
+    "receipt_duplicate_status": 200,
+    "receipt_duplicate_body": {
+      "ok": true,
+      "status": "already-processed",
+      "job_id": 4,
+      "job_status": "applied",
+      "applied_resume_id": 5,
+      "change_id": 6,
+      "idempotency_key": "wave-f-receipt-1"
+    },
+    "receipt_job_status_after": "applied",
+    "receipt_job_applied_resume_id_after": 5,
+    "receipt_idempotent": true,
+    "receipt_undo_ok": true,
+    "board_sync_status": 200,
+    "board_sync_body": {
+      "ok": true,
+      "total": 1,
+      "created": 0,
+      "updated": 1,
+      "unchanged": 0,
+      "pending_confirmation": 0,
+      "skipped": 0,
+      "op": "ext_board_sync:sync:my5xevs5-dd04ec1c",
+      "change_ids": [
+        7
+      ],
+      "items": [
+        {
+          "platform": "boss",
+          "board_status": "delivered",
+          "company": "星图科技",
+          "title": "AI 产品实习",
+          "job_id": 4,
+          "action": "updated",
+          "change_id": 7,
+          "status": "applied",
+          "created": false,
+          "pending_confirmation": false
+        }
+      ]
+    },
+    "board_followups_status": 200,
+    "board_followups_body": {
+      "items": [],
+      "counts": {
+        "hr_replied": 0,
+        "stale_applied": 0,
+        "upcoming_interview": 0
+      },
+      "generated_at": "2026-12-27T22:11:02"
+    },
+    "board_draft_status": 200,
+    "board_draft_body": {
+      "kind": "followup",
+      "job_id": 4,
+      "platform": "boss",
+      "company": "星图科技",
+      "title": "AI 产品实习",
+      "hr_name": "王 HR",
+      "subject": "跟进投递进展：星图科技 · AI 产品实习",
+      "body": "王 HR您好：\n我是林若晨，之前已投递星图科技的AI 产品实习岗位。看到您的消息「已投递，请等待筛选」，想跟进一下目前的进展；如果需要补充材料，请告诉我。谢谢！",
+      "copy_only": true,
+      "auto_send": false,
+      "grounded_fields": [
+        "job.company",
+        "job.title",
+        "job.board_sync.hr_name",
+        "profile.name",
+        "job.board_sync.last_message"
+      ]
+    },
+    "screenshot_paths": [
+      "api-profile.png",
+      "fixture-page.png"
+    ],
+    "e2e": {
+      "overall_pass": true,
+      "evidence_tier": "real_mv3_chromium_playwright_e2e",
+      "http404Count": 0,
+      "filledAndVerified": 5,
+      "criticalFieldsVerified": 4,
+      "undoRestored": true,
+      "iframeFieldFilled": true,
+      "iframePasswordUntouched": true,
+      "pdfUploadVerified": true,
+      "rejectedUploadReturnsFalse": true,
+      "receiptJobStatus": "applied",
+      "receiptIdempotent": true,
+      "passwordUntouched": true,
+      "idCardUntouched": true,
+      "unapprovedSubmits": 0,
+      "screenshots": [
+        "e2e-01-apply-context-banner.png",
+        "e2e-02-critical-preview-overlay.png",
+        "e2e-03-critical-filled.png",
+        "e2e-04-full-preview-checklist.png",
+        "e2e-05-full-filled.png",
+        "e2e-06-pdf-upload-verified.png",
+        "e2e-07-thank-you-receipt-bar.png",
+        "e2e-08-rejected-upload-fallback.png",
+        "e2e-09-receipt-confirmed.png",
+        "e2e-10-board-sync.png",
+        "e2e-11-popup-write-target.png"
+      ]
+    }
+  }
+}

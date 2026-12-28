@@ -19,16 +19,17 @@
 
 export const MAIL_PROTOCOL = 1;
 
-export type WebmailId = "gmail" | "qq" | "163";
+export type WebmailId = "gmail" | "qq" | "163" | "outlook";
 
 export const WEBMAIL_PROVIDERS: ReadonlyArray<{ id: WebmailId; label: string }> = [
   { id: "gmail", label: "Gmail" },
   { id: "qq", label: "QQ 邮箱" },
   { id: "163", label: "网易 163 邮箱" },
+  { id: "outlook", label: "Outlook" },
 ];
 
 export function isWebmailId(value: unknown): value is WebmailId {
-  return value === "gmail" || value === "qq" || value === "163";
+  return value === "gmail" || value === "qq" || value === "163" || value === "outlook";
 }
 
 export interface MailCapabilities {
@@ -141,7 +142,7 @@ export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 export function parseComposeRequest(raw: unknown): Parsed<ComposeRequest> {
   const data = raw as Partial<ComposeRequest> | null;
   if (!data || typeof data !== "object") return { ok: false, error: "写信请求是空的" };
-  if (!isWebmailId(data.provider)) return { ok: false, error: "先选一个邮箱（Gmail / QQ / 163）" };
+  if (!isWebmailId(data.provider)) return { ok: false, error: "先选一个邮箱（Gmail / QQ / 163 / Outlook）" };
   const to = String(data.to ?? "").trim();
   if (!EMAIL_RE.test(to)) return { ok: false, error: "收件人邮箱不对" };
   const cc = Array.isArray(data.cc) ? data.cc.map((item) => String(item).trim()).filter(Boolean) : [];

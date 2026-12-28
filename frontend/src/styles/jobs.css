@@ -137,9 +137,13 @@
 .jb-detail-page { margin-inline: auto; padding-block: var(--ou-space-2) var(--ou-space-8); }
 .jb-topbar {
   position: sticky; top: 0; z-index: var(--ou-layer-sticky); display: flex; min-height: 2.75rem; align-items: center; justify-content: space-between; gap: var(--ou-space-2);
-  margin-inline: calc(-1 * var(--ou-space-2)); padding: 0 var(--ou-space-1); border-radius: var(--ou-radius-card);
-  background: var(--ou-glass-strong); box-shadow: var(--ou-glass-highlight);
-  -webkit-backdrop-filter: saturate(var(--ou-glass-saturate)) blur(var(--ou-glass-blur)); backdrop-filter: saturate(var(--ou-glass-saturate)) blur(var(--ou-glass-blur));
+  margin-inline: calc(-1 * var(--ou-space-2)); padding: 0 var(--ou-space-1);
+  background: var(--ou-bg-surface-solid); border-bottom: 1px solid var(--ou-line-separator);
+  scroll-margin-top: 3.5rem;
+}
+.jb-detail .jb-hero, .jb-detail .jb-block, .jb-detail .jb-dhead, .jb-detail .jb-board,
+.jb-detail .jb-card > div, .jb-detail .jb-section {
+  scroll-margin-top: calc(2.75rem + var(--ou-space-3));
 }
 .jb-back {
   display: inline-flex; min-height: 2.75rem; align-items: center; gap: 0.125rem; padding: 0 var(--ou-space-3) 0 var(--ou-space-1); border-radius: var(--ou-radius-card);
@@ -299,6 +303,14 @@
 .jb-confirm { display: flex; flex-direction: column; gap: var(--ou-space-2); min-width: 0; padding: var(--ou-space-4); border-radius: var(--ou-radius-card); background: var(--ou-bg-control); }
 .jb-confirm-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ou-space-2); font-size: var(--ou-type-sm); color: var(--ou-text-secondary); }
 .jb-confirm .jb-actions { margin-left: 0; }
+/* 国内招聘站同步来的站内进度（HR 已读 / 已约面 / 待跟进）与只读跟进话术。 */
+.jb-board { display: flex; flex-direction: column; gap: var(--ou-space-2); min-width: 0; padding: var(--ou-space-3) var(--ou-space-4); border-radius: var(--ou-radius-card); background: var(--ou-bg-surface-solid); box-shadow: var(--ou-shadow-field-raised); }
+.jb-board-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ou-space-2); }
+.jb-board-platform { font-size: var(--ou-type-sm); font-weight: 600; color: var(--ou-text-primary); }
+.jb-board-meta { font-size: var(--ou-type-xs); color: var(--ou-text-secondary); }
+.jb-board-msg { margin: 0; font-size: var(--ou-type-sm); line-height: var(--ou-line-body); color: var(--ou-text-primary); overflow-wrap: anywhere; }
+.jb-board-draft { display: flex; flex-direction: column; gap: var(--ou-space-2); min-width: 0; }
+.jb-board .jb-actions { margin-left: 0; }
 /* 添加岗位：线索来源三字段 */
 .jb-add-lead { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: var(--ou-space-2); align-items: center; padding-top: var(--ou-space-2); }
 .jb-add-lead-demo { display: inline-flex; align-items: center; gap: var(--ou-space-2); font-size: var(--ou-type-sm); color: var(--ou-text-secondary); }

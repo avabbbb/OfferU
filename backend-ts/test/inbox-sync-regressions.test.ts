@@ -294,3 +294,109 @@ describe("S10 inbox feed", () => {
     expect(body).toMatchObject({ connected: true, cursor: null, has_more: false });
   });
 });
+
+describe("S11 mixed-account extension sync & aggregated feed", () => {
+  const accountsOf = async (s: SqliteCoreStore) => {
+    const doc = (await s.all("doc")).find((d) => d.title === "__offeru_inbox_sync_state__");
+    return ((doc?.inbox_sync_state as any)?.accounts ?? {}) as Record<string, any>;
+  };
+  const rawEmail = (id: string, account: string | undefined, extra: Record<string, unknown> = {}) => ({
+    id,
+    from: "DemoCo HR <hr@democo.example>",
+    subject: "【DemoCo】后端开发工程师 一面面试邀请",
+    date: "2026-12-05T09:15:00.000Z",
+    text: "诚邀您于 2026-12-08 14:30 参加一面视频面试。",
+    message_id: `<${id}@democo.example>`,
+    ...(account ? { account } : {}),
+    ...extra,
+  });
+
+  it("groups a mixed-account batch, forwards obj.account / body.account and aggregates the feed without IMAP", async () => {
+    const s = store();
+    await seedDemoCo(s);
+    const app = createApp({ store: s, runtime: "node", storage: "sqlite" } satisfies AppDeps);
+    const post = (body: unknown) => app.request("/api/agent/inbox/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const res = await post({
+      emails: [
+        rawEmail("g1", "ext:gmail"),
+        rawEmail("o1", "ext:outlook", {
+          from: "NewCo HR <hr@newco.example>",
+          subject: "投递成功",
+          date: "2026-12-05T10:00:00.000Z",
+          text: "感谢您投递 NewCo 产品经理岗位，我们已收到您的申请。",
+        }),
+      ],
+    });
+    expect(res.status).toBe(200);
+    const merged = await res.json() as Record<string, any>;
+    expect(merged.items).toHaveLength(2);
+    expect(merged.updated_count).toBe(1);
+    expect(merged.ambiguous_count).toBe(1);
+    expect(merged.accounts).toEqual(expect.arrayContaining(["ext:gmail", "ext:outlook"]));
+    expect(merged.accounts).toHaveLength(2);
+    const accounts = await accountsOf(s);
+    expect(accounts["ext:gmail"]?.recent_feed ?? []).toHaveLength(1);
+    expect(accounts["ext:outlook"]?.recent_feed ?? []).toHaveLength(1);
+
+    // body.account is the fallback when an individual email omits its own account.
+    const single = await post({
+      account: "ext:qq",
+      emails: [rawEmail("q1", undefined, {
+        from: "QQCo HR <hr@qq.example>",
+        subject: "投递成功",
+        text: "感谢您投递 QQCo 产品经理岗位，我们已收到您的申请。",
+        message_id: "<q1@qq.example>",
+      })],
+    });
+    expect(single.status).toBe(200);
+    expect((await accountsOf(s))["ext:qq"]?.recent_feed ?? []).toHaveLength(1);
+
+    const feed = await (await app.request("/api/agent/inbox/feed")).json() as Record<string, any>;
+    expect(feed.connected).toBe(false);
+    expect(feed.account).toBeNull();
+    expect(feed.cursor).toBeNull();
+    expect(feed.items.length).toBeGreaterThanOrEqual(3);
+    expect(feed.pending_confirmations.length).toBeGreaterThanOrEqual(2);
+    expect(feed.items.some((item: any) => item.subject === "投递成功")).toBe(true);
+  });
+
+  it("merges primary IMAP items with ext:* items while keeping the IMAP cursor on the primary account", async () => {
+    const s = store();
+    await seedDemoCo(s);
+    await ingestJobEmails(s, [{
+      id: "primary-http-1",
+      from: "DemoCo HR <hr@democo.example>",
+      subject: "【DemoCo】后端开发工程师 一面面试邀请",
+      date: "2026-12-05T09:00:00.000Z",
+      text: "诚邀您于 2026-12-08 14:30 参加一面视频面试。",
+      message_id: "<primary-http-1@democo.example>",
+    }], ctx, { account: "me@qq.com", uidValidity: "88", headUid: 321, backfillDone: false });
+    const mail = { status: async () => ({ connected: true, account: { address: "me@qq.com" } }), client: () => null } as unknown as AppDeps["mail"];
+    const app = createApp({ store: s, runtime: "node", storage: "sqlite", mail } satisfies AppDeps);
+    const res = await app.request("/api/agent/inbox/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        emails: [{
+          id: "ext-http-1",
+          from: "ExtCo HR <hr@extco.example>",
+          subject: "投递成功",
+          date: "2026-12-05T10:00:00.000Z",
+          text: "感谢您投递 ExtCo 产品经理岗位，我们已收到您的申请。",
+          message_id: "<ext-http-1@extco.example>",
+          account: "ext:gmail",
+        }],
+      }),
+    });
+    expect(res.status).toBe(200);
+    const feed = await (await app.request("/api/agent/inbox/feed")).json() as Record<string, any>;
+    expect(feed.connected).toBe(true);
+    expect(feed.account).toBe("me@qq.com");
+    expect(feed.cursor).toBe("88:321");
+    expect(feed.items.map((item: any) => item.subject)).toEqual(expect.arrayContaining([
+      "【DemoCo】后端开发工程师 一面面试邀请",
+      "投递成功",
+    ]));
+    expect(feed.pending_confirmations.some((item: any) => item.subject === "投递成功")).toBe(true);
+  });
+});

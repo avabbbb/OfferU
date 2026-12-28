@@ -125,5 +125,8 @@ describe("extension approvals end to end", () => {
     expect(ran).toBe(0);
     for (let i = 0; i < 20; i += 1) expect(await a.create("POST", "/api/tools/save", "{}")).not.toBeNull();
     expect(await a.create("POST", "/api/tools/save", "{}")).toBeNull();
+    // retry() also respects MAX_PENDING: a full queue never becomes 21 pending items.
+    expect(a.retry(item!.id)).toMatchObject({ retried: false, full: true });
+    expect(a.pendingCount()).toBe(20);
   });
 });

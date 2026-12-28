@@ -54,7 +54,9 @@ const popupRuntimeContent = popupScriptSources.reduce((content, source) => {
   return `${content}\n${readFileSync(scriptPath, "utf8")}`;
 }, popupContent);
 const requiredPopupMarkers = [
-  "7410",
+  // Dynamic-port readiness marker (replaces the stale fixed "7410" marker):
+  // the Write Target badge is rendered from the verified local server origin.
+  "本机桌面版",
   "OfferU 网页服务未启动",
   "AbortController",
   "redirect",
@@ -65,7 +67,7 @@ const requiredPopupMarkers = [
 const missingPopupMarkers = requiredPopupMarkers.filter((marker) => !popupRuntimeContent.includes(marker));
 if (missingPopupMarkers.length > 0) {
   console.error(
-    "[sync-root-build] Popup output is missing the fixed 7410 readiness guard:",
+    "[sync-root-build] Popup output is missing the dynamic-port write-target readiness guard:",
     missingPopupMarkers.join(", "),
   );
   console.error(
@@ -76,6 +78,8 @@ if (missingPopupMarkers.length > 0) {
 
 const requiredBackgroundMarkers = [
   "127.0.0.1:8766",
+  "api/profile?_ts=",
+  "x-offeru-ingest-token",
   "OfferU",
   "redirect",
 ];

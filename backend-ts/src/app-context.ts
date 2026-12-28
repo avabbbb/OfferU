@@ -14,6 +14,8 @@ import {
   type BackgroundTask,
   type BackgroundTaskLedger,
   type BackupFiles,
+  type BoardActivityItem,
+  type BoardSyncResult,
   type ConfigStore,
   type ConsentStore,
   type CoreContext,
@@ -40,6 +42,7 @@ import {
 } from "@offeru/core";
 
 import type { ToolRuntime } from "./tools";
+import type { ExtensionStorePort } from "./extension-gate";
 
 /** Shared, runtime-agnostic login-window contract (no companion imports). */
 export type BoardLoginSource = "boss" | "zhilian" | "job51" | "liepin";
@@ -124,6 +127,30 @@ export interface AcquisitionConfigService {
   resumeBoard(id: BoardLoginSource): Promise<{ ok: true; source: AcquisitionSourceConfigView }>;
   /** Live effective switch (env override > persisted toggle > source default). */
   isSourceEnabled?(id: AcquisitionSourceId): boolean;
+}
+
+/** Runtime-agnostic result of the companion's consent-gated read-only BOSS activity pull. */
+export type BoardActivitySyncActionKind = "login_required" | "verification_required" | "risk_locked";
+export interface BoardActivitySyncActionResult {
+  source: "boss";
+  kind: BoardActivitySyncActionKind;
+  message: string;
+  login_url?: string;
+  locked_until?: string;
+  cooldown_minutes?: number;
+}
+export interface BoardActivitySyncResult {
+  ok: boolean;
+  source: "boss";
+  status: "completed" | "waiting_user_action";
+  items: BoardActivityItem[];
+  synced?: BoardSyncResult;
+  action_required?: BoardActivitySyncActionResult;
+  message: string;
+}
+/** Implemented by the Node companion (routes/companion/board-followup.ts); web/Worker return 501. */
+export interface BoardActivitySyncService {
+  sync(): Promise<BoardActivitySyncResult>;
 }
 
 /** What the companion implements (routes/companion/agent-board.ts). */
@@ -383,6 +410,10 @@ export interface AppDeps {
   autonomyScheduler?: AutonomySchedulerController | null;
   /** Companion only: durable terminal-notification engine for background tasks. */
   taskNotifier?: TaskNotifier | null;
+  /** Companion only: SQLite persistence for extension approvals, SmartFill cache, feedback, and submission receipts. */
+  extensionStore?: ExtensionStorePort | null;
+  /** Companion only: consent/risk-gated read-only BOSS in-site activity pull; absent = 501. */
+  boardActivitySync?: BoardActivitySyncService | null;
 }
 
 export type AppEnv = { Variables: { deps: AppDeps; actor: string; actorExplicit: boolean } };

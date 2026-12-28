@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Greenhouse Application</title>
+</head>
+<body>
+  <form id="application_form" data-ats="greenhouse" class="greenhouse-application" novalidate>
+    <section class="application-section">
+      <h2 class="section-title">Basic Information</h2>
+      <div class="form-item">
+        <label for="gh-first-name">First Name</label>
+        <input id="gh-first-name" name="first_name" autocomplete="given-name" required />
+      </div>
+      <div class="form-item">
+        <label for="gh-last-name">Last Name</label>
+        <input id="gh-last-name" name="last_name" autocomplete="family-name" required />
+      </div>
+      <div class="form-item">
+        <label for="gh-email">Email</label>
+        <input id="gh-email" type="email" name="email" required />
+      </div>
+      <div class="form-item">
+        <label for="gh-phone">Phone</label>
+        <input id="gh-phone" type="tel" name="phone" required />
+      </div>
+      <div class="form-item">
+        <label for="gh-location">Location</label>
+        <input id="gh-location" name="location" />
+      </div>
+    </section>
+    <section class="application-section">
+      <h2 class="section-title">Education</h2>
+      <div class="form-item">
+        <label for="gh-school">School</label>
+        <input id="gh-school" name="school" />
+      </div>
+      <div class="form-item">
+        <label for="gh-major">Major</label>
+        <input id="gh-major" name="major" />
+      </div>
+      <div class="form-item">
+        <label for="gh-degree">Degree</label>
+        <select id="gh-degree" name="degree">
+          <option value="">Select...</option>
+          <option value="bachelor">Bachelor's 本科</option>
+          <option value="master">Master's 硕士</option>
+        </select>
+      </div>
+      <div class="form-item">
+        <label for="gh-graduation">Graduation Year</label>
+        <input id="gh-graduation" name="graduation_year" />
+      </div>
+    </section>
+    <section class="application-section">
+      <h2 class="section-title">Links and Resume</h2>
+      <div class="form-item">
+        <label for="gh-linkedin">LinkedIn Profile</label>
+        <input id="gh-linkedin" name="urls[LinkedIn]" />
+      </div>
+      <div class="form-item">
+        <label for="gh-resume">Resume/CV</label>
+        <input id="gh-resume" type="file" name="resume" />
+      </div>
+    </section>
+  </form>
+</body>
+</html>

@@ -288,6 +288,8 @@ describe("设置 › 邮箱 over HTTP", () => {
     return { status: response.status, body: await response.json() as Record<string, any> };
   }
 
+  const DPAPI_TEST_TIMEOUT = process.platform === "win32" ? 90_000 : 5_000;
+
   it("uses the core 90-day / 50-page defaults when the route does not pass limit", async () => {
     const box = fakeBox();
     const { app } = desktop(box);
@@ -299,7 +301,7 @@ describe("设置 › 邮箱 over HTTP", () => {
     expect(second.status).toBe(200);
     // v2 uses the ascending afterUid catch-up cursor instead of the old desc cursor.
     expect(box.lists[1]).toMatchObject({ cursor: null, afterUid: "12", max: 50 });
-  });
+  }, DPAPI_TEST_TIMEOUT);
 
   it("connect → read invites → draft → Agent send waits → user confirms → disconnect", async () => {
     const box = fakeBox();
@@ -310,10 +312,22 @@ describe("设置 › 邮箱 over HTTP", () => {
     expect(configured.status).toBe(200);
     expect(configured.body.account).toEqual({ provider: "163", address: "me@163.com", imap: { host: "imap.163.com", port: 993, secure: true }, smtp: { host: "smtp.163.com", port: 465, secure: true } });
     expect(JSON.stringify(configured.body)).not.toContain("ABCD");
-    // the 授权码 lives only in the 0600 file, spaces removed
+    // the 授权码 lives only in the 0600 file, spaces removed; on Windows it is DPAPI-encrypted (0 plaintext)
     const file = join(tmp, "offeru-mail.json");
-    expect(JSON.parse(readFileSync(file, "utf8")).password).toBe("ABCDEFGHIJKLMNOP");
-    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
+    const rawFile = readFileSync(file, "utf8");
+    const savedAccount = JSON.parse(rawFile) as Record<string, any>;
+    if (process.platform === "win32") {
+      expect(savedAccount.password).toBeUndefined();
+      expect(savedAccount.password_enc).toEqual({
+        scheme: "win-dpapi-v1",
+        value: expect.stringMatching(/^[A-Za-z0-9+/=]+$/),
+      });
+      expect(rawFile).not.toContain("ABCD");
+      expect(rawFile).not.toContain("LMNOP");
+    } else {
+      expect(savedAccount.password).toBe("ABCDEFGHIJKLMNOP");
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+    }
 
     const listed = await call(app, "POST", "/api/tools/mail", { action: "list", query: "笔试" }, AGENT_ACTOR);
     expect(listed.body.messages.map((m: MailSummary) => m.id)).toEqual(["12"]);
@@ -336,7 +350,7 @@ describe("设置 › 邮箱 over HTTP", () => {
     const cleared = await call(app, "POST", "/api/mail/configure", { clear: true });
     expect(cleared.body).toMatchObject({ connected: false, account: null });
     expect((await call(app, "POST", "/api/tools/mail", { action: "list" })).status).toBe(501);
-  });
+  }, DPAPI_TEST_TIMEOUT);
 
   it("a failed login is not saved and says which side failed", async () => {
     const { app } = desktop(fakeBox(), async () => ({ ok: false, imap: { ok: false, error: "IMAP 登录被拒：邮箱地址或授权码不对" }, smtp: { ok: true, error: null } }));
@@ -345,7 +359,7 @@ describe("设置 › 邮箱 over HTTP", () => {
     expect((await call(app, "GET", "/api/mail/status")).body.connected).toBe(false);
     const tested = await call(app, "POST", "/api/mail/test", ACCOUNT_FORM);
     expect(tested.body).toMatchObject({ ok: false, imap: { ok: false }, smtp: { ok: true } });
-  });
+  }, DPAPI_TEST_TIMEOUT);
 
   it("the web runtime has no mailbox: routes answer 501 unsupported", async () => {
     const web = createApp({ store, runtime: "browser", storage: "indexeddb" });

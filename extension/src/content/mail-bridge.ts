@@ -32,9 +32,109 @@ const ROUTES: Record<string, { runtime: string; ack: string; payload: (data: Rec
     }),
   },
   "reminders-status": { runtime: "OFFERU_REMINDERS_STATUS", ack: "reminders-status-ack", payload: () => ({}) },
-  // 本机 OfferU 页面把 ingest_token 推给插件（后台只收本机 origin、先校验再存，见 background/ingest-pair.ts）。
-  "ingest-pair": { runtime: "OFFERU_INGEST_PAIR", ack: "ingest-pair-ack", payload: (data) => ({ token: data.token }) },
+  // 本机 OfferU 页面把 ingest_token 推给插件（后台只收本机 origin、先验证再存，见 background/ingest-pair.ts）。
+  "ingest-pair": { runtime: "OFFERU_INGEST_PAIR", ack: "ingest-pair-ack", payload: (data) => ({ token: data.token, serverUrl: data.serverUrl }) },
+  // JobDetail「去官网投递」：页面把岗位 + 绑定简历交给插件，后台记 apply session 并打开官网。
+  "apply-handoff": { runtime: "OFFERU_APPLY_HANDOFF", ack: "apply-handoff-ack", payload: (data) => ({ handoff: data.handoff }) },
 };
+
+/** local-web 页面桥：插件内容脚本把三类请求经 window.postMessage 交给页面用 IndexedDB 后端处理。 */
+export const LOCAL_WEB_BRIDGE_TYPES = [
+  "OFFERU_SMARTFILL_PROFILE_READ",
+  "OFFERU_SUBMIT_RECEIPT",
+  "OFFERU_BOARD_ACTIVITY_SYNC",
+] as const;
+export type LocalWebBridgeType = (typeof LOCAL_WEB_BRIDGE_TYPES)[number];
+
+const LOCAL_WEB_ACKS: Record<LocalWebBridgeType, readonly string[]> = {
+  OFFERU_SMARTFILL_PROFILE_READ: ["OFFERU_SMARTFILL_PROFILE_READ_ACK", "smartfill-profile-read-ack"],
+  OFFERU_SUBMIT_RECEIPT: ["OFFERU_SUBMIT_RECEIPT_ACK", "submit-receipt-ack"],
+  OFFERU_BOARD_ACTIVITY_SYNC: ["OFFERU_BOARD_ACTIVITY_SYNC_ACK", "board-activity-sync-ack"],
+};
+
+export function isLocalWebBridgeType(type: unknown): type is LocalWebBridgeType {
+  return typeof type === "string" && (LOCAL_WEB_BRIDGE_TYPES as readonly string[]).includes(type);
+}
+
+export function localWebBridgeAckNames(type: LocalWebBridgeType): readonly string[] {
+  return LOCAL_WEB_ACKS[type];
+}
+
+export interface LocalWebBridgeWindow extends BridgeWindow {
+  addEventListener(type: "message", listener: (event: MessageEvent) => void): void;
+  removeEventListener(type: "message", listener: (event: MessageEvent) => void): void;
+  postMessage(message: unknown, targetOrigin: string): void;
+}
+
+function newBridgeId(): string {
+  return `lwb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/**
+ * Ask the OfferU web page (local-web IndexedDB backend) to handle one bridge request.
+ * Uses the page window postMessage channel documented in frontend/src/lib/local/extensionMail.ts;
+ * accepts both uppercase and kebab ack names and resolves null on timeout.
+ */
+export function requestLocalWebBridge(
+  win: LocalWebBridgeWindow,
+  type: LocalWebBridgeType,
+  payload: Record<string, unknown> = {},
+  timeoutMs = 4000,
+): Promise<Record<string, unknown> | null> {
+  const origin = win.location.origin;
+  if (!isOfferUOrigin(origin)) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const id = newBridgeId();
+    const ackTypes = LOCAL_WEB_ACKS[type];
+    let settled = false;
+    const done = (value: Record<string, unknown> | null): void => {
+      if (settled) return;
+      settled = true;
+      try { win.removeEventListener("message", onMessage); } catch { /* ignore */ }
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const onMessage = (event: MessageEvent): void => {
+      if (event.source !== (win as unknown) || event.origin !== origin) return;
+      const data = event.data as Record<string, unknown> | null;
+      if (!data || data.source !== PAGE_SOURCE || data.id !== id) return;
+      if (typeof data.type !== "string" || !ackTypes.includes(data.type)) return;
+      done(data);
+    };
+    const timer = setTimeout(() => done(null), timeoutMs);
+    try {
+      win.addEventListener("message", onMessage);
+      win.postMessage({ source: EXT_SOURCE, type, id, ...payload }, origin);
+    } catch {
+      done(null);
+    }
+  });
+}
+
+/**
+ * Handle a background→content runtime message that must be served by the
+ * OfferU web page itself (local-web backend). Returns null when not a bridge type.
+ */
+export function serveLocalWebBridgeRuntimeMessage(
+  win: LocalWebBridgeWindow,
+  message: unknown,
+  timeoutMs = 4000,
+): Promise<Record<string, unknown>> | null {
+  const raw = message as Record<string, unknown> | null;
+  if (!raw || !isLocalWebBridgeType(raw.type)) return null;
+  const type = raw.type;
+  const payload: Record<string, unknown> = {};
+  if (type === "OFFERU_SMARTFILL_PROFILE_READ") {
+    if (typeof raw.resume_id === "number" || typeof raw.resume_id === "string") payload.resume_id = raw.resume_id;
+  } else if (type === "OFFERU_SUBMIT_RECEIPT") {
+    payload.receipt = raw.receipt;
+  } else if (type === "OFFERU_BOARD_ACTIVITY_SYNC") {
+    payload.items = raw.items;
+  }
+  return requestLocalWebBridge(win, type, payload, timeoutMs).then((reply) => (
+    reply ?? { ok: false, error: "网页版 OfferU 未响应，请保持 OfferU 页面打开" }
+  ));
+}
 
 /** 装桥；不在 OfferU 顶层页面时什么都不做并返回 false。 */
 export function installMailBridge(win: BridgeWindow, runtime: MailBridgeRuntime): boolean {

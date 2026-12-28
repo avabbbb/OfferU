@@ -13,7 +13,8 @@ import { AddEvent, EventRow } from "@/components/core/EventList";
 import { ResearchCard } from "@/components/core/ResearchCard";
 import { PageError, PageLoading } from "@/components/layout/PageState";
 import { DisclosurePanel } from "@/components/settings/SettingsLayout";
-import { Button, Pill, Select } from "@/components/ui";
+import { Button, Pill, Select, type Tone } from "@/components/ui";
+import { boardFollowupApi, type FollowupDraftKind, type FollowupDraftView } from "@/lib/api";
 import { MailConfirm, type EmailDoc } from "@/components/mail/MailConfirm";
 import { type Doc, type Event, JOB_STATUS, type Job, refreshAll, tool, useTool, when, write } from "@/lib/core";
 import { describeSkillsUsed, type SkillUsage } from "@/lib/userSkills";
@@ -125,8 +126,142 @@ function ApplyChat({ job }: { job: Job }) {
   );
 }
 
-type Draft = { doc_id: number; to: string; cc: string[]; subject: string; body: string; attachment?: string | null; attach_error?: string | null; rules: string[]; missing: string[] };
+type Draft = { doc_id: number; to: string; cc: string[]; subject: string; body: string; attachment?: string | null; attach_error?: string | null; rules: string[]; missing: string[]; resume_id?: number | null };
 type MailState = "unsupported" | "disconnected" | { address: string } | null;
+
+/**
+ * 投递时要带上的绑定简历：applied_resume_id → 本岗位最新定制版 → 最新主简历 → 任意简历。
+ * get(job) 只返回挂在本岗位下的文档（job_id === job.id），主简历（job_id: null）不在其中，
+ * 所以 applied_resume_id 或主简历兜底必须回查完整简历 / 单份文档，不能只看 data.docs。
+ */
+async function resolveBoundResumeOf(job: Job, docs: Doc[]): Promise<Doc | null> {
+  const newest = (list: Doc[]) => [...list].sort((a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")) || b.id - a.id);
+  const resumes = docs.filter((doc) => doc.kind === "resume");
+  if (typeof job.applied_resume_id === "number") {
+    const inDocs = resumes.find((doc) => doc.id === job.applied_resume_id);
+    if (inDocs) return inDocs;
+    try {
+      const fetched = await tool<{ record?: Doc }>("get", { type: "doc", id: job.applied_resume_id });
+      if (fetched?.record && fetched.record.kind === "resume") return fetched.record;
+    } catch {
+      // 查不到再走岗位定制版 / 主简历兜底
+    }
+  }
+  const jobBound = newest(resumes.filter((doc) => doc.job_id === job.id));
+  if (jobBound.length) return jobBound[0];
+  try {
+    const listed = await tool<{ items?: Doc[] }>("list", { type: "doc", kind: "resume", full: true, limit: 200 });
+    const all = newest((listed?.items ?? []).filter((doc) => doc && doc.kind === "resume"));
+    if (typeof job.applied_resume_id === "number") {
+      const applied = all.find((doc) => doc.id === job.applied_resume_id);
+      if (applied) return applied;
+    }
+    const bound = all.filter((doc) => doc.job_id === job.id);
+    if (bound.length) return bound[0];
+    const master = all.filter((doc) => !doc.job_id);
+    return master[0] ?? all[0] ?? null;
+  } catch {
+    return resumes[0] ?? null;
+  }
+}
+
+function openJobUrl(url: string) {
+  if (typeof window === "undefined" || !url) return;
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+const BOARD_PLATFORM_LABEL: Record<string, string> = {
+  boss: "BOSS 直聘",
+  zhilian: "智联招聘",
+  job51: "前程无忧",
+  liepin: "猎聘",
+};
+
+const BOARD_STATUS_META: Record<string, { label: string; tone: Tone }> = {
+  greeted: { label: "待跟进", tone: "gray" },
+  delivered: { label: "待跟进", tone: "gray" },
+  viewed: { label: "HR 已读", tone: "blue" },
+  replied: { label: "待跟进", tone: "yellow" },
+  interview: { label: "已约面", tone: "green" },
+  rejected: { label: "流程已结束", tone: "red" },
+};
+
+/** 国内招聘站同步来的站内进度 + 一键生成只读跟进话术（复制后由用户手动发送）。 */
+function BoardProgress({ job }: { job: Job }) {
+  const sync = job.board_sync;
+  const [draft, setDraft] = useState<FollowupDraftView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [err, setErr] = useState("");
+  if (!sync?.board_status) return null;
+  const meta = BOARD_STATUS_META[sync.board_status] ?? { label: "待跟进", tone: "gray" as Tone };
+  const platformLabel = BOARD_PLATFORM_LABEL[String(sync.platform ?? "")] ?? "招聘站";
+  const rejected = sync.board_status === "rejected";
+  const generate = async () => {
+    if (rejected) return;
+    setBusy(true); setErr(""); setCopied(false);
+    try {
+      const kind: FollowupDraftKind = sync.board_status === "interview"
+        ? "interview_confirm"
+        : sync.board_status === "greeted"
+          ? "greet"
+          : "followup";
+      const api = boardFollowupApi as typeof boardFollowupApi | undefined;
+      if (!api || typeof api.draft !== "function") throw new Error("当前环境暂不支持生成跟进话术");
+      setDraft(await api.draft(job.id, kind));
+    } catch (cause) {
+      setErr(cause instanceof Error ? cause.message : "生成跟进话术失败，请稍后再试");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const copy = async () => {
+    if (!draft) return;
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("浏览器不允许复制，请手动选中正文复制");
+      await navigator.clipboard.writeText(draft.body);
+      setCopied(true);
+    } catch (cause) {
+      setErr(cause instanceof Error ? cause.message : "复制失败，请手动选中正文复制");
+    }
+  };
+  return (
+    <section className="jb-board" aria-label="招聘站站内进度" data-testid="job-board-progress">
+      <div className="jb-board-head">
+        <Pill tone={meta.tone} data-testid="job-board-pill">{meta.label}</Pill>
+        <span className="jb-board-platform">{platformLabel}</span>
+        {sync.hr_name && <span className="jb-board-meta">HR：{sync.hr_name}</span>}
+        {sync.synced_at && <span className="jb-board-meta">同步于 {String(sync.synced_at).replace("T", " ").slice(0, 16)}</span>}
+      </div>
+      {sync.last_message && <p className="jb-board-msg">对方最新消息：{sync.last_message}</p>}
+      {sync.interview_at && <p className="jb-board-msg">面试时间：{String(sync.interview_at).replace("T", " ").slice(0, 16)}</p>}
+      {rejected ? (
+        <p className="jb-hero-hint">流程已结束，不再生成跟进话术。</p>
+      ) : (
+        <div className="jb-actions">
+          <button type="button" className="jb-text" data-testid="job-board-followup-generate" disabled={busy} onClick={() => void generate()}>
+            {busy ? "正在生成…" : "生成跟进话术（复制后手动发送）"}
+          </button>
+        </div>
+      )}
+      {err && <p className="jb-error" role="alert">{err}</p>}
+      {draft && (
+        <div className="jb-board-draft" data-testid="job-board-followup-draft">
+          <p className="jb-subhead">主题</p>
+          <p className="jb-paper">{draft.subject}</p>
+          <p className="jb-subhead">正文</p>
+          <p className="jb-paper">{draft.body}</p>
+          <div className="jb-actions">
+            <button type="button" className="jb-text" data-testid="job-board-followup-copy" onClick={() => void copy()}>
+              {copied ? "已复制话术" : "复制话术"}
+            </button>
+            <span className="jb-hero-hint">复制后到招聘 App / 网页里手动发送，OfferU 不会替你发消息。</span>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
 
 /** 桌面版连了邮箱吗：网页版回 501 → unsupported。 */
 function useMailState(): MailState {
@@ -259,6 +394,7 @@ function EmailDraft({ job, doc: brief, autoStart }: { job: Job; doc?: EmailDoc; 
   const [doc, setDoc] = useState<EmailDoc | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [copiedMailto, setCopiedMailto] = useState(false);
   const connected = typeof mail === "object" && mail !== null;
   // 网页版（没有桌面邮箱）：装了插件就走「在邮箱网页里打开草稿」。
   const [ext, chooseWebmail] = useExtensionMail(mail === "unsupported");
@@ -294,6 +430,32 @@ function EmailDraft({ job, doc: brief, autoStart }: { job: Job; doc?: EmailDoc; 
   const pending = connected && doc && doc.draft && !doc.sent_at ? doc : null;
   const extDoc = viaExtension && doc && !doc.sent_at && doc.to ? doc : null;
   const sent = brief?.sent_at ? brief : null;
+  const downloadBoundResume = async () => {
+    const resumeId = draft?.resume_id ?? doc?.resume_id ?? brief?.resume_id ?? job.applied_resume_id ?? null;
+    if (!resumeId) { setErr("还没有绑定简历，先定制或选一份简历"); return; }
+    setErr("");
+    try {
+      await exportResume(resumeId, "pdf");
+    } catch (cause) {
+      setErr(cause instanceof Error ? cause.message : "导出简历 PDF 失败");
+    }
+  };
+  const copyMailto = async () => {
+    if (!draft) return;
+    const text = [
+      `收件人：${[draft.to, ...draft.cc].filter(Boolean).join("，")}`,
+      `标题：${draft.subject}`,
+      "",
+      draft.body,
+    ].join("\n");
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("浏览器不允许复制，请手动选中内容复制");
+      await navigator.clipboard.writeText(text);
+      setCopiedMailto(true);
+    } catch (cause) {
+      setErr(cause instanceof Error ? cause.message : "复制失败，请手动选中内容复制");
+    }
+  };
   return (
     <div className="jb-block">
       <h4 className="jb-subhead">邮件投递</h4>
@@ -328,6 +490,14 @@ function EmailDraft({ job, doc: brief, autoStart }: { job: Job; doc?: EmailDoc; 
               )}
               <div className="jb-paper">{draft.body}</div>
               <p>{draft.attachment ? "附件：" + draft.attachment : draft.attach_error ?? "还没有简历，附件要自己加"}</p>
+              <div className="jb-actions">
+                <button type="button" className="jb-text" data-testid="mailto-download-resume" onClick={() => void downloadBoundResume()}>
+                  一键下载绑定简历 PDF（规范命名）
+                </button>
+                <button type="button" className="jb-text" data-testid="mailto-copy" onClick={() => void copyMailto()}>
+                  {copiedMailto ? "已复制正文与收件人" : "复制正文与收件人"}
+                </button>
+              </div>
               <div className="jb-actions">
                 <a href={mailto} className="jb-text"><Send size={14} aria-hidden="true" />在邮件客户端打开（附件要自己拖进去，确认后再发）</a>
               </div>
@@ -487,8 +657,39 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
   const [open, setOpen] = useState<SectionKey[]>([]);
   const [copied, setCopied] = useState(false);
   const [mailKick, setMailKick] = useState(0);
+  const [extMailState] = useExtensionMail(true);
+  const [applying, setApplying] = useState(false);
   const jdRef = useRef<HTMLTextAreaElement>(null);
   const sectionRefs = useRef<Partial<Record<SectionKey, HTMLDivElement | null>>>({});
+
+  const openApply = async () => {
+    if (!job.url || applying) return;
+    const ext = getExtensionMail();
+    // 没插件时直接打开官网（不阻塞、不查简历）；有插件时把岗位和绑定简历交给插件，失败再兜底直开。
+    if (!ext || extMailState.status === "missing") {
+      openJobUrl(job.url);
+      return;
+    }
+    setApplying(true);
+    try {
+      const boundResume = await resolveBoundResumeOf(job, data.docs);
+      const handoff = {
+        job_id: job.id,
+        company: job.company ?? "",
+        title: job.title ?? "",
+        url: job.url,
+        resume_id: boundResume?.id ?? null,
+        resume_title: boundResume?.title ?? null,
+        resume_pdf_url: boundResume ? `/api/resume/${boundResume.id}/pdf` : null,
+      };
+      const accepted = await ext.handoffApply(handoff);
+      if (accepted === false) openJobUrl(job.url);
+    } catch {
+      openJobUrl(job.url);
+    } finally {
+      setApplying(false);
+    }
+  };
 
   useEffect(() => { setOpen([]); setCopied(false); setAppliedErr(""); }, [job.id]);
   const toggle = (key: SectionKey) => setOpen((list) => (list.includes(key) ? list.filter((k) => k !== key) : [...list, key]));
@@ -518,7 +719,7 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
           ? { key: "mail-send", label: "核对投递邮件", hint: "草稿在邮箱草稿箱里，你点「确认发送」才会发出", run: () => reveal("assist"), quiet: true }
           : job.status === "saved" || job.status === "ready"
           ? job.url
-            ? { key: "apply", label: "去官网投递", hint: "投完把阶段改成「已投递」", href: job.url }
+            ? { key: "apply", label: "去官网投递", hint: "投完把阶段改成「已投递」", run: () => void openApply(), disabled: applying }
             : { key: "mail", label: "写投递邮件", hint: "发送前会先给你看草稿", run: () => reveal("assist", () => setMailKick((n) => n + 1)) }
           : job.status === "applied" || job.status === "test" || job.status === "interview"
             ? { key: "event", label: "记一条进展", hint: upcoming ? `下一项：${upcoming.title}${upcoming.at ? " · " + when(upcoming.at) : ""}` : "笔试、面试时间记下来会出现在今天页", run: () => reveal("events") }
@@ -533,7 +734,7 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
     <>
       {next && (next.href
         ? <a href={next.href} target="_blank" rel="noreferrer" className="jb-primary" data-testid="job-next-step">{next.label}<ExternalLink size={15} aria-hidden="true" /></a>
-        : <button type="button" className={next.quiet ? "jb-text" : "jb-primary"} onClick={next.run} disabled={next.disabled} data-testid="job-next-step">{next.label}</button>)}
+        : <button type="button" className={next.quiet ? "jb-text" : "jb-primary"} onClick={next.run} disabled={next.disabled} data-testid="job-next-step" data-action={next.key}>{next.label}</button>)}
       {next?.hint && <span className="jb-hero-hint">{next.hint}</span>}
       {evaluate.err && <span role="alert" className="jb-error">{evaluate.err}</span>}
       {readyErr && <span role="alert" className="jb-error">{readyErr}</span>}
@@ -597,6 +798,7 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
       </header>
 
       <PendingConfirm job={job} />
+      <BoardProgress job={job} />
 
       <motion.section className={sig ? "jb-hero" : "jb-hero ou-spiral-card"} data-sig={sig ? "" : undefined} aria-label="匹配和下一步" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={SPRING} key={job.id}>
         {!sig && (

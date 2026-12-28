@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Workday Application</title>
+</head>
+<body>
+  <form data-ats="workday" class="workday-application" data-automation-id="applicationForm" novalidate>
+    <section data-automation-id="applyFlowPage">
+      <h2 class="section-title">My Information</h2>
+      <div data-automation-id="formField">
+        <label data-automation-id="formField-label" for="wd-first-name">First Name</label>
+        <input id="wd-first-name" name="firstName" data-automation-id="legalNameSection_firstName" required />
+      </div>
+      <div data-automation-id="formField">
+        <label data-automation-id="formField-label" for="wd-last-name">Last Name</label>
+        <input id="wd-last-name" name="lastName" data-automation-id="legalNameSection_lastName" required />
+      </div>
+      <div data-automation-id="formField">
+        <label data-automation-id="formField-label" for="wd-email">Email Address</label>
+        <input id="wd-email" type="email" name="emailAddress" data-automation-id="email" required />
+      </div>
+      <div data-automation-id="formField">
+        <label data-automation-id="formField-label" for="wd-phone">Phone Number</label>
+        <input id="wd-phone" type="tel" name="phoneNumber" data-automation-id="phone" />
+      </div>
+      <div data-automation-id="formField">
+        <label data-automation-id="formField-label" for="wd-city">City</label>
+        <input id="wd-city" name="city" data-automation-id="addressSection_city" />
+      </div>
+    </section>
+    <section data-automation-id="applyFlowPage">
+      <h2 class="section-title">Education</h2>
+      <div data-automation-id="formField">
+        <label data-automation-id="formField-label" for="wd-school">School</label>
+        <input id="wd-school" name="school" data-automation-id="school" />
+      </div>
+      <div data-automation-id="formField">
+        <label data-automation-id="formField-label" for="wd-major">Major</label>
+        <input id="wd-major" name="major" data-automation-id="major" />
+      </div>
+      <div data-automation-id="formField">
+        <label data-automation-id="formField-label" for="wd-degree">Degree</label>
+        <select id="wd-degree" name="degree" data-automation-id="degree">
+          <option value="">Select...</option>
+          <option value="bachelor">Bachelor's 本科</option>
+          <option value="master">Master's 硕士</option>
+        </select>
+      </div>
+      <div data-automation-id="formField">
+        <label data-automation-id="formField-label" for="wd-graduation">Graduation Date</label>
+        <input id="wd-graduation" name="graduationDate" data-automation-id="graduationDate" />
+      </div>
+      <div data-automation-id="formField">
+        <label data-automation-id="formField-label" for="wd-linkedin">LinkedIn Profile URL</label>
+        <input id="wd-linkedin" name="linkedin" data-automation-id="linkedin" />
+      </div>
+      <div data-automation-id="formField">
+        <label data-automation-id="formField-label" for="wd-resume">Resume/CV</label>
+        <input id="wd-resume" type="file" name="resume" data-automation-id="fileUpload" />
+      </div>
+    </section>
+  </form>
+</body>
+</html>

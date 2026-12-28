@@ -1348,7 +1348,7 @@ export const careerOsApi = {
       method: "POST",
     }),
   inboxFeed: () => request<InboxFeedResponse>("/api/agent/inbox/feed"),
-  syncInbox: (payload: { days?: number; limit?: number; page_size?: number; max_pages?: number; backfill?: boolean; use_model?: boolean; body_policy?: "smart" | "full" | "compact"; emails?: Array<{ id?: string; from?: string; subject: string; date?: string; text: string }> } = {}) =>
+  syncInbox: (payload: { days?: number; limit?: number; page_size?: number; max_pages?: number; backfill?: boolean; use_model?: boolean; body_policy?: "smart" | "full" | "compact"; account?: string | null; emails?: Array<{ id?: string; from?: string; subject: string; date?: string; text: string; html?: string | null; message_id?: string | null; account?: string | null }> } = {}) =>
     request<InboxSyncReportView>("/api/agent/inbox/sync", {
       method: "POST",
       body: JSON.stringify(payload),
@@ -2297,13 +2297,150 @@ export const boardLoginApi = {
 export type ExtensionApproval = {
   id: string; method: string; path: string; created_at: string; expires_at: string;
   status: "pending" | "approved" | "rejected" | "expired" | "stale" | "failed";
-  action_label: string; preview_lines: string[]; error?: string;
+  action_label: string; preview_lines: string[]; error?: string; http_status?: number;
 };
 
+export interface ExtensionApprovalList {
+  items: ExtensionApproval[];
+  /** 仅在请求 includeExpired 时返回：已过期或执行失败的请求，可重试执行或清除。 */
+  expired?: ExtensionApproval[];
+}
+
 export const extensionApprovalsApi = {
-  list: () => request<{ items: ExtensionApproval[] }>("/api/companion/extension-approvals"),
+  list: (options?: { includeExpired?: boolean }) => {
+    const query = buildQuery({ include_expired: options?.includeExpired ? 1 : undefined });
+    const endpoint = query
+      ? `/api/companion/extension-approvals?${query}`
+      : "/api/companion/extension-approvals";
+    return request<ExtensionApprovalList>(endpoint);
+  },
   approve: (id: string) => request<ExtensionApproval>(`/api/companion/extension-approvals/${encodeURIComponent(id)}/approve`, { method: "POST" }),
   reject: (id: string) => request<ExtensionApproval>(`/api/companion/extension-approvals/${encodeURIComponent(id)}/reject`, { method: "POST" }),
+  /** 重试执行过期 / 失败的请求；默认让后端重新排队并执行一次（execute=false 只重新排队）。 */
+  retry: (id: string, execute = true) => request<ExtensionApproval & { detail?: string; result?: unknown }>(
+    `/api/companion/extension-approvals/${encodeURIComponent(id)}/retry`,
+    { method: "POST", body: JSON.stringify({ execute }) },
+  ),
+  /** 清除一条已过期 / 失败的请求。 */
+  dismiss: (id: string) => request<{ ok: boolean; id: string; removed: boolean }>(
+    `/api/companion/extension-approvals/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+  ),
+};
+
+export type BoardPlatformView = "boss" | "zhilian" | "job51" | "liepin";
+export type BoardActivityStatusView = "greeted" | "delivered" | "viewed" | "replied" | "interview" | "rejected";
+export type BoardFollowupKind = "hr_replied" | "stale_applied" | "upcoming_interview";
+export type FollowupDraftKind = "greet" | "followup" | "interview_confirm";
+
+export interface BoardSyncStatusItem {
+  platform: BoardPlatformView;
+  board_status: BoardActivityStatusView;
+  company: string;
+  title: string;
+  url?: string;
+  job_id?: number;
+  hr_name?: string;
+  last_message?: string;
+  interview_at?: string;
+  occurred_at?: string;
+}
+
+export interface BoardActivitySyncResult {
+  ok: true;
+  total: number;
+  created: number;
+  updated: number;
+  unchanged: number;
+  pending_confirmation: number;
+  skipped: number;
+  op: string;
+  change_ids: number[];
+  items: Array<Record<string, unknown>>;
+}
+
+export interface BoardFollowupItemView {
+  id: string;
+  kind: BoardFollowupKind;
+  job_id: number;
+  company: string;
+  title: string;
+  status: string;
+  platform: BoardPlatformView | null;
+  board_status: BoardActivityStatusView | null;
+  reason: string;
+  draft_kind: FollowupDraftKind;
+  hr_name?: string;
+  last_message?: string;
+  since?: string;
+  event_id?: number;
+  due_at?: string;
+  last_sync_at?: string;
+}
+
+export interface BoardFollowupListResponse {
+  items: BoardFollowupItemView[];
+  counts: Record<BoardFollowupKind, number>;
+  generated_at: string;
+}
+
+export interface FollowupDraftView {
+  kind: FollowupDraftKind;
+  job_id: number;
+  platform: BoardPlatformView | null;
+  company: string;
+  title: string;
+  hr_name: string | null;
+  subject: string;
+  body: string;
+  copy_only: true;
+  auto_send: false;
+  grounded_fields: string[];
+}
+
+/** 国内 4 站站内进度与跟进：只读同步、只生成复制话术（OfferU 不自动发消息）。 */
+export const boardFollowupApi = {
+  list: () => request<BoardFollowupListResponse>("/api/boards/followups"),
+  draft: (jobId: number, kind: FollowupDraftKind) =>
+    request<FollowupDraftView>("/api/boards/followups/draft", {
+      method: "POST",
+      body: JSON.stringify({ job_id: jobId, kind }),
+    }),
+  syncStatus: (items: BoardSyncStatusItem[]) =>
+    request<BoardActivitySyncResult>("/api/boards/sync-status", {
+      method: "POST",
+      body: JSON.stringify({ items }),
+    }),
+};
+
+export interface SubmissionReceiptPayload {
+  job_id: number;
+  applied_resume_id?: number | null;
+  source_url: string;
+  company?: string;
+  role?: string;
+  application_id?: string;
+  occurred_at?: number;
+  idempotency_key: string;
+}
+
+export interface SubmissionReceiptResult {
+  ok: boolean;
+  status: "processed" | "already-processed";
+  job_id: number;
+  job_status: string;
+  applied_resume_id: number | null;
+  change_id: number | null;
+  idempotency_key: string;
+}
+
+/** 插件提交回执：网页版（local-web）由页面内的本地后端处理，本机版由伴侣处理。 */
+export const submissionReceiptApi = {
+  submit: (payload: SubmissionReceiptPayload) =>
+    request<SubmissionReceiptResult>("/api/companion/submit/receipt", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };
 
 /** Config connection probe (replaces raw fetch in settings page; carries bridgeHeaders + showcase guard). */

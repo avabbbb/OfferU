@@ -5,7 +5,7 @@ import { BodyTooLarge, STATUS_OF, jsonBody, type AppDeps, type AppEnv } from "./
 import { registerRoutes } from "./routes";
 import { executeCanvasBatch } from "./routes/agent-canvas";
 import { TOOL_NAMES } from "./tools";
-import { ExtensionApprovals, classifyExtensionWrite } from "./extension-gate";
+import { EXTENSION_ALLOW_PATHS, ExtensionApprovals, classifyExtensionWrite } from "./extension-gate";
 
 export { STATUS_OF, jsonBody, type AppDeps, type AppEnv };
 
@@ -37,8 +37,11 @@ function sameSecret(supplied: string, expected: string): boolean {
   return diff === 0;
 }
 
-/** The writes an extension's ingest token makes without asking; the rest wait for the user or are refused (extension-gate.ts). */
-export const INGEST_TOKEN_ROUTES = ["POST /api/companion/ingest/jobs", "POST /api/tools/save (new deadline event)"] as const;
+/** The writes an extension's ingest token makes without asking; derived from the gate allowlist (extension-gate.ts). */
+export const INGEST_TOKEN_ROUTES = [
+  ...[...EXTENSION_ALLOW_PATHS].map((path) => `POST ${path}`),
+  "POST /api/tools/save (new deadline event)",
+] as const;
 export { ingestTokenAllows, classifyExtensionWrite } from "./extension-gate";
 
 export function allowOrigin(origin: string | undefined | null): boolean {
@@ -86,6 +89,13 @@ function limitModelCalls(deps: AppDeps): void {
   };
 }
 
+const isExtensionOrigin = (origin: string | undefined | null): boolean =>
+  Boolean(origin && (origin.startsWith("chrome-extension://") || origin.startsWith("moz-extension://")));
+
+/** Extension CORS applies to /api/* except /api/pairing (and its subpaths), which must never be readable by an extension. */
+const extensionCorsAllowed = (path: string): boolean =>
+  path.startsWith("/api/") && path !== "/api/pairing" && !path.startsWith("/api/pairing/");
+
 /** 403 for an extension without a valid ingest token: what is wrong and how to fix it (the workbench pairs it). */
 function needsPairingDetail(host?: string): string {
   const safeHost = host && isAllowedLoopbackHost(host) ? host.trim() : "127.0.0.1:8766";
@@ -103,7 +113,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     deps.canvasBatch ??= (input) => executeCanvasBatch(deps, input);
   }
   limitModelCalls(deps);
-  const approvals = deps.ingestToken ? new ExtensionApprovals(deps.storage !== "none" ? deps.store : null) : null;
+  const approvals = deps.ingestToken ? new ExtensionApprovals(deps.storage !== "none" ? deps.store : null, Date.now, deps.extensionStore ?? null) : null;
 
   app.use("*", async (c, next) => {
     c.set("deps", deps);
@@ -121,6 +131,13 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
           "Access-Control-Max-Age": "600",
           "Access-Control-Allow-Private-Network": "true",
         });
+      } else if (origin && isExtensionOrigin(origin) && extensionCorsAllowed(c.req.path)) {
+        Object.assign(headers, {
+          "Access-Control-Allow-Origin": origin,
+          "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+          "Access-Control-Allow-Headers": "Content-Type, X-OfferU-Ingest-Token, X-OfferU-Actor, X-OfferU-TZ",
+          "Access-Control-Max-Age": "600",
+        });
       }
       return c.body(null, 204, headers);
     }
@@ -137,6 +154,9 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       c.res.headers.append("Vary", "Origin");
       // 导出全部数据 returns its summary in a header; a web page paired to this companion must be able to read it.
       c.res.headers.set("Access-Control-Expose-Headers", "X-OfferU-Export");
+    } else if (origin && isExtensionOrigin(origin) && extensionCorsAllowed(c.req.path)) {
+      c.res.headers.set("Access-Control-Allow-Origin", origin);
+      c.res.headers.append("Vary", "Origin");
     }
   });
 
@@ -180,28 +200,39 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     await next();
   });
 
+  const replayRequest = async (method: string, path: string, body: string) => {
+    const res = await app.request(path, { method, headers: { "content-type": "application/json" }, body });
+    let parsed: unknown = null;
+    try { parsed = await res.json(); } catch { parsed = null; }
+    return { status: res.status, body: parsed };
+  };
+  const wantsExpired = (c: Context<AppEnv>): boolean => {
+    const value = c.req.query("include_expired");
+    return value === "1" || value === "true";
+  };
+
   // HITL for extension writes. The extension reads its request's status; only the user's own
-  // OfferU window (or a local process) decides: the token gate above refuses approve/reject from an extension.
+  // OfferU window (or a local process) decides: the token gate above refuses approve/reject/retry/dismiss from an extension.
   // Web / Worker have no extension token, so no queue: an honest empty list and 501 for the rest.
   if (!approvals) {
     const none = (c: Context<AppEnv>) => c.json({ detail: "插件确认队列只在本机 OfferU 里有", code: "unsupported" }, 501);
-    app.get("/api/companion/extension-approvals", (c) => c.json({ items: [] }));
+    app.get("/api/companion/extension-approvals", (c) => c.json({ items: [], ...(wantsExpired(c) ? { expired: [] } : {}) }));
     app.get("/api/companion/extension-approvals/:id", none);
     app.post("/api/companion/extension-approvals/:id/approve", none);
     app.post("/api/companion/extension-approvals/:id/reject", none);
+    app.post("/api/companion/extension-approvals/:id/retry", none);
+    app.delete("/api/companion/extension-approvals/:id", none);
   } else {
-    app.get("/api/companion/extension-approvals", (c) => c.json({ items: approvals.list() }));
+    app.get("/api/companion/extension-approvals", (c) => c.json({
+      items: approvals.list(),
+      ...(wantsExpired(c) ? { expired: approvals.listExpired() } : {}),
+    }));
     app.get("/api/companion/extension-approvals/:id", (c) => {
       const item = approvals.get(c.req.param("id"));
       return item ? c.json(item) : c.json({ detail: "没有这个请求，可能已过期", code: "not_found" }, 404);
     });
     app.post("/api/companion/extension-approvals/:id/approve", async (c) => {
-      const outcome = await approvals.approve(c.req.param("id"), async (method, path, body) => {
-        const res = await app.request(path, { method, headers: { "content-type": "application/json" }, body });
-        let parsed: unknown = null;
-        try { parsed = await res.json(); } catch { parsed = null; }
-        return { status: res.status, body: parsed };
-      });
+      const outcome = await approvals.approve(c.req.param("id"), replayRequest);
       if (!outcome) return c.json({ detail: "没有这个请求，可能已过期", code: "not_found" }, 404);
       if (!outcome.ran || outcome.item.status !== "approved") return c.json({ ...outcome.item, detail: outcome.item.error ?? `这个请求已经是 ${outcome.item.status}` }, 409);
       return c.json({ ...outcome.item, result: outcome.result });
@@ -209,6 +240,27 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     app.post("/api/companion/extension-approvals/:id/reject", (c) => {
       const item = approvals.reject(c.req.param("id"));
       return item ? c.json(item) : c.json({ detail: "没有这个请求，可能已过期", code: "not_found" }, 404);
+    });
+    app.post("/api/companion/extension-approvals/:id/retry", async (c) => {
+      const id = c.req.param("id");
+      const raw = await jsonBody(c);
+      const execute = typeof raw === "object" && raw !== null && !Array.isArray(raw) && (raw as Record<string, unknown>).execute === true;
+      const out = approvals.retry(id);
+      if (!out) return c.json({ detail: "没有这个请求，可能已过期", code: "not_found" }, 404);
+      if (out.full) return c.json({ ...out.item, detail: "等确认的请求已达上限（20），先处理现有请求再重试", code: "rate_limited" }, 429);
+      if (!out.retried) return c.json({ ...out.item, detail: `这个请求已经是 ${out.item.status}，只有 expired / failed 可以重试` }, 409);
+      if (!execute) return c.json(out.item);
+      const outcome = await approvals.approve(id, replayRequest);
+      if (!outcome) return c.json({ detail: "没有这个请求，可能已过期", code: "not_found" }, 404);
+      if (!outcome.ran || outcome.item.status !== "approved") return c.json({ ...outcome.item, detail: outcome.item.error ?? `这个请求已经是 ${outcome.item.status}` }, 409);
+      return c.json({ ...outcome.item, result: outcome.result });
+    });
+    app.delete("/api/companion/extension-approvals/:id", (c) => {
+      const id = c.req.param("id");
+      const out = approvals.dismiss(id);
+      if (!out) return c.json({ detail: "没有这个请求，可能已过期", code: "not_found" }, 404);
+      if (!out.removed) return c.json({ ...out.item, detail: `这个请求已经是 ${out.item.status}，只有 expired / failed 可以清除` }, 409);
+      return c.json({ ok: true, id, removed: true });
     });
   }
 
