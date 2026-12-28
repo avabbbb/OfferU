@@ -471,7 +471,7 @@ export const TOOL_SPECS: ToolSpec[] = [
   },
   {
     "name": "export_resume_pdf",
-    "description": "把一份简历（doc kind=resume）按它的排版（style）导出成 PDF，和工作台预览是同一份 HTML，返回文件路径。",
+    "description": "把一份简历（doc kind=resume）按它的排版（style）导出成 PDF，和工作台预览是同一份 HTML，返回文件路径。可传 name 指定附件文件名（不含 .pdf），不传就用「姓名-简历标题」。",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -479,6 +479,19 @@ export const TOOL_SPECS: ToolSpec[] = [
           "description": "简历 doc 的 id",
           "title": "Id",
           "type": "integer"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "附件文件名（不含 .pdf），不传就用「姓名-简历标题」",
+          "title": "Name"
         }
       },
       "required": [

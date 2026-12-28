@@ -155,28 +155,28 @@ const JD_SKILL_CATALOG: Array<{ pattern: RegExp; name: string; peerWhy: string; 
     phrasing: "主导 Agent 工具链架构改造并量化延迟/成本收益",
   },
   {
-    pattern: /kv|缓存|上下文|压缩|context|延迟|性能/i,
+    pattern: /kv|缓存|上下文|压缩|context|首字|延迟|性能|token\s*成本/i,
     name: "上下文压缩与 KV 缓存优化",
     peerWhy: "理解长上下文成本与首字延迟瓶颈",
     plusOne: "能用前缀复用、可逆折叠与真实 P95 指标证明工程深度",
     phrasing: "引入前缀复用与可逆上下文折叠，压降首字延迟与 Token 开销",
   },
   {
-    pattern: /评测|eval|benchmark|幻觉|质量|门控|准确率/i,
+    pattern: /评测|eval|benchmark|幻觉|质量|门控|事实核验|准确率|bad\s*case/i,
     name: "评测基准与零编造质量门控",
     peerWhy: "上线 AI 功能前能用回归集量化效果而非凭感觉",
     plusOne: "建立可复现回归集 + 硬事实拦截门控，把风险压到可审计水平",
     phrasing: "搭建多场景回归评测与事实核验门控，将无依据编造率降至 0%",
   },
   {
-    pattern: /高并发|分布式|微服务|redis|热点|qps|存储|中间件|高可用/i,
+    pattern: /高并发|分布式|微服务|redis|热点\s*key|qps|中间件|高可用|服务端|后端|后台|数据库|mysql|kafka|接口|存储/i,
     name: "高并发服务端与缓存架构",
     peerWhy: "具备扎实后端开发与流量峰值排障基本功",
     plusOne: "不仅实现接口，能说清缓存击穿/热点 Key 拆分与 SLA 兜底方案",
     phrasing: "设计高可用服务端与热点治理方案，保障峰值吞吐稳定",
   },
   {
-    pattern: /\bgo(?:lang)?\b|\bpython\b|\btypescript\b|\bjava\b|\brust\b|\bc\+\+\b/i,
+    pattern: /\b(?:go|golang|python|typescript|java|rust|c\+\+)\b/i,
     name: "核心语言与工程交付",
     peerWhy: "贴合团队主技术栈，能快速上手生产代码库",
     plusOne: "结合类型安全、契约测试与端到端交付展现资深工程习惯",
@@ -190,23 +190,114 @@ const JD_SKILL_CATALOG: Array<{ pattern: RegExp; name: string; peerWhy: string; 
     phrasing: "围绕真实 Bad Case 评测优化知识库结构与检索召回策略",
   },
   {
-    pattern: /运营|策略|社区|二创|创作者|玩家|舆情|ooc|人设|小红书|reddit|tiktok/i,
-    name: "社区生态洞察与 Agent 策略运营",
-    peerWhy: "能把玩家/创作者社区信号转化为知识库热更与策略迭代",
-    plusOne: "建立社区反馈聚类、防 OOC 边界规则与上线应急兜底 SOP",
-    phrasing: "将社区热点与玩家反馈沉淀为评测样本与 Agent 运营兜底 SOP",
+    pattern: /小红书|社区|创作者|内容生态|内容运营|内容策略|舆情|粉丝|活动策划|策略运营|运营/i,
+    name: "社区生态与内容策略运营",
+    peerWhy: "能把社区内容信号、创作者反馈与用户活动转化为可落地的运营策略",
+    plusOne: "建立内容选题、创作者激励与舆情响应的闭环 SOP，并用数据复盘验证效果",
+    phrasing: "围绕社区内容生态与创作者运营沉淀可复用 SOP，并量化曝光/互动增长",
   },
   {
-    pattern: /产品|规划|立项|sop|workflow|增长|提效|交付|跨团队|协作/i,
-    name: "AI 产品规划与跨团队提效闭环",
+    pattern: /ooc|人设|玩家|游戏|二次元|世界观|角色设定|galgame/i,
+    name: "玩家生态与 OOC 人设世界观治理",
+    peerWhy: "理解玩家生态语境、角色设定边界与 OOC 风险控制",
+    plusOne: "建立角色设定审校与防 OOC 边界规则，兼顾二创活跃度与世界观一致性",
+    phrasing: "搭建玩家反馈聚类与防 OOC 审校流程，降低设定冲突与舆情风险",
+  },
+  {
+    pattern: /产品|需求|prd|竞品|用户研究|立项|workflow|sop|规划|提效|交付|跨团队/i,
+    name: "产品规划与跨团队提效闭环",
     peerWhy: "能独立拉通业务痛点、SOP 沉淀与研发/算法协同落地",
-    plusOne: "以端到端交付周期与真实采纳率验证 AI 产品商业价值",
-    phrasing: "沉淀标准化 AI 生产 SOP 并拉通跨团队实现交付周期成倍提效",
+    plusOne: "以端到端交付周期与真实采纳率验证产品/流程价值",
+    phrasing: "沉淀标准化 SOP 并拉通跨团队实现交付周期成倍提效",
+  },
+  {
+    pattern: /数据分析|指标体系|数据复盘|看板|a\/b|ab\s*测试|实验设计|留存|转化率/i,
+    name: "数据分析与实验复盘",
+    peerWhy: "能围绕业务指标做数据拆解、看板监控与 A/B 实验复盘",
+    plusOne: "能从口径治理、实验设计与归因分析给出可验证的增长建议",
+    phrasing: "搭建核心指标看板与 A/B 实验复盘机制，用数据定位增长机会",
+  },
+  {
+    pattern: /市场营销|品牌|投放|广告|seo|sem|获客|渠道/i,
+    name: "市场增长与品牌投放",
+    peerWhy: "理解获客漏斗、渠道投放与品牌内容传播",
+    plusOne: "能用投放 ROI 与转化归因持续优化渠道组合和品牌声量",
+    phrasing: "围绕目标客群制定投放与内容增长方案，并量化 ROI 提升",
+  },
+  {
+    pattern: /金融|投研|风控|量化|估值|财务|审计|合规/i,
+    name: "金融分析、风控与合规",
+    peerWhy: "具备财务/业务分析基础与风险合规意识",
+    plusOne: "能把数据模型、风险指标与合规审查落到可审计的业务流程",
+    phrasing: "搭建财务/风控指标分析与合规审查流程，提升决策与审计效率",
+  },
+  {
+    pattern: /设计|交互|视觉|ux|ui|figma|原型/i,
+    name: "交互设计与视觉表达",
+    peerWhy: "能把用户需求转化为清晰的信息架构、原型与视觉方案",
+    plusOne: "以可用性测试与设计系统沉淀平衡体验、效率与一致性",
+    phrasing: "主导信息架构与原型设计，并通过可用性测试验证体验提升",
+  },
+  {
+    pattern: /嵌入式|硬件|芯片|电路|fpga|单片机|固件/i,
+    name: "嵌入式与硬件系统工程",
+    peerWhy: "理解软硬件协同、接口协议与功耗/稳定性约束",
+    plusOne: "能完成驱动、固件与硬件联调并量化稳定性/功耗收益",
+    phrasing: "完成嵌入式软硬件联调与性能/功耗优化并沉淀测试规范",
+  },
+  {
+    pattern: /测试|qa|用例|自动化测试|回归测试|缺陷/i,
+    name: "质量保障与自动化测试",
+    peerWhy: "具备用例设计、回归验证与缺陷跟踪的基本功",
+    plusOne: "建立分层自动化与质量门禁，用量化指标降低线上缺陷率",
+    phrasing: "搭建分层自动化测试与质量门禁，持续压降漏测和线上缺陷",
+  },
+  {
+    pattern: /销售|商务|客户成功|大客户|\bbd\b/i,
+    name: "客户开拓与商务成单",
+    peerWhy: "理解客户需求挖掘、方案沟通与成单推进",
+    plusOne: "能用量化 pipeline 管理与客户成功指标沉淀可复制打法",
+    phrasing: "负责重点客户需求挖掘与方案推进，量化续约/成单转化提升",
+  },
+  {
+    pattern: /招聘|人力资源|\bhr\b|培训|组织发展|绩效/i,
+    name: "人才招聘与组织发展",
+    peerWhy: "理解岗位画像、招聘流程与候选人体验",
+    plusOne: "能用漏斗数据与人才盘点优化招聘效率和员工成长机制",
+    phrasing: "优化招聘漏斗与人才培养流程，量化到岗周期与留存改善",
+  },
+  {
+    pattern: /教育|教研|课程|讲师|教学/i,
+    name: "课程教研与教学交付",
+    peerWhy: "能把知识体系拆解为可交付的课程与练习",
+    plusOne: "以学习效果评测和学员反馈迭代课程内容与教学 SOP",
+    phrasing: "搭建课程教研与学习效果评估体系，持续提升完课与满意度",
+  },
+  {
+    pattern: /供应链|物流|采购|仓储|库存/i,
+    name: "供应链与履约优化",
+    peerWhy: "理解采购、库存与履约时效的协同关系",
+    plusOne: "能用数据看板与 SOP 优化库存周转和履约成本",
+    phrasing: "优化供应链排程与库存周转机制，量化履约时效与成本改善",
+  },
+  {
+    pattern: /医疗|临床|生物|制药|药物|医学/i,
+    name: "医疗健康与生命科学",
+    peerWhy: "理解临床/研发流程与医疗数据合规要求",
+    plusOne: "能结合真实临床或实验数据形成可验证的研究/产品结论",
+    phrasing: "围绕真实临床/实验数据推进研究与流程优化，并量化关键指标",
+  },
+  {
+    pattern: /法务|法律|合同|知识产权/i,
+    name: "法务合规与合同风险",
+    peerWhy: "具备合同审查、法律检索与风险识别基础",
+    plusOne: "能沉淀条款审查清单与合规流程，量化风险拦截与效率提升",
+    phrasing: "建立合同审查与合规风险清单，提升法务支持效率并降低风险",
   },
 ];
 
 const WEAK_PHRASE_RE = /负责日常(?:功能|接口)?开发|参与了?部分|做了部分|完成了日常|赋能|抓手|闭环思维|深度理解/g;
-const METRIC_RE = /\d+(?:\.\d+)?\s*(?:%|倍|x|×|ms|s|天|小时|分钟|周|个月|月|年|人|名|个|次|家|套|篇|场|份|条|万|千|亿|k|K|\+)/g;
+const METRIC_RE = /(?<![A-Za-z0-9.])\d+(?:\.\d+)?\s*(?:%|倍|x|×|ms|s|天|小时|分钟|周|个月|月|年|人|名|个|次|家|套|篇|场|份|条|万|千|亿|k|K|\+)/g;
 const STRUCTURED_HEAD_RE = /^\*{0,2}[^：:\n]{2,28}\*{0,2}[：:]/;
 
 function cleanWeakPhrases(text: string): string {
@@ -224,30 +315,84 @@ function extractMatchedCatalog(jdText: string) {
   return JD_SKILL_CATALOG.filter((item) => item.pattern.test(jdText));
 }
 
-function overlapScore(a: string, b: string): number {
-  const lowerA = a.toLowerCase();
-  const tokensB = b.toLowerCase();
-  const tokensA = new Set<string>();
+function tokensOf(text: string): Set<string> {
+  const lower = text.toLowerCase();
+  const tokens = new Set<string>();
 
-  for (const part of lowerA.split(/[\s,，。、/|()（）[\]【】:：\-·]+/)) {
-    if (part.length >= 2) tokensA.add(part);
+  for (const part of lower.split(/[\s,，。、/|()（）[\]【】:：\-·]+/)) {
+    if (part.length >= 2) tokens.add(part);
   }
   // Extract English words and Chinese 2-character bigrams so unspaced Chinese clauses match accurately.
-  for (const m of lowerA.matchAll(/[a-z0-9+#.]{2,}/g)) {
-    tokensA.add(m[0]);
+  for (const m of lower.matchAll(/[a-z0-9+#.]{2,}/g)) {
+    tokens.add(m[0]);
   }
-  const cjkChunks = lowerA.match(/[\u4e00-\u9fff]{2,}/g) ?? [];
+  const cjkChunks = lower.match(/[\u4e00-\u9fff]{2,}/g) ?? [];
   for (const chunk of cjkChunks) {
     for (let i = 0; i < chunk.length - 1; i += 1) {
-      tokensA.add(chunk.slice(i, i + 2));
+      tokens.add(chunk.slice(i, i + 2));
     }
   }
+  return tokens;
+}
 
+function overlapScore(a: string, b: string): number {
+  const haystack = b.toLowerCase();
   let score = 0;
-  for (const t of tokensA) {
-    if (tokensB.includes(t)) score += 1;
+  for (const t of tokensOf(a)) {
+    if (haystack.includes(t)) score += 1;
   }
   return score;
+}
+
+function textCoverage(query: string, haystack: string): number {
+  const tokens = tokensOf(query);
+  if (tokens.size === 0) return 0;
+  const hay = haystack.toLowerCase();
+  let hit = 0;
+  for (const t of tokens) {
+    if (hay.includes(t)) hit += 1;
+  }
+  return hit / tokens.size;
+}
+
+function jdCoverage(catalog: typeof JD_SKILL_CATALOG, jdText: string, corpus: string): number {
+  const lexical = textCoverage(jdText, corpus);
+  if (catalog.length === 0) return lexical;
+  const matched = catalog.filter((item) => item.pattern.test(corpus)).length;
+  return (matched / catalog.length) * 0.65 + lexical * 0.35;
+}
+
+function resumeCorpus(raw: RawResume | null, replacements?: Map<string, string>): string {
+  if (!raw) return "";
+  const out: string[] = [];
+  const basics = (raw.basics && typeof raw.basics === "object" ? raw.basics : {}) as Record<string, unknown>;
+  for (const key of ["name", "target"]) {
+    if (typeof basics[key] === "string" && basics[key]) out.push(String(basics[key]));
+  }
+  const contacts = basics.contacts;
+  if (Array.isArray(contacts)) {
+    for (const contact of contacts) {
+      if (!contact || typeof contact !== "object") continue;
+      const c = contact as Record<string, unknown>;
+      out.push(String(c.label ?? ""), String(c.value ?? ""));
+    }
+  }
+  for (const sec of raw.sections ?? []) {
+    if (sec.hidden) continue;
+    out.push(String(sec.title ?? ""));
+    const secId = String(sec.id ?? "sec");
+    for (const item of sec.items ?? []) {
+      const itemId = String(item.id ?? "item");
+      out.push(String(item.title ?? ""), String(item.subtitle ?? ""), String(item.date ?? ""), String(item.text ?? ""));
+      const bullets = Array.isArray(item.bullets) ? item.bullets : [];
+      for (let bIdx = 0; bIdx < bullets.length; bIdx += 1) {
+        const before = String(bullets[bIdx] ?? "").trim();
+        const key = `${secId}|${itemId}|${bIdx}|${before}`;
+        out.push(replacements?.get(key) ?? before);
+      }
+    }
+  }
+  return out.join("\n");
 }
 
 function extractMetrics(text: string): string[] {
@@ -263,24 +408,57 @@ function shortQuote(text: string, limit = 120): string {
  * Extract the single best-matching concise clause from a potentially multi-bullet career memory
  * so a 5-bullet experience record never dumps all 5 lines into one resume bullet.
  */
+/** 去掉句尾紧跟的「使用 / 采用 / 借助…」工具方法旁白（无量化结果时），让改写要点只保留可核对的结果句。 */
+function trimMethodAside(sentence: string): string {
+  const trimmed = sentence.trim();
+  const match = /^(.*?)([。！？；]?)$/u.exec(trimmed);
+  const body = match?.[1] ?? trimmed;
+  const ending = match?.[2] ?? "";
+  const clauses = body.split(/[，,]/).map((part) => part.trim()).filter(Boolean);
+  if (clauses.length <= 1) return trimmed;
+  while (clauses.length > 1) {
+    const last = clauses[clauses.length - 1];
+    if (/^(?:使用|采用|借助|利用)/u.test(last) && extractMetrics(last).length === 0) clauses.pop();
+    else break;
+  }
+  return `${clauses.join("，")}${ending}`;
+}
+
+/**
+ * Extract the single best-matching concise clause from a potentially multi-bullet career memory
+ * so a 5-bullet experience record never dumps all 5 lines into one resume bullet.
+ * 多行记忆先挑最匹配的一行；同一行里的多句再按「与原句重合度 + JD 相关 + 含真实指标」挑一句，避免整段照搬。
+ */
 function pickBestMemoryClause(memBody: string, beforeText: string, jdText: string): string {
   const rawLines = memBody
     .split(/\r?\n+/)
     .map((line) => line.replace(/^\s*(?:[-*•+]|\d+[.)、])\s*/, "").trim())
     .filter((line) => line.length >= 6);
-  if (rawLines.length <= 1) {
-    return (rawLines[0] ?? memBody).replace(/\s+/g, " ").trim();
-  }
-  let best = rawLines[0];
-  let bestScore = -1;
+  if (!rawLines.length) return memBody.replace(/\s+/g, " ").trim();
+  const score = (unit: string) =>
+    overlapScore(beforeText, unit) * 3 + overlapScore(jdText, unit) + (extractMetrics(unit).length > 0 ? 2 : 0);
+  let bestLine = rawLines[0];
+  let bestLineScore = -1;
   for (const line of rawLines) {
-    const score = overlapScore(beforeText, line) * 3 + overlapScore(jdText, line) + (extractMetrics(line).length > 0 ? 2 : 0);
-    if (score > bestScore) {
-      bestScore = score;
-      best = line;
+    const lineScore = score(line);
+    if (lineScore > bestLineScore) {
+      bestLineScore = lineScore;
+      bestLine = line;
     }
   }
-  return best;
+  const normalizedLine = bestLine.replace(/\s+/g, " ").trim();
+  const sentences = (normalizedLine.match(/[^。！？；]+[。！？；]?/gu) ?? [normalizedLine]).map((s) => s.trim()).filter(Boolean);
+  if (sentences.length <= 1) return trimMethodAside(normalizedLine);
+  let bestSentence = sentences[0];
+  let bestSentenceScore = -1;
+  for (const sentence of sentences) {
+    const sentenceScore = score(sentence);
+    if (sentenceScore > bestSentenceScore) {
+      bestSentenceScore = sentenceScore;
+      bestSentence = sentence;
+    }
+  }
+  return trimMethodAside(bestSentence);
 }
 
 /**
@@ -334,12 +512,7 @@ export async function buildGroundedResumeDiff(
       });
     }
   }
-  if (evidenceGaps.length === 0) {
-    evidenceGaps.push({
-      requirement: "线上容灾与灰度回滚细节",
-      honest_question: "你的核心技术证据已覆盖岗位主干；面试官常追问“异常流量或模型超时怎么兜底”，建议准备 1 个真实排障故事。",
-    });
-  }
+  // 只按 JD 实际命中目录诚实地列缺口；没有缺口就留空，不塞跨领域兜底文案。
   const heuristicCard: RoleIntelBriefCard = {
     common_ground: commonGround,
     senior_plus_one: seniorPlusOne,
@@ -347,12 +520,18 @@ export async function buildGroundedResumeDiff(
     source_mode: "heuristic_fallback",
   };
   const roleIntelCard = await resolveRoleIntelligenceCard(store, job, heuristicCard);
-
   // Extract editable bullets from doc.resume (or fallback to doc.body lines)
   const rawResume = (doc.resume && typeof doc.resume === "object" ? doc.resume : null) as RawResume | null;
   const sections = Array.isArray(rawResume?.sections) ? rawResume!.sections! : [];
 
-  const hunks: ResumeDiffHunk[] = [];
+  interface HunkCandidate {
+    hunk: ResumeDiffHunk;
+    relevance: number;
+    catalogHits: number;
+    order: number;
+  }
+  const candidates: HunkCandidate[] = [];
+  let candidateOrder = 0;
   const usedMemoryIds = new Set<number>();
   const usedAfterTexts = new Set<string>();
   let fluffTotal = 0;
@@ -373,7 +552,7 @@ export async function buildGroundedResumeDiff(
 
       for (let bIdx = 0; bIdx < bullets.length; bIdx += 1) {
         const beforeText = String(bullets[bIdx] ?? "").trim();
-        if (!beforeText || hunks.length >= 4) continue;
+        if (!beforeText) continue;
 
         // Match the strongest confirmed career memory backing this specific bullet.
         // Weight bullet-level keywords 3x over shared project title and strongly prefer
@@ -418,16 +597,11 @@ export async function buildGroundedResumeDiff(
         }
         // 找不到和这条要点、这段经历有重叠的记忆就不引用任何记忆：绝不拿别的经历的数字来顶。
 
-        // Determine matching JD skills (prioritize bullet + matched memory terms)
-        const combinedCtx = `${beforeText} ${bestMem ? `${String(bestMem.title ?? "")} ${String(bestMem.body ?? "")}` : itemContext}`;
-        const matchedSkills = jdCatalog.filter((c) => c.pattern.test(combinedCtx)).map((c) => c.name);
-        const topSkill = matchedSkills[0] ?? null;
-
         let afterText = beforeText;
         const citations: ProvenanceCitation[] = [];
         let quadrant: ResumeDiffHunk["quadrant"] = "partial_match";
         let quadrantLabel = "对齐 JD + 强化结果";
-        let whyChanged = `对齐「${company} · ${roleTitle}」核心诉求${topSkill ? `（${topSkill}）` : ""}，去除空泛描述并突出可验证成果。`;
+        let whyChanged = "";
         let scoreGain = 5;
 
         if (bestMem) {
@@ -452,11 +626,15 @@ export async function buildGroundedResumeDiff(
           // 不给要点加「**JD 能力名**：」前缀：那是 JD 目录里的词，不是用户做过的事（2026-12-14 评测：「评测基准与零编造质量门控：」）。
           const candidateFull = cleanedMem;
 
+          const clauseOverlap = overlapScore(beforeText, cleanedMem);
           if (
-            !alreadyUsedMem
-            && cleanedMem
+            cleanedMem
             && !usedAfterTexts.has(candidateFull)
-            && (missingMetrics.length > 0 || uniqueFluff.length > 0 || beforeText.length < cleanedMem.length * 0.7)
+            && (
+              (!alreadyUsedMem && (missingMetrics.length > 0 || uniqueFluff.length > 0 || beforeText.length < cleanedMem.length * 0.7))
+              // 同一条经历的另一句若和这条要点的原句高度重合（例如技术细节句），也允许各自成为独立候选，不重复同一句。
+              || (alreadyUsedMem && clauseOverlap >= 3)
+            )
           ) {
             // Craft grounded, sharp bullet strictly from confirmed memory text — ZERO invented numbers!
             afterText = candidateFull;
@@ -514,37 +692,66 @@ export async function buildGroundedResumeDiff(
           continue;
         }
 
-        hunks.push({
-          id: `hunk-${secId}-${itemId}-${bIdx}`,
-          section_id: secId,
-          section_title: secTitle,
-          item_id: itemId,
-          item_title: itemTitle,
-          bullet_index: bIdx,
-          before_text: beforeText,
-          after_text: afterText,
-          quadrant,
-          quadrant_label: quadrantLabel,
-          why_changed: whyChanged,
-          jd_keywords_hit: matchedSkills.length > 0 ? matchedSkills.slice(0, 3) : [topSkill],
-          citations,
-          fact_gate: {
-            passed: true,
-            factuality_score: 100,
-            blocked_claims: [],
-            ai_fluff_removed: uniqueFluff,
+        // 按真正要写进简历的句子（原句 + 改写）判断 JD 能力命中，不把同一段记忆里别的句子或经历抬头里的领域词算成命中。
+        const combinedCtx = `${beforeText} ${afterText}`;
+        const matchedSkills = jdCatalog.filter((c) => c.pattern.test(combinedCtx)).map((c) => c.name);
+        const topSkill = matchedSkills[0] ?? null;
+        if (!whyChanged) {
+          whyChanged = `对齐「${company} · ${roleTitle}」核心诉求${topSkill ? `（${topSkill}）` : ""}，去除空泛描述并突出可验证成果。`;
+        }
+
+        const relevance = overlapScore(jdText, combinedCtx) + overlapScore(jdText, afterText) * 0.5 + matchedSkills.length * 6;
+        candidates.push({
+          hunk: {
+            id: `hunk-${secId}-${itemId}-${bIdx}`,
+            section_id: secId,
+            section_title: secTitle,
+            item_id: itemId,
+            item_title: itemTitle,
+            bullet_index: bIdx,
+            before_text: beforeText,
+            after_text: afterText,
+            quadrant,
+            quadrant_label: quadrantLabel,
+            why_changed: whyChanged,
+            jd_keywords_hit: matchedSkills.length > 0 ? matchedSkills.slice(0, 3) : (topSkill ? [topSkill] : []),
+            citations,
+            fact_gate: {
+              passed: true,
+              factuality_score: 100,
+              blocked_claims: [],
+              ai_fluff_removed: uniqueFluff,
+            },
+            score_gain: scoreGain,
           },
-          score_gain: scoreGain,
+          relevance,
+          catalogHits: matchedSkills.length,
+          order: candidateOrder++,
         });
       }
     }
   }
 
+  // 所有候选要点先按目标 JD 相关度打分，再挑每个岗位自己的 Top hunks；有关键能力命中的优先，避免跨领域串岗。
+  const rank = (a: HunkCandidate, b: HunkCandidate) => b.relevance - a.relevance || a.order - b.order;
+  const catalogMatched = jdCatalog.length > 0 ? candidates.filter((c) => c.catalogHits > 0) : [];
+  const pool = catalogMatched.length > 0 ? catalogMatched : candidates;
+  const selected = [...pool].sort(rank).slice(0, 4);
+  if (selected.length < 2) {
+    for (const candidate of [...candidates].sort(rank)) {
+      if (selected.length >= 2) break;
+      if (!selected.includes(candidate)) selected.push(candidate);
+    }
+  }
+  const hunks: ResumeDiffHunk[] = selected.map((c) => c.hunk);
+
   const totalGain = hunks.reduce((s, h) => s + h.score_gain, 0);
-  const baseScore = typeof job.score === "number" && job.score > 0
-    ? Math.max(58, Math.min(84, job.score - Math.min(14, Math.round(totalGain * 0.7))))
-    : 68;
-  const scoreAfterAll = Math.min(97, baseScore + totalGain);
+  const afterMap = new Map<string, string>();
+  for (const hunk of hunks) afterMap.set(`${hunk.section_id}|${hunk.item_id}|${hunk.bullet_index}|${hunk.before_text.trim()}`, hunk.after_text);
+  const coverageBefore = jdCoverage(jdCatalog, jdText, resumeCorpus(rawResume));
+  const coverageAfter = jdCoverage(jdCatalog, jdText, resumeCorpus(rawResume, afterMap));
+  const baseScore = Math.max(32, Math.min(88, Math.round(42 + 40 * coverageBefore)));
+  const scoreAfterAll = Math.max(baseScore + 1, Math.min(98, Math.round(46 + 42 * coverageAfter + Math.min(12, totalGain * 0.25))));
 
   return {
     doc_id: doc.id,
@@ -681,6 +888,8 @@ export async function applyGroundedResumeDiff(
         job_id: targetJobId,
         title: `${baseTitle} · ${jobTag}定制版`,
         resume: raw as unknown as Record<string, unknown>,
+        source_resume_id: doc.id,
+        origin: "tailored_copy",
         ...(doc.style !== undefined ? { style: JSON.parse(JSON.stringify(doc.style)) } : {}),
         ...(doc.template !== undefined ? { template: doc.template } : {}),
       };

@@ -16,6 +16,7 @@ import {
 } from "../agent/run-state";
 import { getRecord, saveRecord } from "../operations";
 import { isSchoolLogoFile, searchSchoolLogos } from "../resume/logos";
+import { isOriginalMasterResume } from "../resume/master";
 import { resumeOf } from "../resume/model";
 import { guessMime, resumeDocHtml, safeStem, type FileSource, type FileStore } from "../resume/render";
 import { baseName, checkStyle, resolveStyle } from "../resume/style";
@@ -98,14 +99,6 @@ function normalizeAssetFileName(requested: string | null | undefined, kind: stri
     return `${stem}.${ext}`;
   }
   return `byoa-${kind}-${randomHex(8)}.${ext}`;
-}
-
-function isLockedOriginalMasterResume(doc: Json): boolean {
-  if (doc.kind !== "resume") return false;
-  if (doc.job_id !== null && doc.job_id !== undefined) return false;
-  if (typeof doc.source_resume_id === "number" && doc.source_resume_id > 0) return false;
-  if (doc.origin === "tailored_copy") return false;
-  return true;
 }
 
 function parseDataUrlOrBase64(input: string): { bytes: Uint8Array; declaredMime: string | null } {
@@ -341,7 +334,7 @@ export async function setResumeMedia(deps: ToolDeps, args: Json): Promise<Record
   checkStyle(currentStyle);
 
   const allowOriginalEdit = args.allow_original_edit === true;
-  const shouldClone = !allowOriginalEdit && isLockedOriginalMasterResume(existing);
+  const shouldClone = !allowOriginalEdit && isOriginalMasterResume(existing);
 
   if (shouldClone) {
     const baseTitle = typeof existing.title === "string" && existing.title.trim() ? existing.title.trim() : `简历 #${docId}`;
@@ -377,7 +370,14 @@ export async function setResumeMedia(deps: ToolDeps, args: Json): Promise<Record
     };
   }
 
-  const saved = await saveRecord(deps.store, { type: "doc", id: docId, data: { style: currentStyle } }, deps.ctx);
+  // 只有宿主内部（full 权限 / 用户确认卡）经 ToolDeps 传入的授权才能直接改原版主简历；
+  // 未授权的 Agent 调用即使传 allow_original_edit=true，也会在 operations.saveRecord 被 403 拦下。
+  const saved = await saveRecord(
+    deps.store,
+    { type: "doc", id: docId, data: { style: currentStyle } },
+    deps.ctx,
+    deps.allowMasterResumeOverwrite === true ? { allowMasterResumeOverwrite: true } : undefined,
+  );
   return {
     ok: true,
     cloned_from_original: false,
@@ -471,18 +471,21 @@ export async function measureResumePageTool(deps: ToolDeps, args: Json): Promise
     }
   }
   estMm += textLines * lineHeightMm;
-  const heuristicPages = Number((estMm / usableHeightMm).toFixed(2));
+  const rawHeuristic = estMm / usableHeightMm;
+  const heuristicPages = Number.isFinite(rawHeuristic) && rawHeuristic > 0 ? Number(rawHeuristic.toFixed(2)) : 1;
 
   let exactPages: number | null = null;
   if (deps.measure) {
     try {
-      exactPages = await deps.measure(html);
+      const measured = await deps.measure(html);
+      if (typeof measured === "number" && Number.isFinite(measured) && measured > 0) exactPages = measured;
     } catch {
       exactPages = null;
     }
   }
 
-  const pages = exactPages ?? heuristicPages;
+  const rawPages = exactPages ?? heuristicPages;
+  const pages = Number.isFinite(rawPages) && rawPages > 0 ? rawPages : 1;
   const fillRatio = Number(Math.min(2, pages).toFixed(2));
   const overflowRisk: "fit" | "tight" | "overflow" =
     pages > 1.02 ? "overflow" : pages >= 0.92 ? "tight" : "fit";

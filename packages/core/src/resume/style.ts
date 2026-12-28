@@ -33,8 +33,10 @@ export const STYLE_KEYS = [
 ] as const;
 const SIDES: MarginSide[] = ["top", "right", "bottom", "left"];
 
+// 导出 PDF 时伴侣注入内置 Noto Sans SC 子集（OFL 1.1）；网页预览/打印找不到时按系统字体回退。
+// 只给 sans 接内置黑体；serif（kami 默认）和 kai 保持系统宋体/楷体。
 export const FONTS: Record<ResumeFont, string> = {
-  sans: '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif',
+  sans: '"OfferU Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif',
   serif: '"Source Han Serif SC", "Noto Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", "SimSun", Georgia, serif',
   kai: '"Kaiti SC", "STKaiti", "KaiTi", "Noto Serif SC", serif',
 };
@@ -64,10 +66,10 @@ export function checkStyle(style: unknown): void {
   };
   for (const [key, value] of Object.entries(style)) {
     if (value === null || value === undefined) continue;
-    if (key === "template" && !(typeof value === "string" && value in RESUME_TEMPLATE)) {
+    if (key === "template" && !(typeof value === "string" && Object.hasOwn(RESUME_TEMPLATE, value))) {
       throw new CoreError(`doc.style.template 只能是 ${Object.keys(RESUME_TEMPLATE).join(", ")}`);
     }
-    if (key === "font" && !(typeof value === "string" && value in RESUME_FONT)) {
+    if (key === "font" && !(typeof value === "string" && Object.hasOwn(RESUME_FONT, value))) {
       throw new CoreError(`doc.style.font 只能是 ${Object.keys(RESUME_FONT).join(", ")}`);
     }
     if (key in STYLE_RANGE) {
@@ -111,9 +113,14 @@ export const baseName = (name: string): string => name.split(/[\\/]/).pop() ?? "
 
 /** Template defaults < old doc.template < doc.style. Always returns every core key; optional media/link overrides preserved when provided. */
 export function resolveStyle(style?: unknown, legacyTemplate?: unknown): ResumeStyle {
-  const given: Record<string, unknown> = { ...(typeof legacyTemplate === "string" ? LEGACY_TEMPLATE[legacyTemplate] : undefined) };
+  const legacy = typeof legacyTemplate === "string" && Object.hasOwn(LEGACY_TEMPLATE, legacyTemplate)
+    ? LEGACY_TEMPLATE[legacyTemplate]
+    : undefined;
+  const given: Record<string, unknown> = { ...legacy };
   if (isObject(style)) for (const [k, v] of Object.entries(style)) if (v !== null && v !== undefined) given[k] = v;
-  const template: ResumeTemplate = typeof given.template === "string" && given.template in RESUME_TEMPLATE ? given.template as ResumeTemplate : "classic";
+  const template: ResumeTemplate = typeof given.template === "string" && Object.hasOwn(RESUME_TEMPLATE, given.template)
+    ? given.template as ResumeTemplate
+    : "classic";
   const base = STYLE_DEFAULTS[template];
   const margin = { ...base.margin, ...(isObject(given.margin) ? given.margin : {}) } as Record<MarginSide, number>;
   return { ...base, photo: false, logo: null, ...given, template, margin } as ResumeStyle;
@@ -141,9 +148,9 @@ export function styleVars(style: ResumeStyle): string {
   if (style.photoShape === "rounded") overrides.push(`.resume.ou-photo-rounded .photo { border-radius: 2mm; }`);
   if (style.photoShape === "circle") overrides.push(`.resume.ou-photo-circle .photo { border-radius: 50%; object-fit: cover; height: ${style.photoWidth ?? 25}mm; }`);
   if (style.linkStyle === "pill") {
-    overrides.push(`.resume.ou-link-pill a { display: inline-flex; align-items: center; padding: 0.25mm 1.8mm; margin: 0 0.5mm; border-radius: 1.1mm; background: #edf4ff; color: #2563eb; border: 0.22mm solid #d0e2ff; font-size: 0.88em; font-weight: 500; line-height: 1.32; text-decoration: none; white-space: nowrap; vertical-align: baseline; }`);
+    overrides.push(`.resume.ou-link-pill a { display: inline; padding: 0.25mm 1.8mm; margin: 0 0.5mm; border-radius: 1.1mm; background: #edf4ff; color: #2563eb; border: 0.22mm solid #d0e2ff; font-size: 0.88em; font-weight: 500; line-height: 1.32; text-decoration: none; white-space: normal; overflow-wrap: anywhere; word-break: break-word; max-width: 100%; vertical-align: baseline; -webkit-box-decoration-break: clone; box-decoration-break: clone; }`);
   } else if (style.linkStyle === "underline") {
-    overrides.push(`.resume.ou-link-underline a { color: #2563eb; text-decoration: underline; text-underline-offset: 1.5px; white-space: nowrap; }`);
+    overrides.push(`.resume.ou-link-underline a { color: #2563eb; text-decoration: underline; text-underline-offset: 1.5px; white-space: normal; overflow-wrap: anywhere; word-break: break-word; -webkit-box-decoration-break: clone; box-decoration-break: clone; }`);
   } else if (style.linkStyle === "plain") {
     overrides.push(`.resume.ou-link-plain a { color: inherit; text-decoration: none; background: transparent; border: 0; padding: 0; margin: 0; }`);
   }

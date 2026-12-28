@@ -26,7 +26,7 @@ export const RESUME_INFLATION_TERMS = [...INFLATION_TERMS, "负责", "推动"] a
 export type UngroundedClaims = { metrics: string[]; inflated: string[] };
 
 /** Units that make a number a claim. Dates (年/月/日) and versions stay out on purpose. */
-const METRIC_RE = /(?<![0-9.])\d+(?:\.\d+)?\s*(?:%|％|倍|[xX×](?![a-zA-Z])|[kKwW](?![a-zA-Z])|万|亿|个|名|人|次|家|位|场|条|项|篇|款|所)\+?/g;
+const METRIC_RE = /(?<![0-9.])(?<!\d,)(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:%|％|倍|[xX×](?![a-zA-Z])|[kKwW](?![a-zA-Z])|万|亿|个|名|人|次|家|位|场|条|项|篇|款|份|所)\+?/g;
 /** Chinese-numeral headcounts (三人, 十余名, 三十三人): a model upgrades "参与" to "带领三人小组" without digits. 「一名」 stays out (作为一名产品经理). */
 const CN_HEADCOUNT_RE = /(?<![一二两三四五六七八九十百千数几零〇])([二两三四五六七八九十百千][一二两三四五六七八九十百千]*[余多]?)\s*(人|名|位)/g;
 /** Managing a team / headcount: 管理 alone is everyday wording (Memory 管理, 项目管理), 管理 + a team or people is a claim. */
@@ -61,10 +61,33 @@ function cnNumber(text: string): string {
 }
 const cnHeadcounts = (text: string): Array<{ raw: string; key: string }> =>
   [...squash(text).matchAll(CN_HEADCOUNT_RE)].map((m) => ({ raw: m[0], key: `${cnNumber(m[1])}人` }));
+
+/** Prefix count nouns: 「参与人数 460」 reads as 「460 人」; a number that already has an explicit unit (「人数 460 万」) stays 460万. */
+const PREFIX_NOUN_UNITS: Record<string, string> = {
+  人数: "人", 用户数: "人", 客户数: "人", 粉丝数: "人", 观众数: "人", 学员数: "人", 成员数: "人",
+  次数: "次", 场次: "次", 人次: "次",
+  条数: "条", 篇数: "篇", 项数: "项", 家数: "家", 个数: "个", 份数: "份", 款数: "款",
+};
+const EXPLICIT_UNIT_AHEAD = String.raw`\s*(?:%|％|倍|[xX×](?![a-zA-Z])|[kKwW](?![a-zA-Z])|万|亿|千|百|个|名|人|次|家|位|场|条|项|篇|款|份|所)`;
+const PREFIX_NOUN_RE = new RegExp(
+  `(?<![0-9.])(人数|用户数|客户数|粉丝数|观众数|学员数|成员数|次数|场次|人次|条数|篇数|项数|家数|个数|份数|款数)\\s*[:：]?\\s*(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?![0-9.])(?![,]\\d)(?!${EXPLICIT_UNIT_AHEAD})`,
+  "g",
+);
+/** 「460,000」「460.0」与「460」是同一个数：去掉千分位和多余的小数零。 */
+const canonicalNumber = (raw: string): string => {
+  const n = Number(raw.replace(/,/g, ""));
+  return Number.isFinite(n) ? String(n) : raw.replace(/,/g, "");
+};
+const prefixMetrics = (text: string): Array<{ raw: string; key: string }> =>
+  [...text.matchAll(PREFIX_NOUN_RE)].map((m) => ({ raw: m[0].trim(), key: `${canonicalNumber(m[2])}${PREFIX_NOUN_UNITS[m[1]]}` }));
 const metricKey = (raw: string) => {
   const key = squash(raw).replace(/\+$/, "");
-  const unit = key.slice(-1);
-  return UNIT_SYNONYM[unit] ? key.slice(0, -1) + UNIT_SYNONYM[unit] : key;
+  const matched = /^([0-9][0-9,]*(?:\.[0-9]+)?)(.+)$/u.exec(key);
+  if (!matched) return key;
+  const [, number, rest] = matched;
+  const unit = rest.slice(-1);
+  const normalizedRest = UNIT_SYNONYM[unit] ? rest.slice(0, -1) + UNIT_SYNONYM[unit] : rest;
+  return `${canonicalNumber(number)}${normalizedRest}`;
 };
 
 /** Distinctive words of a text: latin/digit runs and CJK bigrams, minus generic ones and inflation terms. */
@@ -97,12 +120,16 @@ export function ungroundedClaims(claim: string, evidence: string, options: { res
   const terms: readonly string[] = options.resume ? RESUME_INFLATION_TERMS : INFLATION_TERMS;
   const evMetrics = new Set([...squash(evidence).matchAll(METRIC_RE)].map((m) => metricKey(m[0])));
   for (const m of cnHeadcounts(evidence)) evMetrics.add(m.key.replace(/\+$/, ""));
+  for (const m of prefixMetrics(evidence)) evMetrics.add(m.key);
   const metrics: string[] = [];
   for (const m of claim.matchAll(METRIC_RE)) {
     if (!evMetrics.has(metricKey(m[0]))) metrics.push(m[0].trim());
   }
   for (const m of cnHeadcounts(claim)) {
     if (!evMetrics.has(m.key.replace(/\+$/, ""))) metrics.push(m.raw);
+  }
+  for (const m of prefixMetrics(claim)) {
+    if (!evMetrics.has(m.key)) metrics.push(m.raw);
   }
 
   const claimSquashed = squash(claim);
@@ -154,26 +181,101 @@ export function levelConflicts(claim: string, evidence: string): string[] {
 // ---------- JD 关键词无出处（2026-12-14：「运用 Context Engineering 优化…工具调用」档案里没有也照写） ----------
 
 /** Well-known equivalents only: 「需求文档（PRD）」 is the profile's own fact. Not a synonym engine. */
-const KEYWORD_ALIASES: Record<string, string[]> = { prd: ["需求文档", "产品需求"] };
+const KEYWORD_ALIASES: Record<string, string[]> = {
+  prd: ["需求文档", "产品需求"],
+  ctr: ["点击率", "点击通过率"],
+  dau: ["日活", "日活跃用户", "日活跃用户数", "日活用户", "日均活跃用户"],
+  mau: ["月活", "月活跃用户", "月活跃用户数", "月活用户"],
+  cvr: ["转化率"],
+  roi: ["投资回报率", "投入产出比", "投入产出"],
+  kr: ["关键结果", "关键成果"],
+  kpi: ["关键绩效指标", "关键指标", "绩效指标"],
+  okr: ["目标与关键结果", "目标与关键成果"],
+  llm: ["大语言模型", "大模型", "大型语言模型"],
+  rag: ["检索增强生成", "检索增强"],
+  sop: ["标准作业流程", "标准操作流程", "标准作业程序"],
+  gmv: ["成交总额", "商品交易总额", "商品成交总额"],
+  uv: ["独立访客", "访客数"],
+  pv: ["页面浏览量", "浏览量", "页面访问量"],
+  nps: ["净推荐值", "净推荐分数"],
+  arpu: ["每用户平均收入", "用户平均收入", "单用户平均收入"],
+  ltv: ["用户生命周期价值", "生命周期价值", "客户终身价值", "客户生命周期价值"],
+};
 const latinWord = (hay: string, word: string) => new RegExp(`(?<![a-z0-9])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`).test(hay);
+
+const aliasesFor = (key: string): readonly string[] => (Object.hasOwn(KEYWORD_ALIASES, key) ? KEYWORD_ALIASES[key] : []);
+
+function addKeywordAliases(forms: Set<string>, text: string): void {
+  const key = squash(text);
+  if (!key) return;
+  forms.add(key);
+  for (const alias of aliasesFor(key)) forms.add(squash(alias));
+  for (const [abbr, aliases] of Object.entries(KEYWORD_ALIASES)) {
+    if (abbr === key || aliases.some((alias) => squash(alias) === key)) {
+      forms.add(abbr);
+      for (const alias of aliases) forms.add(squash(alias));
+    }
+  }
+}
+
+/** Keyword spellings: itself, aliases both ways, and bilingual brackets (「点击率（CTR）」) in the keyword or claim. */
+function keywordForms(raw: string, claim: string): Set<string> {
+  const forms = new Set<string>();
+  const rawText = String(raw ?? "");
+  for (const m of rawText.matchAll(/([^（(]+?)\s*[（(]\s*([^）)]+?)\s*[）)]/g)) {
+    addKeywordAliases(forms, m[1]);
+    addKeywordAliases(forms, m[2]);
+  }
+  addKeywordAliases(forms, rawText);
+  const linkPair = (latin: string, zhRun: string) => {
+    const abbr = latin.toLowerCase();
+    const zh = squash(zhRun);
+    const zhForms = [...forms].filter((form) => !/^[a-z0-9.+#-]+$/.test(form));
+    const matched = zhForms.some((form) => form.length >= 2 && zh.endsWith(form));
+    if (matched) {
+      forms.add(abbr);
+      for (const alias of aliasesFor(abbr)) forms.add(squash(alias));
+    }
+    if (forms.has(abbr)) {
+      const aliases = aliasesFor(abbr);
+      const suffix = aliases.map(squash).find((alias) => zh.endsWith(alias));
+      if (suffix) forms.add(suffix);
+      else if (!aliases.length && [...zh].length >= 2 && [...zh].length <= 8) forms.add(zh);
+    }
+  };
+  for (const m of claim.matchAll(/([\u4e00-\u9fff]{2,16})\s*[（(]\s*([A-Za-z][A-Za-z0-9.+#-]*)\s*[）)]/g)) linkPair(m[2], m[1]);
+  for (const m of claim.matchAll(/([A-Za-z][A-Za-z0-9.+#-]*)\s*[（(]\s*([\u4e00-\u9fff]{2,16})\s*[）)]/g)) linkPair(m[1], m[2]);
+  return forms;
+}
 
 /**
  * JD keywords the claim uses that the evidence does not back. A keyword counts as backed when it is in the evidence
- * literally, through a listed alias, or when each latin word appears and each Chinese run's last two characters (its head
- * noun: 「用户反馈」→「反馈」) appear. 「评测数据集」「工具调用」「Context Engineering」 then need the candidate's own words.
+ * literally, through a listed alias (either direction, bilingual brackets included), or when each latin word appears
+ * and each Chinese run's last two characters (its head noun: 「用户反馈」→「反馈」) appear.
+ * 「评测数据集」「工具调用」「Context Engineering」 then need the candidate's own words.
  */
 export function unsourcedKeywords(claim: string, keywords: readonly string[], evidence: string): string[] {
   const hay = squash(evidence);
   const lowerEvidence = evidence.toLowerCase();
+  const lowerClaim = claim.toLowerCase();
   const line = squash(claim);
   const out: string[] = [];
   for (const raw of keywords) {
     const key = squash(String(raw ?? ""));
-    if ([...key].length < 2 || !line.includes(key) || hay.includes(key)) continue;
-    if ((KEYWORD_ALIASES[key] ?? []).some((alias) => hay.includes(squash(alias)))) continue;
+    if ([...key].length < 2 || hay.includes(key)) continue;
+    const forms = keywordForms(String(raw ?? ""), claim);
+    const present = [...forms].some((form) => line.includes(form)
+      || (/^[a-z][a-z0-9.+#-]*$/.test(form) && latinWord(lowerClaim, form)));
+    if (!present) continue;
+    const aliasBacked = [...forms].some((form) => {
+      if (form === key) return false;
+      if (/^[a-z][a-z0-9.+#-]*$/.test(form)) return latinWord(lowerEvidence, form);
+      return hay.includes(form);
+    });
     const words = String(raw).toLowerCase().match(/[a-z][a-z0-9.+#-]*/g) ?? [];
     const runs = key.match(/[\u4e00-\u9fff]+/g) ?? [];
-    const backed = words.every((word) => latinWord(lowerEvidence, word)) && runs.every((run) => run.length < 2 || hay.includes(run.slice(-2)));
+    const backed = aliasBacked || (words.every((word) => latinWord(lowerEvidence, word))
+      && runs.every((run) => run.length < 2 || hay.includes(run.slice(-2))));
     if (!backed && !out.includes(String(raw))) out.push(String(raw));
   }
   return out;

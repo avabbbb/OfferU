@@ -31,6 +31,7 @@ import { resumeFromMarkdown, type Resume } from "./model";
 import { pyStr, truthy } from "./py";
 import { resumeDocHtml, type FileSource } from "./render";
 import { REVIEW_PROMPT, REVIEW_RETRY, TAILOR_PROMPT } from "./tailor-prompts";
+export { REVIEW_PROMPT, REVIEW_RETRY, TAILOR_PROMPT } from "./tailor-prompts";
 import { checkResumeFacts, omittedMemories, retainedFacts, type CheckLine, type DroppedFacts } from "./verify";
 import { gateResumeClaims, jobKeywords, type ClaimGateResult } from "./claim-gate";
 import { buildJobEvidenceLedger, validateTailoredResume, type LedgerIssue } from "../research/evidence-ledger";
@@ -440,7 +441,13 @@ async function target(store: CoreStore, doc: StoredRecord, job: StoredRecord): P
   if (doc.job_id) return [doc.id, {}];
   const existing = (await store.all("doc", job.id)).sort((a, b) => b.id - a.id).find((d) => d.kind === "resume");
   if (existing) return [existing.id, {}];
-  const fresh: Json = { kind: "resume", job_id: job.id, title: `${str(doc.title) || "简历"} · ${label(job)}` };
+  const fresh: Json = {
+    kind: "resume",
+    job_id: job.id,
+    title: `${str(doc.title) || "简历"} · ${label(job)}`,
+    source_resume_id: doc.id,
+    origin: "tailored_copy",
+  };
   if (truthy(doc.style)) fresh.style = doc.style;
   return [undefined, fresh];
 }
@@ -568,6 +575,7 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
     if (!activeRi && !reviewOnly && deps.ensureRoleIntelligence && !riFailedRecently(store, job.id)) {
       const riEngine = deps.engine ?? (llm ? llmAsEngine(llm) : null);
       if (riEngine) {
+        const externalRiOwningByok = Boolean(deps.engine) && riEngine.origin === "external_agent" && Boolean(llm);
         yield { type: "research", message: "正在执行 Role Intelligence 岗位对标研究（同级 / +1 / +2）…" };
         const riStart = Date.now();
         try {
@@ -580,8 +588,9 @@ export async function* runTailor(deps: TailorDeps, docId: number, jobId?: number
           riReused = false;
         } catch (cause) {
           if (aborted()) return;
-          // Key 无效 / 没配好：起草也一样会失败，立刻停，不再发起草请求。
-          if (isFatalLlmError(cause)) {
+          // 外部 CLI 挂了（401 / 退出码 1…）但 BYOK 模型可用：降级跳过 RI，继续用 BYOK 起草和审稿。
+          if (isFatalLlmError(cause) && !externalRiOwningByok) {
+            // Key 无效 / 没配好：起草也一样会失败，立刻停，不再发起草请求。
             yield { type: "error", message: `${classifyLlmError(cause).detail}。简历没动` };
             return;
           }

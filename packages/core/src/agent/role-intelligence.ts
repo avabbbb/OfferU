@@ -15,6 +15,7 @@ import { label } from "../labels";
 import { isJobExpiredText } from "../lead-policy";
 import { ungroundedClaims, unsourcedKeywords } from "../research/fact-guard";
 import { gateResumeClaims, jobKeywords } from "../resume/claim-gate";
+import { isOriginalMasterResume } from "../resume/master";
 import { jobUrlKey, saveRecord } from "../operations";
 import { fetchPage, PASTE_ONLY_DOMAINS, RESTRICTED_DOMAINS, webSearch, type HttpFetch, type SearchClient, type SpaRenderer } from "../tools/net";
 import { guard } from "../tools/posting-guard";
@@ -1303,13 +1304,26 @@ export async function runGroundedResumeWorkflow(
       : ["（空档案：候选人当前无任何已确认项目或实习经历，tailored_bullets 必须为 []）"]),
   ].join("\n");
 
-  const res = await engine.complete({ systemPrompt: withSkillRule(systemPrompt, skills), userPrompt, expectJson: true, maxTokens: 1800 });
-  const parsed = extractJsonPayload<{
+  type GroundedParsed = {
     quadrant_mapping?: FourQuadrantMappingItem[];
     tailored_bullets?: string[];
     socratic_asks?: string[];
-  }>(res.text);
-
+  };
+  const systemPromptWithSkills = withSkillRule(systemPrompt, skills);
+  let res = await engine.complete({ systemPrompt: systemPromptWithSkills, userPrompt, expectJson: true, maxTokens: 3600 });
+  let parsed = extractJsonPayload<GroundedParsed>(res.text);
+  if (!parsed || !Array.isArray(parsed.tailored_bullets)) {
+    // 被截断或不是合法 JSON：压缩输出要求，1 次精简重试（调用次数可观测）。
+    const retrySystemPrompt = [
+      systemPromptWithSkills,
+      "",
+      "=== 输出纠正（最后一次机会） ===",
+      "上一次输出被截断或不是完整合法 JSON。这次只返回一个完整严格合法的 JSON 对象，字段结构完全一致，不要任何额外文字或代码块；请精简内容：quadrant_mapping 最多 4 条，tailored_bullets 最多 4 条，socratic_asks 最多 2 条。",
+    ].join("\n");
+    const retryUserPrompt = `${userPrompt}\n\n上一次回复不是完整合法的 JSON（可能被截断）。请严格按原 JSON 结构重新输出一版更精简但完整的结果。`;
+    res = await engine.complete({ systemPrompt: retrySystemPrompt, userPrompt: retryUserPrompt, expectJson: true, maxTokens: 3600 });
+    parsed = extractJsonPayload<GroundedParsed>(res.text);
+  }
   if (!parsed || !Array.isArray(parsed.tailored_bullets)) {
     throw new CoreError("原汤化原食改写未能返回合法 JSON，请重试。", "upstream");
   }
@@ -1528,6 +1542,51 @@ export async function materializeGroundedResumeDoc(
   const [profile, allDocs, allMemories] = await Promise.all([store.first("profile"), store.all("doc"), store.all("memory")]);
   const memories = allMemories.filter(isConfirmedFactMemory);
   const byId = new Map(memories.map((m) => [m.id, m]));
+  const master = allDocs
+    .filter((d) => isOriginalMasterResume(d))
+    .sort((a, b) => b.id - a.id)[0] ?? null;
+  const masterResumeRaw = master?.resume && typeof master.resume === "object" && !Array.isArray(master.resume)
+    ? master.resume as Record<string, unknown>
+    : null;
+  const masterBasics = masterResumeRaw?.basics && typeof masterResumeRaw.basics === "object" && !Array.isArray(masterResumeRaw.basics)
+    ? masterResumeRaw.basics as Record<string, unknown>
+    : null;
+  const masterSections = Array.isArray(masterResumeRaw?.sections)
+    ? (masterResumeRaw.sections as unknown[]).filter((s): s is Record<string, unknown> => Boolean(s && typeof s === "object" && !Array.isArray(s)))
+    : [];
+  const masterItemsFor = (type: GroundedSectionType): Array<Record<string, unknown>> => masterSections
+    .filter((s) => !s.hidden && (
+      String(s.type ?? "") === type
+      || (type === "education" && /教育|学历/.test(String(s.title ?? "")))
+      || (type === "skills" && /技能|证书|语言能力/.test(String(s.title ?? "")))
+    ))
+    .flatMap((s) => Array.isArray(s.items)
+      ? (s.items as unknown[]).filter((it): it is Record<string, unknown> => Boolean(it && typeof it === "object" && !Array.isArray(it)))
+      : []);
+  const stringList = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((x) => x.trim()) : [];
+  const matchMasterItem = (title: string, candidates: Array<Record<string, unknown>>): Record<string, unknown> | null => {
+    const needle = title.trim().toLowerCase();
+    if (!needle || !candidates.length) return null;
+    const direct = candidates.find((candidate) => {
+      const hay = String(candidate.title ?? "").trim().toLowerCase();
+      return Boolean(hay && (hay.includes(needle) || needle.includes(hay)));
+    });
+    if (direct) return direct;
+    return candidates.find((candidate) => bigramCoverage(title, `${String(candidate.title ?? "")} ${String(candidate.subtitle ?? "")}`) >= 0.4) ?? null;
+  };
+  const gpaSnippetsOf = (item: Record<string, unknown>): string[] => {
+    const raw = [item.gpa, item.text, item.subtitle, ...stringList(item.bullets)]
+      .filter((v): v is string => typeof v === "string" && v.trim().length > 0);
+    const snippets: string[] = [];
+    for (const block of raw) {
+      for (const part of block.split(/\r?\n|[·｜|]/u)) {
+        const clean = part.replace(/^\s*[-*•]\s*/, "").trim();
+        if (clean && /(?:GPA|绩点|均分)/i.test(clean) && !snippets.includes(clean)) snippets.push(clean);
+      }
+    }
+    return snippets;
+  };
 
   // 每条最终要点找它的出处：先看映射里逐字对上的 scoped_bullet，再看被映射引用的经历里字面重合最高的一段（≥40% 双字组）。
   const cited = new Map<number, string[]>();
@@ -1559,32 +1618,96 @@ export async function materializeGroundedResumeDoc(
     bulletsFor.set(owner, list);
   }
 
-  const sections = GROUNDED_SECTION_ORDER.map((type) => {
+  const sections = GROUNDED_SECTION_ORDER.map((type): { type: GroundedSectionType; title: string; hidden: boolean; items: Array<Record<string, unknown>> } | null => {
     const found = memories.filter((m) => groundedSectionOf(m, memories) === type);
     const keep = type === "education" || type === "skills" ? found : found.filter((m) => bulletsFor.has(m.id));
     if (!keep.length) return null;
-    const items = type === "skills"
+    const masterItems = type === "skills" ? [] : masterItemsFor(type);
+    const items: Array<Record<string, unknown>> = type === "skills"
       ? [{ title: "", subtitle: "", date: "", location: "", text: "", bullets: keep.map((m) => [m.title, m.body].filter(Boolean).join("：")) }]
       : keep.map((m) => {
         const [title = "", ...rest] = String(m.title ?? "").split(/\s*(?:·|\||｜)\s*/u);
-        const subtitle = [...rest, type === "education" && m.mode ? String(m.mode) : ""].filter(Boolean).join(" · ");
+        let subtitle = [...rest, type === "education" && m.mode ? String(m.mode) : ""].filter(Boolean).join(" · ");
+        let date = [m.start, m.end].filter(Boolean).join(" – ");
+        const bullets = type === "education" ? memoryPoints(m.body) : bulletsFor.get(m.id) ?? [];
+        const masterItem = matchMasterItem(title, masterItems);
+        if (masterItem) {
+          if (!subtitle && typeof masterItem.subtitle === "string" && masterItem.subtitle.trim()) subtitle = masterItem.subtitle.trim();
+          if (!date && typeof masterItem.date === "string" && masterItem.date.trim()) date = masterItem.date.trim();
+          if (type === "education") {
+            const existing = `${subtitle}\n${bullets.join("\n")}`;
+            if (!/(?:GPA|绩点|均分)/i.test(existing)) {
+              for (const snippet of gpaSnippetsOf(masterItem)) {
+                if (!bullets.some((b) => b.toLowerCase().includes(snippet.toLowerCase()))) bullets.push(snippet);
+              }
+            }
+          }
+        }
         return {
           title,
           subtitle,
-          date: [m.start, m.end].filter(Boolean).join(" – "),
+          date,
           location: "",
           text: "",
-          bullets: type === "education" ? memoryPoints(m.body) : bulletsFor.get(m.id) ?? [],
+          bullets,
         };
       });
     return { type, title: GROUNDED_SECTION_TITLE[type], hidden: false, items };
   }).filter((s): s is NonNullable<typeof s> => s !== null);
 
-  const contacts = ([["电话", profile?.phone], ["邮箱", profile?.email], ["城市", profile?.city]] as Array<[string, unknown]>)
-    .filter(([, v]) => typeof v === "string" && v !== "").map(([label, value]) => ({ label, value: String(value) }));
+  // 有原版主简历时：若档案里没有教育记忆，保留主简历的教育背景与 GPA。
+  if (!sections.some((s) => s.type === "education")) {
+    const masterEducation = masterItemsFor("education").map((item) => ({
+      title: String(item.title ?? ""),
+      subtitle: String(item.subtitle ?? ""),
+      date: String(item.date ?? ""),
+      location: String(item.location ?? ""),
+      text: typeof item.text === "string" ? item.text : "",
+      bullets: stringList(item.bullets),
+    }));
+    if (masterEducation.length) {
+      sections.unshift({ type: "education", title: GROUNDED_SECTION_TITLE.education, hidden: false, items: masterEducation });
+    }
+  }
+
+  // 有原版主简历时：若档案里没有技能记忆，保留主简历的专业技能。
+  if (!sections.some((s) => s.type === "skills")) {
+    const masterSkills = masterItemsFor("skills").map((item) => ({
+      title: String(item.title ?? ""),
+      subtitle: String(item.subtitle ?? ""),
+      date: String(item.date ?? ""),
+      location: String(item.location ?? ""),
+      text: typeof item.text === "string" ? item.text : "",
+      bullets: stringList(item.bullets),
+    }));
+    if (masterSkills.length) {
+      sections.push({ type: "skills", title: GROUNDED_SECTION_TITLE.skills, hidden: false, items: masterSkills });
+    }
+  }
+
+  const profileName = String(profile?.name ?? "").trim();
+  const masterName = typeof masterBasics?.name === "string" ? masterBasics.name.trim() : "";
+  const contacts: Array<{ label: string; value: string }> = [];
+  if (Array.isArray(masterBasics?.contacts)) {
+    for (const raw of masterBasics.contacts) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+      const c = raw as Record<string, unknown>;
+      const label = String(c.label ?? "").trim();
+      const value = String(c.value ?? "").trim();
+      if (value && !contacts.some((x) => x.value === value)) contacts.push({ label, value });
+    }
+  }
+  for (const [label, value] of ([["电话", profile?.phone], ["邮箱", profile?.email], ["城市", profile?.city]] as Array<[string, unknown]>)) {
+    if (typeof value !== "string" || !value.trim()) continue;
+    if (!contacts.some((x) => x.value === value.trim())) contacts.push({ label, value: value.trim() });
+  }
   const resume = {
     version: 1,
-    basics: { name: String(profile?.name ?? "").trim() || "候选人", target: String(profile?.target ?? ""), contacts },
+    basics: {
+      name: profileName || masterName || "候选人",
+      target: String(profile?.target ?? "").trim() || (typeof masterBasics?.target === "string" ? masterBasics.target.trim() : ""),
+      contacts,
+    },
     sections,
   };
   const movedQuestions = new Set<string>();
@@ -1598,37 +1721,44 @@ export async function materializeGroundedResumeDoc(
     ...result.socratic_asks.filter((q) => !movedQuestions.has(q)).map((q) => ({ old: result.job_label, why: "岗位对标证据缺口", question: q })),
   ].slice(0, MAX_GROUNDED_ASKS); // doc.pending_asks 最多 3 项
   const existingResume = allDocs.find((d) => d.kind === "resume" && d.job_id === result.job_id);
-  const savedDoc = await saveRecord(store, {
-    type: "doc",
-    id: existingResume?.id ?? null,
-    data: {
-      kind: "resume",
-      job_id: result.job_id,
-      title: existingResume?.title ? String(existingResume.title) : `简历 · ${result.job_label}`,
-      resume,
-      role_intelligence_doc_id: result.role_intelligence_doc_id,
-      pending_asks: asks,
-      skills_used: result.skills_used?.length ? result.skills_used : null,
-      // 每条写进简历的要点对应哪条 JD 要求、哪段已确认经历（岗位详情的「带证据定制」和面试题证据都读它）。
-      grounded_evidence: result.quadrant_mapping
-        .filter((row) => (row.quadrant === "full_match" || row.quadrant === "partial_match") && (row.matched_memory_ids ?? []).some((id) => byId.has(id)))
-        .map((row) => {
-          const ids = (row.matched_memory_ids ?? []).filter((id) => byId.has(id));
-          const bullet = normBullet(String(row.scoped_bullet ?? ""));
-          return {
-            requirement: String(row.requirement ?? ""),
-            quadrant: row.quadrant,
-            bullet: [...bulletsFor.values()].some((list) => list.includes(bullet)) ? bullet : "",
-            memory_ids: ids,
-            memory_titles: ids.map((id) => String(byId.get(id)?.title ?? `记忆 #${id}`)),
-          };
-        }),
-    },
-  }, ctx);
+  const newDocData: Record<string, unknown> = {
+    kind: "resume",
+    job_id: result.job_id,
+    title: existingResume?.title ? String(existingResume.title) : `简历 · ${result.job_label}`,
+    resume,
+    role_intelligence_doc_id: result.role_intelligence_doc_id,
+    pending_asks: asks,
+    skills_used: result.skills_used?.length ? result.skills_used : null,
+    // 每条写进简历的要点对应哪条 JD 要求、哪段已确认经历（岗位详情的「带证据定制」和面试题证据都读它）。
+    grounded_evidence: result.quadrant_mapping
+      .filter((row) => (row.quadrant === "full_match" || row.quadrant === "partial_match") && (row.matched_memory_ids ?? []).some((id) => byId.has(id)))
+      .map((row) => {
+        const ids = (row.matched_memory_ids ?? []).filter((id) => byId.has(id));
+        const bullet = normBullet(String(row.scoped_bullet ?? ""));
+        return {
+          requirement: String(row.requirement ?? ""),
+          quadrant: row.quadrant,
+          bullet: [...bulletsFor.values()].some((list) => list.includes(bullet)) ? bullet : "",
+          memory_ids: ids,
+          memory_titles: ids.map((id) => String(byId.get(id)?.title ?? `记忆 #${id}`)),
+        };
+      }),
+  };
+  if (!existingResume) {
+    newDocData.origin = "tailored_copy";
+    if (master) newDocData.source_resume_id = master.id;
+  }
+  if (master?.style !== undefined && existingResume?.style === undefined) {
+    newDocData.style = JSON.parse(JSON.stringify(master.style));
+  }
+  if (master?.template !== undefined && existingResume?.template === undefined) {
+    newDocData.template = master.template;
+  }
+  const savedDoc = await saveRecord(store, { type: "doc", id: existingResume?.id ?? null, data: newDocData }, ctx);
   result.resume_doc_id = savedDoc.record.id;
   // 档案没有姓名时抬头只能写「候选人」：直接说出来，不靠 Agent 自己 get 才发现（冷启动复测 2026-12-05）。
   const missingBasics = [
-    !String(profile?.name ?? "").trim() ? "姓名" : "",
+    !profileName && !masterName ? "姓名" : "",
     contacts.length === 0 ? "电话 / 邮箱" : "",
   ].filter(Boolean);
   if (missingBasics.length) {

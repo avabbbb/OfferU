@@ -13,6 +13,11 @@ export interface AgentToolContext {
   runId?: string;
   /** Conversation that owns this run (background acquisition / notification target). */
   conversationId?: string;
+  /**
+   * Host-only: this call may overwrite an original master resume (full permission mode, or a
+   * high-risk call the user explicitly allowed on an approval card). Never model-controlled.
+   */
+  allowMasterResumeOverwrite?: boolean;
 }
 
 export interface AgentToolResult {

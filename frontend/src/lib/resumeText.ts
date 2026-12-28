@@ -1,4 +1,6 @@
 // 简历 → 纯文本（「分享 · 复制为纯文本」：贴进网申表单、聊天框、邮件正文）。隐藏的模块不带，格式标记去掉。
+import { stripTargetPrefix } from "@offeru/core";
+
 import { contactText, type Resume } from "@/lib/resumeModel";
 import { parseLine, plainText } from "@/lib/richMarkup";
 
@@ -8,7 +10,8 @@ export function resumeToText(resume: Resume): string {
   if (name.trim()) out.push(name.trim());
   const line = contacts.filter((c) => c.value.trim()).map(contactText).join(" | ");
   if (line) out.push(line);
-  if (target.trim()) out.push("求职意向：" + target.trim());
+  const targetText = stripTargetPrefix(target);
+  if (targetText) out.push("求职意向：" + targetText);
   for (const section of resume.sections) {
     if (section.hidden) continue;
     out.push("", "【" + (section.title.trim() || "未命名模块") + "】");

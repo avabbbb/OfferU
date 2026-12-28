@@ -1,0 +1,722 @@
+{
+  "phase": "after",
+  "worktree": "E:\\work\\Projects\\OfferU\\wt-e-int",
+  "timestamp": "2026-12-28T14:19:31.767Z",
+  "probeVersion": "v2-closeout (injected font check + PDF /BaseFont + full-bleed pixel check + uniqueAfterTextCount)",
+  "checks": {
+    "e01_e02_diff": {
+      "diffs": {
+        "pm": {
+          "status": 200,
+          "hunkCount": 2,
+          "scoreBefore": 60,
+          "scoreAfterAll": 70,
+          "hasNullLiteral": false,
+          "nullMatchSnippet": null,
+          "hasBm25Plus": false,
+          "hasOocLeak": false,
+          "afterTexts": [
+            "协助优化 API 接口文档与测试流程。",
+            "参与直播活动运营，场均观看人数 460，满意度 4.6/5.0，点击率提升 18%。"
+          ]
+        },
+        "be": {
+          "status": 200,
+          "hunkCount": 3,
+          "scoreBefore": 74,
+          "scoreAfterAll": 85,
+          "hasNullLiteral": false,
+          "nullMatchSnippet": null,
+          "hasBm25Plus": false,
+          "hasOocLeak": false,
+          "afterTexts": [
+            "基于 Go + Redis + MySQL 实现缓存层，协助排查慢查询，QPS 达 1200。",
+            "协助优化 API 接口文档与测试流程。",
+            "维护约 5 万字内容池，对接 5 名学长姐共同协作，编写 Python 脚本自动归档数据。"
+          ]
+        },
+        "ops": {
+          "status": 200,
+          "hunkCount": 2,
+          "scoreBefore": 72,
+          "scoreAfterAll": 83,
+          "hasNullLiteral": false,
+          "nullMatchSnippet": null,
+          "hasBm25Plus": false,
+          "hasOocLeak": false,
+          "afterTexts": [
+            "参与直播活动运营，场均观看人数 460，满意度 4.6/5.0，点击率提升 18%。",
+            "维护约 5 万字内容池，对接 5 名学长姐共同协作，编写 Python 脚本自动归档数据。"
+          ]
+        }
+      },
+      "pairwiseAllDistinct": true,
+      "totalHunkCount": 7,
+      "uniqueAfterTextCount": 4,
+      "sharedAfterTexts": [
+        "协助优化 API 接口文档与测试流程。",
+        "参与直播活动运营，场均观看人数 460，满意度 4.6/5.0，点击率提升 18%。",
+        "维护约 5 万字内容池，对接 5 名学长姐共同协作，编写 Python 脚本自动归档数据。"
+      ],
+      "scoresDifferentiated": true
+    },
+    "e03_byok_tailor": {
+      "successCount": 3,
+      "runs": [
+        {
+          "httpStatus": 200,
+          "terminalType": "preview",
+          "message": null,
+          "hasFactGate": true,
+          "eventTypes": [
+            "start",
+            "research",
+            "delta",
+            "review",
+            "preview"
+          ]
+        },
+        {
+          "httpStatus": 200,
+          "terminalType": "preview",
+          "message": null,
+          "hasFactGate": true,
+          "eventTypes": [
+            "start",
+            "delta",
+            "review",
+            "preview"
+          ]
+        },
+        {
+          "httpStatus": 200,
+          "terminalType": "preview",
+          "message": null,
+          "hasFactGate": true,
+          "eventTypes": [
+            "start",
+            "delta",
+            "review",
+            "preview"
+          ]
+        }
+      ]
+    },
+    "e04_tailor_grounded": {
+      "successCount": 3,
+      "runs": [
+        {
+          "run": 1,
+          "status": 200,
+          "callsUsed": 2,
+          "ok": true,
+          "error": null,
+          "docInfo": {
+            "id": 17,
+            "source_resume_id": 11,
+            "origin": "tailored_copy",
+            "hasGithub": true,
+            "hasPortfolio": true,
+            "hasGpa": true,
+            "hasEducation": true,
+            "hasSkills": true
+          }
+        },
+        {
+          "run": 2,
+          "status": 200,
+          "callsUsed": 1,
+          "ok": true,
+          "error": null,
+          "docInfo": {
+            "id": 17,
+            "source_resume_id": 11,
+            "origin": "tailored_copy",
+            "hasGithub": true,
+            "hasPortfolio": true,
+            "hasGpa": true,
+            "hasEducation": true,
+            "hasSkills": true
+          }
+        },
+        {
+          "run": 3,
+          "status": 200,
+          "callsUsed": 1,
+          "ok": true,
+          "error": null,
+          "docInfo": {
+            "id": 17,
+            "source_resume_id": 11,
+            "origin": "tailored_copy",
+            "hasGithub": true,
+            "hasPortfolio": true,
+            "hasGpa": true,
+            "hasEducation": true,
+            "hasSkills": true
+          }
+        }
+      ]
+    },
+    "e05_e06_core": {
+      "e05": {
+        "prefix_noun_match": {
+          "metrics": [],
+          "inflated": []
+        },
+        "prefix_noun_wan_block": {
+          "metrics": [
+            "460 人"
+          ],
+          "inflated": []
+        },
+        "cross_unit_block": {
+          "metrics": [
+            "35%"
+          ],
+          "inflated": []
+        },
+        "bilingual_ctr": [],
+        "gate_grounded_pair": {
+          "text": "- 场均观看 460 人，满意度 4.6/5.0",
+          "items": [],
+          "removed": [],
+          "reverted": []
+        },
+        "gate_mixed_clause": {
+          "text": "- 满意度 4.6/5.0",
+          "items": [
+            {
+              "line": "- 场均观看 999 人、满意度 4.6/5.0",
+              "kind": "number",
+              "detail": "档案和原简历里找不到：999",
+              "action": "removed",
+              "text": "场均观看 999 人"
+            }
+          ],
+          "removed": [
+            "场均观看 999 人"
+          ],
+          "reverted": []
+        },
+        "gate_bilingual_paren": {
+          "text": "- 优化点击率（CTR）提升 18%",
+          "items": [],
+          "removed": [],
+          "reverted": []
+        },
+        "gate_fabricated_80": {
+          "text": "",
+          "items": [
+            {
+              "line": "- 提升转化率 80%",
+              "kind": "number",
+              "detail": "档案和原简历里找不到：80",
+              "action": "removed",
+              "text": "提升转化率 80%"
+            }
+          ],
+          "removed": [
+            "提升转化率 80%"
+          ],
+          "reverted": []
+        }
+      },
+      "e06": {
+        "cross_memory_hedge": {
+          "block": [],
+          "warn": [],
+          "unchecked": ""
+        },
+        "debrief_hash_retained": []
+      }
+    },
+    "e07_e08_e09_lineage": {
+      "agentSaveMasterStatus": 403,
+      "mcpSaveMasterIsError": true,
+      "mcpSaveMasterText": "{\"error\":\"原版主简历受保护：助手不能直接覆盖，只能由用户本人修改，或另存一份副本；请让用户自己在简历页操作\"}",
+      "userNewAppliedResumeId": 11,
+      "agentNewAppliedResumeId": null,
+      "crossJobAppliedStatus": 400,
+      "cloneLineage": {
+        "status": 200,
+        "cloned": true,
+        "clonedDocId": 21,
+        "error": null,
+        "source_resume_id": 10,
+        "origin": "tailored_copy"
+      }
+    },
+    "e10_e14_e15_e16": {
+      "duplicateTargetPrefix": false,
+      "bareGithubLinked": true,
+      "doubleNestedAnchor": false,
+      "unknownTemplateCssStatus": 400,
+      "exportSpecHasName": true,
+      "exportNamedOk": true,
+      "exportNamedPath": "C:\\Users\\86135\\AppData\\Local\\Temp\\offeru-wave-e-fDKRCh\\exports\\Custom-Name.pdf",
+      "exportNamedEndsCustom": true,
+      "masterContentDisposition": "attachment; filename=\"resume.pdf\"; filename*=UTF-8''陈远航-主简历.pdf",
+      "masterFilenameDuplicated": false
+    },
+    "e11_measure": {
+      "short": {
+        "status": 200,
+        "measured_by": "playwright",
+        "pages": 0.25,
+        "overflow_risk": "fit",
+        "suggestions": [
+          "当前页面填充约 25%，留白偏多，可补充核心项目量化成果或微调行距。"
+        ]
+      },
+      "dense1p": {
+        "status": 200,
+        "measured_by": "playwright",
+        "pages": 0.87,
+        "overflow_risk": "fit"
+      },
+      "kami2p": {
+        "status": 200,
+        "measured_by": "playwright",
+        "pages": 1.47,
+        "overflow_risk": "overflow"
+      }
+    },
+    "e12_e13_e14_e17_pdf": {
+      "dense1p": {
+        "numPages": 1,
+        "minYFromTopP1": 57,
+        "pdfBaseFonts": [
+          "AAAAAA+NotoSansSC-Bold",
+          "BAAAAA+NotoSansSC-Regular"
+        ],
+        "shots": [
+          {
+            "page": 1,
+            "file": "pdf-dense1p-p1.png",
+            "width": 892,
+            "height": 1263,
+            "cornerRgb": [
+              255,
+              255,
+              255
+            ],
+            "bottomRgb": [
+              255,
+              255,
+              255
+            ],
+            "corners": [
+              [
+                255,
+                255,
+                255
+              ],
+              [
+                255,
+                255,
+                255
+              ],
+              [
+                255,
+                255,
+                255
+              ],
+              [
+                255,
+                255,
+                255
+              ]
+            ],
+            "edges": [
+              [
+                255,
+                255,
+                255
+              ],
+              [
+                255,
+                255,
+                255
+              ],
+              [
+                255,
+                255,
+                255
+              ],
+              [
+                255,
+                255,
+                255
+              ]
+            ],
+            "creamRatio": 0,
+            "creamBbox": [
+              184,
+              232,
+              576,
+              904
+            ],
+            "fullBleedCream": false
+          }
+        ]
+      },
+      "kami2p": {
+        "numPages": 2,
+        "minYFromTopP1": 66,
+        "minYFromTopP2": 56,
+        "kamiFullBleedOk": true,
+        "pdfBaseFonts": [
+          "AAAAAA+STSong",
+          "BAAAAA+STSong"
+        ],
+        "shots": [
+          {
+            "page": 1,
+            "file": "pdf-kami2p-p1.png",
+            "width": 892,
+            "height": 1263,
+            "cornerRgb": [
+              245,
+              244,
+              237
+            ],
+            "bottomRgb": [
+              245,
+              244,
+              237
+            ],
+            "corners": [
+              [
+                245,
+                244,
+                237
+              ],
+              [
+                245,
+                244,
+                237
+              ],
+              [
+                245,
+                244,
+                237
+              ],
+              [
+                245,
+                244,
+                237
+              ]
+            ],
+            "edges": [
+              [
+                245,
+                244,
+                237
+              ],
+              [
+                245,
+                244,
+                237
+              ],
+              [
+                245,
+                244,
+                237
+              ],
+              [
+                245,
+                244,
+                237
+              ]
+            ],
+            "creamRatio": 0.895,
+            "creamBbox": [
+              0,
+              0,
+              888,
+              1256
+            ],
+            "fullBleedCream": true
+          },
+          {
+            "page": 2,
+            "file": "pdf-kami2p-p2.png",
+            "width": 892,
+            "height": 1263,
+            "cornerRgb": [
+              245,
+              244,
+              237
+            ],
+            "bottomRgb": [
+              245,
+              244,
+              237
+            ],
+            "corners": [
+              [
+                245,
+                244,
+                237
+              ],
+              [
+                245,
+                244,
+                237
+              ],
+              [
+                245,
+                244,
+                237
+              ],
+              [
+                245,
+                244,
+                237
+              ]
+            ],
+            "edges": [
+              [
+                245,
+                244,
+                237
+              ],
+              [
+                245,
+                244,
+                237
+              ],
+              [
+                245,
+                244,
+                237
+              ],
+              [
+                245,
+                244,
+                237
+              ]
+            ],
+            "creamRatio": 0.934,
+            "creamBbox": [
+              0,
+              0,
+              888,
+              1256
+            ],
+            "fullBleedCream": true
+          }
+        ],
+        "fontInfo": {
+          "computedFontFamily": "\"Source Han Serif SC\", \"Noto Serif SC\", \"Noto Serif CJK SC\", \"Songti SC\", STSong, SimSun, Georgia, serif",
+          "fonts": [
+            {
+              "family": "OfferU Noto Sans SC",
+              "weight": "400",
+              "status": "unloaded"
+            },
+            {
+              "family": "OfferU Noto Sans SC",
+              "weight": "700",
+              "status": "unloaded"
+            }
+          ]
+        }
+      },
+      "notion": {
+        "numPages": 1,
+        "textOrderOk": true,
+        "textSample": "陈远航 邮箱：chen@example.com | 作品集： 超长作品集链接用于测试自动换行不会撑破A4右侧边界 ↗ 求职意向：社区内容运营 实习经历 星云科技 ｜ 社区与活动运营 ｜ 上海 2025.07 - 2025.10 ▸ 第一条要点：参与直播活动运营，场均观看 460 人，满意度 4.6/5.0。 ▸ 第二条要点：协助维护约 5 万字内容池，使用 Python 脚本自动归档数据。",
+        "fontNames": [],
+        "pdfBaseFonts": [
+          "AAAAAA+NotoSansSC-Bold",
+          "BAAAAA+NotoSansSC-Regular",
+          "CAAAAA+CambriaMath"
+        ],
+        "shots": [
+          {
+            "page": 1,
+            "file": "pdf-notion-p1.png",
+            "width": 892,
+            "height": 1263,
+            "cornerRgb": [
+              255,
+              255,
+              255
+            ],
+            "bottomRgb": [
+              255,
+              255,
+              255
+            ],
+            "corners": [
+              [
+                255,
+                255,
+                255
+              ],
+              [
+                255,
+                255,
+                255
+              ],
+              [
+                255,
+                255,
+                255
+              ],
+              [
+                255,
+                255,
+                255
+              ]
+            ],
+            "edges": [
+              [
+                255,
+                255,
+                255
+              ],
+              [
+                255,
+                255,
+                255
+              ],
+              [
+                255,
+                255,
+                255
+              ],
+              [
+                255,
+                255,
+                255
+              ]
+            ],
+            "creamRatio": 0,
+            "creamBbox": [
+              560,
+              248,
+              560,
+              248
+            ],
+            "fullBleedCream": false
+          }
+        ],
+        "fontInfo": {
+          "computedFontFamily": "\"OfferU Noto Sans SC\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", \"Noto Sans CJK SC\", system-ui, sans-serif",
+          "fonts": [
+            {
+              "family": "OfferU Noto Sans SC",
+              "weight": "400",
+              "status": "loaded"
+            },
+            {
+              "family": "OfferU Noto Sans SC",
+              "weight": "700",
+              "status": "loaded"
+            }
+          ]
+        },
+        "renderRouteFontInfoRaw": {
+          "computedFontFamily": "\"OfferU Noto Sans SC\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans SC\", \"Noto Sans CJK SC\", system-ui, sans-serif",
+          "fonts": []
+        }
+      },
+      "master": {
+        "numPages": 1,
+        "linkUrls": [
+          "https://github.com/chenyuanhang-demo",
+          "https://chen-portfolio.example.com/work"
+        ],
+        "pdfBaseFonts": [
+          "AAAAAA+NotoSansSC-Bold",
+          "BAAAAA+NotoSansSC-Regular"
+        ],
+        "shots": [
+          {
+            "page": 1,
+            "file": "pdf-master-p1.png",
+            "width": 892,
+            "height": 1263,
+            "cornerRgb": [
+              255,
+              255,
+              255
+            ],
+            "bottomRgb": [
+              255,
+              255,
+              255
+            ],
+            "corners": [
+              [
+                255,
+                255,
+                255
+              ],
+              [
+                255,
+                255,
+                255
+              ],
+              [
+                255,
+                255,
+                255
+              ],
+              [
+                255,
+                255,
+                255
+              ]
+            ],
+            "edges": [
+              [
+                255,
+                255,
+                255
+              ],
+              [
+                255,
+                255,
+                255
+              ],
+              [
+                255,
+                255,
+                255
+              ],
+              [
+                255,
+                255,
+                255
+              ]
+            ],
+            "creamRatio": 0,
+            "creamBbox": null,
+            "fullBleedCream": false
+          }
+        ]
+      }
+    },
+    "ui": {
+      "docWidth": 756,
+      "paperWidth": 708,
+      "previewScale": 0.89,
+      "zoomOverlapsDiff": false,
+      "unlockBtnCount": 1,
+      "hasVersionGroupMaster": true,
+      "hasVersionGroupTailored": true,
+      "hasAppliedResumeText": true,
+      "uiErrors": []
+    }
+  },
+  "distDir": "E:\\work\\Projects\\OfferU\\wt-e-int\\frontend\\dist",
+  "distHasLocalWeb": false,
+  "branch": "fix/module-e-resume",
+  "gitSha": "714b4ea86f33291455ca21bc936539fa5e36e4f4",
+  "gitShortSha": "714b4ea8",
+  "dirty": false
+}

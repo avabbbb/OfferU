@@ -35,6 +35,7 @@ import type {
 } from "./types";
 import { CoreError } from "./types";
 import { checkAsks, normalizeResumeDoc } from "./resume/doc";
+import { isOriginalMasterResume } from "./resume/master";
 import { checkStyle, LEGACY_TEMPLATE } from "./resume/style";
 import { userSkillUndoGate, userSkillWriteGate } from "./agent/user-skills";
 import { JOB_CONFIRM_STATUSES, activeEvents, isEndedStatus, newBatchId, sameJobIdentity } from "./job-identity";
@@ -496,6 +497,13 @@ export type SaveOptions = {
    * 岗位已存在且还没有截止事项时补上。格式不对整个写入失败。只对 type=job 有效。
    */
   deadline?: string | null;
+  /**
+   * 仅限宿主内部使用（绝不进 HTTP / CLI / MCP / 工具 schema）：允许非用户来源覆盖原版主简历。
+   * Agent 宿主只在 full 权限或用户在确认卡上放行时传入。
+   */
+  allowMasterResumeOverwrite?: boolean;
+  /** 仅限宿主内部使用：vault 恢复允许岗位显式关联另一岗位的定制简历（不自动选主简历）。 */
+  allowCrossJobResume?: boolean;
 };
 
 /** All-or-nothing: the record write and its change-log row commit together. */
@@ -565,6 +573,10 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
   }
 
   const existing = id !== undefined ? (await store.get(type, id)) : null;
+  // 原版主简历保护锁：非用户来源不能直接覆盖原版主简历，只有用户本人、full 权限或用户在确认卡上放行才可写入。
+  if (existing && ctx.actor !== USER_ACTOR && !options.allowMasterResumeOverwrite && isOriginalMasterResume(existing)) {
+    throw new CoreError("原版主简历受保护：助手不能直接覆盖，只能由用户本人修改，或另存一份副本；请让用户自己在简历页操作", "forbidden");
+  }
   // 线索核验（lead-policy）：演示种子一律 unverified；official 没有官方页面证据就降为 unverified。
   let notes: string[] = [];
   if (type === "job" && ("verification" in data || "verification_evidence" in data || "demo" in data)) {
@@ -600,17 +612,34 @@ async function saveRecordUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
     data.applied_at = ctx.today;
   }
   // 投递用的哪版简历（改简历 SOP Step 08）：已有岗位第一次改成「已投递」时记下当时会用的简历——这个岗位的定制版，
-  // 没有就最新的主简历；调用方传了 applied_resume_id 就用它。新建时就是已投递的（邮件、导入）不猜。
+  // 没有就原版主简历，再没有就其他未挂岗位的简历副本；调用方传了 applied_resume_id 就用它。
+  // 新建就是已投递的：只有用户本人直接操作（非导入、非 vault 恢复）才自动记原版主简历；Agent 新建不猜（邮件、导入）。
+  // 显式传别的岗位的定制简历属于跨岗挂靠，除非 vault 恢复（allowCrossJobResume）否则拒绝。
   if (type === "job" && data.applied_resume_id !== undefined && data.applied_resume_id !== null) {
     const picked = typeof data.applied_resume_id === "number" ? await store.get("doc", data.applied_resume_id) : null;
     if (!picked || picked.kind !== "resume") throw new CoreError(`applied_resume_id 要是一份简历（doc kind=resume）的 id`, "invalid");
+    const owner = picked.job_id;
+    if (!options.allowCrossJobResume && owner !== null && owner !== undefined && owner !== id) {
+      throw new CoreError(`applied_resume_id 指向的是岗位 #${String(owner)} 的定制简历，不能挂到这个岗位；请用这个岗位的定制简历或主简历`, "invalid");
+    }
   } else if (
     type === "job" && id !== undefined && existing
     && data.status === "applied" && existing.status !== "applied"
-    && data.applied_resume_id === undefined && existing.applied_resume_id === undefined
+    && data.applied_resume_id === undefined && existing.applied_resume_id == null
   ) {
     const resumes = (await store.all("doc")).filter((doc) => doc.kind === "resume").sort((a, b) => b.id - a.id);
-    const used = resumes.find((doc) => doc.job_id === id) ?? resumes.find((doc) => !doc.job_id);
+    const used = resumes.find((doc) => doc.job_id === id)
+      ?? resumes.find((doc) => isOriginalMasterResume(doc))
+      ?? resumes.find((doc) => doc.job_id === null || doc.job_id === undefined);
+    if (used) data.applied_resume_id = used.id;
+  } else if (
+    type === "job" && id === undefined && existing === null
+    && data.status === "applied" && data.applied_resume_id === undefined
+    && ctx.actor === USER_ACTOR && !options.createdAt && !options.allowCrossJobResume
+  ) {
+    const resumes = (await store.all("doc")).filter((doc) => doc.kind === "resume").sort((a, b) => b.id - a.id);
+    const used = resumes.find((doc) => isOriginalMasterResume(doc))
+      ?? resumes.find((doc) => doc.job_id === null || doc.job_id === undefined);
     if (used) data.applied_resume_id = used.id;
   }
   if (type === "job" && id !== undefined && typeof data.status === "string" && ctx.actor !== USER_ACTOR) {

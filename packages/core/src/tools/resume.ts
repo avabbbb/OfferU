@@ -3,6 +3,7 @@
 // as registry tools so the Agent and CLI reach them too.
 
 import { runTailor, type TailorEvent } from "../resume/tailor";
+import { isOriginalMasterResume } from "../resume/master";
 import { CoreError, type Json, type StoredRecord } from "../types";
 import { parseSkillOverride } from "../agent/user-skills";
 import type { ToolDeps } from "./deps";
@@ -20,7 +21,7 @@ async function baseResume(deps: ToolDeps, id: unknown, jobId: number | null): Pr
     return doc;
   }
   const resumes = (await deps.store.all("doc")).filter((doc) => doc.kind === "resume").sort((a, b) => b.id - a.id);
-  const picked = (jobId ? resumes.find((doc) => doc.job_id === jobId) : undefined) ?? resumes.find((doc) => !doc.job_id);
+  const picked = (jobId ? resumes.find((doc) => doc.job_id === jobId) : undefined) ?? resumes.find((doc) => isOriginalMasterResume(doc));
   if (!picked) throw new CoreError(`还没有主简历：要按岗位直接从已确认档案生成简历，改用 tailor_resume_grounded(job_id${jobId ? `=${jobId}` : ""})；想保留原简历排版，先把旧简历导入成主简历（doc kind=resume）再用 tailor_resume`, "not_found");
   return picked;
 }
@@ -86,6 +87,7 @@ export async function exportResumePdfTool(deps: ToolDeps, args: Args): Promise<J
   const doc = await deps.store.get("doc", id);
   if (!doc || doc.kind !== "resume") throw new CoreError(`简历 #${id} 不存在`, "not_found");
   if (!deps.exportResumePdf) throw new CoreError(NO_PDF, "unsupported");
-  const { path } = await deps.exportResumePdf(id, "");
+  const name = typeof args.name === "string" ? args.name.trim() : "";
+  const { path } = await deps.exportResumePdf(id, name);
   return { doc_id: id, job_id: doc.job_id ?? null, path };
 }

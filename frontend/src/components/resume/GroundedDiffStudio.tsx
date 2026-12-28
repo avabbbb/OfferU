@@ -24,6 +24,8 @@ interface Props {
   jobs: Job[];
   disabled: boolean;
   onApplied: (nextResume: unknown, targetDocId?: number) => Promise<void> | void;
+  /** 原版主简历是否处于只读锁定（默认：未挂岗位即锁定）。锁定后采纳只会另存岗位定制副本，绝不原地覆盖原版。 */
+  isOriginalLocked?: boolean;
 }
 
 type HunkDecision = "pending" | "accepted" | "rejected";
@@ -47,9 +49,10 @@ function factPill(summary: ResumeDiffPreviewView["factuality_summary"]) {
  * - Clickable Provenance Shield linking every quantitative metric back to the exact verified career memory
  * - Real persistence via `applyResumeDiff` + instant live 1-Click Undo rolling back the A4 resume!
  */
-export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: Props) {
+export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied, isOriginalLocked }: Props) {
   const withJd = jobs.filter((j) => j.jd?.trim());
   const bestDefaultJob = jobId ?? withJd.slice().sort((a, b) => Number(b.score ?? 0) - Number(a.score ?? 0))[0]?.id ?? null;
+  const lockedOriginal = isOriginalLocked ?? jobId == null;
 
   const [selectedJobId, setSelectedJobId] = useState<number | null>(bestDefaultJob);
   const [open, setOpen] = useState(false);
@@ -72,6 +75,7 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
   }, [bestDefaultJob, selectedJobId]);
 
   const targetJobId = jobId ?? selectedJobId ?? bestDefaultJob;
+  const blockInPlaceOverwrite = lockedOriginal && targetJobId == null;
 
   const generateDiff = async (overrideJobId?: number) => {
     const jid = overrideJobId ?? targetJobId;
@@ -99,11 +103,20 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
 
   const requestApplyHunks = (hunksToApply: ResumeDiffHunkView[], key: string) => {
     if (!hunksToApply.length) return;
+    if (blockInPlaceOverwrite) {
+      setError("原版主简历已锁定：先选一个有 JD 的目标岗位，采纳后会另存定制副本，原版不动。");
+      return;
+    }
     setPendingConfirm({ hunks: hunksToApply, key });
   };
 
   const applyHunks = async (hunksToApply: ResumeDiffHunkView[], key: string) => {
     if (!hunksToApply.length) return;
+    if (blockInPlaceOverwrite) {
+      setPendingConfirm(null);
+      setError("原版主简历已锁定：先选一个有 JD 的目标岗位，采纳后会另存定制副本，原版不动。");
+      return;
+    }
     setPendingConfirm(null);
     setApplyingId(key);
     setError("");
@@ -118,7 +131,7 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
           // 后端按原句定位：预览之后插删过要点也不会改到另一句上
           before_text: h.before_text,
         })),
-        { jobId: targetJobId, preserveOriginal: jobId == null },
+        { jobId: targetJobId, preserveOriginal: lockedOriginal },
       );
       setDecisions((prev) => {
         const next = { ...prev };
@@ -166,11 +179,16 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
     }
   };
 
+  const totalGain = (preview?.hunks ?? []).reduce((sum, h) => sum + h.score_gain, 0);
   const acceptedGain = (preview?.hunks ?? []).reduce(
     (sum, h) => sum + (decisions[h.id] === "accepted" ? h.score_gain : 0),
     0,
   );
-  const currentScore = preview ? Math.min(98, preview.score_before + acceptedGain) : 0;
+  const currentScore = preview
+    ? totalGain > 0
+      ? Math.round(preview.score_before + (preview.score_after_all - preview.score_before) * (acceptedGain / totalGain))
+      : preview.score_before
+    : 0;
   const acceptedCount = (preview?.hunks ?? []).filter((h) => decisions[h.id] === "accepted").length;
   const pendingHunks = (preview?.hunks ?? []).filter((h) => (decisions[h.id] ?? "pending") === "pending");
 
@@ -200,11 +218,16 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
           )}
           {preview ? (
             <span className="font-semibold tabular-nums text-[var(--ou-text-secondary)]" data-testid="diff-score-live">
-              匹配分 {preview.score_before} → {currentScore}
+              简历关键词覆盖分 {preview.score_before} → {currentScore}
               {preview.score_after_all > currentScore ? `（全采纳可达 ${preview.score_after_all}）` : "（已对齐）"}
             </span>
           ) : (
             <span className="text-[var(--ou-text-secondary)]">按目标岗位逐句对照本机档案，零编造、随时可撤销</span>
+          )}
+          {lockedOriginal && (
+            <span className="text-[var(--ou-text-secondary)]" data-testid="diff-lock-hint">
+              采纳后将另存定制副本，原版不动
+            </span>
           )}
         </div>
 
@@ -277,8 +300,9 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
                   <Button
                     variant="primary"
                     size="sm"
-                    disabled={applyingId !== null || disabled}
-                    title={disabled ? "等当前修改存好再采纳" : undefined}
+                    disabled={applyingId !== null || disabled || blockInPlaceOverwrite}
+                    title={blockInPlaceOverwrite ? "原版主简历已锁定：先选一个有 JD 的目标岗位，才能另存定制副本"
+                      : disabled ? "等当前修改存好再采纳" : undefined}
                     onClick={() => requestApplyHunks(pendingHunks, "all")}
                     data-testid="diff-accept-all-btn"
                   >
@@ -289,7 +313,7 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
               </div>
             </div>
 
-            <div className="ou-diff-meter-track" aria-label={`当前匹配分 ${currentScore} 分`}>
+            <div className="ou-diff-meter-track" aria-label={`当前简历关键词覆盖分 ${currentScore} 分`}>
               <div className="ou-diff-meter-fill" style={{ width: `${currentScore}%` }} />
             </div>
 
@@ -466,8 +490,9 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
                           <Button
                             variant="secondary"
                             size="sm"
-                            disabled={isBusy || disabled}
-                            title={disabled ? "等当前修改存好再采纳" : undefined}
+                            disabled={isBusy || disabled || blockInPlaceOverwrite}
+                            title={blockInPlaceOverwrite ? "原版主简历已锁定：先选一个有 JD 的目标岗位，才能另存定制副本"
+                              : disabled ? "等当前修改存好再采纳" : undefined}
                             onClick={() => requestApplyHunks([hunk], hunk.id)}
                             data-testid={`diff-accept-${idx}`}
                           >
@@ -528,10 +553,10 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
       <Dialog
         open={pendingConfirm !== null}
         onOpenChange={(next) => { if (!next) setPendingConfirm(null); }}
-        title={jobId == null ? "写进岗位定制版，原版不动" : `确认写入 ${pendingConfirm?.hunks.length ?? 0} 处逐句改写`}
+        title={lockedOriginal ? "写进岗位定制版，原版不动" : `确认写入 ${pendingConfirm?.hunks.length ?? 0} 处逐句改写`}
         description={
-          jobId == null
-            ? `当前打开的是你的「原版主简历」，原版不会被改。以下 ${pendingConfirm?.hunks.length ?? 0} 处改写会写进「${preview?.company ?? "目标岗位"} · ${preview?.role_title ?? ""}」的定制版：已有定制版就只替换这几句原话（定制版里你手改过的内容不动，找不到原话的不写），还没有就另存一份新的。`
+          lockedOriginal
+            ? `当前打开的是你的「原版主简历」，采纳后将另存定制副本，原版不动。以下 ${pendingConfirm?.hunks.length ?? 0} 处改写会写进「${preview?.company ?? "目标岗位"} · ${preview?.role_title ?? ""}」的定制版：已有定制版就只替换这几句原话（定制版里你手改过的内容不动，找不到原话的不写），还没有就另存一份新的。`
             : `即将把已选的 ${pendingConfirm?.hunks.length ?? 0} 处原汤改写写入这份岗位定制简历（原版主简历不受影响，写入后随时可一键撤销）。`
         }
         footer={
@@ -546,7 +571,7 @@ export function GroundedDiffStudio({ docId, jobId, jobs, disabled, onApplied }: 
               }}
               data-testid="diff-confirm-apply"
             >
-              {jobId == null ? "确认写进定制版" : "确认写入"}
+              {lockedOriginal ? "确认写进定制版" : "确认写入"}
             </Button>
           </>
         }

@@ -57,16 +57,53 @@ function missingIn(line: string, known: Set<string>): string[] {
   return [...new Set(out)];
 }
 
-/** 来源里说成约数的数字：和「大概」「左右」这类词在同一个分句里。 */
-function hedgedNumbers(sources: string): Set<string> {
+/** 来源里说成约数的数字：和「大概」「左右」这类词在同一个分句里，按「数值 + 单位」并限定在同主题子句。 */
+type HedgedEntry = { display: string; topic: Set<string> };
+
+const HEDGE_UNIT = String.raw`(?:%|％|个百分点|个月|倍|成|[xX×](?![a-zA-Z])|[kKwW](?![a-zA-Z])|万|亿|千|百|个|名|人|次|家|位|场|条|项|篇|款|所|份|岁|年|月|周|天|小时|分钟|元)`;
+const HEDGE_VALUE_RE = new RegExp(String.raw`(?<![\p{Nd}.])(\p{Nd}+(?:\.\p{Nd}+)?)\s*(${HEDGE_UNIT})`, "gu");
+
+function topicWords(text: string): Set<string> {
   const out = new Set<string>();
-  for (const clause of plainNumbers(sources).split(/[，,。；;！!？?\n]/u)) {
-    if (VAGUE_SAID.some((word) => clause.includes(word))) {
-      for (const n of clause.match(CN_NUMBER_RE) ?? []) out.add(n);
-      for (const n of clause.match(/\p{Nd}+(?:\.\p{Nd}+)?/gu) ?? []) out.add(n);
+  const lower = text.toLowerCase();
+  for (const m of lower.matchAll(/[a-z][a-z0-9.+#-]*/g)) out.add(m[0]);
+  for (const run of lower.match(/[\u4e00-\u9fff]+/g) ?? []) {
+    for (let i = 0; i + 1 < run.length; i += 1) out.add(run.slice(i, i + 2));
+  }
+  return out;
+}
+
+function hedgedNumbers(sources: string): HedgedEntry[] {
+  const out: HedgedEntry[] = [];
+  for (const block of plainNumbers(sources).split(/\n\s*\n/u)) {
+    const blockTopic = topicWords(block);
+    for (const clause of block.split(/[，,。；;！!？?\n]/u)) {
+      if (!VAGUE_SAID.some((word) => clause.includes(word))) continue;
+      const tokens: Array<{ display: string }> = [];
+      for (const n of clause.match(CN_NUMBER_RE) ?? []) tokens.push({ display: n });
+      for (const m of clause.matchAll(HEDGE_VALUE_RE)) tokens.push({ display: m[0].trim() });
+      if (!tokens.length) continue;
+      let cleaned = clause;
+      for (const hedge of VAGUE_SAID) cleaned = cleaned.split(hedge).join(" ");
+      for (const token of tokens) cleaned = cleaned.split(token.display).join(" ");
+      const clauseTopic = topicWords(cleaned);
+      const topic = clauseTopic.size ? clauseTopic : blockTopic;
+      for (const token of tokens) out.push({ display: token.display, topic });
     }
   }
   return out;
+}
+
+function hedgeMatches(line: string, entry: HedgedEntry): boolean {
+  const numeric = entry.display.match(/^(\p{Nd}+(?:\.\p{Nd}+)?)\s*(.+)$/u);
+  const body = numeric ? `${escapeRe(numeric[1])}\\s*${escapeRe(numeric[2].trim())}` : escapeRe(entry.display);
+  const re = new RegExp(`(?<![\\p{Nd}.])${body}(?![\\p{Nd}])`, "u");
+  if (!re.test(line)) return false;
+  if (!entry.topic.size) return true;
+  const words = topicWords(line);
+  if (!words.size) return true;
+  for (const word of entry.topic) if (words.has(word)) return true;
+  return false;
 }
 
 const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -96,8 +133,12 @@ export function checkResumeFacts(body: string, sources: string): CheckResult {
     // 拔高词按分句 + 同一件事核（fact-guard）：别的项目里的「主导」、否定句里的「主导」、未确认记忆里的「带领」都不算出处。
     const inflated = guarded.inflated.filter((term) => !(weakSource && louder.includes(term)));
     if (inflated.length) warn.push({ line, kind: "verb", detail: "档案里这件事没有这个说法：" + inflated.join("、") });
-    const dropped = [...hedged].filter((n) => new RegExp(`(?<![\\p{Nd}.])${escapeRe(n)}(?![\\p{Nd}.])`, "u").test(line)
-      && !HEDGES.some((h) => line.includes(h)));
+    const dropped: string[] = [];
+    if (!HEDGES.some((h) => line.includes(h))) {
+      for (const entry of hedged) {
+        if (!dropped.includes(entry.display) && hedgeMatches(line, entry)) dropped.push(entry.display);
+      }
+    }
     if (dropped.length) warn.push({ line, kind: "hedge", detail: "来源里是约数，这里没带约数词：" + dropped.join("、") });
     const claims = CLAIMS.filter((c) => line.includes(c) && !sources.includes(c));
     if (claims.length) warn.push({ line, kind: "claim", detail: "来源里没有这个说法：" + claims.join("、") });
@@ -120,14 +161,17 @@ function named(title: string, body: string): boolean {
     || rest.some((part) => Array.from(part).length >= 3 && body.includes(part));
 }
 
+/** 面试复盘 / 记忆引用只是元数据（「源自面试复盘 #33」「记忆 #33」），不是简历里要保留的事实数字。 */
+const stripDebriefMeta = (text: string): string => text.replace(/(?:记忆\s*)?#\d+/gu, "");
+
 /** 终稿留下的经历有没有悄悄丢事实：[{memory_id, title, missing}]。只提示，不拦保存。 */
 export function retainedFacts(body: string, memories: MemoryLike[]): DroppedFacts[] {
-  const known = knownNumbers(body);
+  const known = knownNumbers(stripDebriefMeta(body));
   const out: DroppedFacts[] = [];
   for (const memory of kept(memories)) {
     const title = str(memory.title).trim();
     if (!named(title, body)) continue;
-    const source = [str(memory.body), str(memory.quote)].filter(Boolean).join("\n");
+    const source = stripDebriefMeta([str(memory.body), str(memory.quote)].filter(Boolean).join("\n"));
     const missing = splitlines(source).flatMap((line) => missingIn(line, known));
     missing.push(...STRONG_VERBS.filter((v) => source.includes(v) && !body.includes(v)));
     if (missing.length) out.push({ memory_id: memory.id ?? null, title, missing: [...new Set(missing)] });

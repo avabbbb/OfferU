@@ -4,6 +4,7 @@ import {
   checkStyle,
   CoreError,
   figuresFor,
+  LEGACY_TEMPLATE,
   nowIso,
   normalizeResume,
   renderResumeHtml,
@@ -11,6 +12,7 @@ import {
   resumeDocHtml,
   resumeFileName,
   resumeFromMarkdown,
+  RESUME_TEMPLATE,
   parseSkillOverride,
   runTailor,
   commitTailor,
@@ -25,6 +27,7 @@ import {
 } from "@offeru/core";
 
 import { agentContext, jsonBody, type AppEnv } from "../../app-context";
+import { currentAutonomyPolicy, resolveReasoningEngine } from "../career-os";
 import { transparentLogo } from "./image";
 
 /**
@@ -117,9 +120,12 @@ function impactBody(raw: unknown): { answers: Array<{ old: string; question: str
 }
 
 export function registerResume(app: Hono<AppEnv>): void {
-  // The live editor styles the page with the same CSS the PDF is printed with. Unknown names fall back to classic.
+  // The live editor styles the page with the same CSS the PDF is printed with. Unknown names are 400; templateCss itself still falls back to classic.
   app.get("/api/resume/templates/:file{.+\\.css}", (c) => {
     const template = c.req.param("file").slice(0, -4);
+    if (!Object.hasOwn(RESUME_TEMPLATE, template) && !Object.hasOwn(LEGACY_TEMPLATE, template)) {
+      throw new CoreError(`未知模板：${template}；可用：${Object.keys(RESUME_TEMPLATE).join(", ")}`);
+    }
     return c.body(templateCss(template), 200, { "Content-Type": "text/css; charset=utf-8" });
   });
 
@@ -146,13 +152,15 @@ export function registerResume(app: Hono<AppEnv>): void {
     const deps = c.get("deps");
     const abort = new AbortController();
     c.req.raw.signal?.addEventListener("abort", () => abort.abort());
+    const policy = await currentAutonomyPolicy(deps);
+    const engine = resolveReasoningEngine(deps, policy);
     const events = runTailor({
       store: deps.store,
       llm: deps.llm?.() ?? null,
       search: deps.search?.() ?? null,
       fetch: deps.fetch ?? null,
       spaRender: deps.spaRender ?? null,
-      engine: deps.superAgent?.engine() ?? null,
+      engine,
       ensureRoleIntelligence: body.ensure_role_intelligence !== false,
       files: deps.files,
       measure: deps.renderer ? (html) => deps.renderer!.pageCount(html) : null,

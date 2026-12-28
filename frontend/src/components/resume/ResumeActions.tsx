@@ -33,7 +33,9 @@ export function ResumeActions({ docId, dirty, saveNow, plainText }: Props) {
       }
       // 网页版没有本机打印机：PDF 改走浏览器打印（另存为 PDF）。
       const outcome = await exportResume(docId, kind);
-      say(outcome === "printed" ? "已打开打印，选「另存为 PDF」" : kind === "pdf" ? "正在下载 PDF…" : "正在下载 PNG…");
+      say(outcome === "printed"
+        ? "已打开打印：选「另存为 PDF」，并开启「背景图形」、关闭「页眉页脚」"
+        : kind === "pdf" ? "正在下载 PDF…" : "正在下载 PNG…");
     } catch (error) {
       say(error instanceof Error ? error.message : "导出失败");
     } finally {
@@ -62,11 +64,11 @@ export function ResumeActions({ docId, dirty, saveNow, plainText }: Props) {
         <Button variant="ghost" className="re-action-quiet"><Share2 size={15} aria-hidden />分享</Button>
       } items={[
         { label: "复制为纯文本", description: "贴进网申表单、聊天框或邮件正文", icon: <Copy size={15} />, onSelect: () => void copyText() },
-        { label: "下载 PDF 发给别人", description: "简历只存在这台电脑上，没有在线链接", icon: <FileText size={15} />, onSelect: () => void exportAs("pdf") },
       ]} />
       <Menu label="导出" align="end" trigger={
         <Button variant="primary" className="re-action-primary" disabled={busy}><Download size={15} aria-hidden />导出<ChevronDown size={15} aria-hidden /></Button>
       } items={[
+        { heading: "浏览器打印：开启「背景图形」、关闭「页眉页脚」" },
         { label: "下载 PDF", description: "和预览一模一样，投递用这个", icon: <FileText size={15} />, onSelect: () => void exportAs("pdf") },
         { label: "下载 PNG", description: "高清长图，发微信 / 预览用", icon: <FileImage size={15} />, onSelect: () => void exportAs("png") },
       ]} />
