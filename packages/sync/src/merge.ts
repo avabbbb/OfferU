@@ -27,6 +27,17 @@ export type SyncRecord = {
 export type Tomb = { uid: string; deleted_at: string };
 export type Side = SyncRecord | Tomb | undefined;
 
+/** A true field-level conflict preserved for side-by-side user resolution. */
+export type SyncConflictItem = {
+  uid: string;
+  type: RecordType;
+  fields: string[];
+  winner: "local" | "remote";
+  at: string;
+  local: SyncRecord | null;
+  remote: SyncRecord | null;
+};
+
 export type MergeOutcome = {
   value: SyncRecord | Tomb | undefined;
   conflict?: { winner: "local" | "remote"; loser: SyncRecord; fields: string[] };

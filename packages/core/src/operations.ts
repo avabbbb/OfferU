@@ -870,8 +870,14 @@ export function undoChange(store: CoreStore, args: Args, ctx: CoreContext, optio
   return store.transaction(() => undoChangeUnsafe(store, args, ctx, options));
 }
 
-/** 改动日志里往回找多少条来凑一个批次 / 一条记录的改动链。 */
+/** 改动日志里往回找多少条来凑一个批次 / 一条记录的改动链；满窗时自动升级为全量扫描，避免静默截断。 */
 const UNDO_SCAN = 5000;
+
+async function scanUndoRows(store: CoreStore): Promise<ChangeRow[]> {
+  const raw = await store.changes(UNDO_SCAN);
+  const all = raw.length >= UNDO_SCAN ? await store.changes(Number.MAX_SAFE_INTEGER) : raw;
+  return all.filter((item) => !item.undone_at);
+}
 
 async function undoChangeUnsafe(store: CoreStore, args: Args, ctx: CoreContext, options: { receipt?: boolean } = {}): Promise<UndoResult> {
   const changeId = numberArg(args.change_id, "change_id");
@@ -880,7 +886,7 @@ async function undoChangeUnsafe(store: CoreStore, args: Args, ctx: CoreContext, 
   if (row.undone_at) throw new CoreError("这条改动已经撤销过了", "conflict");
   let rows: ChangeRow[] = [row];
   let recent: ChangeRow[] | null = null;
-  const scan = async () => (recent ??= (await store.changes(UNDO_SCAN)).filter((item) => !item.undone_at));
+  const scan = async () => (recent ??= await scanUndoRows(store));
   if (row.op && args.batch !== false) {
     rows = (await scan()).filter((item) => item.op === row.op);
     if (!rows.some((item) => item.id === row.id)) rows.push(row);

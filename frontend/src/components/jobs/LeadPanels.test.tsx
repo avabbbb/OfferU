@@ -19,6 +19,9 @@ vi.mock("@/lib/core", async (importOriginal) => {
           { question: "SQL / Excel 分析过什么", evidence_jd: "用 SQL / Excel 分析用户反馈数据，提出迭代建议", memory_ids: [2], memory_titles: ["某测试电商公司 · 运营实习生"] },
           { question: "第四题", evidence_jd: null, memory_ids: [] },
         ],
+        resume_questions: [
+          { claim: "构建基于 LLM-as-a-Judge 的 Agent 评测体系，成功率提升 30%", kind: "number", metric_family: "ratio_pct", question: "简历写「构建基于 LLM-as-a-Judge 的 Agent 评测体系，成功率提升 30%」：这个比例的统计口径和分母是什么？" },
+        ],
       };
     }),
     refreshAll: vi.fn(async () => undefined),
@@ -110,18 +113,26 @@ describe("面试题", () => {
     expect(data.kind).toBe("note");
     expect(data.job_id).toBe(7);
     expect((data.interview_questions as unknown[]).length).toBe(3);
+    expect((data.resume_questions as unknown[]).length).toBe(1);
     expect(String(data.body)).toContain("JD 原文：参与 Agent 类产品的需求调研与 PRD 撰写");
     expect(String(data.body)).toContain("可用经历：校园二手交易小程序");
+    expect(String(data.body)).toContain("## 简历深挖题");
+    expect(String(data.body)).toContain("成功率提升 30%");
   });
 
-  it("已存的面试题直接显示证据", () => {
+  it("已存的面试题直接显示证据，并显示已保存的简历深挖题", () => {
     const docs = [{ ...base, type: "doc", id: 11, job_id: 7, kind: "note", title: "面试题（3 道）", interview_questions: [
       { question: "讲一次需求调研写 PRD 的经历", evidence_jd: "参与需求调研", memory_ids: [3], memory_titles: ["校园二手交易小程序"] },
+    ], resume_questions: [
+      { claim: "负责 200+ 条反馈分类", kind: "number", question: "简历写「负责 200+ 条反馈分类」：这个规模数字怎么统计出来的？" },
     ] }] as unknown as Doc[];
     render(<InterviewPrep job={demoJob} docs={docs} />);
     const list = screen.getByRole("list", { name: "面试题" });
     expect(list.textContent).toContain("JD 原文：参与需求调研");
     expect(list.textContent).toContain("可用经历：校园二手交易小程序");
+    const resume = screen.getByRole("list", { name: "简历深挖题" });
+    expect(resume.textContent).toContain("负责 200+ 条反馈分类");
+    expect(resume.textContent).toContain("简历原句：负责 200+ 条反馈分类");
   });
 
   it("没有证据的题照实写「没有对应的 JD 原文」", () => {

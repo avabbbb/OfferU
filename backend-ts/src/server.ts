@@ -37,7 +37,7 @@ import { llmFromEnv } from "./llm-env";
 import { openStore } from "./store";
 import { createMcpHttpHandler } from "./mcpHttp";
 import { nodeRuntimeInfo } from "./runtime-identity";
-import { CompanionSync } from "./sync";
+import { CompanionSync, SyncNotifyingStore } from "./sync";
 import type { SqliteCoreStore } from "./store";
 
 export interface ServerOptions {
@@ -46,9 +46,18 @@ export interface ServerOptions {
 }
 
 export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDeps> = {}, options: ServerOptions = {}): Server {
+  // Notify companion auto-sync only AFTER committed mutations; never while a sync itself is running.
+  let companionSync: CompanionSync | null = null;
+  let activeSync: AppDeps["sync"] = undefined;
+  const notifyingStore = new SyncNotifyingStore(store, () => {
+    const controller = activeSync ?? companionSync;
+    if (!controller) return;
+    if (controller.isSyncing?.()) return;
+    controller.notifyRecordChange?.();
+  });
   // Wrap in L1 HotCachedCoreStore BEFORE passing to sync / scheduler / PDF export / tools so
   // every subsystem shares the exact same cache & invalidation epoch (zero stale reads after sync!).
-  const hotStore = withHotCache(store);
+  const hotStore = withHotCache(notifyingStore);
   // Start with the profile timezone; every request/background tick re-syncs it.
   void syncUserTimeZoneFromStore(hotStore);
   const config = nodeConfigRuntime();
@@ -84,7 +93,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
     agentBoard: new NodeAgentBoard({ dataDir: dirname(dbPath()) }),
     agentRuns: new SqliteAgentRunStore(store),
     extensionStore: "extensionStore" in overrides ? overrides.extensionStore : new SqliteExtensionStore(store),
-    sync: new CompanionSync(hotStore, dirname(dbPath())),
+    sync: (companionSync = new CompanionSync(hotStore, dirname(dbPath()))),
     consent: nodeConsentFile(join(dirname(dbPath()), "platform-consent.json")),
     mail,
     runtimeInfo: nodeRuntimeInfo(process.env, () => process.env.OFFERU_APPROVAL_TOKEN || pairingToken()),
@@ -112,6 +121,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
     tenantRouting: () => readNodeTenantRoutingConfig(configStore),
   });
   let acquisition: ReturnType<typeof createAcquisitionRuntime> | null = null;
+  activeSync = deps.sync ?? undefined;
   if (!("autonomyScheduler" in overrides)) {
     const runtime = createAcquisitionRuntime(acquisitionOptions());
     acquisition = runtime;
@@ -324,6 +334,7 @@ export function createAppServer(store: SqliteCoreStore, overrides: Partial<AppDe
   });
   server.offeruRuntime = deps.runtimeInfo;
   server.on("close", () => {
+    deps.sync?.stop?.();
     deps.autonomyScheduler?.stop();
     void mcp.close();
     void sharedBrowserPool().close();
@@ -355,6 +366,8 @@ export async function trackStartupRecovery(record: StartupRecovery | null | unde
 }
 
 /** Exit code when the port is taken (EADDRINUSE on Linux); the desktop shell also matches the stderr marker. */
+export { SyncNotifyingStore } from "./sync";
+
 export const EXIT_PORT_IN_USE = 98;
 
 /**

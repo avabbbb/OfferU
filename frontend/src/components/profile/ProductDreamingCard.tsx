@@ -84,9 +84,8 @@ export function ProductDreamingCard() {
     setBusyKey("undo");
     setError("");
     try {
-      for (const cid of [...lastBatch].reverse()) {
-        await write("undo", { change_id: cid });
-      }
+      // The backend applies one atomic batch op; one undo restores the whole consolidation.
+      await write("undo", { change_id: lastBatch[0] });
       setUndoBatches((prev) => prev.slice(0, -1));
       await refreshAll();
       const refreshed = await careerOsApi.profileDreamPreview();

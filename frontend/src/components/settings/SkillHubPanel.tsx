@@ -27,8 +27,10 @@ const STATUS_META: Record<string, { label: string; tone: "green" | "orange" | "g
  */
 export function SkillHubPanel() {
   const { data, mutate } = useSWR("career-os-skill-hub", () => careerOsApi.rsiOverview(), { revalidateOnFocus: false });
+  const { data: unifiedData, mutate: mutateUnified } = useSWR("career-os-skills-unified", () => careerOsApi.unifiedSkills(), { revalidateOnFocus: false });
   const skills = data?.skills ?? [];
   const feedbacks = data?.feedbacks ?? [];
+  const unified = unifiedData?.skills ?? [];
 
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
@@ -54,7 +56,7 @@ export function SkillHubPanel() {
       const res = await careerOsApi.saveSpecialty({ instruction: text });
       setQuickInstruction("");
       setStatusMsg(`已生成个人专长草案「${res.skill.title}」（v${res.skill.spec.version}），请点击「A/B 验证」通过后再启用。`);
-      await mutate();
+      await Promise.all([mutate(), mutateUnified()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "创建个人专长失败");
     } finally {
@@ -83,7 +85,7 @@ export function SkillHubPanel() {
       });
       setEditingSkill(null);
       setStatusMsg(`已保存「${res.skill.title}」v${res.skill.spec.version}（已保留上一版本，随时可一键回滚；验证通过后启用）。`);
-      await mutate();
+      await Promise.all([mutate(), mutateUnified()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存专长修改失败");
     } finally {
@@ -101,7 +103,7 @@ export function SkillHubPanel() {
       setImportOpen(false);
       setImportMd("");
       setStatusMsg(`已通过安全权限门控导入 Skill「${res.title}」（状态：${res.status}，待验证后可启用）。`);
-      await mutate();
+      await Promise.all([mutate(), mutateUnified()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "导入失败（高危权限 Skill 会被自动拦截）");
     } finally {
@@ -134,7 +136,7 @@ export function SkillHubPanel() {
       setDistillOpen(false);
       setDistillFocus("");
       setStatusMsg(`已蒸馏生成候选 Skill「${res.skill.title}」（v${res.skill.spec.version}），请先点击「A/B 验证」再启用。`);
-      await mutate();
+      await Promise.all([mutate(), mutateUnified()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "蒸馏 Skill 失败（需先配置模型或本机 Agent）");
     } finally {
@@ -157,7 +159,7 @@ export function SkillHubPanel() {
         await careerOsApi.rollbackSkill(skill.id);
         setStatusMsg(`已回滚 Skill「${skill.title}」。`);
       }
-      await mutate();
+      await Promise.all([mutate(), mutateUnified()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "操作失败");
     } finally {
@@ -212,6 +214,24 @@ export function SkillHubPanel() {
 
         {statusMsg && <p role="status" className="text-xs text-[var(--ou-tone-green-text)]">{statusMsg}</p>}
         {error && <p role="alert" className="text-xs text-[var(--ou-tone-red-text)]">{error}</p>}
+
+        {unified.length > 0 && (
+          <div className="ou-sheet space-y-1.5 p-3" data-testid="skill-hub-unified">
+            <p className="text-xs font-medium text-[var(--ou-text-secondary)]">
+              统一技能视图：共 {unified.length} 项（个人专长 {unified.filter((item) => item.source === "skill").length} · 写法技能 {unified.filter((item) => item.source === "user_skill").length}）
+            </p>
+            <ul className="space-y-1">
+              {unified.map((item) => (
+                <li key={item.id} className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--ou-text-primary)]">
+                  <Pill tone={item.enabled ? "green" : "gray"}>{item.source === "skill" ? "个人专长" : "写法技能"}</Pill>
+                  <span>{item.title}</span>
+                  <span className="text-[var(--ou-text-tertiary)]">v{item.version}</span>
+                  {item.factuality_score != null && <span className="text-[var(--ou-text-tertiary)]">事实忠实度 {item.factuality_score}%</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-[var(--ou-text-secondary)]">内置核心 Skill（支持导出给外部 Agent 复用）</p>

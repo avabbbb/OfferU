@@ -2,7 +2,7 @@
 // which remote repo we sync with, the last snapshot we merged (the three-way
 // base), and the device-local id <-> global uid map.
 
-import type { SyncRecord } from "./merge";
+import type { SyncConflictItem, SyncRecord } from "./merge";
 
 export type BaseEntry = { c: string[]; r: SyncRecord } | { t: string };
 
@@ -17,6 +17,8 @@ export type SyncState = {
   uids: Record<string, string>;
   /** uid -> record as of the last synced snapshot */
   base: Record<string, BaseEntry>;
+  /** Field-level conflicts awaiting explicit user resolution (cleared on dataset reset/restore). */
+  unresolved_conflicts?: SyncConflictItem[];
   /**
    * CoreStore.datasetId() the base was taken over. A full reset or a restore switches the
    * store to a new dataset: the old base and id map no longer describe it, so they are dropped
@@ -44,5 +46,5 @@ export class MemoryStateStore implements SyncStateStore {
 }
 
 export function emptyState(device: string): SyncState {
-  return { v: 1, device, repo_id: null, location: null, last_index: null, last_sync_at: null, uids: {}, base: {} };
+  return { v: 1, device, repo_id: null, location: null, last_index: null, last_sync_at: null, uids: {}, base: {}, unresolved_conflicts: [] };
 }

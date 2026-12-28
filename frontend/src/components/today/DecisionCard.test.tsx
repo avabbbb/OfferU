@@ -8,6 +8,7 @@ const api = vi.hoisted(() => ({
   controlBackgroundTask: vi.fn(),
   inboxFeed: vi.fn(),
   confirmInboxItem: vi.fn(),
+  confirmMemory: vi.fn(async () => ({ record: { id: 3, confirmed: true }, change_id: 11 })),
 }));
 const core = vi.hoisted(() => ({
   jobs: [] as Array<Record<string, unknown>>,
@@ -35,7 +36,7 @@ vi.mock("@/lib/agentStatus", () => ({ useAgentStatus: () => ({ pending: [], aski
 vi.mock("@/lib/agentCompose", () => ({ openAgentRail: vi.fn() }));
 vi.mock("@/lib/core", () => ({
   JOB_STATUS: { saved: "待投", ready: "待投", applied: "已投递", rejected: "未通过", offer: "offer", closed: "不投了" },
-  MEMORY_KIND: {},
+  MEMORY_KIND: { project: "项目", preference: "偏好" },
   useTool: (_name: string, args: Record<string, unknown>) => ({
     data: { items: args?.type === "job" ? core.jobs : core.memories },
     mutate: vi.fn(),
@@ -57,16 +58,28 @@ const emptyFeed = {
 beforeEach(() => {
   core.jobs = [];
   core.memories = [];
+  core.write.mockReset();
   core.write.mockResolvedValue({});
+  api.backgroundTasks.mockReset();
   api.backgroundTasks.mockResolvedValue({ tasks: [] });
+  api.controlBackgroundTask.mockReset();
   api.controlBackgroundTask.mockResolvedValue({});
+  api.inboxFeed.mockReset();
   api.inboxFeed.mockResolvedValue(emptyFeed);
+  api.confirmInboxItem.mockReset();
   api.confirmInboxItem.mockResolvedValue({ item: {}, change_ids: [] });
+  api.confirmMemory.mockClear();
+  approvals.list.mockReset();
   approvals.list.mockResolvedValue({ items: [], expired: [] });
+  approvals.approve.mockReset();
   approvals.approve.mockResolvedValue({});
+  approvals.reject.mockReset();
   approvals.reject.mockResolvedValue({});
+  approvals.retry.mockReset();
   approvals.retry.mockResolvedValue({});
+  approvals.dismiss.mockReset();
   approvals.dismiss.mockResolvedValue({ ok: true, removed: true });
+  board.list.mockReset();
   board.list.mockResolvedValue({ items: [], counts: { hr_replied: 0, stale_applied: 0, upcoming_interview: 0 }, generated_at: "" });
 });
 
@@ -174,5 +187,21 @@ describe("等你决定：邮箱终态确认与站内跟进", () => {
     expect(card.textContent).toContain("DemoCo · 后端实习生");
     expect(card.textContent).toContain("投递已超过 3 天还没有进展");
     expect(within(card).getByRole("link", { name: "去生成跟进话术" })).toHaveAttribute("href", "/jobs/1");
+  });
+});
+
+describe("等你决定：记忆事实门控", () => {
+  it("preference 等待确认项不作为可确认事实弹出（不会触发 403）", async () => {
+    core.memories = [{ id: 8, type: "memory", kind: "preference", title: "偏好", body: "只投上海", confirmed: false }];
+    const { container } = renderCard();
+    await waitFor(() => expect(container.querySelector('[data-testid="decision-card"]')).toBeNull());
+  });
+
+  it("事实类待确认项通过 atomic confirmMemory 写进档案", async () => {
+    core.memories = [{ id: 3, type: "memory", kind: "project", title: "项目", body: "做了项目", confirmed: false }];
+    renderCard();
+    fireEvent.click(await screen.findByRole("button", { name: "写进档案" }));
+    await waitFor(() => expect(api.confirmMemory).toHaveBeenCalledWith(3));
+    expect(core.write).not.toHaveBeenCalledWith("save", expect.anything());
   });
 });

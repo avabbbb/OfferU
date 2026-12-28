@@ -3,6 +3,7 @@ export * from "./errors";
 export * from "./crypto";
 export * from "./sigv4";
 export * from "./blobstore";
+export * from "./cors";
 export * from "./chunker";
 export * from "./merge";
 export * from "./repo";

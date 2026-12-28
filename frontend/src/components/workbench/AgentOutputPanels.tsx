@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { Briefcase, Calendar, Check, ExternalLink, FileText, Pin } from "lucide-react";
 
+import { isConfirmableFactMemory } from "@offeru/core";
 import { Button, Pill, type Tone } from "@/components/ui";
 import { careerOsApi } from "@/lib/api";
 import { EVENT_KIND, JOB_STATUS, write, type EventKind, type JobStatus } from "@/lib/core";
@@ -89,7 +90,7 @@ export function AgentOutputPanels({
     setBusyKey(`memory:${id}`);
     setError("");
     try {
-      await write("save", { type: "memory", id, data: { confirmed: true } });
+      await careerOsApi.confirmMemory(id);
       setConfirmedMemories((prev) => ({ ...prev, [id]: true }));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "确认记忆失败");
@@ -203,10 +204,13 @@ export function AgentOutputPanels({
           <div className="space-y-1.5">
             {model.pendingMemories.map((memory) => {
               const confirmed = Boolean(confirmedMemories[memory.id]);
+              const confirmable = isConfirmableFactMemory(memory);
               return (
-                <div key={`mem-${memory.id}`} className="flex items-center justify-between gap-2">
+                <div key={`mem-${memory.id}`} className="flex flex-wrap items-center justify-between gap-2">
                   <span className="min-w-0 flex-1 truncate text-xs text-[var(--ou-text-primary)]">{memory.title}</span>
-                  {confirmed ? (
+                  {!confirmable ? (
+                    <Pill tone="yellow">偏好/练习不可确认为事实</Pill>
+                  ) : confirmed ? (
                     <Pill tone="green">已确认</Pill>
                   ) : (
                     <Button

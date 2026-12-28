@@ -14,6 +14,7 @@ import { overview } from "../operations";
 import { capabilityIndex } from "../tools/catalog";
 import { goalPromptBlock } from "./goals";
 import { formatMemorySupplementBlock, hierarchicalMemoryIndex, selectMemorySupplementIds } from "./memory-layer";
+import { describePermissionRules } from "./approval";
 import { CORE_RULES, loadAllSkills, matchSkills, skillPrompt } from "./skills";
 import { MAX_STEPS } from "./limits";
 import { fnv1aHex, globalPromptCache, type CompiledPrompt, type PromptCacheEngine } from "./prompt-cache";
@@ -109,13 +110,7 @@ const READ_ONLY_CORE_RULES = "规则：\n"
   + "- 做不完（工具报错、缺只有用户能定的信息、步数用完）就说清哪步没做、为什么。\n";
 
 export function permissionRules(mode: PermissionMode): string {
-  if (mode === "read_only") {
-    return "- 当前权限档位：只读模式（read_only）。只允许读取与查证，不提供写工具；可结合 request_user_input 澄清问题，并把分析或建议文本直接放在回复里，等用户切到可修改权限后再执行写入。\n";
-  }
-  if (mode === "full") {
-    return "- 当前权限档位：完全权限（full）。普通写入、修改岗位投递状态、覆盖主简历都直接生效，用户可在「最近改动」里撤销，无需等待确认卡；删除记录仍会弹确认卡，等用户批准后才执行；做完告诉用户改了什么。但仍须遵守用户个人偏好规则（记忆待确认等）与对外发信门禁（不替用户直接对外发送邮件或提交网申）。\n";
-  }
-  return "- 当前权限档位：可修改（edit）。普通写入会直接生效，用户可在「最近改动」里撤销，做完告诉用户改了什么；高风险操作（删除记录、把投递状态改成未通过 / 不投了或往回改、覆盖主简历）会弹出确认卡等待用户批准后才执行；投递状态往前推（想投→已投递→笔试 / 测评→面试中→offer）直接生效。\n";
+  return describePermissionRules(mode);
 }
 
 async function projectContextBlock(store: CoreStore, jobId: number | null | undefined): Promise<string> {

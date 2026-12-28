@@ -44,6 +44,9 @@
 | 功能 | 版本 | 路径 | 用途 | 来源 |
 | --- | --- | --- | --- | --- |
 | Module B v2 多源岗位采集验收（B01–B14：WOFF 解码 / 北森与 9 公开 ATS / 4 登录站 / SQLite 配置 API / 60 家 9 行业目录 / 9-ATS 解析 / 两层路由 / Settings & `/jobs` UI / Live Smoke） | 2026-12-25 · `fix/module-b-acquisition`（`0fc91815` + 复审修复） | [assets/wave-b/](../reports/2026-12-24-redteam-audit/assets/wave-b/)（before/after 截图、Before/After `ui-flow.gif`、`report.json`、`live-smoke.json`） | [wave-b-verify.html](../reports/2026-12-24-redteam-audit/wave-b-verify.html)（Human Gate #2 验收）；回放 35/35、Live Smoke exit 0 | 真实渲染（独立 companion `:18770` + 隔离数据目录 Playwright 录制）· 公开岗位目录与示例数据；无用户私有数据 |
+| Module E 简历工作台（E01–E17）Before/After 验收 | 2026-12-28 | [wave-e-verify.html](../reports/2026-12-24-redteam-audit/wave-e-verify.html) · [assets/wave-e/](../reports/2026-12-24-redteam-audit/assets/wave-e/) | Module E 红队修复验收：同一脚本 before/after report.json（clean SHA `714b4ea8`, `distHasLocalWeb: false`）、PDF 像素/字体校验、16 张 Before/After 真实渲染截图与 PDF | 真实渲染（Playwright Chromium）· 示例数据 |
+| Module F 投递闭环（F01–F08）Before/After 验收 | 2026-12-27 | [wave-f-verify.html](../reports/2026-12-24-redteam-audit/wave-f-verify.html) · [assets/wave-f/](../reports/2026-12-24-redteam-audit/assets/wave-f/) | Module F 红队修复验收：同一脚本 before/after report.json、API 响应对比、11 张真实 MV3 Chromium E2E 截图 | 真实渲染（Playwright MV3 Chromium）· 示例数据 |
+| Module G：面试准备/复盘、档案确认、Vault、Dreaming、策略/遥测、定时与同步 | 2026-12-26 | [wave-g-verify.html](../reports/2026-12-24-redteam-audit/wave-g-verify.html) · [assets/wave-g/](../reports/2026-12-24-redteam-audit/assets/wave-g/)（`before/` + `after/`） | 离线 Before/After 验收报告：23 项断言 `0/23 → 23/23`，含 `infra-hud-honest.png`、`profile-unified-queue.png`、`schedules-local-web.png`、`sync-conflict-ui.png`、`review-debrief.png`、`interview-debrief-flow.gif` | 真实渲染（Playwright，本地 mock LLM/S3）· 样板/合成数据 |
 
 ## 设计、评测与归档
 
@@ -53,8 +56,6 @@
 | HIG 审计改前 / 改后 | 2026-11-13 | `docs/design/assets/before-2026-11-13.png`、`after-2026-11-13.png` | 对应 [hig-audit-2026-11-13.md](../design/hig-audit-2026-11-13.md)，目前没有文档直接引用 | 真实渲染 |
 | 定制简历 → 编辑 → 改动记录 → 撤销 端到端 | 2026-11-04 | [e2e-2026-11-04/](./e2e-2026-11-04/) | 归档的 ITERATION-2026-11-04 | 真实渲染 |
 | 数据安全评测截图 | 2026-08 | `docs/archive/pre-2026-10/evals/reports/artifacts/` | 归档的 data-safety 评测报告 | 真实渲染 |
-| Module E 简历工作台（E01–E17）Before/After 验收 | 2026-12-28 | [wave-e-verify.html](../reports/2026-12-24-redteam-audit/wave-e-verify.html) · [assets/wave-e/](../reports/2026-12-24-redteam-audit/assets/wave-e/) | Module E 红队修复验收：同一脚本 before/after report.json（clean SHA `714b4ea8`, `distHasLocalWeb: false`）、PDF 像素/字体校验、16 张 Before/After 真实渲染截图与 PDF | 真实渲染（Playwright Chromium）· 示例数据 |
-| Module F 投递闭环（F01–F08）Before/After 验收 | 2026-12-27 | [wave-f-verify.html](../reports/2026-12-24-redteam-audit/wave-f-verify.html) · [assets/wave-f/](../reports/2026-12-24-redteam-audit/assets/wave-f/) | Module F 红队修复验收：同一脚本 before/after report.json、API 响应对比、11 张真实 MV3 Chromium E2E 截图 | 真实渲染（Playwright MV3 Chromium）· 示例数据 |
 | 纸感简历对比、重新定制交互 | 2026-10 前 | `docs/archive/pre-2026-11/product/assets/` | 归档的产品设计文档 | `tailor-regenerate-mock.png` 为 mock；另一张来源未标注 |
 
 ## 待用户决定的清理候选
