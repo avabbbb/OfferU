@@ -39,15 +39,6 @@
 
 `golden-3s-2026-12/naiwa-thinking.webp` 同时被前端页面引用（`frontend/src/app/page.tsx` 等），移动前先改代码。
 
-## 红队审计阶段验收（`docs/reports/2026-12-24-redteam-audit/`）
-
-| 功能 | 版本 | 路径 | 用途 | 来源 |
-| --- | --- | --- | --- | --- |
-| Module B v2 多源岗位采集验收（B01–B14：WOFF 解码 / 北森与 9 公开 ATS / 4 登录站 / SQLite 配置 API / 60 家 9 行业目录 / 9-ATS 解析 / 两层路由 / Settings & `/jobs` UI / Live Smoke） | 2026-12-25 · `fix/module-b-acquisition`（`0fc91815` + 复审修复） | [assets/wave-b/](../reports/2026-12-24-redteam-audit/assets/wave-b/)（before/after 截图、Before/After `ui-flow.gif`、`report.json`、`live-smoke.json`） | [wave-b-verify.html](../reports/2026-12-24-redteam-audit/wave-b-verify.html)（Human Gate #2 验收）；回放 35/35、Live Smoke exit 0 | 真实渲染（独立 companion `:18770` + 隔离数据目录 Playwright 录制）· 公开岗位目录与示例数据；无用户私有数据 |
-| Module E 简历工作台（E01–E17）Before/After 验收 | 2026-12-28 | [wave-e-verify.html](../reports/2026-12-24-redteam-audit/wave-e-verify.html) · [assets/wave-e/](../reports/2026-12-24-redteam-audit/assets/wave-e/) | Module E 红队修复验收：同一脚本 before/after report.json（clean SHA `714b4ea8`, `distHasLocalWeb: false`）、PDF 像素/字体校验、16 张 Before/After 真实渲染截图与 PDF | 真实渲染（Playwright Chromium）· 示例数据 |
-| Module F 投递闭环（F01–F08）Before/After 验收 | 2026-12-27 | [wave-f-verify.html](../reports/2026-12-24-redteam-audit/wave-f-verify.html) · [assets/wave-f/](../reports/2026-12-24-redteam-audit/assets/wave-f/) | Module F 红队修复验收：同一脚本 before/after report.json、API 响应对比、11 张真实 MV3 Chromium E2E 截图 | 真实渲染（Playwright MV3 Chromium）· 示例数据 |
-| Module G：面试准备/复盘、档案确认、Vault、Dreaming、策略/遥测、定时与同步 | 2026-12-26 | [wave-g-verify.html](../reports/2026-12-24-redteam-audit/wave-g-verify.html) · [assets/wave-g/](../reports/2026-12-24-redteam-audit/assets/wave-g/)（`before/` + `after/`） | 离线 Before/After 验收报告：23 项断言 `0/23 → 23/23`，含 `infra-hud-honest.png`、`profile-unified-queue.png`、`schedules-local-web.png`、`sync-conflict-ui.png`、`review-debrief.png`、`interview-debrief-flow.gif` | 真实渲染（Playwright，本地 mock LLM/S3）· 样板/合成数据 |
-
 ## 设计、评测与归档
 
 | 功能 | 版本 | 路径 | 用途 | 来源 |
