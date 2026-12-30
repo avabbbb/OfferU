@@ -18,7 +18,7 @@ import { saveRecord } from "../operations";
 import { CoreError, type CoreContext, type CoreStore, type StoredRecord } from "../types";
 import { extractJsonPayload, wrapUntrustedExternalContent, type ReasoningEngine } from "./autonomy";
 import { getActiveCareerGoal, upsertCareerGoal } from "./goals";
-import { isConfirmedFactMemory, type RoleIntelligenceSpec } from "./role-intelligence";
+import { isConfirmedFactMemory, isConfirmableFactMemory, type RoleIntelligenceSpec } from "./role-intelligence";
 import { jobTarget, resolveStepSkills, SKILL_SYSTEM_RULE, skillPromptBlock, skillUsage, type SkillOverride, type SkillUsage } from "./user-skills";
 
 export interface InterviewPrepPlan {
@@ -533,12 +533,7 @@ export async function confirmCandidateFactMemory(
   }
   const existing = await store.get("memory", memoryId);
   if (!existing) throw new CoreError(`记忆 #${memoryId} 不存在`, "not_found");
-  const blockedKinds = new Set(["preference", "practice", "hypothesis", "inference"]);
-  if (
-    blockedKinds.has(String(existing.kind ?? ""))
-    || String(existing.source ?? "") === "mock_interview"
-    || (Array.isArray(existing.tags) && existing.tags.some((t) => String(t).toLowerCase() === "practice"))
-  ) {
+  if (!isConfirmableFactMemory(existing)) {
     throw new CoreError("模拟面试练习回答、推断或偏好记录不能直接确认为职业事实。", "forbidden");
   }
   return saveRecord(store, {

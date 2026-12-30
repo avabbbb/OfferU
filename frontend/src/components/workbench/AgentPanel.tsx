@@ -46,6 +46,7 @@ import { Menu, Pill } from "@/components/ui";
 import { useTool, type Job } from "@/lib/core";
 import { AgentMemoryDialog } from "./AgentMemoryDialog";
 import { AgentOutputPanels } from "./AgentOutputPanels";
+import { InlineConfirmCards, cardKey, cardOwnersByKey, managedCardIds } from "./confirm-cards/InlineConfirmCards";
 import { AGENT_RECEIPT_OPEN_EVENT, AgentTurnReceipt, previewUndo, undoChanges } from "./AgentTurnReceipt";
 import { extractTurnChanges, retryPlanFor, type RetryPlan } from "@/lib/agentTurnChanges";
 import {
@@ -54,7 +55,7 @@ import {
   type AgentCareerPath,
   type AgentConversationSummary,
   type AgentJobCard,
-  type AgentMailConfirmation,
+  type ConversationCardRef,
   mailConfirmationsOf,
   type AgentResponse,
   type AgentRunRecord,
@@ -79,7 +80,6 @@ import { branchUpto, canBranchFrom, isWelcomeMessage } from "@/lib/agentMessageB
 import { isAwayFromBottom, nextStickToBottom, splitConversationTurns, turnIndexByMessage } from "@/lib/agentConversationNav";
 import { AgentSlashMenu, useAgentSlash, type SlashAction } from "./AgentSlashMenu";
 import { isComposingEvent } from "@/lib/useListboxKeyboard";
-import { MailConfirm, type EmailDoc } from "@/components/mail/MailConfirm";
 import { contextUsageFromEvent, latestContextUsage, type AgentContextUsage } from "@/lib/agentContextUsage";
 import { ContextUsageRing } from "@/components/ui/agent/ContextUsageRing";
 import Link from "next/link";
@@ -128,6 +128,8 @@ interface PanelMessage {
   replyToPreview?: string;
   /** 后台任务完成通知的稳定身份，用于轮询合并去重。 */
   notificationId?: string;
+  /** 内联确认卡（邮件草稿 / 待确认经历），只存实体引用。 */
+  cards?: ConversationCardRef[];
 }
 
 function appendContinuationFallback(
@@ -160,12 +162,13 @@ function appendContinuationFallback(
 
 function mergePersistedReviewMessages(
   current: PanelMessage[],
-  persisted: Array<{ role: "user" | "assistant"; content: string }>,
+  persisted: Array<{ role: "user" | "assistant"; content: string; cards?: ConversationCardRef[] }>,
   conversationId: string,
   continuationMessage: string,
   runId: string,
 ): PanelMessage[] {
   let cursor = 0;
+  let merged = current;
   const additions: PanelMessage[] = [];
   for (let i = 0; i < persisted.length; i += 1) {
     const item = persisted[i];
@@ -173,8 +176,8 @@ function mergePersistedReviewMessages(
     const targetContent = String(item.content || "").trim();
     if (!targetContent) continue;
     let found = -1;
-    for (let j = cursor; j < current.length; j += 1) {
-      const existing = current[j];
+    for (let j = cursor; j < merged.length; j += 1) {
+      const existing = merged[j];
       if (existing.partial) continue;
       if (existing.role === targetRole && existing.content.trim() === targetContent) {
         found = j;
@@ -182,17 +185,22 @@ function mergePersistedReviewMessages(
       }
     }
     if (found >= 0) {
+      const existing = merged[found];
+      if (item.cards?.length && !existing.cards?.length) {
+        merged = merged.map((message, index) => (index === found ? { ...message, cards: item.cards } : message));
+      }
       cursor = found + 1;
     } else {
       additions.push({
         id: `${conversationId}-refresh-${i}-${targetRole}`,
         role: targetRole,
         content: String(item.content),
+        ...(item.cards?.length ? { cards: item.cards } : {}),
       });
     }
   }
-  const merged = additions.length ? [...current, ...additions] : current;
-  return appendContinuationFallback(merged, continuationMessage, runId);
+  const withAdditions = additions.length ? [...merged, ...additions] : merged;
+  return appendContinuationFallback(withAdditions, continuationMessage, runId);
 }
 
 function browserStorage(): Storage | null {
@@ -338,6 +346,7 @@ function toPanelResponse(response: AgentRunResponse): AgentResponse {
     proactive_suggestions: guardian.proactive_suggestions,
     mail_confirmation: mailConfirmationsOf(response.run.final_result)[0] ?? null,
     mail_confirmations: mailConfirmationsOf(response.run.final_result),
+    cards: response.cards,
     conversation_id: response.conversation_id,
     conversation_title: response.conversation_title,
   };
@@ -484,6 +493,23 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
     }
     return map;
   }, [jobsList]);
+  const cardOwners = useMemo(() => cardOwnersByKey(messages), [messages]);
+  const managedCards = useMemo(() => managedCardIds(messages), [messages]);
+  const [terminalCards, setTerminalCards] = useState<Record<string, boolean>>({});
+  const handleCardTerminal = useCallback((key: string, terminal: boolean) => {
+    setTerminalCards((current) => (current[key] === terminal ? current : { ...current, [key]: terminal }));
+  }, []);
+  const latestPendingCardKey = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      const owned = (message.cards ?? []).filter((card) => cardOwners.get(cardKey(card)) === message.id);
+      for (let cardIndex = owned.length - 1; cardIndex >= 0; cardIndex -= 1) {
+        const key = cardKey(owned[cardIndex]);
+        if (!terminalCards[key]) return key;
+      }
+    }
+    return null;
+  }, [messages, cardOwners, terminalCards]);
   const activeProjectJobId = useMemo(() => {
     const match = /^conv_job_(\d+)_/i.exec(conversationId || "");
     return match ? Number(match[1]) : null;
@@ -531,10 +557,20 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
   const runNeedsUser = reviewPending > 0
     || Boolean(activeRunId && (provisionalPendingRunId === activeRunId || askSubmittingRunId === activeRunId))
     || activeRunHasPendingInput;
+  // Any pending approval submission locks the composer only while it belongs to the currently active run.
+  const approvalSubmitting = askSubmittingRunId !== null && askSubmittingRunId === activeRunId;
   // 同一时间只跑一个 Run：在跑时 Enter 是插话（/steer），Tab 是排队（托盘，这一轮结束后依次发）。
   const loading = inFlightTurns.length > 0 || runActionPending;
   const busyRef = useRef(loading);
   busyRef.current = loading;
+  const approvalSubmittingRef = useRef(approvalSubmitting);
+  approvalSubmittingRef.current = approvalSubmitting;
+  const runNeedsUserRef = useRef(runNeedsUser);
+  runNeedsUserRef.current = runNeedsUser;
+  const resetReviewUiForRunSwitch = useCallback((nextRunId: string | null) => {
+    setReviewPending(0);
+    setAskSubmittingRunId((prev) => (prev && prev !== nextRunId ? null : prev));
+  }, []);
   const [queue, setQueue] = useState<QueuedMessage[]>(() => loadQueue(browserStorage()));
   useEffect(() => { saveQueue(browserStorage(), queue); }, [queue]);
   const visibleQueue = queuedFor(queue, conversationId);
@@ -550,7 +586,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
   const pulseTimer = useRef<number | null>(null);
   useEffect(() => () => { if (pulseTimer.current) window.clearTimeout(pulseTimer.current); }, []);
   const sendFromComposer = () => {
-    if (!canSend) return;
+    if (!canSend || approvalSubmitting) return;
     setSentPulse(true);
     if (pulseTimer.current) window.clearTimeout(pulseTimer.current);
     pulseTimer.current = window.setTimeout(() => setSentPulse(false), 520);
@@ -560,8 +596,6 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
   const latestResponse = useMemo(() => {
     return [...messages].reverse().find((message) => message.response)?.response;
   }, [messages]);
-  const activeMailConfirmations = mailConfirmationsOf(activeRun?.final_result);
-  const inlineMailConfirmation = messages.some((message) => mailConfirmationsOf(message.response).length > 0);
 
   const latestMode = latestResponse?.mode || "ready";
   const latestStage = latestResponse?.user_stage || "unknown";
@@ -748,7 +782,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
   useEffect(() => {
     if (!stickRef.current) return;
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
-  }, [messages, inFlightTurns]);
+  }, [messages, inFlightTurns, reviewPending, activeRunId]);
 
   const onThreadScroll = () => {
     const element = scrollRef.current;
@@ -807,6 +841,8 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
               role: "assistant",
               content: result.assistant_message,
               replyToPreview: result.reply_to_preview || undefined,
+              response: toPanelResponse(result),
+              cards: result.cards,
             },
           ]);
         } else if (!result.steered) {
@@ -829,6 +865,10 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
   };
 
   const sendQueued = (id: string) => {
+    if (approvalSubmitting) {
+      setError("确认卡正在提交，等它完成再发送排队消息。");
+      return;
+    }
     const item = queue.find((entry) => entry.id === id);
     if (!item) return;
     setQueue((current) => removeQueued(current, id));
@@ -845,6 +885,10 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
   };
 
   const sendMessage = async (text?: string, jobId?: number | null) => {
+    if (approvalSubmitting) {
+      setError("确认卡正在提交，等它完成再发送新消息。");
+      return;
+    }
     const typed = (text ?? input).trim();
     const fromComposer = text === undefined;
     if (busyRef.current) {
@@ -896,6 +940,10 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
   };
 
   const interruptAndSend = async () => {
+    if (approvalSubmitting) {
+      setError("确认卡正在提交，等它完成再打断。");
+      return;
+    }
     if (composerAttachments.uploading) return;
     const rawInput = input;
     const typed = rawInput.trim();
@@ -1090,6 +1138,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
           const nextStream = streamState;
           const eventRunId = String(data?.run_id || "");
           if (eventRunId) {
+            if (eventRunId !== activeRunIdRef.current) resetReviewUiForRunSwitch(eventRunId);
             turnRunId = eventRunId;
             activeRunIdRef.current = eventRunId;
             setActiveRunId(eventRunId);
@@ -1126,6 +1175,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       const topLevelInputReq = (runtimeResponse as unknown as Record<string, unknown>).input_request;
       if (!runtimeResponse.ok) {
         const failedRunId = runtimeResponse.run.id;
+        if (failedRunId !== activeRunIdRef.current) resetReviewUiForRunSwitch(failedRunId);
         turnRunId = failedRunId;
         activeRunIdRef.current = failedRunId;
         setActiveRunId(failedRunId);
@@ -1156,6 +1206,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
           ? { text: thinkingText, ms: Math.max(0, (streamed.reasoningEndedAt || Date.now()) - (streamed.reasoningStartedAt || Date.now())) }
           : undefined,
         steps: Object.keys(settledStream.toolExecutions).length > 0 ? settledStream.toolExecutions : undefined,
+        cards: runtimeResponse.cards,
       };
       if (response.conversation_id) {
         currentConvRef.current = response.conversation_id;
@@ -1174,6 +1225,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       const sameRun = activeRunIdRef.current === completedRunId;
       const needsInputFromResponse = sawTurnInputRequested
         || runRequiresUserInput(runtimeResponse.run, topLevelInputReq);
+      if (!sameRun) resetReviewUiForRunSwitch(completedRunId);
       activeRunIdRef.current = completedRunId;
       setActiveRunId(completedRunId);
       setActiveRun(runtimeResponse.run);
@@ -1183,7 +1235,9 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
           window.dispatchEvent(new Event("offeru-ask-refresh"));
         }
       } else {
-        setProvisionalPendingRunId((prev) => (prev === completedRunId ? null : prev));
+        // No pending input on the new run: a redirect / continuation created a fresh runId,
+        // so any provisionally pending id from the previous run must not survive.
+        setProvisionalPendingRunId(null);
         if (sameRun) {
           window.dispatchEvent(new Event("offeru-ask-refresh"));
         }
@@ -1258,9 +1312,12 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
   useEffect(() => {
     const take = () => {
       for (const request of drainAgentCompose()) {
-        // 同一时间只跑一个 Run：在跑就排队，这一轮结束后自动发。
-        if (busyRef.current) setQueue((current) => enqueue(current, request.message, currentConvRef.current));
-        else void startTurnRef.current(request.message, [], { jobId: request.jobId });
+        // 同一时间只跑一个 Run：在跑、审批提交中或等用户确认时排队，等这轮结束后自动发。
+        if (busyRef.current || approvalSubmittingRef.current || runNeedsUserRef.current) {
+          setQueue((current) => enqueue(current, request.message, currentConvRef.current));
+        } else {
+          void startTurnRef.current(request.message, [], { jobId: request.jobId });
+        }
       }
     };
     take();
@@ -1314,6 +1371,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
     setProvisionalPendingRunId(null);
     setAskSubmittingRunId(null);
     setReviewPending(0);
+    setTerminalCards({});
     setPendingRefreshTick((n) => n + 1);
     setHistoryOpen(false);
     setMessages([
@@ -1452,6 +1510,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       setProvisionalPendingRunId(null);
       setAskSubmittingRunId(null);
       setReviewPending(0);
+      setTerminalCards({});
       setMessages(
         (conversation.messages || []).map((message, index) => ({
           id: `${conversation.id}-${index}`,
@@ -1460,6 +1519,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
           attachments: message.role === "user" ? message.attachments : undefined,
           replyToPreview: message.role === "assistant" ? message.reply_to_preview : undefined,
           notificationId: message.notification_id,
+          cards: message.role === "assistant" ? message.cards : undefined,
         }))
       );
       const runResult = await agentRuntimeApi.runs({
@@ -2004,6 +2064,9 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
         <div className="space-y-4">
           {messages.map((message, index) => (
             <PanelMessageBubble key={message.id} message={message}
+              cards={message.cards?.filter((card) => cardOwners.get(cardKey(card)) === message.id)}
+              activeCardKey={reviewPending === 0 ? latestPendingCardKey : null}
+              onCardTerminalChange={handleCardTerminal}
               fallbackSteps={inFlightTurns.length === 0 && index === lastAssistantIndex && !message.steps ? toolStream.toolExecutions : undefined} showGuidance={message.id === guidanceMessageId} onSuggestion={sendMessage}
               turnIndex={message.role === "user" ? turnIndexById.get(message.id) : undefined}
               onQuote={quoteIntoComposer}
@@ -2036,12 +2099,24 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
             <>
               <AgentOutputPanels
                 executions={toolStream.toolExecutions}
+                managedEntityIds={managedCards}
                 onPrompt={(prompt, jobId) => { void sendMessage(prompt, jobId); }}
               />
             </>
           )}
           {runActionPending && (
             <AgentRunPill text={progressText} />
+          )}
+          {activeRunId && (
+            <div data-testid="agent-ask-panel">
+              <AgentAskPanel
+                key={activeRunId}
+                runId={activeRunId}
+                busy={loading}
+                onAnswered={handleReviewChanged}
+                onPendingStateChange={handleAskPendingStateChange}
+              />
+            </div>
           )}
         </div>
       </div>
@@ -2067,23 +2142,6 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       />
       <AgentMemoryDialog open={memoryOpen} onOpenChange={setMemoryOpen} />
       </div>
-
-      {activeMailConfirmations.length > 0 && !inlineMailConfirmation && !loading && (
-        <div className="flex flex-col gap-2 px-3 pb-2" data-testid="agent-mail-confirm-persisted">
-          {activeMailConfirmations.map((confirmation) => <AgentMailConfirm key={confirmation.doc_id} confirmation={confirmation} />)}
-        </div>
-      )}
-      {activeRunId && (
-        <div data-testid="agent-ask-panel">
-          <AgentAskPanel
-            key={activeRunId}
-            runId={activeRunId}
-            onAnswered={handleReviewChanged}
-            onPendingStateChange={handleAskPendingStateChange}
-          />
-        </div>
-      )}
-
 
       {otherPendingRuns.length > 0 && (
         <div
@@ -2237,9 +2295,8 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
         </div>
       )}
 
-      {/* 输入区：存在待处理 Ask 或确认卡时由 AgentAskPanel 统一接管输入 */}
-      {reviewPending === 0 && (
-        <footer className="agent-foot">
+      {/* 输入区常驻：待处理 Ask / 确认卡在滚动流末尾，输入框继续承接改口与追问 */}
+      <footer className="agent-foot">
         <AgentQueueTray items={visibleQueue} busy={loading} paused={Boolean(error) || runNeedsUser} onSend={sendQueued} onEdit={editQueued}
           onRemove={(id) => setQueue((current) => removeQueued(current, id))} />
         <div
@@ -2299,6 +2356,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
                   : ""
             }
             aria-label="问 OfferU"
+            readOnly={askSubmittingRunId !== null && askSubmittingRunId === activeRunId}
             className="w-full resize-none bg-transparent outline-none placeholder:text-[var(--foreground-faint)]"
             onPaste={(event) => {
               const files = Array.from(event.clipboardData.files);
@@ -2385,7 +2443,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
               aria-label={working && !canSend ? "停止" : working ? (answerStreaming ? "排队（Enter）" : "插话（Enter）") : "发送"}
               title={working && !canSend ? "停止这一轮" : undefined}
               onClick={() => (working && !canSend ? void stopRun() : sendFromComposer())}
-              disabled={!canSend && !working}
+              disabled={(!canSend && !working) || (askSubmittingRunId !== null && askSubmittingRunId === activeRunId)}
               data-working={working && !canSend ? "" : undefined}
               className="agent-composer-send"
             >
@@ -2401,7 +2459,6 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
           </div>
         </div>
         </footer>
-      )}
     </div>
   );
 }
@@ -2416,10 +2473,19 @@ function PanelMessageBubble({
   branchDisabled,
   alone = false,
   fallbackSteps,
+  cards,
+  activeCardKey = null,
+  onCardTerminalChange,
 }: {
   /** 读历史对话时：最后一轮的工具步骤只能从事件流重建，挂到最后一条回答上。 */
   fallbackSteps?: Record<string, ToolExecutionState>;
   message: PanelMessage;
+  /** 去重后归属这条消息的内联确认卡。 */
+  cards?: ConversationCardRef[];
+  /** 这条消息里的哪张卡持有当前线程的墨黑主按钮。 */
+  activeCardKey?: string | null;
+  /** 内联卡终态上报：已终态的卡不再抢主按钮。 */
+  onCardTerminalChange?: (key: string, terminal: boolean) => void;
   showGuidance: boolean;
   onSuggestion: (prompt: string, jobId?: number | null) => void;
   /** 用户消息是第几轮的开头（刻度条定位用）。 */
@@ -2503,7 +2569,6 @@ function PanelMessageBubble({
               <CareerPathList paths={response.career_paths} />
             )}
             {response.job_cards && response.job_cards.length > 0 && <JobCardList jobs={response.job_cards} />}
-            {mailConfirmationsOf(response).map((confirmation) => <AgentMailConfirm key={confirmation.doc_id} confirmation={confirmation} />)}
             {response.next_steps && response.next_steps.length > 0 && (
               <ul className="space-y-1 pl-1 text-[length:var(--agent-fs-sm)] leading-relaxed text-[var(--foreground-soft)]">
                 {response.next_steps.map((step) => (
@@ -2512,6 +2577,9 @@ function PanelMessageBubble({
               </ul>
             )}
           </div>
+        )}
+        {!isUser && cards && cards.length > 0 && (
+          <InlineConfirmCards cards={cards} activeCardKey={activeCardKey} onTerminalChange={onCardTerminalChange} className="mt-2 text-left" />
         )}
       </div>
     </div>
@@ -2637,29 +2705,6 @@ function JobCardList({ jobs }: { jobs: AgentJobCard[] }) {
           </div>
         </div>
       ))}
-    </div>
-  );
-}
-
-function AgentMailConfirm({ confirmation }: { confirmation: AgentMailConfirmation }) {
-  const { data, error, mutate } = useTool<{ record: EmailDoc }>("get", { type: "doc", id: confirmation.doc_id });
-  if (error) {
-    return (
-      <div className="agent-card px-3 py-2 text-[length:var(--agent-fs-sm)] text-[var(--foreground-soft)]" data-testid="agent-mail-confirm-error">
-        这封邮件草稿没读出来：{error instanceof Error ? error.message : "刷新后再试"}
-      </div>
-    );
-  }
-  if (!data?.record) {
-    return (
-      <div className="agent-card px-3 py-2 text-[length:var(--agent-fs-sm)] text-[var(--foreground-muted)]" data-testid="agent-mail-confirm-loading">
-        正在读取邮件草稿…
-      </div>
-    );
-  }
-  return (
-    <div className="mt-2" data-testid="agent-mail-confirm">
-      <MailConfirm doc={data.record} from={confirmation.account} compact autoScroll onSent={() => void mutate()} />
     </div>
   );
 }

@@ -108,6 +108,7 @@ export interface ComposeRequest {
   provider: WebmailId;
   to: string;
   cc: string[];
+  bcc: string[];
   subject: string;
   body: string;
   attachment: ComposeAttachment | null;
@@ -146,6 +147,8 @@ export function parseComposeRequest(raw: unknown): Parsed<ComposeRequest> {
   if (!EMAIL_RE.test(to)) return { ok: false, error: "收件人邮箱不对" };
   const cc = Array.isArray(data.cc) ? data.cc.map((item) => String(item).trim()).filter(Boolean) : [];
   if (cc.some((item) => !EMAIL_RE.test(item))) return { ok: false, error: "抄送里有不对的邮箱" };
+  const bcc = Array.isArray(data.bcc) ? data.bcc.map((item) => String(item).trim()).filter(Boolean) : [];
+  if (bcc.some((item) => !EMAIL_RE.test(item))) return { ok: false, error: "密送里有不对的邮箱" };
   const subject = String(data.subject ?? "").trim();
   if (!subject) return { ok: false, error: "标题是空的" };
   const body = String(data.body ?? "");
@@ -158,7 +161,7 @@ export function parseComposeRequest(raw: unknown): Parsed<ComposeRequest> {
     if (Math.floor((base64.length * 3) / 4) > MAX_ATTACHMENT_BYTES) return { ok: false, error: "附件超过 5 MB，请在邮箱里手动添加" };
     attachment = { name, type: String(att.type || "application/pdf"), base64 };
   }
-  return { ok: true, value: { provider: data.provider, to, cc, subject, body, attachment } };
+  return { ok: true, value: { provider: data.provider, to, cc, bcc, subject, body, attachment } };
 }
 
 function fnv1aHex(input: string, seed = 0x811c9dc5): string {

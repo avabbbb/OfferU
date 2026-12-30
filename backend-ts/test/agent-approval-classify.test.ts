@@ -282,9 +282,9 @@ describe("Part 2: buildApprovalPreview 数据库权威预览与兜底", () => {
     });
 
     expect(preview.rule).toBe("main_resume");
-    expect(preview.action_label).toBe(`覆盖主简历：个人主简历（#${resume.id}）`);
-    expect(preview.preview_lines.some((line) => line.includes("body"))).toBe(true);
-    expect(preview.preview_lines.some((line) => line.includes("style") && line.includes("清空"))).toBe(true);
+    expect(preview.action_label).toBe(`修改主简历：个人主简历（#${resume.id}）`);
+    expect(preview.preview_lines.some((line) => line.includes("正文"))).toBe(true);
+    expect(preview.preview_lines.some((line) => line.includes("样式") && line.includes("清空"))).toBe(true);
     expect(preview.record_updated_at).toBe(resume.updated_at);
     expect(preview.reason).toBe("精简排版并更新正文");
 

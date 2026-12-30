@@ -28,7 +28,7 @@ export const TOOL_BRIEFS: Record<string, string> = {
   export_resume_pdf: "把一份简历（doc kind=resume）导出成 PDF，返回文件路径。",
   tailor_resume: "在已有主简历上按岗位 JD 改写（只用档案事实，可撤销，要一两分钟；还没有主简历就用 tailor_resume_grounded）。返回的 asks 逐句问用户，确认后存 memory，再 review_only=true 改一次。",
   split_resume: "把旧简历（text 或 path）拆成一条条 memory 存进档案（可撤销，会调模型）。",
-  add_job: "用户贴岗位链接或 JD 时用：抓正文、拆字段、截止日期存成事项（可撤销）。贴文字时出处链接传 source_url；抓不到就让用户贴 JD；存完接着 evaluate_jobs。",
+  add_job: "用户贴岗位链接或 JD 时用：抓正文、拆字段、截止日期存成事项（可撤销）。贴文字时出处链接传 source_url；抓不到就让用户贴 JD；只有新存入（existed=false）才接着 evaluate_jobs，重复命中已有岗位不改动也不重评。",
   evaluate_jobs: "评估岗位值不值得投，评估报告存成 evaluation 文档，分数和理由写回岗位（可撤销，会调模型）。返回 remaining>0 就再调一次。",
   apply_answer: "回答招聘官网的网申问题，问答追加到岗位的 apply_chat 文档（可撤销）。",
   draft_email: "写投递邮件草稿并导出简历 PDF，存成岗位的 email 文档。不会发送，给用户看后用户自己发。",
@@ -197,7 +197,9 @@ export function slimSchema(schema: JsonSchema, keepDescription = 24): JsonSchema
       if (SCHEMA_PROSE_KEYS.has(key)) continue;
       if (key === "default" && value === null) continue;
       if (key === "properties" && value && typeof value === "object") {
-        out[key] = Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([name, sub]) => [name, walk(sub, true)]));
+        out[key] = Object.fromEntries(Object.entries(value as Record<string, unknown>)
+          .filter(([, sub]) => !(sub && typeof sub === "object" && (sub as Record<string, unknown>)["x-internal"] === true))
+          .map(([name, sub]) => [name, walk(sub, true)]));
       } else if (key === "$defs" && value && typeof value === "object") {
         out[key] = Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([name, sub]) => [name, walk(sub, false)]));
       } else {
@@ -277,8 +279,22 @@ export function toolManual(specs: readonly ToolSpec[], args: { names?: unknown; 
   };
 }
 
+/** Strip host-only (`x-internal`) properties so tool_manual never advertises them. */
+function stripInternalProperties(schema: JsonSchema): JsonSchema {
+  const out: JsonSchema = { ...schema };
+  if (schema.properties) {
+    out.properties = Object.fromEntries(Object.entries(schema.properties)
+      .filter(([, sub]) => !(sub && typeof sub === "object" && (sub as Record<string, unknown>)["x-internal"] === true))
+      .map(([name, sub]) => [name, stripInternalProperties(sub)]));
+  }
+  if (schema.items) out.items = stripInternalProperties(schema.items);
+  if (schema.anyOf) out.anyOf = schema.anyOf.map(stripInternalProperties);
+  if (schema.$defs) out.$defs = Object.fromEntries(Object.entries(schema.$defs).map(([name, sub]) => [name, stripInternalProperties(sub)]));
+  return out;
+}
+
 function manualEntry(spec: ToolSpec): ToolManualEntry {
-  return { name: spec.name, description: spec.description, inputSchema: spec.inputSchema };
+  return { name: spec.name, description: spec.description, inputSchema: stripInternalProperties(spec.inputSchema) };
 }
 
 export const TOOL_MANUAL_NAME = "tool_manual";

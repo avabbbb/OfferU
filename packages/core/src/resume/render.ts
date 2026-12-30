@@ -211,7 +211,7 @@ export async function fileDataUri(files: FileSource | null | undefined, name: un
 /** ID photo only when style.photo is on; logo whenever style.logo names a file. */
 export async function figuresFor(style: ResumeStyle, photo: unknown, files?: FileSource | null): Promise<Figures> {
   return {
-    photo: style.photo ? await fileDataUri(files, photo) : null,
+    photo: style.photo ? await fileDataUri(files, style.photoFile ?? photo) : null,
     logo: await fileDataUri(files, style.logo),
   };
 }

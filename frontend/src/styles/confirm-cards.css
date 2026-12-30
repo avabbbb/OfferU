@@ -1,0 +1,790 @@
+/* Notebook confirmation cards (v4 hand-account shell).
+ * One paper card: 1.5px ink outline, tactile offset shadow, dashed tear-line foot.
+ * Embedded cards degrade to warm control paper + soft border + zero shadow, so a
+ * card inside .jb-card / .ou-sheet never draws a second thick black frame. */
+
+.ou-confirm-card {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: var(--ou-border-ink);
+  border-radius: var(--ou-radius-panel);
+  background: var(--ou-bg-surface-solid);
+  box-shadow: var(--ou-shadow-card-raised);
+}
+
+.ou-confirm-card[data-variant="note"] {
+  background: var(--ou-nb-note-bg);
+}
+
+.ou-confirm-card[data-embedded="true"],
+.jb-card .ou-confirm-card,
+.ou-sheet .ou-confirm-card {
+  border: var(--ou-border-soft);
+  background: var(--ou-bg-control);
+  box-shadow: none;
+}
+
+.ou-confirm-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ou-space-2);
+  min-height: 2.75rem;
+  padding: var(--ou-space-2) var(--ou-space-3);
+  border-bottom: 1px solid var(--ou-line-separator);
+}
+
+.ou-confirm-card-title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--ou-space-2);
+  color: var(--ou-text-primary);
+  font-size: var(--ou-type-sm);
+  font-weight: 600;
+  letter-spacing: var(--ou-tracking-tight);
+}
+
+.ou-confirm-card-title > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ou-confirm-card-icon {
+  flex: none;
+  color: var(--ou-text-secondary);
+}
+
+.ou-confirm-card-head > .ou-pill {
+  flex: none;
+}
+
+.ou-confirm-card-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--ou-space-1);
+  margin-left: auto;
+}
+
+.ou-confirm-card-body {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--ou-space-2);
+  padding: var(--ou-space-3);
+  overflow-wrap: anywhere;
+}
+
+.ou-confirm-card-foot {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--ou-space-2);
+  padding: var(--ou-space-3);
+}
+
+.ou-confirm-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ou-space-2);
+}
+
+.ou-confirm-card-actions > .ou-button-primary:last-child {
+  margin-left: auto;
+}
+
+.ou-confirm-card-status-row {
+  min-width: 0;
+}
+
+.ou-confirm-card-status {
+  margin: 0;
+  font-size: var(--ou-type-xs);
+}
+
+@container (max-width: 22.5rem) {
+  .ou-confirm-card-head {
+    padding-inline: var(--ou-space-2);
+  }
+
+  .ou-confirm-card-body,
+  .ou-confirm-card-foot {
+    padding-inline: var(--ou-space-2);
+  }
+
+  .ou-confirm-card-actions {
+    gap: var(--ou-space-1);
+  }
+
+  .ou-confirm-card-title {
+    font-size: var(--ou-type-xs);
+  }
+}
+
+@container (min-width: 22.5625rem) {
+  .ou-confirm-card-head {
+    padding-inline: var(--ou-space-3);
+  }
+}
+
+@media (pointer: coarse) {
+  .ou-confirm-card .ou-button-sm,
+  .ou-confirm-card .ou-confirm-magic,
+  .ou-confirm-card .ou-confirm-email-link {
+    min-height: 2.75rem;
+  }
+
+  .ou-confirm-card .ou-icon-button {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .ou-confirm-acq-source {
+    min-height: 2.75rem;
+    padding-block: var(--ou-space-2);
+  }
+
+  .ou-confirm-acq-source input {
+    width: 1.125rem;
+    height: 1.125rem;
+  }
+
+  .ou-confirm-acq-source[data-disabled="true"]:hover {
+    background: transparent;
+  }
+}
+
+/* ── Email confirmation card ── */
+
+.ou-confirm-email-field {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ou-space-2);
+  border-bottom: 1px solid var(--ou-line-separator);
+  padding-block: var(--ou-space-2);
+}
+
+.ou-confirm-email-field > label {
+  color: var(--ou-text-tertiary);
+  font-size: var(--ou-type-xs);
+}
+
+.ou-confirm-email-field > input {
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ou-text-primary);
+  font-size: var(--ou-type-sm);
+  outline: none;
+}
+
+.ou-confirm-email-field > input:focus-visible {
+  box-shadow: var(--ou-ring-focus);
+  border-radius: var(--ou-radius-1);
+}
+
+.ou-confirm-email-cc {
+  border: 0;
+  background: transparent;
+  color: var(--ou-text-tertiary);
+  font-size: var(--ou-type-xs);
+  white-space: nowrap;
+}
+
+.ou-confirm-email-cc:hover {
+  color: var(--ou-text-primary);
+}
+
+.ou-confirm-email-attachment {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--ou-space-2);
+  border: var(--ou-border-soft);
+  border-radius: var(--ou-radius-card);
+  background: var(--ou-bg-control);
+  padding: var(--ou-space-2);
+  color: var(--ou-text-secondary);
+  font-size: var(--ou-type-xs);
+}
+
+.ou-confirm-email-attachment:focus-within {
+  box-shadow: var(--ou-ring-focus);
+}
+
+.ou-confirm-email-file {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ou-confirm-email-body {
+  width: 100%;
+  min-height: 7rem;
+  resize: vertical;
+  border: 0;
+  background: transparent;
+  color: var(--ou-text-primary);
+  font-family: inherit;
+  font-size: var(--ou-type-sm);
+  line-height: var(--ou-line-body);
+  outline: none;
+}
+
+.ou-confirm-email-body:focus-visible {
+  box-shadow: var(--ou-ring-focus);
+  border-radius: var(--ou-radius-1);
+}
+
+.ou-confirm-email-hint {
+  color: var(--ou-tone-yellow-text);
+  font-size: var(--ou-type-xs);
+}
+
+.ou-confirm-email-actions {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ou-space-2);
+}
+
+.ou-confirm-email-left,
+.ou-confirm-email-right {
+  display: flex;
+  align-items: center;
+  gap: var(--ou-space-1);
+  flex-wrap: wrap;
+}
+
+.ou-confirm-email-right {
+  justify-content: flex-end;
+  margin-left: auto;
+}
+
+.ou-confirm-magic {
+  display: inline-flex;
+  height: 2rem;
+  align-items: center;
+  gap: var(--ou-space-1);
+  border: 0;
+  border-radius: var(--ou-radius-card);
+  background: var(--ou-bg-control);
+  padding: 0 var(--ou-space-2);
+  color: var(--ou-text-secondary);
+  font-size: var(--ou-type-xs);
+  white-space: nowrap;
+}
+
+.ou-confirm-magic:hover:not(:disabled) {
+  background: var(--ou-bg-hover);
+  color: var(--ou-text-primary);
+}
+
+.ou-confirm-email-split {
+  display: inline-flex;
+  align-items: stretch;
+}
+
+.ou-confirm-email-split-main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.ou-confirm-email-split-chevron {
+  border-left: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  padding-inline: var(--ou-space-2);
+}
+
+.ou-confirm-email-statusline {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ou-space-1);
+}
+
+.ou-confirm-email-status-links {
+  display: flex;
+  align-items: center;
+  gap: var(--ou-space-2);
+}
+
+.ou-confirm-email-link {
+  border: 0;
+  background: transparent;
+  color: var(--ou-text-tertiary);
+  font-size: var(--ou-type-xs);
+  white-space: nowrap;
+}
+
+.ou-confirm-email-link:hover:not(:disabled) {
+  color: var(--ou-text-primary);
+  text-decoration: underline;
+}
+
+.ou-confirm-email-rewrite {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ou-space-2);
+  border-radius: var(--ou-radius-card);
+  background: var(--ou-bg-control);
+  padding: var(--ou-space-2);
+}
+
+.ou-confirm-email-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ou-space-1);
+}
+
+.ou-confirm-email-chip {
+  border: var(--ou-border-soft);
+  border-radius: var(--ou-radius-pill);
+  background: var(--ou-bg-surface-solid);
+  padding: 0.125rem var(--ou-space-2);
+  color: var(--ou-text-secondary);
+  font-size: var(--ou-type-xs);
+}
+
+.ou-confirm-email-chip:hover:not(:disabled) {
+  color: var(--ou-text-primary);
+  border-color: var(--ou-line-control);
+}
+
+.ou-confirm-email-rewrite-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ou-space-1);
+}
+
+.ou-confirm-email-rewrite-row > input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  border-bottom: 1px solid var(--ou-line-separator);
+  background: transparent;
+  padding: var(--ou-space-1) 0;
+  color: var(--ou-text-primary);
+  font-size: var(--ou-type-xs);
+  outline: none;
+}
+
+.ou-confirm-email-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ou-space-1);
+  font-size: var(--ou-type-sm);
+}
+
+.ou-confirm-email-summary > p {
+  display: flex;
+  min-width: 0;
+  gap: var(--ou-space-2);
+  overflow-wrap: anywhere;
+}
+
+.ou-confirm-email-summary > p > span {
+  flex: none;
+  color: var(--ou-text-tertiary);
+  font-size: var(--ou-type-xs);
+}
+
+.ou-confirm-email-stamp {
+  display: flex;
+  align-items: center;
+  gap: var(--ou-space-1);
+  color: var(--ou-text-secondary);
+  font-size: var(--ou-type-xs);
+  line-height: var(--ou-line-body);
+}
+
+.ou-confirm-email-stamp[data-tone="green"] {
+  justify-content: center;
+  border-radius: var(--ou-radius-control);
+  background: var(--ou-tone-green-bg);
+  padding: var(--ou-space-1) var(--ou-space-2);
+  color: var(--ou-tone-green-text);
+}
+
+.ou-confirm-email-terminal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--ou-space-2);
+}
+
+.ou-confirm-email-terminal-link {
+  display: flex;
+  justify-content: center;
+  font-size: var(--ou-type-xs);
+  color: var(--ou-text-secondary);
+}
+
+.ou-confirm-email-terminal-link a:hover {
+  text-decoration: none;
+}
+
+/* ── Multi-source acquisition launch card ── */
+
+.ou-confirm-acq-hint {
+  color: var(--ou-text-secondary);
+  font-size: var(--ou-type-xs);
+  line-height: var(--ou-line-body);
+}
+
+.ou-confirm-acq-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ou-space-2);
+}
+
+.ou-confirm-acq-row {
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ou-space-2);
+  color: var(--ou-text-tertiary);
+  font-size: var(--ou-type-xs);
+}
+
+.ou-confirm-acq-row .ou-input {
+  font-size: var(--ou-type-sm);
+}
+
+.ou-confirm-acq-sources {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ou-space-3);
+}
+
+.ou-confirm-acq-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ou-space-1);
+}
+
+.ou-confirm-acq-group-title {
+  color: var(--ou-text-primary);
+  font-size: var(--ou-type-xs);
+  font-weight: 600;
+}
+
+.ou-confirm-acq-group-note {
+  color: var(--ou-text-tertiary);
+  font-size: var(--ou-type-xs);
+  line-height: var(--ou-line-body);
+}
+
+.ou-confirm-acq-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: var(--ou-space-1);
+}
+
+.ou-confirm-acq-source {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--ou-space-1);
+  padding: 0.1875rem var(--ou-space-2);
+  border-radius: var(--ou-radius-control);
+  color: var(--ou-text-secondary);
+  font-size: var(--ou-type-xs);
+  line-height: var(--ou-line-body);
+}
+
+.ou-confirm-acq-source:hover {
+  background: var(--ou-bg-hover);
+}
+
+.ou-confirm-acq-source[data-selected="true"] {
+  background: var(--ou-bg-control);
+  color: var(--ou-text-primary);
+}
+
+.ou-confirm-acq-source[data-disabled="true"] {
+  opacity: 0.55;
+}
+
+.ou-confirm-acq-source[data-disabled="true"]:hover {
+  background: transparent;
+}
+
+.ou-confirm-acq-source input {
+  appearance: none;
+  display: inline-grid;
+  width: 0.9rem;
+  height: 0.9rem;
+  flex: none;
+  place-content: center;
+  border: 1px solid var(--ou-line-strong);
+  border-radius: var(--ou-radius-1);
+  background: var(--ou-bg-surface);
+  accent-color: var(--ou-action-primary);
+}
+
+.ou-confirm-acq-source input:checked {
+  border-color: var(--ou-action-primary);
+  background: var(--ou-action-primary);
+}
+
+.ou-confirm-acq-source input:checked::after {
+  content: "";
+  width: 0.25rem;
+  height: 0.45rem;
+  border: solid var(--ou-bg-surface);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.ou-confirm-acq-source input:focus-visible {
+  outline: none;
+  box-shadow: var(--ou-ring-focus);
+}
+
+.ou-confirm-acq-source input:disabled {
+  cursor: not-allowed;
+}
+
+.ou-confirm-acq-source-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ou-confirm-acq-count {
+  color: var(--ou-text-tertiary);
+  font-size: var(--ou-type-xs);
+}
+
+/* ── Candidate-memory note card ── */
+
+.ou-confirm-memory-hint {
+  color: var(--ou-text-secondary);
+  font-size: var(--ou-type-xs);
+  line-height: var(--ou-line-body);
+}
+
+.ou-confirm-memory-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ou-space-2);
+}
+
+.ou-confirm-memory-row {
+  display: grid;
+  grid-template-columns: 2.75rem minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ou-space-2);
+}
+
+.ou-confirm-memory-row .ou-select-wrap {
+  max-width: 12rem;
+}
+
+.ou-confirm-memory-label {
+  color: var(--ou-text-tertiary);
+  font-size: var(--ou-type-xs);
+}
+
+.ou-confirm-memory-title-input {
+  background: transparent;
+  border-bottom: 1px solid var(--ou-line-separator);
+  border-radius: 0;
+  box-shadow: none;
+  font-size: var(--ou-type-sm);
+  font-weight: 600;
+  padding-left: 0;
+}
+
+.ou-confirm-memory-title-input:hover,
+.ou-confirm-memory-title-input.ou-input:hover {
+  box-shadow: none;
+}
+
+.ou-confirm-memory-title-input:focus-visible {
+  box-shadow: none;
+  border-bottom-color: var(--ou-line-ink);
+}
+
+.ou-confirm-memory-body-wrap {
+  position: relative;
+  border-radius: var(--ou-radius-control);
+}
+
+.ou-confirm-memory-body-wrap:focus-within {
+  box-shadow: var(--ou-ring-focus);
+}
+
+.ou-confirm-memory-body-backdrop,
+.ou-confirm-card .ou-confirm-memory-body-input {
+  min-height: 5.5rem;
+  padding: var(--ou-space-2) 0;
+  font-size: var(--ou-type-sm);
+  line-height: var(--ou-line-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ou-confirm-memory-body-backdrop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--ou-text-primary);
+}
+
+.ou-confirm-card .ou-confirm-memory-body-input {
+  position: relative;
+  width: 100%;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  color: transparent;
+  caret-color: var(--ou-text-primary);
+  outline: none;
+  overflow: hidden;
+  resize: none;
+}
+
+.ou-confirm-card .ou-confirm-memory-body-input:focus-visible {
+  box-shadow: none;
+}
+
+.ou-confirm-card .ou-confirm-memory-body-input::placeholder {
+  color: var(--ou-text-placeholder);
+}
+
+.ou-confirm-card .ou-confirm-memory-body-input:placeholder-shown {
+  color: var(--ou-text-primary);
+}
+
+.ou-confirm-memory-mark {
+  border-radius: var(--ou-radius-1);
+  background: var(--ou-highlight-code);
+  color: inherit;
+  padding: 0;
+}
+
+.ou-confirm-memory-quote {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ou-space-1);
+  color: var(--ou-text-tertiary);
+  font-size: var(--ou-type-xs);
+  line-height: var(--ou-line-body);
+  overflow-wrap: anywhere;
+}
+
+.ou-confirm-memory-quote svg {
+  flex: none;
+  margin-top: 0.15em;
+}
+
+.ou-confirm-memory-readonly {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ou-space-2);
+}
+
+.ou-confirm-memory-kicker {
+  color: var(--ou-text-tertiary);
+  font-size: var(--ou-type-xs);
+}
+
+.ou-confirm-memory-title {
+  color: var(--ou-text-primary);
+  font-size: var(--ou-type-sm);
+  font-weight: 600;
+  line-height: var(--ou-line-body);
+  overflow-wrap: anywhere;
+}
+
+.ou-confirm-memory-copy {
+  color: var(--ou-text-primary);
+  font-size: var(--ou-type-sm);
+  line-height: var(--ou-line-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ── Main-resume diff card ── */
+
+.ou-confirm-main-resume-title {
+  color: var(--ou-text-primary);
+  font-size: var(--ou-type-sm);
+  font-weight: 600;
+  line-height: var(--ou-line-body);
+}
+
+.ou-confirm-main-resume-reason {
+  color: var(--ou-text-secondary);
+  font-size: var(--ou-type-xs);
+  line-height: var(--ou-line-body);
+  overflow-wrap: anywhere;
+}
+
+.ou-confirm-main-resume-count {
+  color: var(--ou-text-tertiary);
+  font-size: var(--ou-type-xs);
+  line-height: var(--ou-line-body);
+}
+
+.ou-confirm-main-resume-diff {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ou-space-1);
+  font-size: var(--ou-type-xs);
+  line-height: var(--ou-line-body);
+}
+
+.ou-confirm-main-resume-diff > li {
+  border-radius: var(--ou-radius-1);
+  padding: 0.125rem var(--ou-space-2);
+  overflow-wrap: anywhere;
+}
+
+.ou-confirm-main-resume-diff > li[data-kind="remove"] {
+  background: var(--ou-tone-red-bg);
+  color: var(--ou-tone-red-text);
+}
+
+.ou-confirm-main-resume-diff > li[data-kind="add"] {
+  background: var(--ou-tone-green-bg);
+  color: var(--ou-tone-green-text);
+}
+
+.ou-confirm-main-resume-diff > li[data-kind="plain"] {
+  color: var(--ou-text-secondary);
+}
+
+@container (max-width: 22.5rem) {
+  .ou-confirm-email-field {
+    grid-template-columns: 3.5rem minmax(0, 1fr);
+  }
+
+  .ou-confirm-email-field > .ou-confirm-email-cc {
+    grid-column: 2;
+    justify-self: start;
+  }
+}

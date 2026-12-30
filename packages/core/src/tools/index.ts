@@ -42,7 +42,7 @@ import { discoverPublicOpportunities } from "../agent/discovery-jobs";
 import { ingestJobEmails, syncConnectedMailbox, type RawInboxEmail } from "../agent/inbox-sync";
 import { buildInterviewPrepPlan, debriefInterviewAndEvolve } from "../agent/interview-evolution";
 import { materializeGroundedResumeDoc, runGroundedResumeWorkflow, runRoleIntelligence } from "../agent/role-intelligence";
-import { formatAcquisitionSummary, validateAcquisitionInput } from "../agent/job-acquisition";
+import { formatAcquisitionSummary, sourceDefinition, sourceLabel, validateAcquisitionInput } from "../agent/job-acquisition";
 import { listDistilledSkills, upsertPersonalSpecialty } from "../agent/rsi";
 import { deleteCareerSchedule, listCareerSchedules, runCareerScheduleNow, toggleCareerSchedule, upsertCareerSchedule } from "../agent/schedules";
 import { exportSkillMarkdown, loadAllSkills, skillCatalog } from "../agent/skills";
@@ -78,7 +78,7 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
   },
   {
     name: "mail",
-    description: "用户自己的邮箱（只在桌面版，设置 › 邮箱 用授权码连上 QQ / 163 / Gmail 等）。action=list：收件箱最近 days 天（最多 90；或上次返回的 cursor 之后 / before_uid 之前）的邮件，返回 id、Message-ID、发件人、主题、时间、摘要、附件名，query 按发件人 / 主题 / 摘要筛；时间同时给 date（ISO UTC）和 date_local / date_label（已按用户时区换算，带星期）。action=read：读一封（id），按 body_policy（smart / full / compact）返回正文、最新正文、引用预览、结构化链接、日历邀请和附件元信息；不再硬截 6000 字。时间一律用 date_local / date_label，不要自己换算时区或推断星期。action=draft：把邮件存进邮箱的草稿箱（不发送），doc_id 是 draft_email 写好的 email 文档，或者直接给 to / subject / body（可挂 job_id），resume_id 附简历 PDF，files 附本机文件；action=send：发出一份 email 文档（doc_id）——只有用户本人在界面上点「确认发送」才真的发，Agent 调用只会返回 status=needs_confirmation，什么都不发。list / read 只读。",
+    description: "用户自己的邮箱（只在桌面版，设置 › 邮箱 用授权码连上 QQ / 163 / Gmail 等）。action=list：收件箱最近 days 天（最多 90；或上次返回的 cursor 之后 / before_uid 之前）的邮件，返回 id、Message-ID、发件人、主题、时间、摘要、附件名，query 按发件人 / 主题 / 摘要筛；时间同时给 date（ISO UTC）和 date_local / date_label（已按用户时区换算，带星期）。action=read：读一封（id），按 body_policy（smart / full / compact）返回正文、最新正文、引用预览、结构化链接、日历邀请和附件元信息；不再硬截 6000 字。时间一律用 date_local / date_label，不要自己换算时区或推断星期。action=draft：把邮件存进邮箱的草稿箱（不发送），doc_id 是 draft_email 写好的 email 文档，或者直接给 to / subject / body（可挂 job_id），resume_id 附简历 PDF，files 附本机文件；action=send：发出一份 email 文档（doc_id，可同时带最新 to / cc / bcc / subject / body，发送前原子保存）——只有用户本人在界面上点「确认发送」才真的发，Agent 调用只会返回 status=needs_confirmation，什么都不发。list / read 只读。",
     inputSchema: {
       additionalProperties: false,
       properties: {
@@ -92,10 +92,11 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
         body_policy: { default: "smart", description: "read：正文预算 smart（默认，长文分段）/ full（最多 24000 字）/ compact（3500 字）", enum: ["smart", "full", "compact"], title: "Body Policy", type: "string" },
         include_quoted: { default: false, description: "read：是否附带最近 1 封历史引用", title: "Include Quoted", type: "boolean" },
         doc_id: { anyOf: [{ type: "integer" }, { type: "null" }], default: null, description: "draft / send：email 文档 id", title: "Doc Id" },
-        to: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "draft：收件人，多个用逗号分开", title: "To" },
-        cc: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "draft：抄送，多个用逗号分开", title: "Cc" },
-        subject: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "draft：标题", title: "Subject" },
-        body: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "draft：正文（纯文本）", title: "Body" },
+        to: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "draft / send：收件人，多个用逗号分开（send 会先原子保存再发）", title: "To" },
+        cc: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "draft / send：抄送，多个用逗号分开", title: "Cc" },
+        bcc: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "draft / send：密送，多个用逗号分开", title: "Bcc" },
+        subject: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "draft / send：标题", title: "Subject" },
+        body: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "draft / send：正文（纯文本）", title: "Body" },
         job_id: { anyOf: [{ type: "integer" }, { type: "null" }], default: null, description: "draft：新邮件挂到哪个岗位", title: "Job Id" },
         resume_id: { anyOf: [{ type: "integer" }, { type: "null" }], default: null, description: "draft：附哪份简历（导出 PDF）", title: "Resume Id" },
         files: { anyOf: [{ items: { type: "string" }, type: "array" }, { type: "null" }], default: null, description: "draft：附本机文件的绝对路径", title: "Files" },
@@ -436,6 +437,8 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
         apply_to_profile: { anyOf: [{ type: "boolean" }, { type: "null" }], default: null, description: "kind=photo 时是否同步写入 profile.photo（默认 true）", title: "Apply To Profile" },
         doc_id: { anyOf: [{ type: "integer" }, { type: "null" }], default: null, description: "可选：顺带绑定到指定简历 doc id", title: "Doc Id" },
         allow_original_edit: { default: false, description: "是否允许直接修改原版母简历（默认 false，自动克隆副本保护原版）", title: "Allow Original Edit", type: "boolean" },
+        force_clone: { default: false, description: "内部：无论保护锁判断如何都新建副本（确认卡另存分流使用）", title: "Force Clone", type: "boolean", "x-internal": true },
+        skip_profile_photo: { default: false, description: "内部：只把证件照绑定到当前简历，不改全局档案照片", title: "Skip Profile Photo", type: "boolean", "x-internal": true },
         clone_title: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "自动克隆副本时的标题", title: "Clone Title" },
       },
       title: "ImportMediaAssetIn",
@@ -461,6 +464,8 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
         template: { anyOf: [{ enum: ["classic", "notion", "clear", "kami", "compact"], type: "string" }, { type: "null" }], default: null, description: "简历模板：classic / notion / clear / kami / compact", title: "Template" },
         link_style: { anyOf: [{ enum: ["pill", "underline", "plain"], type: "string" }, { type: "null" }], default: null, description: "链接封装样式：pill（扁平 Tag）/ underline / plain", title: "Link Style" },
         allow_original_edit: { default: false, description: "是否允许直接修改原版母简历（默认 false，自动克隆副本）", title: "Allow Original Edit", type: "boolean" },
+        force_clone: { default: false, description: "内部：无论保护锁判断如何都新建副本（确认卡另存分流使用）", title: "Force Clone", type: "boolean", "x-internal": true },
+        skip_profile_photo: { default: false, description: "内部：只把证件照绑定到当前简历，不改全局档案照片", title: "Skip Profile Photo", type: "boolean", "x-internal": true },
         clone_title: { anyOf: [{ type: "string" }, { type: "null" }], default: null, description: "自动克隆副本时的标题", title: "Clone Title" },
       },
       required: ["doc_id"],
@@ -571,7 +576,7 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
   },
   {
     name: "run_job_acquisition",
-    description: "向后台队列提交一次多来源岗位采集（最多 14 个来源）；立即返回 queued + task_id，不阻塞对话，不伪造已入库结果。登录态风控站默认关闭，未开启/未同意时挂起等待用户操作。",
+    description: "向后台队列提交一次多来源岗位采集（最多 14 个来源）；立即返回 queued + task_id，不阻塞对话，不伪造已入库结果。显式指定的来源若未开启或未同意登录态风险条款，会直接拒绝且不入队；自动选源仍可能挂起等待用户操作。",
     inputSchema: {
       additionalProperties: false,
       properties: {
@@ -886,6 +891,22 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
     if (!d.jobAcquisition) throw new CoreError("当前运行环境不支持后台采集；请在桌面伴侣中使用。", "unsupported");
     let input = validateAcquisitionInput(a);
     if (!d.conversationId) throw new CoreError("后台采集必须在 Agent 会话中发起。", "invalid");
+    if (input.source_ids.length) {
+      const available = new Map(d.jobAcquisition.sources().map((source) => [source.id, source]));
+      const loginIds = input.source_ids.filter((id) => sourceDefinition(id)?.requires_login);
+      for (const id of input.source_ids) {
+        const source = available.get(id);
+        if (!source?.enabled) {
+          throw new CoreError(`${sourceLabel(id)}当前未开启；请先在 设置 → 岗位来源 中开启后再采集。`, "not_configured");
+        }
+      }
+      if (loginIds.length) {
+        const consented = d.jobAcquisition.consent ? await d.jobAcquisition.consent() : false;
+        if (!consented) {
+          throw new CoreError(`采集 ${loginIds.map(sourceLabel).join("、")} 需要先到 设置 → 登录态采集 阅读风险说明并同意；不会绕过验证或反爬。`, "forbidden");
+        }
+      }
+    }
     if (!input.source_ids.length) {
       if (!d.jobAcquisition.route) throw new CoreError("当前运行环境不支持自动选源；请显式传 source_ids。", "unsupported");
       const routed = await d.jobAcquisition.route({

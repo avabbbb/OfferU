@@ -581,7 +581,7 @@ export const TOOL_SPECS: ToolSpec[] = [
   },
   {
     "name": "add_job",
-    "description": "用户贴来岗位链接或 JD 文本时用（贴的是文字、又知道出处时把出处链接传 source_url）：抓链接正文、拆出公司 / 岗位 / 城市 / JD，截止日期另存成 deadline 事项，返回岗位和 change_ids（可撤销）。页面要登录或靠 JS 渲染时报错不存，让用户用插件「存为岗位」或贴 JD。会调模型。存完接着用 evaluate_jobs 评估这个岗位。",
+    "description": "用户贴来岗位链接或 JD 文本时用（贴的是文字、又知道出处时把出处链接传 source_url）：抓链接正文、拆出公司 / 岗位 / 城市 / JD，截止日期另存成 deadline 事项，返回岗位和 change_ids（可撤销）。重复链接保留原岗位信息和 JD，不覆盖也不重评。页面要登录或靠 JS 渲染时报错不存，让用户用插件「存为岗位」或贴 JD。会调模型。只有新存入（existed=false）才接着用 evaluate_jobs 评估这个岗位。",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

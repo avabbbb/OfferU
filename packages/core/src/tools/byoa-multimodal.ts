@@ -16,6 +16,7 @@ import {
 } from "../agent/run-state";
 import { getRecord, saveRecord } from "../operations";
 import { isSchoolLogoFile, searchSchoolLogos } from "../resume/logos";
+import { isOriginalMasterResume } from "../resume/master";
 import { resumeOf } from "../resume/model";
 import { guessMime, resumeDocHtml, safeStem, type FileSource, type FileStore } from "../resume/render";
 import { baseName, checkStyle, resolveStyle } from "../resume/style";
@@ -98,14 +99,6 @@ function normalizeAssetFileName(requested: string | null | undefined, kind: stri
     return `${stem}.${ext}`;
   }
   return `byoa-${kind}-${randomHex(8)}.${ext}`;
-}
-
-function isLockedOriginalMasterResume(doc: Json): boolean {
-  if (doc.kind !== "resume") return false;
-  if (doc.job_id !== null && doc.job_id !== undefined) return false;
-  if (typeof doc.source_resume_id === "number" && doc.source_resume_id > 0) return false;
-  if (doc.origin === "tailored_copy") return false;
-  return true;
 }
 
 function parseDataUrlOrBase64(input: string): { bytes: Uint8Array; declaredMime: string | null } {
@@ -219,8 +212,9 @@ export async function importMediaAsset(deps: ToolDeps, args: Json): Promise<Reco
   );
   await deps.files.write(fileName, bytes);
 
+  const forceClone = args.force_clone === true;
   let profileChangeId: number | null = null;
-  if (kind === "photo" && args.apply_to_profile !== false) {
+  if (kind === "photo" && args.apply_to_profile !== false && !forceClone) {
     const existingProfile = await deps.store.first("profile");
     const saved = await saveRecord(
       deps.store,
@@ -231,11 +225,14 @@ export async function importMediaAsset(deps: ToolDeps, args: Json): Promise<Reco
   }
 
   let resumeBinding: Record<string, unknown> | null = null;
-  if (typeof args.doc_id === "number" && Number.isInteger(args.doc_id) && args.doc_id > 0) {
+  const bindDocId = Number(args.doc_id);
+  if (Number.isInteger(bindDocId) && bindDocId > 0) {
     const bindArgs: Json = {
-      doc_id: args.doc_id,
+      doc_id: bindDocId,
       allow_original_edit: args.allow_original_edit === true,
       ...(typeof args.clone_title === "string" ? { clone_title: args.clone_title } : {}),
+      ...(forceClone ? { force_clone: true } : {}),
+      ...(args.apply_to_profile === false ? { skip_profile_photo: true } : {}),
     };
     if (kind === "photo") {
       bindArgs.photo = true;
@@ -276,6 +273,11 @@ export async function setResumeMedia(deps: ToolDeps, args: Json): Promise<Record
   if (!existing) throw new CoreError(`doc #${docId} 不存在`, "not_found");
   if (existing.kind !== "resume") throw new CoreError(`doc #${docId} 不是简历文档（kind=${String(existing.kind)}）`, "invalid");
 
+  const allowOriginalEdit = args.allow_original_edit === true;
+  const forceClone = args.force_clone === true;
+  const skipProfilePhoto = args.skip_profile_photo === true;
+  const shouldClone = forceClone || (!allowOriginalEdit && isOriginalMasterResume(existing));
+
   let profileChangeId: number | null = null;
   const photoFile = typeof args.photo_file === "string" ? baseName(args.photo_file.trim()) : "";
   if (photoFile) {
@@ -283,13 +285,15 @@ export async function setResumeMedia(deps: ToolDeps, args: Json): Promise<Record
       const check = await deps.files.read(photoFile);
       if (!check) throw new CoreError(`未找到已上传照片文件「${photoFile}」，请先用 import_media_asset 导入`, "not_found");
     }
-    const existingProfile = await deps.store.first("profile");
-    const savedProfile = await saveRecord(
-      deps.store,
-      { type: "profile", ...(existingProfile ? { id: existingProfile.id } : {}), data: { photo: photoFile } },
-      deps.ctx,
-    );
-    profileChangeId = savedProfile.change_id;
+    if (!shouldClone && !skipProfilePhoto) {
+      const existingProfile = await deps.store.first("profile");
+      const savedProfile = await saveRecord(
+        deps.store,
+        { type: "profile", ...(existingProfile ? { id: existingProfile.id } : {}), data: { photo: photoFile } },
+        deps.ctx,
+      );
+      profileChangeId = savedProfile.change_id;
+    }
   }
 
   let resolvedLogoFile: string | null | undefined = undefined;
@@ -330,6 +334,10 @@ export async function setResumeMedia(deps: ToolDeps, args: Json): Promise<Record
     : {};
   if (typeof args.photo === "boolean") currentStyle.photo = args.photo;
   else if (photoFile) currentStyle.photo = true;
+  if (photoFile) {
+    if (shouldClone || skipProfilePhoto) currentStyle.photoFile = photoFile;
+    else delete currentStyle.photoFile;
+  }
   if (resolvedLogoFile !== undefined) currentStyle.logo = resolvedLogoFile;
   if (typeof args.logo_position === "string" && args.logo_position) currentStyle.logoPosition = args.logo_position;
   if (typeof args.logo_height === "number") currentStyle.logoHeight = args.logo_height;
@@ -339,9 +347,6 @@ export async function setResumeMedia(deps: ToolDeps, args: Json): Promise<Record
   if (typeof args.link_style === "string" && args.link_style) currentStyle.linkStyle = args.link_style;
 
   checkStyle(currentStyle);
-
-  const allowOriginalEdit = args.allow_original_edit === true;
-  const shouldClone = !allowOriginalEdit && isLockedOriginalMasterResume(existing);
 
   if (shouldClone) {
     const baseTitle = typeof existing.title === "string" && existing.title.trim() ? existing.title.trim() : `简历 #${docId}`;

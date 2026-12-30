@@ -18,6 +18,7 @@ const request = (overrides: Partial<ComposeRequest> = {}): ComposeRequest => ({
   provider: "gmail",
   to: "hr@example.com",
   cc: [],
+  bcc: [],
   subject: "应聘-前端开发实习-张三",
   body: "您好：\n\n我是张三，想应聘贵司「前端开发实习」岗位，简历见附件。\n\n张三",
   attachment: null,
@@ -45,12 +46,13 @@ beforeEach(() => {
 describe("Gmail adapter", () => {
   const gmail = adapterFor("gmail");
 
-  it("opens the full-page compose with to / cc / subject / body in the URL", () => {
-    const url = new URL(gmail.composeUrl(request({ cc: ["a@x.com", "b@x.com"] })));
+  it("opens the full-page compose with to / cc / bcc / subject / body in the URL", () => {
+    const url = new URL(gmail.composeUrl(request({ cc: ["a@x.com", "b@x.com"], bcc: ["secret@x.com"] })));
     expect(url.origin + url.pathname).toBe("https://mail.google.com/mail/");
     expect(url.searchParams.get("view")).toBe("cm");
     expect(url.searchParams.get("to")).toBe("hr@example.com");
     expect(url.searchParams.get("cc")).toBe("a@x.com,b@x.com");
+    expect(url.searchParams.get("bcc")).toBe("secret@x.com");
     expect(url.searchParams.get("su")).toBe("应聘-前端开发实习-张三");
     expect(url.searchParams.get("body")).toContain("简历见附件");
   });
@@ -99,14 +101,15 @@ describe("Gmail adapter", () => {
 describe("QQ mail adapter", () => {
   const qq = adapterFor("qq");
 
-  it("finds fields by their row labels and fills them, cc included", () => {
+  it("finds fields by their row labels and fills them, cc and bcc included", () => {
     const doc = load("qq-compose");
     const send = guardSend(doc);
     const fields = qq.findCompose(doc)!;
-    const report = fillCompose(fields, request({ provider: "qq", cc: ["lead@example.com"] }), pdf(), fakeList);
+    const report = fillCompose(fields, request({ provider: "qq", cc: ["lead@example.com"], bcc: ["secret@example.com"] }), pdf(), fakeList);
     expect(report.ok).toBe(true);
     expect((doc.querySelector(".compose_receiver input") as HTMLInputElement).value).toBe("hr@example.com");
     expect((doc.querySelector('input[aria-label="抄送人"]') as HTMLInputElement).value).toBe("lead@example.com");
+    expect((doc.querySelector('input[aria-label="密送人"]') as HTMLInputElement).value).toBe("secret@example.com");
     expect((doc.querySelector(".compose_subject input") as HTMLInputElement).value).toBe("应聘-前端开发实习-张三");
     expect(doc.querySelector(".xmail-editor-body")!.textContent).toContain("我是张三");
     expect((doc.querySelector(".compose_attach input") as HTMLInputElement).files?.[0]?.name).toBe("张三-前端开发实习.pdf");
@@ -150,9 +153,10 @@ describe("163 mail adapter", () => {
     const send = guardSend(doc);
     const fields = netease.findCompose(doc)!;
     expect(fields.body).toBe(frame.contentDocument!.body);
-    const report = fillCompose(fields, request({ provider: "163" }), pdf(), fakeList);
+    const report = fillCompose(fields, request({ provider: "163", bcc: ["secret@example.com"] }), pdf(), fakeList);
     expect(report.ok).toBe(true);
     expect((doc.querySelector(".nui-editableAddr-ipt") as HTMLInputElement).value).toBe("hr@example.com");
+    expect((doc.querySelector('div[aria-label="密送人地址输入框"] input') as HTMLInputElement).value).toBe("secret@example.com");
     expect((doc.querySelector('input[id$="_subjectInput"]') as HTMLInputElement).value).toBe("应聘-前端开发实习-张三");
     expect(frame.contentDocument!.body.textContent).toContain("简历见附件");
     expect((doc.querySelector('input[name="attachments"]') as HTMLInputElement).files?.[0]?.name).toBe("张三-前端开发实习.pdf");

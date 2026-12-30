@@ -65,13 +65,14 @@ async function emailDoc(deps: ToolDeps, id: unknown): Promise<StoredRecord> {
 export function outgoingOf(doc: Json): OutgoingMail {
   const to = addresses(doc.to);
   const cc = addresses(doc.cc);
-  const bad = [...to, ...cc].filter((item) => !EMAIL.test(bareAddress(item)));
+  const bcc = addresses(doc.bcc);
+  const bad = [...to, ...cc, ...bcc].filter((item) => !EMAIL.test(bareAddress(item)));
   if (!to.length) throw new CoreError("草稿没有收件人：先补上 to");
   if (bad.length) throw new CoreError(`收件人地址不对：${bad.join("、")}`);
   const subject = str(doc.subject);
   if (!subject) throw new CoreError("草稿没有标题：先补上 subject");
   const files = [doc.attachment, ...(Array.isArray(doc.files) ? doc.files : [])].filter((item): item is string => typeof item === "string" && Boolean(item));
-  return { to, cc, subject, text: String(doc.body ?? ""), attachments: [...new Set(files)].map((path) => ({ path })) };
+  return { to, cc, bcc, subject, text: String(doc.body ?? ""), attachments: [...new Set(files)].map((path) => ({ path })) };
 }
 
 const draftRef = (doc: Json): MailDraftRef | null => {
@@ -171,15 +172,17 @@ async function draft(deps: ToolDeps, args: Record<string, unknown>): Promise<Jso
   const patch: Json = {};
   if (args.doc_id !== undefined && args.doc_id !== null) {
     existing = await emailDoc(deps, args.doc_id);
+    if (existing.sent_at) throw new CoreError("这封邮件已经发过了；要再写请先重新起草（draft_email），不要用草稿接口改回未发送。", "conflict");
     for (const key of ["to", "subject", "body"] as const) if (typeof args[key] === "string") patch[key] = args[key];
     if (args.cc !== undefined && args.cc !== null) patch.cc = addresses(args.cc);
+    if (args.bcc !== undefined && args.bcc !== null) patch.bcc = addresses(args.bcc);
   } else {
     const jobId = typeof args.job_id === "number" ? args.job_id : null;
     const job = jobId ? await deps.store.get("job", jobId) : null;
     if (jobId && !job) throw new CoreError(`岗位 #${jobId} 不存在`, "not_found");
     Object.assign(patch, {
       kind: "email", job_id: jobId, title: job ? `投递邮件 · ${label(job)}` : `邮件 · ${str(args.subject) || "未命名"}`,
-      to: str(args.to), cc: addresses(args.cc), subject: str(args.subject), body: String(args.body ?? ""),
+      to: str(args.to), cc: addresses(args.cc), bcc: addresses(args.bcc), subject: str(args.subject), body: String(args.body ?? ""),
     });
   }
   if (typeof args.resume_id === "number") {
@@ -195,7 +198,7 @@ async function draft(deps: ToolDeps, args: Record<string, unknown>): Promise<Jso
   const saved = await saveRecord(deps.store, {
     type: "doc",
     id: existing?.id,
-    data: { ...patch, draft: ref, drafted_at: deps.ctx.now, sent_at: null },
+    data: { ...patch, draft: ref, drafted_at: deps.ctx.now, sent_at: null, cancelled_at: null },
   }, deps.ctx);
   return {
     doc_id: saved.record.id,
@@ -205,40 +208,80 @@ async function draft(deps: ToolDeps, args: Record<string, unknown>): Promise<Jso
     draft: ref,
     to: message.to,
     cc: message.cc,
+    bcc: message.bcc,
     subject: message.subject,
     attachments: message.attachments.map((item) => fileName(item.path)),
     next: "草稿已存进邮箱草稿箱，没有发出。要发：请用户在岗位详情「投递邮件」卡片上核对后点「确认发送」（或调 mail(action=send, doc_id)，它会等用户确认）",
   };
 }
 
+/** In-process single flight per email doc: a double click never sends twice. */
+const sendingDocIds = new Set<number>();
+
+/** The latest editable fields the confirmation card sent with 「确认发送」, validated before the SMTP window. */
+function sendPatch(args: Record<string, unknown>): Json {
+  const patch: Json = {};
+  if (args.to !== undefined && args.to !== null) patch.to = addresses(args.to).join(", ");
+  if (args.cc !== undefined && args.cc !== null) patch.cc = addresses(args.cc);
+  if (args.bcc !== undefined && args.bcc !== null) patch.bcc = addresses(args.bcc);
+  if (typeof args.subject === "string") patch.subject = args.subject;
+  if (typeof args.body === "string") patch.body = args.body;
+  return patch;
+}
+
 /** The send gate: only the user sends. Anyone else gets needs_confirmation and nothing is sent or written. */
 async function send(deps: ToolDeps, args: Record<string, unknown>): Promise<Json> {
   const mail = client(deps);
-  const doc = await emailDoc(deps, args.doc_id);
-  const message = outgoingOf(doc);
-  const summary = { doc_id: doc.id, job_id: doc.job_id ?? null, account: mail.address, to: message.to, cc: message.cc, subject: message.subject, attachments: message.attachments.map((item) => fileName(item.path)) };
-  if (deps.ctx.actor !== USER_ACTOR) return { status: "needs_confirmation", sent: false, ...summary, message: MAIL_CONFIRM };
-  if (doc.sent_at) throw new CoreError(`这封邮件 ${String(doc.sent_at).slice(0, 16).replace("T", " ")} 已经发过了；要再发先重写草稿`, "conflict");
-  const result = await mail.send(message, draftRef(doc));
-  const saved = await saveRecord(deps.store, {
-    type: "doc", id: doc.id, data: { sent_at: deps.ctx.now, message_id: result.message_id, draft: null },
-  }, deps.ctx);
-  // 发出去了：还在「想投」的岗位推进到「已投递」（投递日自动记今天），一条改动可撤销。
-  const job = typeof doc.job_id === "number" ? await deps.store.get("job", doc.job_id) : null;
-  const moved = job && job.status === "saved"
-    ? await saveRecord(deps.store, { type: "job", id: job.id, data: { status: "applied" } }, deps.ctx)
-    : null;
-  return {
-    status: "sent",
-    sent: true,
-    ...summary,
-    message_id: result.message_id,
-    accepted: result.accepted,
-    rejected: result.rejected,
-    draft_removed: result.draft_removed,
-    change_ids: [saved.change_id, moved?.change_id].filter((item) => item != null),
-    job_status: moved ? "applied" : job?.status ?? null,
-  };
+  const patch = sendPatch(args);
+  let doc = await emailDoc(deps, args.doc_id);
+  if (Object.keys(patch).length) doc = { ...doc, ...patch };
+  const preview = outgoingOf(doc);
+  const summaryOf = (message: OutgoingMail, source: Json) => ({
+    doc_id: source.id,
+    job_id: source.job_id ?? null,
+    account: mail.address,
+    to: message.to,
+    cc: message.cc,
+    bcc: message.bcc,
+    subject: message.subject,
+    attachments: message.attachments.map((item) => fileName(item.path)),
+  });
+  if (deps.ctx.actor !== USER_ACTOR) return { status: "needs_confirmation", sent: false, ...summaryOf(preview, doc), message: MAIL_CONFIRM };
+  if (sendingDocIds.has(doc.id)) throw new CoreError("这封邮件正在发送中，不要重复点。", "conflict");
+  sendingDocIds.add(doc.id);
+  try {
+    // Re-read under the single-flight lock so a cancel / edit that landed meanwhile is honoured.
+    const current = await emailDoc(deps, args.doc_id);
+    if (current.sent_at) throw new CoreError(`这封邮件 ${String(current.sent_at).slice(0, 16).replace("T", " ")} 已经发过了；要再发先重写草稿`, "conflict");
+    if (current.cancelled_at) throw new CoreError("这封草稿已取消，不能再发送；要发请重新起草。", "conflict");
+    const finalDoc = Object.keys(patch).length ? { ...current, ...patch } : current;
+    const message = outgoingOf(finalDoc);
+    if (Object.keys(patch).length) {
+      await saveRecord(deps.store, { type: "doc", id: current.id, data: patch }, deps.ctx);
+    }
+    const result = await mail.send(message, draftRef(current));
+    const saved = await saveRecord(deps.store, {
+      type: "doc", id: current.id, data: { sent_at: deps.ctx.now, message_id: result.message_id, draft: null },
+    }, deps.ctx);
+    // 发出去了：还在「想投」的岗位推进到「已投递」（投递日自动记今天），一条改动可撤销。
+    const job = typeof current.job_id === "number" ? await deps.store.get("job", current.job_id) : null;
+    const moved = job && job.status === "saved"
+      ? await saveRecord(deps.store, { type: "job", id: job.id, data: { status: "applied" } }, deps.ctx)
+      : null;
+    return {
+      status: "sent",
+      sent: true,
+      ...summaryOf(message, current),
+      message_id: result.message_id,
+      accepted: result.accepted,
+      rejected: result.rejected,
+      draft_removed: result.draft_removed,
+      change_ids: [saved.change_id, moved?.change_id].filter((item) => item != null),
+      job_status: moved ? "applied" : job?.status ?? null,
+    };
+  } finally {
+    sendingDocIds.delete(doc.id);
+  }
 }
 
 export async function mailTool(args: Record<string, unknown>, deps: ToolDeps): Promise<Json> {

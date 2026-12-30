@@ -19,6 +19,7 @@ import { TemplateTab } from "@/components/resume/TemplateTab";
 import { VersionList } from "@/components/resume/VersionList";
 import { Disclosure, Reveal, SPRING } from "@/app/interview/kit";
 import { ActivePill, Button, Dialog } from "@/components/ui";
+import { isOriginalMasterResume } from "@offeru/core";
 import { type Doc, type Job, type Memory, type Profile, tool, useTool, write } from "@/lib/core";
 import { resumeFromProfile } from "@/lib/resumeDraft";
 import { emptyResume, locatePath, normalizeResume, type Resume } from "@/lib/resumeModel";
@@ -67,7 +68,7 @@ function Editor({ doc, docs, jobs, photo, onCopy, onCreate }: {
   const router = useRouter();
   const preview = useRef<PreviewHandle>(null);
   const shell = useFillViewport();
-  const isOriginalMaster = !doc.job_id;
+  const isOriginalMaster = isOriginalMasterResume(doc);
   const [originalLocked, setOriginalLocked] = useState<boolean>(
     () => isOriginalMaster && !UNLOCKED_SESSION_DOCS.has(doc.id),
   );

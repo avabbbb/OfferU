@@ -2,12 +2,14 @@
 // No node:*, React, or DOM imports: runs identically in Node companion and browser local-web.
 
 import { DOC_KIND, EVENT_KIND, JOB_ORDER, JOB_STATUS, MEMORY_KIND, TYPE_LABEL, isRecordType, label } from "../labels";
+import { baseName, resolveStyle } from "../resume/style";
+import { isOriginalMasterResume } from "../resume/master";
 import type { CoreStore, DocKind, EventKind, JobStatus, MemoryKind, RecordType, StoredRecord } from "../types";
 import type { PermissionMode } from "./permission-mode";
 import { normalizeArgs, type JsonSchema } from "../tools/schema";
 import { TOOL_SPECS } from "../tools/specs";
 
-export type HighRiskRule = "delete" | "job_status" | "main_resume" | "undo";
+export type HighRiskRule = "delete" | "job_status" | "main_resume" | "acquisition" | "undo";
 
 export interface HighRiskClassification {
   highRisk: boolean;
@@ -35,6 +37,35 @@ const DELETE_PREFIX: Record<RecordType, string> = {
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/**
+ * Same id coercion as the tool argument validator (`tools/schema.ts`): integer-looking
+ * strings, including "1.0", are accepted by the schema before the tool runs. Classification
+ * must agree, otherwise a decimal-suffixed id skips the approval card. Ids are deliberately
+ * stricter than the raw schema (positive and safe) because store ids are autoincrement.
+ */
+const NUMERIC_ID = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
+
+/** Same numeric-string coercion as `tools/schema.ts` for number fields (photo_width / logo_height). */
+const numberLike = (value: unknown): number | null => {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!NUMERIC_ID.test(trimmed)) return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+};
+const normalizeId = (value: unknown): number | null => {
+  if (typeof value === "number") return Number.isSafeInteger(value) && value > 0 ? value : null;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!NUMERIC_ID.test(trimmed)) return null;
+    const parsed = Number(trimmed);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  }
+  return null;
+};
 const hasNumericId = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
@@ -76,12 +107,13 @@ function formatJobStatusWithCode(status: unknown): string {
 }
 
 function isMasterResume(record: StoredRecord | null): record is StoredRecord {
-  return Boolean(record && record.kind === "resume" && (record.job_id === null || record.job_id === undefined));
+  return isOriginalMasterResume(record);
 }
 
 async function lookupTarget(store: CoreStore, type: unknown, id: unknown): Promise<StoredRecord | null> {
   if (!isRecordType(type)) return null;
-  if (hasNumericId(id)) return store.get(type, id);
+  const recordId = normalizeId(id);
+  if (recordId !== null) return store.get(type, recordId);
   if (type === "profile") return store.first("profile");
   return null;
 }
@@ -113,7 +145,20 @@ async function gatedTarget(store: CoreStore, toolName: string, args: Record<stri
     const row = hasNumericId(args.change_id) ? await store.getChange(args.change_id) : null;
     return row ? store.get(row.type, row.record_id) : null;
   }
+  if (toolName === "run_job_acquisition") return null;
   return lookupTarget(store, args.type, args.id);
+}
+
+/**
+ * The record whose version guards an approval. Tools whose first argument is not a record
+ * (`run_job_acquisition`) have no single target and skip the freshness check.
+ */
+export async function lookupTargetForTool(
+  store: CoreStore,
+  toolName: string,
+  rawArgs: Record<string, unknown>,
+): Promise<StoredRecord | null> {
+  return gatedTarget(store, toolName, gateArgs(toolName, rawArgs));
 }
 
 /** saved → applied → test → interview → offer, strictly forward; a job with no status counts as before saved. */
@@ -135,6 +180,9 @@ export function isForwardJobStatus(current: unknown, next: unknown): boolean {
 export function needsApproval(mode: PermissionMode, classified: HighRiskClassification): boolean {
   if (!classified.highRisk) return false;
   if (classified.rule === "job_status") return false;
+  // Launching multi-source acquisition always needs the editable pre-flight card:
+  // it starts external collection and may touch login-gated/risk-controlled sources.
+  if (classified.rule === "acquisition") return mode === "edit" || mode === "full";
   if (mode === "edit") return true;
   // undo can delete a record (undoing a create) or roll one back, so it asks like a delete.
   if (mode === "full") return classified.rule === "delete" || classified.rule === "undo";
@@ -169,9 +217,15 @@ export async function classifyHighRisk(
     return { highRisk: true, rule: "undo", target: await gatedTarget(store, toolName, args) };
   }
 
+  if (toolName === "run_job_acquisition") {
+    return { highRisk: true, rule: "acquisition", target: null };
+  }
+
   if (MEDIA_TOOLS.has(toolName) && args.allow_original_edit === true) {
+    if (toolName === "import_media_asset" && args.kind !== "photo" && args.kind !== "school_logo") return { highRisk: false };
     const target = await gatedTarget(store, toolName, args);
-    return isLockedOriginalResume(target) ? { highRisk: true, rule: "main_resume", target } : { highRisk: false };
+    if (!isLockedOriginalResume(target) || !mediaWouldChange(target, toolName, args)) return { highRisk: false };
+    return { highRisk: true, rule: "main_resume", target };
   }
 
   if (toolName !== "save") {
@@ -179,10 +233,10 @@ export async function classifyHighRisk(
   }
 
   const data = isPlainObject(args.data) ? args.data : {};
-  const id = hasNumericId(args.id) ? args.id : undefined;
+  const id = normalizeId(args.id);
 
   if (args.type === "job") {
-    if (id === undefined || !("status" in data) || data.status === undefined) {
+    if (id === null || !("status" in data) || data.status === undefined) {
       return { highRisk: false };
     }
     const target = await store.get("job", id);
@@ -193,7 +247,7 @@ export async function classifyHighRisk(
   }
 
   if (args.type === "doc") {
-    if (id === undefined) {
+    if (id === null) {
       return { highRisk: false };
     }
     const target = await store.get("doc", id);
@@ -204,6 +258,20 @@ export async function classifyHighRisk(
   }
 
   return { highRisk: false };
+}
+
+const SCHEDULE_CADENCE: Record<string, string> = {
+  daily: "每天",
+  weekdays: "工作日",
+  weekly: "每周",
+  interval_hours: "按小时",
+};
+
+function formatScheduleCadence(spec: Record<string, unknown>): string {
+  const cadence = String(spec.cadence ?? "daily");
+  const label = SCHEDULE_CADENCE[cadence] ?? cadence;
+  if (cadence === "interval_hours") return `${label} · 每 ${Number(spec.interval_hours) || 6} 小时`;
+  return `${label} · ${String(spec.time_of_day ?? "09:00")}`;
 }
 
 function recordSummaryLines(record: StoredRecord): string[] {
@@ -220,6 +288,13 @@ function recordSummaryLines(record: StoredRecord): string[] {
     if (typeof record.body === "string" && record.body.trim()) lines.push(`内容：${compactText(record.body, 100)}`);
     lines.push(`状态：${record.confirmed === false ? "待确认" : "已确认"}`);
   } else if (record.type === "doc") {
+    if (record.kind === "note" && record.schedule_spec && typeof record.schedule_spec === "object") {
+      const spec = record.schedule_spec as Record<string, unknown>;
+      lines.push(`定时任务：${compactText(record.title ?? spec.instruction, 80)}`);
+      lines.push(`频率：${formatScheduleCadence(spec)}`);
+      lines.push(`状态：${spec.enabled === false ? "已暂停" : "启用"}`);
+      return lines;
+    }
     const kind = DOC_KIND[record.kind as DocKind] ?? (typeof record.kind === "string" ? record.kind : "文档");
     lines.push(`类型：${kind}`);
     if (typeof record.title === "string" && record.title.trim()) lines.push(`标题：${compactText(record.title, 80)}`);
@@ -245,9 +320,30 @@ function recordSummaryLines(record: StoredRecord): string[] {
   return lines;
 }
 
+const ACQUISITION_HIRE: Record<string, string> = { intern: "实习", campus: "校招", experienced: "社招", any: "不限" };
+
+function buildAcquisitionPreview(args: Record<string, unknown>): { action_label: string; preview_lines: string[] } {
+  const query = typeof args.query === "string" && args.query.trim() ? args.query.trim() : "（未填关键词）";
+  const location = typeof args.location === "string" && args.location.trim() ? args.location.trim() : "不限城市";
+  const hire = ACQUISITION_HIRE[String(args.hire_type ?? "any")] ?? "不限";
+  const maxValue = numberLike(args.max_results);
+  const max = maxValue !== null ? Math.trunc(maxValue) : 30;
+  const ids = Array.isArray(args.source_ids) ? args.source_ids.map(String).filter(Boolean) : [];
+  const includesLogin = ids.some((id) => ["boss", "zhilian", "job51", "liepin"].includes(id));
+  return {
+    action_label: `启动多来源岗位采集：${query}`,
+    preview_lines: [
+      `关键词：${query}`,
+      `城市：${location} · 招聘类型：${hire}`,
+      `来源：${ids.length ? ids.join("、") : "自动选源"} · 每个来源最多 ${max} 条`,
+      ...(includesLogin ? ["登录态 / 风控来源：需要已开启并同意风险条款"] : []),
+    ],
+  };
+}
+
 function buildDeletePreview(target: StoredRecord | null | undefined, args: Record<string, unknown>): { action_label: string; preview_lines: string[] } {
   const type = isRecordType(args.type) ? args.type : null;
-  const id = hasNumericId(args.id) ? args.id : null;
+  const id = normalizeId(args.id);
 
   if (!target) {
     const typeText = type ? TYPE_LABEL[type] : String(args.type || "记录");
@@ -258,7 +354,9 @@ function buildDeletePreview(target: StoredRecord | null | undefined, args: Recor
     };
   }
 
-  const prefix = DELETE_PREFIX[target.type];
+  const prefix = target.type === "doc" && target.kind === "note" && target.schedule_spec
+    ? "删除定时任务"
+    : DELETE_PREFIX[target.type];
   if (target.type === "profile") {
     return {
       action_label: prefix,
@@ -294,28 +392,132 @@ function buildJobStatusPreview(target: StoredRecord, data: Record<string, unknow
   return { action_label: actionLabel, preview_lines: lines };
 }
 
-function summarizeResumePatch(key: string, value: unknown): string {
-  if (value === null) return `清空字段 ${key}（传入 null）`;
-  if (key === "body" && typeof value === "string") {
-    const chars = [...value].length;
-    const snippet = compactText(value, 60) || "（空内容）";
-    return `修改字段 body：${snippet}（共 ${chars} 字）`;
+const RESUME_FIELD_LABEL: Record<string, string> = {
+  title: "标题",
+  body: "正文",
+  style: "样式",
+  template: "模板",
+  photo: "证件照",
+  photo_file: "证件照文件",
+  photo_shape: "证件照形状",
+  photo_width: "证件照宽度（mm）",
+  logo: "校徽",
+  school_query: "校徽（按学校匹配）",
+  school_logo_file: "校徽文件",
+  logo_position: "校徽位置",
+  logo_height: "校徽高度（mm）",
+  link_style: "链接样式",
+  kind: "素材类型",
+  file_name: "文件名",
+  url: "图片链接",
+  data_base64: "内嵌图片数据",
+};
+
+const RESUME_STYLE_KEYS: Record<string, string> = {
+  photo: "photo",
+  photo_shape: "photoShape",
+  photo_width: "photoWidth",
+  logo: "logo",
+  logo_position: "logoPosition",
+  logo_height: "logoHeight",
+  template: "template",
+  link_style: "linkStyle",
+};
+
+function mediaWouldChange(target: StoredRecord, toolName: string, args: Record<string, unknown>): boolean {
+  if (toolName === "import_media_asset") return args.kind === "photo" || args.kind === "school_logo";
+  const style = resolveStyle(target.style, target.template);
+  if (typeof args.template === "string" && args.template !== style.template) return true;
+  if (typeof args.photo === "boolean" && args.photo !== style.photo) return true;
+  if (typeof args.photo_file === "string" && args.photo_file.trim()) return true;
+  if (typeof args.photo_shape === "string" && args.photo_shape !== style.photoShape) return true;
+  const photoWidth = numberLike(args.photo_width);
+  if (photoWidth !== null && photoWidth !== style.photoWidth) return true;
+  if (typeof args.logo_position === "string" && args.logo_position !== style.logoPosition) return true;
+  const logoHeight = numberLike(args.logo_height);
+  if (logoHeight !== null && logoHeight !== style.logoHeight) return true;
+  if (typeof args.link_style === "string" && args.link_style !== style.linkStyle) return true;
+  if (typeof args.school_query === "string" && args.school_query.trim()) return true;
+  if (args.logo === null || typeof args.logo === "string") {
+    const next = typeof args.logo === "string" && args.logo.trim() ? baseName(args.logo.trim()) : null;
+    const current = typeof style.logo === "string" && style.logo ? style.logo : null;
+    if (next !== current) return true;
   }
-  if (key === "resume" && isPlainObject(value)) {
-    const sections = Array.isArray(value.sections) ? value.sections.length : null;
-    return sections !== null
-      ? `修改字段 resume（包含 ${sections} 个章节）`
-      : `修改字段 resume：${formatValueSummary(value, 80)}`;
+  return false;
+}
+
+function buildMediaResumePreview(
+  target: StoredRecord,
+  toolName: string,
+  args: Record<string, unknown>,
+  profilePhoto: string | null,
+): { action_label: string; preview_lines: string[] } {
+  const title = typeof target.title === "string" && target.title.trim() ? target.title.trim() : DOC_KIND.resume;
+  const actionLabel = `修改主简历：${title}（#${target.id}）`;
+  const style = resolveStyle(target.style, target.template);
+  const currentPhoto = typeof style.photoFile === "string" && style.photoFile ? style.photoFile : profilePhoto;
+  const show = (value: unknown) => value === undefined || value === null || value === "" ? "未设置" : formatValueSummary(value, 80);
+  const lines: string[] = [];
+  const pair = (label: string, oldValue: unknown, newValue: unknown, force = false) => {
+    const a = oldValue === undefined ? null : oldValue;
+    const b = newValue === undefined ? null : newValue;
+    if (!force && Object.is(a, b)) return;
+    lines.push(`- 旧 ${label}：${show(oldValue)}`, `+ 新 ${label}：${show(newValue)}`);
+  };
+
+  if (toolName === "import_media_asset") {
+    const kind = args.kind;
+    const fileName = typeof args.file_name === "string" ? baseName(args.file_name.trim()) : "";
+    if (kind === "photo") {
+      pair("证件照", currentPhoto, fileName || "（导入的新照片）", true);
+    } else if (kind === "school_logo") {
+      const explicit = typeof args.school_logo_file === "string" && args.school_logo_file.trim() ? baseName(args.school_logo_file.trim()) : "";
+      const nextLogo = explicit
+        || fileName
+        || (typeof args.school_query === "string" && args.school_query.trim() ? `按「${args.school_query.trim()}」从内置库匹配` : "（导入的新校徽）");
+      pair("校徽", style.logo, nextLogo, true);
+    }
+    return { action_label: actionLabel, preview_lines: lines.length ? lines : ["未识别到可绑定的简历变更"] };
   }
-  return `修改字段 ${key}：${formatValueSummary(value, 80)}`;
+
+  if (typeof args.template === "string") pair("模板", style.template, args.template);
+  if (typeof args.photo === "boolean") pair("证件照显示", style.photo ? "显示" : "隐藏", args.photo ? "显示" : "隐藏");
+  if (typeof args.photo_file === "string" && args.photo_file.trim()) pair("证件照", currentPhoto, baseName(args.photo_file.trim()));
+  if (typeof args.photo_shape === "string") pair("证件照形状", style.photoShape ?? "默认", args.photo_shape);
+  const photoWidth = numberLike(args.photo_width);
+  if (photoWidth !== null) pair("证件照宽度（mm）", style.photoWidth ?? "默认", photoWidth);
+  if (typeof args.school_query === "string" && args.school_query.trim()) {
+    pair("校徽", style.logo, `按「${args.school_query.trim()}」从内置库匹配`, true);
+  } else if (args.logo === null || typeof args.logo === "string") {
+    const currentLogo = typeof style.logo === "string" && style.logo ? style.logo : null;
+    const nextLogo = typeof args.logo === "string" && args.logo.trim() ? baseName(args.logo.trim()) : null;
+    if (nextLogo !== null || currentLogo !== null) pair("校徽", currentLogo, nextLogo ?? "（移除校徽）");
+  }
+  if (typeof args.logo_position === "string") pair("校徽位置", style.logoPosition ?? "默认", args.logo_position);
+  const logoHeight = numberLike(args.logo_height);
+  if (logoHeight !== null) pair("校徽高度（mm）", style.logoHeight ?? "默认", logoHeight);
+  if (typeof args.link_style === "string") pair("链接样式", style.linkStyle ?? "默认", args.link_style);
+
+  return { action_label: actionLabel, preview_lines: lines.length ? lines : ["未传入待修改字段（参数为空）"] };
 }
 
 function buildMainResumePreview(target: StoredRecord, data: Record<string, unknown>): { action_label: string; preview_lines: string[] } {
   const title = typeof target.title === "string" && target.title.trim() ? target.title.trim() : DOC_KIND.resume;
-  const actionLabel = `覆盖主简历：${title}（#${target.id}）`;
+  const actionLabel = `修改主简历：${title}（#${target.id}）`;
+  const style = isPlainObject(target.style) ? target.style : {};
+  const show = (value: unknown) => value === undefined ? "未设置" : formatValueSummary(value, 80);
   const lines = Object.entries(data)
     .filter(([, value]) => value !== undefined)
-    .map(([key, value]) => summarizeResumePatch(key, value));
+    .flatMap(([key, value]) => {
+      const styleKey = RESUME_STYLE_KEYS[key];
+      const oldValue = styleKey ? style[styleKey] : target[key];
+      const fieldLabel = RESUME_FIELD_LABEL[key] ?? key;
+      const shown = key === "data_base64" && typeof value === "string" && value.length > 0 ? "（内嵌图片数据）" : show(value);
+      return [
+        `- 旧 ${fieldLabel}：${show(oldValue)}`,
+        `+ 新 ${fieldLabel}：${shown}`,
+      ];
+    });
 
   if (!lines.length) {
     lines.push("未传入待修改字段（data 为空）");
@@ -369,14 +571,21 @@ export async function buildApprovalPreview(
   let target: StoredRecord | null = classified.target ?? null;
   let content: { action_label: string; preview_lines: string[] };
 
-  if (classified.rule === "delete") {
+  if (classified.rule === "acquisition") {
+    content = buildAcquisitionPreview(args);
+  } else if (classified.rule === "delete") {
     content = buildDeletePreview(target, toolName === "career_schedule" ? { type: "doc", id: args.id } : args);
   } else if (classified.rule === "undo") {
     content = await buildUndoPreview(store, args);
   } else if (classified.rule === "job_status" && target) {
     content = buildJobStatusPreview(target, data);
   } else if (classified.rule === "main_resume" && target) {
-    content = buildMainResumePreview(target, data);
+    if (toolName === "set_resume_media" || toolName === "import_media_asset") {
+      const profile = await store.first("profile");
+      content = buildMediaResumePreview(target, toolName, args, typeof profile?.photo === "string" ? profile.photo : null);
+    } else {
+      content = buildMainResumePreview(target, data);
+    }
   } else {
     if (!target && (toolName === "save" || toolName === "get")) {
       target = await lookupTarget(store, args.type, args.id);
