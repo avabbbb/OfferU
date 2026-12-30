@@ -66,6 +66,7 @@ const TOOL_VERBS: Record<string, { running: string; done: string }> = {
   reconcile_memory: { running: "正在核对记忆一致性", done: "已完成记忆核对" },
   delegate_research: { running: "正在并行调研核查", done: "已完成并行调研" },
   request_user_input: { running: "等待你的确认", done: "已发起确认提问" },
+  compact_context: { running: "正在压缩上下文", done: "已压缩上下文" },
   tool_manual: { running: "正在查阅工具说明", done: "已查阅工具说明" },
   skill_read: { running: "正在加载专业技能", done: "已加载专业技能" },
   triage_jobs: { running: "正在执行岗位初筛与聚焦排序", done: "已完成岗位初筛" },

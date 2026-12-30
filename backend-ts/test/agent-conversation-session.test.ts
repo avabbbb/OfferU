@@ -16,6 +16,9 @@ import { exportBundle, importBundle } from "../src/data-bundle";
 import { SqliteCoreStore } from "../src/store";
 import { createAgentSeam, createBlockingToolHandler, createGate, parseSse } from "./helpers/agent-seam";
 
+/** 发给模型的最后一条用户消息末尾会带一行上下文用量提示（2026-12-18 compact_context），比对原文时去掉。 */
+const withoutUsageNote = (content: unknown) => (typeof content === "string" ? content.replace(/\n\n\[上下文用量：[^\]]*\]$/, "") : content);
+
 const activeSeams: Array<{ close: () => void }> = [];
 const activeSqliteStores: SqliteCoreStore[] = [];
 
@@ -228,7 +231,7 @@ describe("Part 3: atomic steer close", () => {
     expect(finished.status).toBe(200);
     expect(finished.body.assistant_message).toBe("加上北京后已更新");
     expect(seam.seen).toHaveLength(2);
-    expect(seam.seen[1].messages.some((m) => m.role === "user" && m.content === "顺便也看北京")).toBe(true);
+    expect(seam.seen[1].messages.some((m) => m.role === "user" && withoutUsageNote(m.content) === "顺便也看北京")).toBe(true);
 
     const entries = await seam.agentRuns.listConversationEntries(finished.body.conversation_id);
     expect(entries.some((e) => e.kind === "message" && (e.data as { role: string; content: string }).role === "user" && (e.data as { content: string }).content === "顺便也看北京")).toBe(true);
@@ -417,7 +420,7 @@ describe("Part 3: atomic steer close", () => {
     expect(turn2Msgs[assistantIdx + 1]).toMatchObject({ role: "tool", tool_call_id: "call_multi_1" });
     expect(turn2Msgs[assistantIdx + 2]).toMatchObject({ role: "tool", tool_call_id: "call_multi_2" });
     expect(turn2Msgs[assistantIdx + 3]).toMatchObject({ role: "user", content: "改主意了" });
-    expect(turn2Msgs[assistantIdx + 4]).toMatchObject({ role: "user", content: "继续" });
+    expect({ ...turn2Msgs[assistantIdx + 4], content: withoutUsageNote(turn2Msgs[assistantIdx + 4].content) }).toMatchObject({ role: "user", content: "继续" });
   });
 });
 

@@ -26,6 +26,7 @@ import { exportResume } from "@/lib/resumeExport";
 import { JobEvidenceSignature, hasEvidenceSignature } from "./JobEvidenceCard";
 import { JobTag, StatusPicker } from "./JobPickers";
 import { GroundedResume, InterviewPrep, LeadBadges, LeadSource, PendingConfirm, discoveredLabel, groundedResumeOf, interviewNoteOf, mergeGroundedRows } from "./LeadPanels";
+import { ResumeJobCheck } from "./ResumeJobCheck";
 import { STAGE_TONE } from "./stage";
 import "@/styles/jobs.css";
 
@@ -591,6 +592,7 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
                 <p className="jb-skills-used" data-testid="evaluation-skills-used">{describeSkillsUsed((evaluation as { skills_used?: SkillUsage[] }).skills_used)}</p>
               )}
               {!!job.reasons?.length && <ul className="jb-list">{job.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>}
+              <ResumeJobCheck job={job} docs={data.docs} />
               {job.greeting && (
                 <div className="jb-block">
                   <h4 className="jb-subhead">打招呼语</h4>

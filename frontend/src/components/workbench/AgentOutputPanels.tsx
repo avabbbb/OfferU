@@ -2,13 +2,14 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Briefcase, Calendar, Check, ExternalLink, FileText, Pin, RotateCcw } from "lucide-react";
+import { Briefcase, Calendar, Check, ExternalLink, FileText, Pin } from "lucide-react";
 
 import { Button, Pill, type Tone } from "@/components/ui";
 import { careerOsApi } from "@/lib/api";
 import { EVENT_KIND, JOB_STATUS, write, type EventKind, type JobStatus } from "@/lib/core";
 import type { ToolExecutionState } from "@/lib/embeddedAgentStream";
 import { extractOutputPanels } from "@/lib/agentToolPresentation";
+import { docNextSteps, jobNextSteps } from "@/lib/agentNextSteps";
 
 const DOC_KIND_LABEL: Record<string, string> = {
   resume: "简历",
@@ -28,7 +29,8 @@ function scoreTone(score: number): Tone {
 
 /**
  * Hark-style interactive output panels: turns real tool writes / evaluations in an Agent turn
- * into clickable mini-cards (Job, Event, Doc, Memory confirm, Undo strip) directly in the stream.
+ * into clickable mini-cards (Job, Event, Doc, Memory confirm) directly in the stream.
+ * 改动与撤销由每轮末尾的 AgentTurnReceipt 负责（先预览再撤），这里不再另起一条撤销条。
  */
 export function AgentOutputPanels({
   executions,
@@ -40,7 +42,6 @@ export function AgentOutputPanels({
   const model = extractOutputPanels(Object.values(executions));
   const [doneEvents, setDoneEvents] = useState<Record<number, boolean>>({});
   const [confirmedMemories, setConfirmedMemories] = useState<Record<number, boolean>>({});
-  const [undoneChanges, setUndoneChanges] = useState<Record<number, boolean>>({});
   const [pinnedPanelTitle, setPinnedPanelTitle] = useState("");
   const [busyKey, setBusyKey] = useState("");
   const [error, setError] = useState("");
@@ -68,8 +69,7 @@ export function AgentOutputPanels({
   const hasContent = model.jobs.length > 0
     || model.events.length > 0
     || model.docs.length > 0
-    || model.pendingMemories.length > 0
-    || model.changes.length > 0;
+    || model.pendingMemories.length > 0;
   if (!hasContent) return null;
 
   const markEventDone = async (id: number) => {
@@ -98,19 +98,6 @@ export function AgentOutputPanels({
     }
   };
 
-  const undo = async (changeId: number) => {
-    setBusyKey(`undo:${changeId}`);
-    setError("");
-    try {
-      await write("undo", { change_id: changeId });
-      setUndoneChanges((prev) => ({ ...prev, [changeId]: true }));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "撤销失败");
-    } finally {
-      setBusyKey("");
-    }
-  };
-
   return (
     <div className="space-y-2" data-testid="agent-output-panels">
       {model.jobs.map((job) => (
@@ -134,15 +121,11 @@ export function AgentOutputPanels({
             <Link href={`/jobs/${job.id}`} className="ou-button ou-button-secondary ou-button-sm">
               查看岗位
             </Link>
-            {onPrompt && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => onPrompt(`请按岗位「${[job.company, job.title].filter(Boolean).join(" · ")}」（#${job.id}）的 JD 帮我定制一份简历。`, job.id)}
-              >
-                定制简历
+            {onPrompt && jobNextSteps(job).map((step) => (
+              <Button key={step.label} variant="ghost" size="sm" onClick={() => onPrompt(step.prompt, step.jobId)} data-testid="agent-next-step">
+                {step.label}
               </Button>
-            )}
+            ))}
           </div>
         </div>
       ))}
@@ -194,15 +177,22 @@ export function AgentOutputPanels({
       {model.docs.map((doc) => {
         const target = doc.kind === "resume" ? `/resume/${doc.id}` : doc.jobId ? `/jobs/${doc.jobId}` : "/resume";
         return (
-          <div key={`doc-${doc.id}`} className="ou-sheet flex flex-wrap items-center justify-between gap-2 p-3">
+          <div key={`doc-${doc.id}`} className="ou-sheet space-y-2 p-3">
             <div className="flex min-w-0 items-center gap-1.5">
               <FileText size={14} aria-hidden className="shrink-0 text-[var(--ou-text-secondary)]" />
               <span className="truncate text-xs font-semibold text-[var(--ou-text-primary)]">{doc.title}</span>
-              <Pill tone="purple">{DOC_KIND_LABEL[doc.kind] ?? doc.kind}</Pill>
+              <span className="shrink-0"><Pill tone="purple">{DOC_KIND_LABEL[doc.kind] ?? doc.kind}</Pill></span>
             </div>
-            <Link href={target} className="ou-button ou-button-secondary ou-button-sm">
-              打开文档
-            </Link>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link href={target} className="ou-button ou-button-secondary ou-button-sm">
+                打开文档
+              </Link>
+              {onPrompt && docNextSteps(doc).map((step) => (
+                <Button key={step.label} variant="ghost" size="sm" onClick={() => onPrompt(step.prompt, step.jobId)} data-testid="agent-next-step">
+                  {step.label}
+                </Button>
+              ))}
+            </div>
           </div>
         );
       })}
@@ -233,29 +223,6 @@ export function AgentOutputPanels({
               );
             })}
           </div>
-        </div>
-      )}
-
-      {model.changes.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--ou-text-secondary)]">
-          {model.changes.map((change) => (
-            <span key={`chg-${change.changeId}`} className="inline-flex items-center gap-1">
-              <span>已写入 {change.summary}</span>
-              {undoneChanges[change.changeId] ? (
-                <Pill tone="gray">已撤销</Pill>
-              ) : (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={busyKey === `undo:${change.changeId}`}
-                  onClick={() => void undo(change.changeId)}
-                >
-                  <RotateCcw size={12} aria-hidden />
-                  撤销
-                </Button>
-              )}
-            </span>
-          ))}
         </div>
       )}
 
