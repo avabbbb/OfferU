@@ -3,7 +3,7 @@
 // Each job's evaluation doc + job score are written in one transaction.
 
 import type { LlmClient } from "../llm";
-import { label, stable } from "../labels";
+import { label, plain, stable, withoutMeta } from "../labels";
 import { saveRecord, saveRecordInTx, undoChange } from "../operations";
 import type { CoreContext, CoreStore, StoredRecord } from "../types";
 import { CoreError } from "../types";
@@ -275,29 +275,45 @@ export async function* runEvaluation(
     yield { type: "job", index, total, ...item };
   }
   if (!items.length) {
-    // Enrichment is only useful if at least one evaluation succeeds. If every model call fails,
-    // undo the pre-step and restore the exact pre-run job snapshots so the "岗位没动" error is literal.
-    let rolledBack = true;
-    for (const changeId of [...changeIds].reverse()) {
+    // Only undo writes actually returned by this run. Never replay snapshots for untouched jobs.
+    const reverted = new Set<number>();
+    let conflict = false;
+    for (const changeId of [...new Set(changeIds)].reverse()) {
       try {
-        await undoChange(store, { change_id: changeId }, options.context());
+        const row = await store.getChange(changeId);
+        if (!row || row.type !== "job" || !enrichSnapshots.has(row.record_id) || !row.before) {
+          conflict = true;
+          continue;
+        }
+        // Rapid saves by the same actor can share a change id. Refuse to undo unrelated edits.
+        const original = enrichSnapshots.get(row.record_id)!;
+        const fields = new Set(["company", "title", "city", "posting", "tags", "auto_tags"]);
+        if (!row.after || stable(row.before) !== stable(plain(original))
+          || [...new Set([...Object.keys(row.before), ...Object.keys(row.after)])].some(
+            key => !fields.has(key) && stable(row.before![key]) !== stable(row.after![key]),
+          )) {
+          conflict = true;
+          continue;
+        }
+        await undoChange(store, { change_id: changeId, batch: false }, options.context());
+        reverted.add(row.record_id);
       } catch {
-        rolledBack = false;
+        conflict = true;
       }
     }
-    if (rolledBack) {
-      for (const [id, original] of enrichSnapshots) {
-        const { id: _id, type: _type, job_id: jobId, created_at: createdAt, updated_at: updatedAt, ...data } = original as StoredRecord & Record<string, unknown>;
-        await store.put("job", data, {
-          id,
-          jobId: jobId ?? null,
-          now: String(updatedAt ?? options.context().now),
-          createdAt,
-          replace: true,
-          restore: true,
+    if (conflict) throw new CoreError(`模型没返回可用的评估，未能撤销全部前置补全，请检查最近改动：${failed.join("、")}`);
+    // Restore the original timestamp only if undo left exactly the original fields in place.
+    if (reverted.size) await store.transaction(async () => {
+      for (const id of reverted) {
+        const original = enrichSnapshots.get(id)!;
+        const current = await store.get("job", id);
+        if (!current || stable(plain(current)) !== stable(plain(original))) continue;
+        await store.put("job", withoutMeta(current)!, {
+          id, jobId: current.job_id ?? null, now: original.updated_at,
+          createdAt: current.created_at, replace: true, restore: true,
         });
       }
-    }
+    });
     throw new CoreError(`模型没返回可用的评估，岗位没动：${failed.join("、")}`);
   }
   items.sort((a, b) => b.score - a.score);

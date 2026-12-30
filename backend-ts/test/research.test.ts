@@ -141,6 +141,22 @@ describe("evaluate stream (Python test_evaluate_stream)", () => {
     await expect(evaluateJobs(store, scripted([GOOD]), { ids: [bare.id] }, { context: ctx() })).rejects.toThrow("还没有 JD");
   });
 
+  it.each([false, true])("preserves concurrent user changes (enrichment wrote = %s)", async (wrote) => {
+    store = new SqliteCoreStore(":memory:");
+    const job = (await saveRecord(store, { type: "job", data: { company: "甲", title: "开发", jd: "Go" } }, ctx()())).record;
+    const enrich = async () => {
+      const changes: number[] = [];
+      if (wrote) {
+        const saved = await saveRecord(store!, { type: "job", id: job.id, data: { posting: { hard_reqs: ["Go"] }, tags: ["后端"] } }, ctx()());
+        changes.push(saved.change_id!);
+      }
+      await saveRecord(store!, { type: "job", id: job.id, data: { notes: "用户新备注" } }, ctx()());
+      return changes;
+    };
+    await expect(evaluateJobs(store, scripted([null]), { ids: [job.id] }, { context: ctx(), enrich })).rejects.toThrow(wrote ? "未能撤销" : "岗位没动");
+    expect((await store.get("job", job.id))?.notes).toBe("用户新备注");
+  });
+
   it("rolls back enrich writes when every evaluation fails", async () => {
     store = new SqliteCoreStore(":memory:");
     const job = (await saveRecord(store, { type: "job", data: { company: "甲", title: "后端", jd: "Go" } }, ctx()())).record;
