@@ -1456,6 +1456,10 @@ export class AgentHost {
               return persistWorkerEvent("runtime.compaction_completed", {
                 trigger: event.trigger,
                 compacted: event.compacted !== false,
+                // 区分「到上限的窗口压缩」和「主动清理旧工具结果」：前端按 mode 决定提示文案。
+                ...(event.mode ? { mode: event.mode } : {}),
+                ...(event.prefixPreserved !== undefined ? { prefix_preserved: event.prefixPreserved } : {}),
+                ...(event.estimatedNetCostDeltaTokens !== undefined ? { estimated_net_cost_delta_tokens: event.estimatedNetCostDeltaTokens } : {}),
                 before_tokens: event.before,
                 after_tokens: event.after,
                 shrunk_results: event.shrunk,

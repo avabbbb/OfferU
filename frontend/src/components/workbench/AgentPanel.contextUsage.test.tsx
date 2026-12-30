@@ -171,12 +171,20 @@ describe("AgentPanel 上下文用量", () => {
   });
 });
 
-function compactionCompleted(runId: string, trigger: string, before: number, after: number) {
+function compactionCompleted(runId: string, trigger: string, before: number, after: number, mode?: string) {
   return {
     type: "reasoning.status",
     run_id: runId,
     sequence: 5,
-    payload: { provider_event: "runtime.compaction_completed", trigger, compacted: true, before_tokens: before, after_tokens: after, window_tokens: 64_000 },
+    payload: {
+      provider_event: "runtime.compaction_completed",
+      trigger,
+      compacted: true,
+      before_tokens: before,
+      after_tokens: after,
+      window_tokens: 64_000,
+      ...(mode ? { mode } : {}),
+    },
   };
 }
 
@@ -248,5 +256,27 @@ describe("AgentPanel 压缩上下文（点用量环 / /compact，走同一套 co
     await typeAndSend("继续");
     await waitFor(() => expect(screen.getByRole("button", { name: /上下文已用 25%/ })).toBeTruthy());
     expect(screen.getByText(/助手压缩了上下文：约 48K → 16K tokens/)).toBeTruthy();
+  });
+
+  it("主动清理旧工具结果时如实说明，不冒充「接近上限」", async () => {
+    vi.spyOn(agentRuntimeApi, "start").mockImplementation(async (_data, onEvent) => {
+      onEvent?.("reasoning.status", compactionCompleted("run_stream_clean", "system", 90_147, 55_747, "cache_aware_tool_clear"));
+      return makeRunResponse({ conversation_id: "conv_stream_1" });
+    });
+    renderPanel();
+    await typeAndSend("继续");
+    expect(await screen.findByText(/已自动清理较早的工具结果：约 90K → 56K tokens/)).toBeTruthy();
+    expect(screen.queryByText(/接近上限/)).toBeNull();
+    expect(screen.queryByText(/还没到上下文上限/)).toBeNull();
+  });
+
+  it("真正到窗口上限的兜底压缩才显示「接近上限」", async () => {
+    vi.spyOn(agentRuntimeApi, "start").mockImplementation(async (_data, onEvent) => {
+      onEvent?.("reasoning.status", compactionCompleted("run_stream_window", "system", 230_000, 180_000, "window_compaction"));
+      return makeRunResponse({ conversation_id: "conv_stream_1" });
+    });
+    renderPanel();
+    await typeAndSend("继续");
+    expect(await screen.findByText(/接近上限，系统自动压缩了上下文：约 230K → 180K tokens/)).toBeTruthy();
   });
 });

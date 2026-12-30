@@ -326,25 +326,70 @@ export function redactSecrets<T>(value: T): T {
   return value;
 }
 
+/** Small routing/identity fields that let the UI correlate a tool event even when its result is huge. */
+const EVENT_ENVELOPE_KEYS = new Set([
+  "tool_call_id", "tool_name", "operation", "description", "is_error", "runtime", "provider_id", "source_event", "status",
+]);
+
+/** Keep the event envelope and replace only oversized field values with previews. */
+function compactObjectPreview(obj: Record<string, unknown>, limit: number): Record<string, unknown> {
+  const kept: Record<string, unknown> = {};
+  const large: Array<{ key: string; json: string; value: unknown }> = [];
+  let keptSize = 2;
+  for (const [key, value] of Object.entries(obj)) {
+    const json = JSON.stringify(value) ?? "null";
+    // Keep small fields (and the small identity envelope) as-is; everything else is capped below.
+    if (json.length <= 256 || (EVENT_ENVELOPE_KEYS.has(key) && json.length <= 1024)) {
+      kept[key] = value;
+      keptSize += key.length + json.length + 4;
+    } else {
+      large.push({ key, json, value });
+    }
+  }
+  // Wide objects and escaped previews can exhaust the budget even without a single large field.
+  function envelopeOnly() {
+    const envelope: Record<string, unknown> = { truncated: true };
+    for (const key of EVENT_ENVELOPE_KEYS) {
+      const value = obj[key];
+      if (typeof value !== "string" && typeof value !== "boolean" && typeof value !== "number") continue;
+      if (JSON.stringify({ ...envelope, [key]: value }).length <= limit) envelope[key] = value;
+    }
+    return envelope;
+  }
+  if (!large.length || keptSize >= limit) return envelopeOnly();
+  let remaining = Math.max(0, limit - keptSize - large.length * 40);
+  for (let index = 0; index < large.length; index += 1) {
+    const item = large[index];
+    const share = Math.floor(remaining / (large.length - index));
+    if (share >= item.json.length) {
+      kept[item.key] = item.value;
+      remaining = Math.max(0, remaining - item.json.length);
+      continue;
+    }
+    // JSON quotes and backslashes may double in size when the preview is serialized again.
+    const previewLength = Math.max(0, Math.floor((share - 32) / 2));
+    if (previewLength < 16) {
+      kept[item.key] = { truncated: true };
+      remaining = Math.max(0, remaining - 24);
+      continue;
+    }
+    kept[item.key] = { preview: item.json.slice(0, previewLength), truncated: true };
+    remaining = Math.max(0, remaining - (previewLength + 32));
+  }
+  return JSON.stringify(kept).length <= limit ? kept : envelopeOnly();
+}
+
 /** agent_run_state.safe_result_preview: redact, then cap the JSON size. */
 export function safeResultPreview(value: unknown, limit = 6000): unknown {
   const clean = redactSecrets(value);
-  if (clean && typeof clean === "object" && !Array.isArray(clean)) {
-    // Fast-path: tiny payloads with primitive fields cannot exceed limit (avoids JSON.stringify allocation).
-    let rough = 2;
-    let allSimple = true;
-    for (const key of Object.keys(clean as Json)) {
-      const v = (clean as Json)[key];
-      rough += key.length + 6;
-      if (typeof v === "string") rough += v.length;
-      else if (typeof v === "number" || typeof v === "boolean" || v === null || v === undefined) rough += 8;
-      else { allSimple = false; break; }
-      if (rough > limit) { allSimple = false; break; }
-    }
-    if (allSimple && rough <= limit) return clean;
-  }
   const text = JSON.stringify(clean) ?? "";
-  return text.length <= limit ? clean : { preview: text.slice(0, limit), truncated: true };
+  if (text.length <= limit) return clean;
+  // Truncating the whole payload dropped tool_call_id / operation on big tool results, leaving the
+  // UI's tool row stuck at "running" forever. Keep the envelope and cap only the oversized fields.
+  if (clean && typeof clean === "object" && !Array.isArray(clean)) {
+    return compactObjectPreview(clean as Record<string, unknown>, limit);
+  }
+  return { preview: text.slice(0, limit), truncated: true };
 }
 
 function asJson(value: unknown): Json {

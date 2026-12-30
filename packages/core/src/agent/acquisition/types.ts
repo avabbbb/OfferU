@@ -98,6 +98,8 @@ export interface RawJob {
   salary?: string;
   apply_url?: string;
   posted_at?: string;
+  /** 源站给的是发布日（published）还是最近刷新日（refreshed，如实习僧）。 */
+  posted_at_kind?: "published" | "refreshed";
   employment_type?: string;
   hire_type?: HireCategory;
   tags?: string[];
@@ -121,6 +123,7 @@ export interface NormalizedJob {
   salary?: string;
   apply_url?: string;
   posted_at?: string;
+  posted_at_kind?: "published" | "refreshed";
   employment_type?: string;
   also_seen_on?: number[];
   [key: string]: unknown;

@@ -71,7 +71,7 @@ function twoConnections() {
   const dir = mkdtempSync(join(tmpdir(), "offeru-integrity-"));
   dirs.push(dir);
   const link = join(dir, "link");
-  symlinkSync(dir, link);
+  symlinkSync(dir, link, process.platform === "win32" ? "junction" : "dir");
   const a = new SqliteCoreStore(join(dir, "offeru.db"));
   const b = new SqliteCoreStore(join(link, "offeru.db"));
   opened.push(a, b);

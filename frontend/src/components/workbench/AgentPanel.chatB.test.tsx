@@ -313,6 +313,26 @@ describe("方案 B ④ 改动回执 + 撤销，替换摆设的待确认提示条
   });
 });
 
+describe("工具事件截断与失败收尾", () => {
+  it("截断的完成事件仍能关掉工具行，Run 失败后残留的 running 状态被结算", async () => {
+    vi.spyOn(agentRuntimeApi, "start").mockImplementationOnce(async (_data, onEvent) => {
+      onEvent?.("tool.started", { payload: { tool_call_id: "c_list", operation: "list", description: "列出一类记录（长文本截断，全文用 get）。" } });
+      // 旧版后端把超长完成事件压成了 {preview, truncated}，丢了 tool_call_id。
+      onEvent?.("tool.completed", { payload: { preview: '{"tool_call_id":"c_list","operation":"list","description":"列出一类记录",', truncated: true } });
+      onEvent?.("tool.started", { payload: { tool_call_id: "c_status", operation: "job_acquisition_status", description: "查采集状态" } });
+      throw new Error("模型服务暂时不可用");
+    });
+    renderPanel();
+    const input = await screen.findByLabelText("问 OfferU") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "找岗位" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await screen.findByTestId("agent-tool-error-plain");
+    await waitFor(() => expect(screen.getByTestId("agent-handoff-stream").getAttribute("data-running")).toBeNull());
+    expect(screen.queryByText(/·\s*\d+s/, { selector: ".agent-step-time" })).toBeNull();
+  });
+});
+
 describe("方案 B 顺手：最终回复输出中按 Enter 改为排队", () => {
   it("正文在出字、没有工具在跑时，Enter 不插话而是进排队托盘", async () => {
     vi.spyOn(agentRuntimeApi, "start").mockImplementationOnce(async (_data, onEvent, signal) => {

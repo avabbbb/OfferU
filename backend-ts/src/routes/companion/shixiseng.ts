@@ -89,15 +89,32 @@ export interface ShixisengDetail {
   title: string;
   jd: string;
   salary: string;
+  /** 源站显示的时间是「刷新」时间，按 posted_at 口径记日期（无则为空）。 */
+  posted_at?: string;
+}
+
+function validDateText(value: string): string | undefined {
+  const match = /(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!match) return undefined;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 2000 || year > 2100) return undefined;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return undefined;
+  return `${match[1]}-${match[2]}-${match[3]}`;
 }
 
 /** Pure detail-page parser (exported for offline fixture tests). */
 export function parseShixisengDetail(html: string): ShixisengDetail {
   const root = parse(html);
+  const dateText = textOf(root.querySelector(".job_date .cutom_font")) || textOf(root.querySelector(".job_date"));
+  const posted_at = validDateText(dateText);
   return {
     title: textOf(root.querySelector(".new_job_name, .intern_position_name, h1")),
     jd: textOf(root.querySelector(".job_detail, .intern_position_detail, .intern-detail-desc")),
     salary: textOf(root.querySelector(".job_money")),
+    ...(posted_at ? { posted_at } : {}),
   };
 }
 
@@ -163,6 +180,7 @@ export class ShixisengFetcher implements JobAcquisitionFetcher {
           if (detail.title) item.title = detail.title;
           if (detail.jd) item.jd = detail.jd;
           if (detail.salary) item.salary = detail.salary;
+          if (detail.posted_at) item.posted_at = detail.posted_at;
         } catch {
           // Detail enrichment is best-effort; the search card is still useful.
         }
