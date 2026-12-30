@@ -1,6 +1,6 @@
 // Module G Part G-3 (G13): agy never silently truncates; async auth liveness probe feeds failover_chain.
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -32,6 +32,11 @@ function writeStdinEchoCmd(dir: string, name: string): string {
     "process.stdin.on('data', (chunk) => { input += chunk; });",
     "process.stdin.on('end', () => { process.stdout.write('RECEIVED:' + input.length); });",
   ].join("\n"));
+  if (process.platform !== "win32") {
+    const executable = join(dir, name);
+    writeFileSync(executable, `#!${process.execPath}\n` + readFileSync(script, "utf8"), { mode: 0o755 });
+    return executable;
+  }
   const body = `@echo off\r\n"${process.execPath}" "${script}"\r\n`;
   return writeCmdStub(dir, name, body);
 }
