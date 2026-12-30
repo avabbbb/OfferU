@@ -10,7 +10,7 @@ import type {
 } from "@offeru/core";
 
 import { bossSchema } from "../../boss-cli";
-import { LoginStateBoardAdapter } from "../board/login-state-adapter";
+import { LoginStateBoardAdapter, type LoginStateBoardAdapterOptions } from "../board/login-state-adapter";
 import { BOSS_SITE_PROFILE } from "../board/profiles/boss";
 import type { BoardBrowserSidecar } from "../board/sidecar";
 
@@ -31,9 +31,13 @@ export class BossAdapter implements JobSourceAdapter {
   private probed = false;
   private cliSearch = false;
 
-  constructor(sidecar: BoardBrowserSidecar, options: { schemaProbe?: () => Promise<Record<string, unknown> | null> } = {}) {
-    this.board = new LoginStateBoardAdapter(BOSS_SITE_PROFILE, { sidecar });
-    this.probe = options.schemaProbe ?? (() => bossSchema());
+  constructor(
+    sidecar: BoardBrowserSidecar,
+    options: Partial<Omit<LoginStateBoardAdapterOptions, "sidecar">> & { schemaProbe?: () => Promise<Record<string, unknown> | null> } = {},
+  ) {
+    const { schemaProbe, ...boardOptions } = options;
+    this.board = new LoginStateBoardAdapter(BOSS_SITE_PROFILE, { sidecar, ...boardOptions });
+    this.probe = schemaProbe ?? (() => bossSchema());
   }
 
   ready(): boolean {

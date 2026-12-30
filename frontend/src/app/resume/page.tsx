@@ -7,6 +7,8 @@ import { ArrowLeft, Copy, FileText, Lock, LockOpen, Pencil, ShieldCheck, Sparkle
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { mutate } from "swr";
 
+import { isOriginalMasterResume } from "@offeru/core";
+
 import { BasicsMedia } from "@/components/resume/BasicsMedia";
 import { BASICS, ModuleList } from "@/components/resume/ModuleList";
 import { type EditorFocus, ModuleEditor } from "@/components/resume/ModuleEditor";
@@ -19,7 +21,6 @@ import { TemplateTab } from "@/components/resume/TemplateTab";
 import { VersionList } from "@/components/resume/VersionList";
 import { Disclosure, Reveal, SPRING } from "@/app/interview/kit";
 import { ActivePill, Button, Dialog } from "@/components/ui";
-import { isOriginalMasterResume } from "@offeru/core";
 import { type Doc, type Job, type Memory, type Profile, tool, useTool, write } from "@/lib/core";
 import { resumeFromProfile } from "@/lib/resumeDraft";
 import { emptyResume, locatePath, normalizeResume, type Resume } from "@/lib/resumeModel";
@@ -73,6 +74,7 @@ function Editor({ doc, docs, jobs, photo, onCopy, onCreate }: {
     () => isOriginalMaster && !UNLOCKED_SESSION_DOCS.has(doc.id),
   );
   const [unlockDialogOpen, setUnlockDialogOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [resume, setResume] = useState<Resume>(() => normalizeResume(doc.resume));
   const latest = useRef(resume);
   latest.current = resume;
@@ -256,11 +258,7 @@ function Editor({ doc, docs, jobs, photo, onCopy, onCreate }: {
                   {originalLocked ? <Lock size={12} aria-hidden /> : <LockOpen size={12} aria-hidden />}
                   {originalLocked ? "原版已锁定 · 只读预览" : "原版已解锁 · 编辑中"}
                 </span>
-                {originalLocked ? (
-                  <button type="button" className="rz-lock-link" onClick={() => setUnlockDialogOpen(true)} data-testid="header-unlock-btn">
-                    解锁编辑原版
-                  </button>
-                ) : (
+                {!originalLocked && (
                   <button type="button" className="rz-lock-link" onClick={lockOriginal} data-testid="header-lock-btn">
                     重新锁定原版
                   </button>
@@ -273,6 +271,11 @@ function Editor({ doc, docs, jobs, photo, onCopy, onCreate }: {
             )}
           </p>
         </div>
+        <Button variant="secondary" size="sm" className="rz-editor-toggle" aria-controls="resume-inspector"
+          aria-expanded={inspectorOpen} data-testid="inspector-toggle" onClick={() => setInspectorOpen((open) => !open)}>
+          <Pencil size={14} aria-hidden />
+          编辑 / 排版
+        </Button>
         <ResumeActions docId={doc.id} dirty={!allSaved} saveNow={saveNow} plainText={() => resumeToText(latest.current)} />
       </header>
 
@@ -290,6 +293,7 @@ function Editor({ doc, docs, jobs, photo, onCopy, onCreate }: {
               jobId={doc.job_id}
               jobs={jobs}
               disabled={!allSaved || tailoring}
+              isOriginalLocked={originalLocked}
               onApplied={async (nextResume, targetDocId) => {
                 if (targetDocId && targetDocId !== doc.id) {
                   await mutate((k) => Array.isArray(k) && k[0] === "tool");
@@ -309,7 +313,7 @@ function Editor({ doc, docs, jobs, photo, onCopy, onCreate }: {
               icon={<Sparkles size={15} className="rz-agent-icon" aria-hidden />}
               title={job ? "按「" + job.label + "」全文再改一版（需模型）" : "按岗位全文定制（需模型）"}
               summary={tailoring ? "Agent 在改写…" : "Agent 全文起草 · 审稿 · 可撤销"}>
-              <TailorBar docId={doc.id} jobId={doc.job_id} jobs={jobs} disabled={!allSaved} onRunning={setTailoring}
+              <TailorBar docId={doc.id} jobId={doc.job_id} jobs={jobs} style={style} disabled={!allSaved} onRunning={setTailoring}
                 onDone={async (id) => { await mutate((k) => Array.isArray(k) && k[0] === "tool"); if (id !== doc.id) router.push("/resume/" + id); }} />
             </Disclosure>
           </div>
@@ -318,10 +322,11 @@ function Editor({ doc, docs, jobs, photo, onCopy, onCreate }: {
               const at = locatePath(resume, path);
               pick(at.sectionId ?? BASICS);
               setFocus({ itemId: at.itemId ?? (at.basics ? BASICS : undefined), at: Date.now() });
+              setInspectorOpen(true);
             }} />
         </motion.section>
 
-        <section className="rz-inspector re-editor" aria-label="编辑与排版">
+        <section id="resume-inspector" className="rz-inspector re-editor" data-open={inspectorOpen ? "" : undefined} aria-label="编辑与排版">
           <div className="re-tabs ou-segment ou-pill-host" role="tablist" aria-label="编辑栏">
             <ActivePill />
             {TABS.map(([id, label]) => (
@@ -429,7 +434,14 @@ export default function ResumePage() {
     await open({ title: docs.length ? "新简历" : "主简历", resume, style: { template: "kami" } }, true);
   };
 
-  const copy = (doc: Doc) => void open({ title: (doc.title || "简历") + " 副本", resume: doc.resume, style: doc.style, job_id: doc.job_id ?? null }, true);
+  const copy = (doc: Doc) => void open({
+    title: (doc.title || "简历") + " 副本",
+    resume: doc.resume,
+    style: doc.style,
+    job_id: doc.job_id ?? null,
+    source_resume_id: doc.id,
+    origin: "tailored_copy",
+  }, true);
 
   if (!current) {
     // 空状态：一张卡、一个墨黑主操作；「空白开始」是安静的文字钮。

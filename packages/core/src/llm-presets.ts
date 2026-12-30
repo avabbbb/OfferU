@@ -1,6 +1,6 @@
-// LLM provider presets — data copy of backend/app/llm_presets.py (cc-switch style,
-// data-driven: ids are identity slugs only, never behaviour branches).
-// Keep in sync with the Python file until it is deleted; test/llm.test.ts pins it.
+// LLM provider presets — data copy of retired backend/app/llm_presets.py (cc-switch style,
+// data-driven: ids are identity slugs only, never behaviour branches), plus TS-only additions
+// (opencode-go). test/llm.test.ts pins Python parity + intentional TS additions.
 
 export interface LlmPresetModel { id: string; name: string; description: string }
 export interface LlmProviderPreset {
@@ -339,6 +339,27 @@ export const PROVIDER_PRESETS: LlmProviderPreset[] = [
         "id": "gemma2:9b",
         "name": "Gemma2 9B",
         "description": "Google open model"
+      }
+    ],
+    "key_prefix": ""
+  },
+  {
+    "id": "opencode-go",
+    "name": "OpenCode Go",
+    "description": "OpenCode Go OpenAI-compatible inference gateway",
+    "default_base_url": "https://opencode.ai/inference/go/openai/v1",
+    "website_url": "https://opencode.ai",
+    "icon": "opencode",
+    "tiers": {
+      "fast": "deepseek-v4.1-flash",
+      "standard": "deepseek-v4.1-flash",
+      "premium": "deepseek-v4.1-flash"
+    },
+    "models": [
+      {
+        "id": "deepseek-v4.1-flash",
+        "name": "DeepSeek V4.1 Flash",
+        "description": "Fast OpenCode Go model (requires x-opencode-session header)"
       }
     ],
     "key_prefix": ""

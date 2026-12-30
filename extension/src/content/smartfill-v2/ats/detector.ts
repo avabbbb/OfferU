@@ -5,6 +5,61 @@ import type { DetectionResult, DetectionSignal } from "../core/types.js";
 import { ATS } from "../shared/constants.js";
 import { atsRegistry } from "./registry.js";
 import type { AtsAdapter } from "./adapters/adapter.interface.js";
+import { BUILTIN_RULE_PACKS } from "../../../rule-packs/builtin.js";
+import { resolveSite } from "../../../rule-packs/resolver.js";
+import { validatePack } from "../../../rule-packs/validator.js";
+import { createSnapshotFromDom } from "../../../framework/page-snapshot.js";
+import type { SiteRulePackV1 } from "../../../rule-packs/contracts.js";
+
+// Overseas adapters self-register on import (so detectSite works standalone).
+import "./adapters/greenhouse.adapter.js";
+import "./adapters/lever.adapter.js";
+import "./adapters/workday.adapter.js";
+
+const validatedRulePacks: SiteRulePackV1[] = BUILTIN_RULE_PACKS.filter((pack) => validatePack(pack).ok);
+
+function adapterIdFromPackId(packId: string): string {
+  return packId.startsWith("ats.") ? packId.slice(4) : packId;
+}
+
+function detectRulePackBest(document: Document, url: string): {
+  adapterId: string;
+  adapterName: string;
+  confidence: number;
+  matchedSignals: DetectionSignal[];
+} | null {
+  if (validatedRulePacks.length === 0) return null;
+  try {
+    const snapshot = createSnapshotFromDom(url, document);
+    const outcome = resolveSite(validatedRulePacks, snapshot);
+    if (outcome.status !== "verified" && outcome.status !== "diagnostic-only") return null;
+    if (outcome.status === "diagnostic-only" && outcome.reason !== "experimental") return null;
+    const evidence = outcome.evidence;
+    const rawScore = Math.min(evidence.score / 100, 1);
+    const confidence = outcome.status === "verified" ? rawScore : rawScore * 0.9;
+    if (confidence <= 0) return null;
+    const matchedSignals: DetectionSignal[] = evidence.matchedSignals.map((signal) => ({
+      type: signal.type === "path-glob"
+        ? "url-pattern"
+        : signal.type === "css-exists"
+          ? "css-class"
+          : signal.type === "script-host"
+            ? "script-src"
+            : "dom-signature",
+      value: evidence.packId,
+      weight: signal.polarity === "positive" ? signal.weight / 100 : -signal.weight / 100,
+    }));
+    return {
+      adapterId: adapterIdFromPackId(evidence.packId),
+      adapterName: outcome.adapter.pack.displayName,
+      confidence,
+      matchedSignals,
+    };
+  } catch {
+    // Malformed/experimental rule packs degrade cleanly without throwing.
+    return null;
+  }
+}
 
 export function detectSite(document: Document, url: string): DetectionResult {
   const adapters = atsRegistry.getAll();
@@ -119,6 +174,15 @@ export function detectSite(document: Document, url: string): DetectionResult {
     }
   }
 
+  // Layer 6: Built-in rule packs (degrade cleanly; only boost when stronger or unmatched)
+  const rulePackBest = detectRulePackBest(document, url);
+  if (rulePackBest && rulePackBest.confidence > bestConfidence) {
+    bestId = rulePackBest.adapterId;
+    bestName = rulePackBest.adapterName;
+    bestConfidence = rulePackBest.confidence;
+    bestSignals = rulePackBest.matchedSignals;
+  }
+
   // Get capabilities for best adapter
   const adapter = atsRegistry.get(bestId);
   const capabilities = adapter?.getCapabilities() || getDefaultCapabilities();
@@ -153,4 +217,6 @@ function getDefaultCapabilities() {
 
 export const __DetectorInternals = {
   getDefaultCapabilities,
+  detectRulePackBest,
+  validatedRulePacks,
 };

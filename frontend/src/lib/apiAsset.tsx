@@ -7,10 +7,10 @@
 // URL instead. On the desktop / companion build the URL is used as is.
 import { useEffect, useState, type ImgHTMLAttributes } from "react";
 
-import { LOCAL_WEB } from "@/lib/local/mode";
+import { isLocalWebRuntime } from "@/lib/local/mode";
 
 /** True when the browser itself would have to load this URL from the in-page backend. */
-export function isInPageApiUrl(url: string | null | undefined, localWeb = LOCAL_WEB): boolean {
+export function isInPageApiUrl(url: string | null | undefined, localWeb = isLocalWebRuntime()): boolean {
   if (!localWeb || !url) return false;
   try {
     const base = globalThis.location?.href ?? "http://localhost/";

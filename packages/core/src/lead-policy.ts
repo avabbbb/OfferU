@@ -7,9 +7,9 @@
 //         job.verification_evidence = { url（官方页面）, excerpt（摘录）或 fetched_at（抓取记录） }，
 //         没有证据就降为 unverified 并给 warning。演示种子一律 unverified，demo 标记在列表、详情、CLI、trace 里都不省略
 //         （label() 给演示岗位加「【演示】」前缀）。
-// 旧 / 失效线索（2026-12-09 负责人细化）：
+// 旧 / 失效线索（2026-12-09 负责人细化；Module C C01 统一单一真相源）：
 //         只是发现时间超过 LEAD_STALE_DAYS 天 → 最多标「待复核」job.lead_status = "needs_review"，不算失效；
-//         要标「失效」job.lead_status = "stale"，必须有关闭或过期的证据（JD 原文写了已下线 / 停止招聘，或截止日期已过），
+//         要标「失效」job.lead_status = "stale"，必须有关闭或过期的证据（JD 原文写了已下线 / 停止招聘 / 已招满，或截止日期已过），
 //         证据记在 job.lead_evidence。Agent 不能把 stale 线索推进到 AGENT_STALE_BLOCKED 里的状态（conflict）。
 // 纯函数、无 node:* / DOM，浏览器与 Node 同用。
 
@@ -46,15 +46,118 @@ export const DEMO_VERIFICATION: LeadVerification = "unverified";
 /** 发现时间超过这么多天，线索当作可能失效。 */
 export const LEAD_STALE_DAYS = 30;
 
-/** JD 里出现这些说法，线索当作可能失效（已下线 / 停招）。 */
+/**
+ * 单一规范失效正则集合（add_job / assessLead / triage.ts / ag-ui.ts 共用）。
+ * 注意负向前瞻与部分方向防护：避免「招聘截止日期：2027-06-30」或「暂停招聘某方向」误判为整岗失效。
+ */
 export const LEAD_STALE_PATTERNS: RegExp[] = [
-  /已下线/,
+  /本?(?:职位|岗位)?已(?:经)?下线(?!\s*(?:的)?(?:产品|系统|服务|功能|业务|版本|项目))/,
   /停止招聘/,
-  /暂停招聘/,
   /已停招/,
-  /(职位|岗位)已(关闭|失效|过期|结束|撤销|招满)/,
-  /招聘已(结束|截止)/,
+  /停止投递/,
+  /暂停招聘(?:该岗位|此岗位|本岗位|本职位|该职位|此职位|所有岗位|全部岗位)?(?=\s*(?:$|[。！!，,；;）)\]]|感谢))/,
+  /(?:职位|岗位)已(?:经)?(?:关闭|失效|过期|结束|撤销|招满)/,
+  /(?:状态\s*[:：]\s*(?:已关闭|已下线|已结束|已失效|已招满|停止招聘|closed|filled|expired)|\bstatus\s*[:：]\s*(?:closed|filled|expired|已关闭|已下线|已结束))/i,
+  /已招满/,
+  /已经招满/,
+  /招聘已(?:结束|截止)/,
+  /招聘截止(?=\s*[。！!])/,
+  /\bposition\s+(?:(?:is|has\s+been|has)\s+)?(?:now\s+|already\s+)?(?:closed|filled)\b/i,
+  /\b(?:position|role)\s*[:：]\s*(?:closed|filled|expired)\b/i,
+  /\b(?:job|listing|posting|role)\s+(?:(?:is|has\s+been|has)\s+)?(?:now\s+|already\s+)?(?:closed|filled|expired)\b/i,
+  /\bno\s+longer\s+accepting\s+applications\b/i,
+  /\bapplications?\s+(?:for\s+(?:this\s+)?(?:position|role|job)\s+)?(?:window\s+)?(?:is|are|has\s+been|have\s+been|have|has)\s+(?:now\s+)?closed\b/i,
 ];
+
+/** 页脚推荐区起始标志：扫描失效信号时截断其后内容，避免「相似职位已招满」误伤主岗位。 */
+const FOOTER_ZH_PREFIX = "(?:更多|相关|热门|精选|其他|其它|相似|类似|推荐|为你|为您|在招|热招|最新|附近|校园|招聘)";
+const FOOTER_ZH_SRC = `(?:看了又看|你可能(?:还)?喜欢|猜你喜欢|大家都在看|推荐阅读|相关文章|${FOOTER_ZH_PREFIX}+(?:职位|岗位|工作)(?:推荐)?|${FOOTER_ZH_PREFIX}*推荐(?:职位|岗位|工作)?|(?:职位|岗位|工作)推荐)`;
+const FOOTER_EN_SRC = "(?:(?:other|more|similar|related|recommended|latest|hot|featured|suggested)\\s+(?:jobs?|positions?|roles?)|jobs?\\s+(?:for\\s+you|you\\s+may\\s+like)|positions?\\s+(?:for\\s+you|you\\s+may\\s+like)|you\\s+may\\s+also\\s+like|people\\s+also\\s+viewed)";
+/** 行内明确推荐语（不含「热招职位/在招职位/更多职位」这类也可能是当前岗位栏目标题的前缀）。 */
+const FOOTER_STRONG_ZH_SRC = "(?:看了又看|你可能(?:还)?喜欢|猜你喜欢|大家都在看|推荐阅读|相关文章|(?:相似|类似|相关|推荐|精选|热门|其他|其它)(?:招聘)?(?:职位|岗位|工作)|为你推荐(?:职位|岗位|工作)?|为您推荐(?:职位|岗位|工作)?|相关推荐(?:职位|岗位|工作)?|更多推荐|热门推荐|推荐(?:职位|岗位|工作))";
+const FOOTER_SECTION_RE = new RegExp(
+  `^(?:#{1,6}\\s*|[-*•·]\\s*)?(?:【\\s*)?(?:${FOOTER_ZH_SRC}|${FOOTER_EN_SRC})\\s*(?:】)?\\s*[:：]?\\s*$`,
+  "i",
+);
+const FOOTER_INLINE_RE = new RegExp(
+  `(?:^|[:：\\s])(?:${FOOTER_STRONG_ZH_SRC}|${FOOTER_EN_SRC})(?=\\s|$|[:：】])`,
+  "i",
+);
+/** 显式状态行前缀：即便排在较后位置也纳入检查。 */
+const STATUS_LINE_RE = /^(?:【?\s*(?:状态|职位状态|岗位状态|招聘状态|投递状态|status)\s*[:：\s])/i;
+/** 否定前缀：避免「未招满」「尚未下线」「没有停止招聘」「不会/不打算停止招聘」误判。 */
+const NEGATED_PREFIX_RE = /(?:尚未|未曾|并非|不是|没有|暂无|无需|不存在|是否|未|不)(?:(?:会|可能会|可能|打算|计划|准备|曾|已经|已|必|再|能|要|需要|需|用|该|应|一定)\s*)*$/;
+
+function extractExpiryScanText(text: string): { head: string; statusLines: string[] } {
+  const rawLines = String(text ?? "").split(/\r?\n/);
+  const kept: string[] = [];
+  const statusLines: string[] = [];
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) { kept.push(""); continue; }
+    if (FOOTER_SECTION_RE.test(trimmed) || FOOTER_INLINE_RE.test(trimmed)) break;
+    kept.push(trimmed);
+    if (STATUS_LINE_RE.test(trimmed)) statusLines.push(trimmed);
+  }
+  const joined = kept.join("\n");
+  return { head: joined.slice(0, 600), statusLines };
+}
+
+export interface JobExpiryCheckResult {
+  expired: boolean;
+  evidence: string | null;
+}
+
+/**
+ * 规范化 JD 失效检测（0-Token，纯函数）。
+ * 只扫描标题/开头 600 字以及页脚推荐区之前的显式状态行，跳过「相似职位已招满」页脚与否定句式。
+ */
+export function isJobExpiredText(text: string): JobExpiryCheckResult {
+  const raw = String(text ?? "").trim();
+  if (!raw) return { expired: false, evidence: null };
+  const { head, statusLines } = extractExpiryScanText(raw);
+  const segments = [head, ...statusLines];
+  for (const seg of segments) {
+    const lines = seg.split(/\r?\n/);
+    for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+      const trimmed = lines[lineIndex].trim();
+      if (!trimmed) continue;
+      if (FOOTER_SECTION_RE.test(trimmed) || FOOTER_INLINE_RE.test(trimmed)) break;
+      let scanLine = trimmed;
+      // 换行写日期的「招聘截止\\n2027年6月30日」是截止日期标签，不是岗位关闭。
+      if (/^(?:招聘)?截止(?:日期|时间)?$/.test(scanLine) || /招聘截止$/.test(scanLine)) {
+        const nextLine = lines.slice(lineIndex + 1).map((line) => line.trim()).find(Boolean) ?? "";
+        // 独占一行的「招聘截止」是截止日期标签：无论下一行是日期还是「尽快投递/欢迎加入」，都不能单独判失效。
+        if (nextLine || /^招聘截止$/.test(trimmed)) {
+          scanLine = scanLine.replace(/招聘截止/g, " ");
+        }
+      }
+      for (const re of LEAD_STALE_PATTERNS) {
+        const flags = re.flags.includes("g") ? re.flags : `${re.flags}g`;
+        const globalRe = new RegExp(re.source, flags);
+        let m: RegExpExecArray | null;
+        while ((m = globalRe.exec(scanLine)) !== null) {
+          const before = scanLine.slice(0, m.index);
+          if (NEGATED_PREFIX_RE.test(before)) continue;
+          // 条件句「如职位已招满将提前下线 / 若岗位已下线…」是说明，不是当前状态。
+          if (/(?:如|若|如果|假如|倘若|一旦|万一)[^。；;，,\n]{0,8}$/.test(before)) continue;
+          // 排除「相似职位已招满」「推荐岗位已招满」「相关岗位已招满」等行内修饰（匹配本身可能从「职位已招满」开始）。
+          if (/(?:相似|推荐|相关|热门|类似|精选|其他|其它)(?:招聘)?(?:职位|岗位|工作)|更多(?:在招|热招|招聘)?(?:职位|岗位|工作)|看了又看|你可能(?:还)?喜欢|猜你喜欢|大家都在看|推荐阅读|相关文章|相关推荐|为你推荐|为您推荐|更多推荐|热门推荐/.test(`${before}${m[0]}`.slice(-80))) continue;
+          // 局部招满（个别岗位已招满，其余继续招聘）不是整岗失效。
+          if (/已(?:经)?招满/.test(m[0]) && /(?:个别|(?<!大)部分|某些|一些)(?:城市|业务线|部门|区域|方向|团队|项目)?(?:的)?(?:岗位|职位|方向)?/.test(`${before}${m[0]}${scanLine.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 12)}`)) continue;
+          // 仅某方向/业务线暂停招聘是局部表述，不当作整岗失效。
+          if (m[0].includes("暂停招聘") && /(?:某|方向|业务线|部分|部门|项目|团队)[^。；;\n]{0,8}$/.test(before)) continue;
+          // 「某产品/系统/活动已下线」是在描述产品，不是岗位关闭；「产品经理已下线」等岗位名仍算失效。
+          if (/已(?:经)?下线/.test(m[0]) && /(?:产品|活动|系统|功能|业务|版本|项目|公众号|服务|门店|账号)(?:线|平台|项目|系统|功能|服务)?\s*$/.test(before)) continue;
+          const windowStart = Math.max(0, (m.index ?? 0) - 16);
+          const windowEnd = Math.min(scanLine.length, (m.index ?? 0) + m[0].length + 32);
+          return { expired: true, evidence: scanLine.slice(windowStart, windowEnd) };
+        }
+      }
+    }
+  }
+  return { expired: false, evidence: null };
+}
 
 /** Agent 想改成这些状态时不直接生效，挂待确认项等用户点头（决策 1）。 */
 export const AGENT_CONFIRM_STATUSES: JobStatus[] = ["applied"];
@@ -102,16 +205,13 @@ export type LeadAssessment = {
 
 /**
  * 判断线索新旧。today 是用户时区的今天（YYYY-MM-DD）；deadline 是 JD 拆出来的截止日期（可无）。
- * 失效只认证据：JD 原文写了已下线 / 停招，或截止日期已过。只是发现时间久 → needs_review（待复核）。
+ * 失效只认证据：JD 原文写了已下线 / 停招 / 已招满，或截止日期已过。只是发现时间久 → needs_review（待复核）。
  */
 export function assessLead(text: string, discoveredAt: unknown, today: string, deadline?: unknown): LeadAssessment {
   const closed: string[] = [];
-  for (const re of LEAD_STALE_PATTERNS) {
-    const m = re.exec(text);
-    if (!m) continue;
-    const line = text.split(/\r?\n/).find((row) => row.includes(m[0]))?.trim() ?? m[0];
-    closed.push(`JD 原文：「${line.slice(0, 80)}」`);
-    break;
+  const expiry = isJobExpiredText(text);
+  if (expiry.expired && expiry.evidence) {
+    closed.push(`JD 原文：「${expiry.evidence}」`);
   }
   if (typeof deadline === "string" && /^\d{4}-\d{2}-\d{2}/.test(deadline) && deadline.slice(0, 10) < today.slice(0, 10)) {
     closed.push(`截止日期 ${deadline.slice(0, 10)} 已过（今天 ${today.slice(0, 10)}）`);

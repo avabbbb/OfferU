@@ -3,7 +3,7 @@ import type { ScannedField } from "../core/types.js";
 import { expandMatchVariants, normalizeText } from "../shared/text-utils.js";
 import { findGroupByText } from "../core/equality-groups.js";
 import { simulateClick, simulateChange } from "./event-simulator.js";
-import { escapeCssString } from "../shared/dom-utils.js";
+import { escapeCssString, ownerDocumentOf } from "../shared/dom-utils.js";
 
 export async function writeCheckbox(
   element: HTMLInputElement,
@@ -52,10 +52,11 @@ async function writeCheckboxGroup(triggerElement: HTMLInputElement, value: strin
   if (candidates.length === 0) return false;
 
   const name = triggerElement.name;
+  const doc = ownerDocumentOf(triggerElement);
   const groupContainer = triggerElement.closest("[role=group], [class*=checkbox-group], [class*=check-group], form, body");
   const siblings = name
-    ? (groupContainer || document).querySelectorAll(`input[type=checkbox][name="${escapeCssString(name)}"]`)
-    : (groupContainer || document).querySelectorAll('input[type=checkbox]');
+    ? (groupContainer || doc).querySelectorAll(`input[type=checkbox][name="${escapeCssString(name)}"]`)
+    : (groupContainer || doc).querySelectorAll('input[type=checkbox]');
 
   let checkedCount = 0;
   for (const input of siblings) {
@@ -110,7 +111,7 @@ function resolveCheckboxLabel(input: HTMLInputElement): string {
 
   const id = input.id;
   if (id) {
-    const labelFor = document.querySelector(`label[for="${escapeCssString(id)}"]`);
+    const labelFor = ownerDocumentOf(input).querySelector(`label[for="${escapeCssString(id)}"]`);
     if (labelFor) return labelFor.textContent?.trim() || "";
   }
 
@@ -128,9 +129,10 @@ export async function writeRadioGroup(
 
   try {
     // Find all radio inputs in the same group
+    const doc = ownerDocumentOf(element);
     const group = element.closest("[role=radiogroup]")
       || element.closest(".radio-group")
-      || document;
+      || doc;
     const siblings = group.querySelectorAll(`input[type=radio][name="${escapeCssString(name)}"]`);
 
     const normalized = normalizeText(value).toLowerCase();
@@ -272,7 +274,7 @@ function resolveRadioLabel(input: HTMLInputElement): string {
   // Check for label with for= attribute
   const id = input.id;
   if (id) {
-    const labelFor = document.querySelector(`label[for="${escapeCssString(id)}"]`);
+    const labelFor = ownerDocumentOf(input).querySelector(`label[for="${escapeCssString(id)}"]`);
     if (labelFor) return labelFor.textContent?.trim() || "";
   }
 

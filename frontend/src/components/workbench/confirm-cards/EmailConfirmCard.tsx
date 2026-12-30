@@ -455,7 +455,11 @@ export function EmailConfirmCard({
             <button type="button" className="ou-confirm-magic" disabled={Boolean(busy)} onClick={() => setRewriteOpen((open) => !open)}>
               <Pencil size={13} aria-hidden />帮我写
             </button>
-            {copyButton}
+            {embedded && (mode.kind === "disconnected" || (mode.kind === "web" && !webReady)) ? (
+              <button type="button" className="ou-confirm-email-link" data-testid="mailto-copy" onClick={() => void copy()}>
+                {copied ? "已复制正文与收件人" : "复制正文与收件人"}
+              </button>
+            ) : copyButton}
           </div>
           <div className="ou-confirm-email-right">
             {mode.kind === "desktop" ? (
@@ -525,7 +529,7 @@ export function EmailConfirmCard({
             {attachment ? "替换" : "选择 PDF"}
           </button>
         )}
-        {mode.kind === "web" && doc.resume_id && <button type="button" className="ou-confirm-email-link" disabled={Boolean(busy)} onClick={() => exportResume(doc.resume_id!, "pdf").catch((cause) => setErrorTextState(errorText(cause)))}>导出 PDF</button>}
+        {(mode.kind === "web" || mode.kind === "disconnected") && doc.resume_id && <button type="button" data-testid="mailto-download-resume" className="ou-confirm-email-link" disabled={Boolean(busy)} onClick={() => exportResume(doc.resume_id!, "pdf").catch((cause) => setErrorTextState(errorText(cause)))}>{embedded && !webReady ? "一键下载绑定简历 PDF（规范命名）" : "导出 PDF"}</button>}
       </div>
       <textarea
         className="ou-confirm-email-body"

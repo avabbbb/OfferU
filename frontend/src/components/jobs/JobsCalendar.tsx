@@ -8,7 +8,7 @@ import { Button, DatePicker, Menu, Popover, Select } from "@/components/ui";
 import { liftDragImage } from "@/lib/dragLift";
 import { EVENT_KIND, type Event, type EventKind, type Overview, useTool, write } from "@/lib/core";
 import {
-  DAY_END, DAY_START, VISUAL_MINUTES, WEEKDAYS, dropAt, eventTone, isoWeek, layoutDay, minuteOf, pad, type Placed, type Stack, weekDays, weekStart, ymd,
+  DAY_END, DAY_START, VISUAL_MINUTES, WEEKDAYS, compareCalendarEvents, dayKeyOf, dropAt, eventTone, isoWeek, layoutDay, minuteOf, pad, type Placed, type Stack, weekDays, weekStart, ymd,
 } from "@/lib/weekCalendar";
 
 // 周日历（参考 Inspora · sam「Event Swatch」）：安静的无框网格 + 只有胶囊的工具条；
@@ -29,12 +29,25 @@ function useNow() {
   return now;
 }
 
-function Swatch({ p, onDragStart, hiddenCount, onExpand }: { p: Placed; onDragStart: (e: DragEvent<HTMLElement>, p: Placed) => void; hiddenCount?: number; onExpand?: () => void }) {
+function ActionErrorText(cause: unknown, fallback: string): string {
+  return cause instanceof Error && cause.message ? cause.message : fallback;
+}
+
+function Swatch({ p, onDragStart, onError, hiddenCount, onExpand }: { p: Placed; onDragStart: (e: DragEvent<HTMLElement>, p: Placed) => void; onError: (message: string) => void; hiddenCount?: number; onExpand?: () => void }) {
   const router = useRouter();
   const { event } = p;
   const Icon = KIND_ICON[event.kind ?? "todo"] ?? CalendarClock;
-  const time = event.at ? event.at.split("T")[1]?.slice(0, 5) : "";
+  const minutes = minuteOf(event.at);
+  const time = minutes == null ? "" : `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
   const meta = [time, EVENT_KIND[event.kind ?? "todo"], event.job_label?.split(" · ")[0]].filter(Boolean).join(" · ");
+  const run = async (fn: () => Promise<unknown>, fallback: string) => {
+    onError("");
+    try {
+      await fn();
+    } catch (cause) {
+      onError(ActionErrorText(cause, fallback));
+    }
+  };
   return (
     <article draggable data-testid="calendar-event" className={`ou-swatch ou-tone-${eventTone(event)} ou-cal-event`} data-done={event.done || undefined}
       title={[event.title, event.job_label].filter(Boolean).join(" · ")}
@@ -46,10 +59,10 @@ function Swatch({ p, onDragStart, hiddenCount, onExpand }: { p: Placed; onDragSt
         ) : null}
         <Menu align="end" label="事项操作" items={[
           { heading: event.title },
-          { label: event.done ? "标记为没做完" : "标记完成", onSelect: () => void write("save", { type: "event", id: event.id, data: { done: !event.done } }) },
+          { label: event.done ? "标记为没做完" : "标记完成", onSelect: () => void run(() => write("save", { type: "event", id: event.id, data: { done: !event.done } }), "没能更新事项，请重试") },
           ...(event.job_id != null ? [{ label: "打开岗位", onSelect: () => router.push("/jobs/" + event.job_id) }] : []),
           "separator" as const,
-          { label: "删除", danger: true, onSelect: () => void write("delete", { type: "event", id: event.id }) },
+          { label: "删除", danger: true, onSelect: () => void run(() => write("delete", { type: "event", id: event.id }), "没能删除事项，请重试") },
         ]} trigger={
           <button type="button" className="ou-swatch-more" aria-label={"「" + event.title + "」的更多操作"}><MoreHorizontal size={15} strokeWidth={2} /></button>
         } />
@@ -62,7 +75,7 @@ function Swatch({ p, onDragStart, hiddenCount, onExpand }: { p: Placed; onDragSt
   );
 }
 
-function StackView({ s, onDragStart }: { s: Stack; onDragStart: (e: DragEvent<HTMLElement>, p: Placed) => void }) {
+function StackView({ s, onDragStart, onError }: { s: Stack; onDragStart: (e: DragEvent<HTMLElement>, p: Placed) => void; onError: (message: string) => void }) {
   const [open, setOpen] = useState(false);
   const n = s.items.length;
   if (n === 1 || open) {
@@ -71,7 +84,7 @@ function StackView({ s, onDragStart }: { s: Stack; onDragStart: (e: DragEvent<HT
         onMouseLeave={() => setOpen(false)}>
         {s.items.map((p, i) => (
           <div key={p.event.id} className="ou-cal-slot" style={vars({ "--t": p.top - s.top, "--i": i })}>
-            <Swatch p={p} onDragStart={onDragStart} />
+            <Swatch p={p} onDragStart={onDragStart} onError={onError} />
           </div>
         ))}
       </div>
@@ -86,22 +99,28 @@ function StackView({ s, onDragStart }: { s: Stack; onDragStart: (e: DragEvent<HT
           <div className={`ou-swatch ou-tone-${eventTone(p.event)} ou-cal-event`} />
         </div>
       ))}
-      <div className="ou-cal-front"><Swatch p={first} onDragStart={onDragStart} hiddenCount={n - 1} onExpand={() => setOpen(true)} /></div>
+      <div className="ou-cal-front"><Swatch p={first} onDragStart={onDragStart} onError={onError} hiddenCount={n - 1} onExpand={() => setOpen(true)} /></div>
     </div>
   );
 }
 
-function AddEventButton({ defaultAt }: { defaultAt: string }) {
+function AddEventButton({ defaultAt, onClearError }: { defaultAt: string; onClearError?: () => void }) {
   const [title, setTitle] = useState("");
   const [kind, setKind] = useState<EventKind>("todo");
   const [at, setAt] = useState(defaultAt);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const add = async () => {
     if (!title.trim()) return;
     setBusy(true);
+    setError("");
+    onClearError?.();
     try {
       await write("save", { type: "event", data: { title: title.trim(), kind, at: at || null } });
       setTitle("");
+      onClearError?.();
+    } catch (cause) {
+      setError(ActionErrorText(cause, "没能添加事项，请重试"));
     } finally {
       setBusy(false);
     }
@@ -117,16 +136,26 @@ function AddEventButton({ defaultAt }: { defaultAt: string }) {
             options={Object.entries(EVENT_KIND).map(([value, label]) => ({ value, label }))} />
           <DatePicker withTime size="sm" className="min-w-0 flex-1" value={at} onChange={setAt} aria-label="时间" />
         </div>
+        {error && <p role="alert" className="jb-error">{error}</p>}
         <Button type="submit" variant="primary" disabled={!title.trim() || busy}>{busy ? "正在加…" : "加到日历"}</Button>
       </form>
     </Popover>
   );
 }
 
-export function JobsCalendar({ events }: { events: Event[] }) {
+export function JobsCalendar({ events, totalCount, filteredCount, filterActive = false, onClearFilter }: {
+  events: Event[];
+  /** 当前筛选后的数量与全量数量：用于展示明确的筛选空状态（不显示成「本周没日程」）。 */
+  totalCount?: number;
+  filteredCount?: number;
+  /** 只有真的存在搜索/筛选条件时才显示「当前筛选下没有日程」；列表未加载全或 >500 岗位不算筛选。 */
+  filterActive?: boolean;
+  onClearFilter?: () => void;
+}) {
   const now = useNow();
   const [start, setStart] = useState(() => weekStart(new Date()));
   const [over, setOver] = useState<string | null>(null);
+  const [actionError, setActionError] = useState("");
   const grab = useRef<{ id: number; dy: number } | null>(null);
   const days = useMemo(() => weekDays(start), [start]);
   // 「今天」以后端为准（档案时区 → 浏览器时区），和今天页、插件提醒同一个钟；还没取到时用本机日期。
@@ -136,9 +165,11 @@ export function JobsCalendar({ events }: { events: Event[] }) {
     const map = new Map<string, Event[]>();
     for (const e of events) {
       if (!e.at) continue;
-      const day = e.at.slice(0, 10);
+      const day = dayKeyOf(e.at);
+      if (!day) continue;
       map.set(day, [...(map.get(day) ?? []), e]);
     }
+    for (const [day, list] of map) map.set(day, [...list].sort(compareCalendarEvents));
     return map;
   }, [events]);
 
@@ -168,13 +199,28 @@ export function JobsCalendar({ events }: { events: Event[] }) {
     const col = e.currentTarget.getBoundingClientRect();
     const minutesPerPx = ((DAY_END - DAY_START) * 60) / col.height;
     const at = dropAt(day, (e.clientY - col.top - g.dy) * minutesPerPx);
-    if (at !== event.at) void write("save", { type: "event", id: event.id, data: { at } });
+    if (at !== event.at) {
+      setActionError("");
+      void write("save", { type: "event", id: event.id, data: { at } }).catch((cause: unknown) => {
+        setActionError(ActionErrorText(cause, "没能改期，请重试"));
+      });
+    }
   };
 
   const allDay = days.map((d) => (byDay.get(ymd(d)) ?? []).filter((e) => e.at && minuteOf(e.at) == null));
+  const total = totalCount ?? events.length;
+  const filtered = filteredCount ?? events.length;
+  const filteredEmpty = filterActive && total > 0 && filtered === 0;
 
   return (
     <section className="ou-cal ou-sheet" data-testid="jobs-calendar" aria-label="本周日历">
+      {actionError && <p role="alert" className="jb-error">{actionError}</p>}
+      {filteredEmpty && (
+        <div className="ou-cal-filter-empty" data-testid="calendar-filter-empty">
+          <p role="status">当前筛选下没有日程（{filtered} / {total}）。清除筛选后查看全部事项。</p>
+          {onClearFilter && <Button size="sm" variant="secondary" onClick={onClearFilter}>清除筛选</Button>}
+        </div>
+      )}
       <div className="ou-cal-toolbar">
         <button type="button" className="ou-button ou-button-secondary" onClick={() => setStart(weekStart(new Date()))}>今天</button>
         <div className="ou-button-group">
@@ -182,7 +228,7 @@ export function JobsCalendar({ events }: { events: Event[] }) {
           <button type="button" className="ou-icon-button" aria-label="下一周" onClick={() => shift(1)}><ChevronRight size={16} strokeWidth={1.9} /></button>
         </div>
         <h2 className="ou-cal-title">{label}<span className="ou-cal-week">第 {isoWeek(start)} 周</span></h2>
-        <div className="ml-auto"><AddEventButton key={nextHour} defaultAt={nextHour} /></div>
+        <div className="ml-auto"><AddEventButton key={nextHour} defaultAt={nextHour} onClearError={() => setActionError("")} /></div>
       </div>
 
       <div className="ou-cal-scroll">
@@ -210,7 +256,7 @@ export function JobsCalendar({ events }: { events: Event[] }) {
                 onDrop={(e) => onDrop(e, d)}>
                 {HOURS.map((h) => <span key={h} className="ou-cal-line" style={vars({ "--t": (h - DAY_START) * 60 })} />)}
                 {key === today && showNow && <span className="ou-cal-now" style={vars({ "--t": nowMinute - DAY_START * 60 })} />}
-                {stacks.map((s) => <StackView key={s.key + ":" + s.items.length} s={s} onDragStart={onDragStart} />)}
+                {stacks.map((s) => <StackView key={s.key + ":" + s.items.length} s={s} onDragStart={onDragStart} onError={setActionError} />)}
               </div>
             );
           })}

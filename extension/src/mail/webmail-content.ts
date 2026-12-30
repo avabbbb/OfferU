@@ -1,4 +1,4 @@
-// 邮箱网页（Gmail / QQ / 163）上的内容脚本主体。
+// 邮箱网页（Gmail / QQ / 163 / Outlook）上的内容脚本主体。
 // 1. 写信：本标签页是 OfferU 打开的，就向后台取待填草稿，等写信表单出现后填好，浮层告诉用户检查后自己点发送。
 // 2. 读信：用户打开了一封邮件时，右下角出「交给 OfferU」；点了才读这一封交给 OfferU。不扫描收件箱。
 import { base64ToBytes, isJobRelevantEmail, stableMessageId, type ComposeRequest } from "./contract.js";
@@ -159,7 +159,8 @@ export async function scanWebmailTwoStage(
     if (results.length + candidates.length >= limit) break;
   }
 
-  const canDeepFetch = Boolean(options.fetchFullBody) && !adapter.findCompose(win.document) && !open;
+  // Passive scans (fetchFullBody !== true) read only the inbox list: zero row clicks, zero history.back().
+  const canDeepFetch = options.fetchFullBody === true && !adapter.findCompose(win.document) && !open;
 
   for (const candidate of candidates) {
     let finalMsg: OpenMessage = { ...stripRowElement(candidate.row), messageId: candidate.id, bodyScope: "snippet" };
@@ -232,7 +233,7 @@ export function startWebmail(win: Window, runtime: WebmailRuntime): boolean {
     if (req?.type !== "OFFERU_MAIL_SCAN_PAGE") return undefined;
     return scanWebmailTwoStage(win, adapter, {
       limit: req.limit,
-      fetchFullBody: Boolean(req.fetchFullBody),
+      fetchFullBody: req.fetchFullBody === true,
       jobOnly: Boolean(req.jobOnly),
       skipMessageIds: Array.isArray(req.skipMessageIds) ? req.skipMessageIds : undefined,
     });

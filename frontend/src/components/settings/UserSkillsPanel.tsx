@@ -9,6 +9,7 @@ import { Download, FileUp, Pencil, Plus, Trash2 } from "lucide-react";
 
 import { Button, Dialog, Field, Pill, Switch, Textarea } from "@/components/ui";
 import { SettingsGroup } from "@/components/settings/SettingsLayout";
+import { careerOsApi } from "@/lib/api";
 import { SKILL_TEMPLATE, STEP_LABEL, userSkillsApi, type UserSkill } from "@/lib/userSkills";
 
 type Editing = { id?: number; markdown: string; title: string };
@@ -22,9 +23,33 @@ function matchText(skill: UserSkill): string {
 }
 
 export function UserSkillsPanel() {
-  const { data, mutate } = useSWR("user-skills", () => userSkillsApi.list(), { revalidateOnFocus: false });
+  const { data: unified, mutate: mutateUnified } = useSWR("career-os-skills-unified", () => careerOsApi.unifiedSkills(), { revalidateOnFocus: false });
+  const { data: detail, mutate: mutateDetail } = useSWR("user-skills", () => userSkillsApi.list().catch(() => null), { revalidateOnFocus: false });
   const { data: examples } = useSWR("user-skills-examples", () => userSkillsApi.examples(), { revalidateOnFocus: false });
-  const skills = data?.skills ?? [];
+  const detailById = new Map((detail?.skills ?? []).map((skill) => [skill.id, skill]));
+  const skills: UserSkill[] = unified
+    ? unified.skills
+      .filter((item) => item.source === "user_skill")
+      .map((item) => {
+        const extra = detailById.get(item.doc_id);
+        return {
+          id: item.doc_id,
+          name: item.title,
+          description: item.description,
+          applies_to: item.applies_to as UserSkill["applies_to"],
+          match: item.match,
+          version: item.version,
+          body: item.body,
+          enabled: item.enabled,
+          example_id: extra?.example_id ?? null,
+          updated_at: item.updated_at,
+          markdown: extra?.markdown ?? item.body,
+        };
+      })
+    : (detail?.skills ?? []);
+  const mutate = async () => {
+    await Promise.all([mutateUnified(), mutateDetail()]);
+  };
   const [editing, setEditing] = useState<Editing | null>(null);
   const [editError, setEditError] = useState("");
   const [deleting, setDeleting] = useState<UserSkill | null>(null);

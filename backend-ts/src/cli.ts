@@ -11,6 +11,8 @@ import { startHttpServer } from "./server";
 import { AGENT_TOOL_SPECS, ALL_TOOL_SPECS, CAPABILITIES, CoreError, buildByoaContextPack, executeByoaBatch, syncUserTimeZoneFromStore, isCoreError, nowIso, todayIso, TOOL_GROUPS, TOOL_INSTRUCTIONS, toolBrief, toolManual, withHotCache } from "@offeru/core";
 
 import { nodeConfigRuntime, nodeDataDeps, nodeToolRuntime } from "./node-runtime";
+import { sharedBrowserPool } from "./routes/companion/acquisition/browser/pool";
+import { createCompanionSpaRenderer } from "./routes/companion/spa-fetcher";
 import { SqliteAgentRunStore } from "./agent-store";
 import { executeCanvasBatch } from "./routes/agent-canvas";
 import { CompanionSync } from "./sync";
@@ -164,6 +166,14 @@ function payloadOf(raw: string | undefined, stdinText?: string): unknown {
   return JSON.parse(text.replace(/^\uFEFF/, "") || "{}");
 }
 
+/** Format the hosted pairing link for `offeru start --web`, appending `?port=` for non-default ports. */
+export function formatStartWebUrl(webOrigin: string, port: number, webCode?: string): string {
+  const base = webOrigin.replace(/\/+$/, "");
+  if (!webCode) return `${base}/`;
+  const portQuery = port !== 8766 ? `?port=${port}` : "";
+  return `${base}/#/pair/${webCode}${portQuery}`;
+}
+
 export async function runCli(argv: string[] = process.argv.slice(2), stdinText?: string): Promise<number> {
   const args = [...argv];
   // Python `offeru --data-dir <dir> ...`: the Skill command pins the database of this install.
@@ -184,7 +194,10 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
   }
   if (command === "doctor") {
     const includeByoa = takeSwitch(args, "--byoa");
-    const superAgents = includeByoa ? new NodeSuperAgentRuntime().listExecutors() : undefined;
+    const byoaRuntime = includeByoa ? new NodeSuperAgentRuntime() : null;
+    const superAgents = byoaRuntime
+      ? (byoaRuntime.probeExecutors ? await byoaRuntime.probeExecutors() : byoaRuntime.listExecutors())
+      : undefined;
     process.stdout.write(JSON.stringify({
       ok: true,
       service: "OfferU TS",
@@ -196,7 +209,9 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
         ? {
           byoa: {
             super_agents: superAgents,
-            failover_chain: superAgents.filter((item) => item.available).map((item) => item.id),
+            failover_chain: superAgents
+              .filter((item) => item.available && item.headless_supported !== false && item.auth_status !== "unauthenticated")
+              .map((item) => item.id),
           },
         }
         : {}),
@@ -238,8 +253,10 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
   const config = nodeConfigRuntime();
   await config.get().catch(() => undefined);
   const agentRuns = new SqliteAgentRunStore(rawStore);
+  const spaRender = createCompanionSpaRenderer();
   const runtime = nodeToolRuntime(store, config, {
     agentRuns,
+    spaRender,
     runCanvasBatch: (input) => executeCanvasBatch({
       store,
       runtime: "node",
@@ -248,6 +265,7 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
       llm: () => config.llm(),
       search: () => config.search(),
       fetch: (u, init) => globalThis.fetch(u, init),
+      spaRender,
     }, input),
   });
   try {
@@ -433,7 +451,7 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
       const webCode = info?.mintPairCode?.();
       const localUrl = `http://127.0.0.1:${port}/${localCode ? `#/pair/${localCode}` : ""}`;
       const webOrigin = (process.env.OFFERU_WEB_ORIGIN || process.env.OFFERU_WEB_URL || "https://offeru.avabbbb.com").replace(/\/+$/, "");
-      const webUrl = `${webOrigin}/${webCode ? `#/pair/${webCode}` : ""}`;
+      const webUrl = formatStartWebUrl(webOrigin, port, webCode);
       if (webDir) process.stdout.write(`OfferU: ${localUrl}\n`);
       process.stdout.write(`Web: ${webUrl}\n`);
       if (!noBrowser) openBrowser(webMode ? webUrl : localUrl);
@@ -458,7 +476,10 @@ export async function runCli(argv: string[] = process.argv.slice(2), stdinText?:
     process.stderr.write(HELP);
     return 2;
   } finally {
-    if (command !== "serve" && command !== "start") rawStore.close();
+    if (command !== "serve" && command !== "start") {
+      rawStore.close();
+      await sharedBrowserPool().close().catch(() => undefined);
+    }
   }
 }
 

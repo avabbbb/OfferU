@@ -14,6 +14,8 @@ import { registerInterviews } from "./interviews";
 import { registerAgentExtras } from "./agent-extras";
 import { registerMail } from "./mail";
 import { registerCareerOs } from "./career-os";
+import { registerExtension } from "./extension";
+import { registerBoardFollowup } from "./board-followup";
 
 /**
  * Route modules, one per migrated domain. Each workstream owns its own module
@@ -43,4 +45,14 @@ export function registerRoutes(app: Hono<AppEnv>): void {
   registerAgentExtras(app);
   registerMail(app);
   registerCareerOs(app);
+  registerExtension(app);
+  registerBoardFollowup(app);
+
+  // /api/acquisition/* is companion-only (routes/companion/acquisition-config.ts).
+  // Web/Worker honestly answer 501 instead of 404; a node app continues to any
+  // companion handlers registered after createApp().
+  app.all("/api/acquisition/*", async (c, next) => {
+    if (c.get("deps").runtime === "node") return next();
+    return c.json({ detail: "岗位采集配置只在本机 OfferU 里可用", code: "unsupported" }, 501);
+  });
 }

@@ -1,7 +1,7 @@
 // Field deduplication with quality-based conflict resolution
 import type { ScannedField } from "../core/types.js";
 import { FIELD_SCAN } from "../shared/constants.js";
-import { escapeCssIdentifier } from "../shared/dom-utils.js";
+import { escapeCssIdentifier, ownerDocumentOf } from "../shared/dom-utils.js";
 
 export function scoreFieldQuality(field: ScannedField): number {
   let score = 0;
@@ -39,7 +39,8 @@ function generateFieldId(): string {
 function buildCssPath(element: HTMLElement): string {
   const parts: string[] = [];
   let current: HTMLElement | null = element;
-  while (current && current !== document.body && parts.length < 5) {
+  const body = ownerDocumentOf(element).body;
+  while (current && current !== body && parts.length < 5) {
     let segment = current.tagName.toLowerCase();
     if (current.id) {
       segment = `#${escapeCssIdentifier(current.id)}`;

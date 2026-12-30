@@ -122,6 +122,32 @@ describe("deletes still ask in full", () => {
   });
 });
 
+describe("approval_mode=ask requires confirmation for any mutating tool and persists across resume", () => {
+  it("asks before a low-risk save, persists approval_mode on llm_runtime, and executes after allow", async () => {
+    const seam = openSeam();
+    seam.pushTurns(
+      { calls: [{ id: "ask_save", name: "save", args: { type: "job", data: { company: "确认公司", title: "后端实习生" } } }] },
+      { text: "已保存。" },
+    );
+    const res = await seam.call("POST", "/api/agent/runtime/runs", {
+      message: "帮我新建岗位",
+      initial_permission_mode: "edit",
+      approval_mode: "ask",
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.input_request).toMatchObject({ kind: "approval" });
+    expect(res.body.input_request.approval.map((item: { tool_call_id: string }) => item.tool_call_id)).toEqual(["ask_save"]);
+    expect(res.body.run.llm_runtime).toMatchObject({ approval_mode: "ask", run_options: { approval_mode: "ask" } });
+    expect(await seam.store.all("job")).toHaveLength(0);
+
+    const answered = await answer(seam, res.body.run.id, res.body.input_request.request_id, "a_ask", { ask_save: "allow" });
+    expect(answered.status).toBe(200);
+    expect(answered.body.continuation.assistant_message).toBe("已保存。");
+    expect(await seam.store.all("job")).toHaveLength(1);
+    expect(answered.body.continuation.run.llm_runtime).toMatchObject({ approval_mode: "ask", run_options: { approval_mode: "ask" } });
+  });
+});
+
 describe("continuations keep the Run's model, effort and step budget", () => {
   it("answering a card and /resume both reuse model / reasoning_effort / max_steps", async () => {
     const scripted = createScriptedLlm();

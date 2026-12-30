@@ -10,7 +10,7 @@ export interface ResumeIdentityLike {
 }
 
 export function isOriginalMasterResume(doc: ResumeIdentityLike | null | undefined): boolean {
-  if (!doc || doc.kind !== "resume") return false;
+  if (!doc || typeof doc !== "object" || Array.isArray(doc) || doc.kind !== "resume") return false;
   if (doc.job_id !== null && doc.job_id !== undefined) return false;
   if (typeof doc.source_resume_id === "number" && doc.source_resume_id > 0) return false;
   if (doc.origin === "tailored_copy") return false;

@@ -36,10 +36,12 @@ describe("mail background", () => {
   it("answers the OfferU page handshake with the saved provider and remembers the page origin", async () => {
     const { deps, local } = setup();
     expect(await handleMailMessage({ type: "OFFERU_MAIL_HELLO" }, page, deps)).toMatchObject({ ok: true, mail: { protocol: 1, provider: null, compose: true } });
-    await handleMailMessage({ type: "OFFERU_MAIL_SET_PROVIDER", provider: "qq" }, page, deps);
+    // Outlook is a supported webmail provider now; unknown providers stay rejected.
+    expect(await handleMailMessage({ type: "OFFERU_MAIL_SET_PROVIDER", provider: "outlook" }, page, deps)).toMatchObject({ ok: true, provider: "outlook" });
+    expect(await handleMailMessage({ type: "OFFERU_MAIL_SET_PROVIDER", provider: "yahoo" }, page, deps)).toMatchObject({ ok: false });
+    expect(await handleMailMessage({ type: "OFFERU_MAIL_SET_PROVIDER", provider: "qq" }, page, deps)).toMatchObject({ ok: true, provider: "qq" });
     expect(local.data.get(PROVIDER_KEY)).toBe("qq");
     expect(local.data.get("offeruWebOrigin")).toBe("http://localhost:7410");
-    expect(await handleMailMessage({ type: "OFFERU_MAIL_SET_PROVIDER", provider: "outlook" }, page, deps)).toMatchObject({ ok: false });
   });
 
   it("refuses page messages from other sites and webmail messages from other pages", async () => {
@@ -93,18 +95,33 @@ describe("mail background", () => {
     const { deps, session, notified, opened } = setup({ offeruTabs: [{ id: 5, url: "http://localhost:7410/" }] });
     await handleMailMessage({ type: "OFFERU_MAIL_HELLO" }, page, deps);
 
-    deps.webmailTabs = async () => [{ id: 12, url: "https://mail.google.com/mail/u/0/#inbox" }];
-    deps.requestTab = async () => ({
-      ok: true,
-      url: "https://mail.google.com/mail/u/0/#inbox",
-      messages: [
-        { from: "米哈游招聘 <hr@mihoyo.com>", subject: "【米哈游】一面视频面试邀请", date: "10:20", text: "时间 2026-12-10 14:00", links: ["https://meeting.tencent.com/dm/123"] },
-      ],
-    });
+    const scanRequests: Array<Record<string, unknown>> = [];
+    deps.webmailTabs = async () => [
+      { id: 12, url: "https://mail.google.com/mail/u/0/#inbox" },
+      { id: 13, url: "https://outlook.office.com/mail/inbox" },
+    ];
+    deps.requestTab = async (_tabId, msg) => {
+      scanRequests.push(msg as Record<string, unknown>);
+      return {
+        ok: true,
+        url: "https://mail.google.com/mail/u/0/#inbox",
+        messages: [
+          { from: "米哈游招聘 <hr@mihoyo.com>", subject: "【米哈游】一面视频面试邀请", date: "10:20", text: "时间 2026-12-10 14:00", links: ["https://meeting.tencent.com/dm/123"] },
+        ],
+      };
+    };
+    // Strict opt-in: no fetch_full_body flag (or false) → passive scan only.
     const scanned = await handleMailMessage({ type: "OFFERU_MAIL_SCAN_INBOX", limit: 15 }, page, deps) as { ok: boolean; scanned_tabs: number; messages: Array<{ provider: string; subject: string }> };
     expect(scanned.ok).toBe(true);
-    expect(scanned.scanned_tabs).toBe(1);
+    expect(scanned.scanned_tabs).toBe(2);
     expect(scanned.messages[0]).toMatchObject({ provider: "gmail", subject: "【米哈游】一面视频面试邀请" });
+    expect(scanned.messages.some((item) => item.provider === "outlook")).toBe(true);
+    expect(scanRequests.every((request) => request.fetchFullBody === false)).toBe(true);
+
+    await handleMailMessage({ type: "OFFERU_MAIL_SCAN_INBOX", limit: 15, fetch_full_body: true }, page, deps);
+    expect(scanRequests.slice(-2).every((request) => request.fetchFullBody === true)).toBe(true);
+    await handleMailMessage({ type: "OFFERU_MAIL_SCAN_INBOX", limit: 15, fetch_full_body: "yes" }, page, deps);
+    expect(scanRequests.slice(-2).every((request) => request.fetchFullBody === false)).toBe(true);
 
     // No open webmail tabs + open_if_none opens user's chosen provider tab cleanly
     deps.webmailTabs = async () => [];
@@ -112,6 +129,10 @@ describe("mail background", () => {
     expect(openedRes.ok).toBe(true);
     expect(openedRes.opened).toBe(true);
     expect(opened).toContain("https://mail.qq.com/");
+    const openedOutlook = await handleMailMessage({ type: "OFFERU_MAIL_SCAN_INBOX", open_if_none: true, open_provider: "outlook" }, page, deps) as { ok: boolean; opened: boolean };
+    expect(openedOutlook.ok).toBe(true);
+    expect(openedOutlook.opened).toBe(true);
+    expect(opened).toContain("https://outlook.live.com/mail/");
 
     // Web job queue: delivers to open OfferU tab and drains on OFFERU_JOB_INBOX_TAKE
     const enq = await enqueueWebJob({ data: { title: "AI Agent 产品", company: "飞书", url: "https://jobs.bytedance.com/1" }, deadline: "2026-12-30" }, deps);

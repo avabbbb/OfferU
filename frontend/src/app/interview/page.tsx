@@ -13,7 +13,8 @@ import {
   useInterviewQuestions,
 } from "@/lib/interviewApi";
 import { safeClientErrorMessage } from "@/lib/safe-error";
-import { Dialog, Field, Input, Pill, Textarea } from "@/components/ui";
+import { tool, useTool, type Job } from "@/lib/core";
+import { Dialog, Field, Input, Pill, Select, Textarea } from "@/components/ui";
 import { Disclosure, SPRING, Segmented } from "./kit";
 
 const container = {
@@ -38,6 +39,93 @@ const roundConfig: Record<string, string> = {
   department: "业务面",
   final: "终面",
 };
+
+type ResumeProbeQuestion = { claim: string; kind?: string; question: string; metric_family?: string };
+
+/** 岗位联动「简历深挖题」：从这个岗位会被看到的那份简历里挑最容易被追问的说法。 */
+function ResumeProbeSection() {
+  const { data: jobData } = useTool<{ items: Job[] }>("list", { type: "job", limit: 100 });
+  const jobs = jobData?.items ?? [];
+  const [jobId, setJobId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<{ jobId: number; hasResume: boolean; questions: ResumeProbeQuestion[] } | null>(null);
+
+  useEffect(() => {
+    if (!jobId && jobs.length) setJobId(String(jobs[0].id));
+  }, [jobId, jobs]);
+
+  const run = async () => {
+    const id = Number(jobId);
+    if (!id) return;
+    setBusy(true);
+    setError("");
+    try {
+      const plan = await tool<{ resume_questions?: ResumeProbeQuestion[]; resume_doc_id?: number | null }>("prepare_interview", { job_id: id });
+      setResult({
+        jobId: id,
+        hasResume: typeof plan.resume_doc_id === "number",
+        questions: Array.isArray(plan.resume_questions) ? plan.resume_questions : [],
+      });
+    } catch (cause) {
+      setError(safeClientErrorMessage(cause, "读取简历深挖题失败"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const selectedJob = jobs.find((job) => String(job.id) === jobId);
+  const current = result && result.jobId === Number(jobId) ? result : null;
+
+  return (
+    <motion.section variants={item} className="space-y-3" aria-label="简历深挖题" data-testid="interview-resume-probes">
+      <div className="iv-head">
+        <div className="min-w-0">
+          <h2 className="iv-title">简历深挖题</h2>
+          <p className="iv-lede">按岗位读那份会被看到的简历，挑出最容易被面试官追问的数字、职责和术语。</p>
+        </div>
+      </div>
+      {jobs.length === 0 ? (
+        <p className="iv-muted text-[length:var(--ou-type-sm)]">还没有岗位。先在「岗位」里保存目标岗位，再按岗位生成简历深挖题。</p>
+      ) : (
+        <div className="iv-card space-y-3" data-testid="resume-probe-toolbar">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-0 flex-1 basis-56">
+              <Select
+                size="sm"
+                aria-label="选择岗位生成简历深挖题"
+                value={jobId}
+                onValueChange={setJobId}
+                options={jobs.map((job) => ({ value: String(job.id), label: [job.company, job.title].filter(Boolean).join(" · ") || `岗位 #${job.id}` }))}
+              />
+            </div>
+            <button type="button" className="iv-secondary shrink-0" disabled={busy || !jobId} onClick={() => void run()} data-testid="resume-probe-generate">
+              {busy ? "正在生成…" : "生成简历深挖题"}
+            </button>
+          </div>
+          {selectedJob && <p className="iv-meta">当前岗位：{[selectedJob.company, selectedJob.title].filter(Boolean).join(" · ") || `岗位 #${selectedJob.id}`}</p>}
+          {error && <p role="alert" className="iv-alert">{error}</p>}
+          {current && (
+            current.questions.length > 0 ? (
+              <ol className="space-y-2" aria-label="简历深挖题列表" data-testid="resume-probe-list">
+                {current.questions.map((q, index) => (
+                  <li key={`${q.claim}-${index}`} className="iv-card-flat space-y-1 p-3">
+                    <p className="text-[length:var(--ou-type-body)] font-medium text-[var(--ou-text-primary)]">{q.question}</p>
+                    <p className="iv-meta">简历原句：{q.claim}</p>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="iv-muted text-[length:var(--ou-type-sm)]" data-testid="resume-probe-empty">
+                {current.hasResume ? "这份简历里没有可深挖的量化、职责或术语表述。" : "这个岗位还没有可用简历：先上传或定制一份简历再生成深挖题。"}
+              </p>
+            )
+          )}
+        </div>
+      )}
+    </motion.section>
+  );
+}
 
 export default function InterviewPage() {
   const [companyFilter, setCompanyFilter] = useState("");
@@ -156,6 +244,8 @@ export default function InterviewPage() {
           </span>
         </Link>
       </motion.section>
+
+      <ResumeProbeSection />
 
       <motion.section variants={item} className="space-y-4" aria-label="题库与面经">
         <div className="iv-toolbar">

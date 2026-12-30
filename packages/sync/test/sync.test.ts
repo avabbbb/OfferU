@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { undoChange } from "../../core/src/index";
 
-import { CONFIG_KEY, LATEST_KEY, MAGIC, MemoryS3, RemoteRepo, SyncEngine, MemoryStateStore, MemoryCoreStore } from "../src";
+import { CONFIG_KEY, LATEST_KEY, MAGIC, MemoryS3, RemoteRepo, SyncEngine, MemoryStateStore, MemoryCoreStore, corsTemplates, diagnoseS3Cors } from "../src";
 import { Clock, PASS, blobsFor, device, snapshot } from "./helpers";
 
 const SECRET = "这是一段很私密的JD原文-字节跳动-后端";
@@ -158,6 +158,74 @@ describe("sync engine", () => {
     expect(await snapshot(a.store)).toEqual(await snapshot(b.store));
   });
 
+  it("persists unresolved conflicts, resolves them transactionally with undo, and clears them on dataset reset", async () => {
+    const s3 = new MemoryS3();
+    const clock = new Clock();
+    const a = device(s3, clock);
+    const b = device(s3, clock);
+    const job = await a.save("job", { company: "美团", title: "算法" });
+    await a.engine.sync();
+    await b.engine.sync();
+    const bJob = (await b.store.all("job"))[0];
+
+    await a.save("job", { city: "北京" }, job.id);
+    await b.save("job", { city: "上海" }, bJob.id);
+    await a.engine.sync();
+    const result = await b.engine.sync();
+    expect(result.conflicts).toBe(1);
+    expect(result.unresolved_conflicts).toHaveLength(1);
+    const conflict = result.unresolved_conflicts[0];
+    expect(conflict).toMatchObject({ type: "job", fields: ["city"], winner: "local" });
+    expect(conflict.local?.data.city).toBe("上海");
+    expect(conflict.remote?.data.city).toBe("北京");
+    expect((await b.state.load())?.unresolved_conflicts).toHaveLength(1);
+
+    // Resolve by adopting the remote side (北京): writes via one transaction + undoable change row.
+    const resolved = await b.engine.resolveConflict(conflict.uid, "remote");
+    expect(resolved.record.city).toBe("北京");
+    expect(resolved.unresolved_conflicts).toEqual([]);
+    expect((await b.state.load())?.unresolved_conflicts).toEqual([]);
+    const change = (await b.store.changes(50)).find((row) => row.id === resolved.change_id)!;
+    expect(change).toMatchObject({ actor: "你", type: "job" });
+    expect(change.summary).toContain("解决同步冲突");
+    expect(change.at > conflict.at).toBe(true);
+    // Next sync pushes the resolved value to the bucket and device A.
+    await b.engine.sync();
+    await a.engine.sync();
+    expect((await a.store.get("job", job.id))?.city).toBe("北京");
+    // The resolution is undoable back to 上海.
+    await undoChange(b.store, { change_id: resolved.change_id }, { actor: "你", now: clock.iso(), today: "2026-11-15" });
+    expect((await b.store.get("job", bJob.id))?.city).toBe("上海");
+
+    // A second pair can choose the local side even when remote won the merge.
+    const s3b = new MemoryS3();
+    const clockB = new Clock();
+    const a2 = device(s3b, clockB);
+    const b2 = device(s3b, clockB);
+    const job2 = await a2.save("job", { company: "阿里", title: "Java" });
+    await a2.engine.sync();
+    await b2.engine.sync();
+    const bJob2 = (await b2.store.all("job"))[0];
+    await b2.save("job", { city: "上海" }, bJob2.id);
+    await a2.save("job", { city: "北京" }, job2.id); // later → remote wins
+    await a2.engine.sync();
+    const merged2 = await b2.engine.sync();
+    expect(merged2.unresolved_conflicts).toHaveLength(1);
+    expect(merged2.unresolved_conflicts[0].winner).toBe("remote");
+    expect((await b2.store.get("job", bJob2.id))?.city).toBe("北京");
+    const chosenLocal = await b2.engine.resolveConflict(merged2.unresolved_conflicts[0].uid, "local");
+    expect(chosenLocal.record.city).toBe("上海");
+    expect((await b2.store.get("job", bJob2.id))?.city).toBe("上海");
+
+    // Dataset reset / restore clears unresolved conflicts and refuses to resolve stale conflict uids.
+    const savedState = await b.state.load();
+    if (savedState) await b.state.save({ ...savedState, dataset: "old-dataset", unresolved_conflicts: [{ ...conflict, uid: "stale" }] });
+    await expect(b.engine.resolveConflict("stale", "local")).rejects.toMatchObject({ code: "conflict" });
+    expect((await b.state.load())?.unresolved_conflicts ?? []).toEqual([]);
+    await b.engine.status();
+    expect((await b.state.load())?.unresolved_conflicts ?? []).toEqual([]);
+  });
+
   it("delete vs edit: the edit survives on both devices; an untouched record is deleted", async () => {
     const s3 = new MemoryS3();
     const clock = new Clock();
@@ -281,5 +349,56 @@ describe("sync engine", () => {
     expect((await engine.status()).pending).toBe(0);
     await engine.sync();
     expect((await engine.status()).last_index).toBeNull();
+  });
+});
+
+describe("sync CORS diagnosis (G12)", () => {
+  it("sends a real OPTIONS preflight and returns origin-bound R2/AWS templates", async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const fakeFetch = async (url: string, init?: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "Access-Control-Allow-Origin": "http://127.0.0.1:7410",
+          "Access-Control-Allow-Methods": "GET, PUT, HEAD",
+          "Access-Control-Allow-Headers": "*",
+        },
+      });
+    };
+    const ok = await diagnoseS3Cors(
+      { endpoint: "https://acc.r2.cloudflarestorage.com", bucket: "offeru-bucket", region: "auto", pathStyle: true },
+      "http://127.0.0.1:7410",
+      fakeFetch,
+    );
+    expect(ok.ok).toBe(true);
+    expect(ok.status).toBe(204);
+    expect(ok.allow_origin).toBe("http://127.0.0.1:7410");
+    expect(ok.allow_methods).toContain("PUT");
+    expect(ok.request_url).toBe("https://acc.r2.cloudflarestorage.com/offeru-bucket");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("https://acc.r2.cloudflarestorage.com/offeru-bucket");
+    expect(calls[0].init).toMatchObject({
+      method: "OPTIONS",
+      headers: {
+        Origin: "http://127.0.0.1:7410",
+        "Access-Control-Request-Method": "PUT",
+        "Access-Control-Request-Headers": "content-type",
+      },
+    });
+    expect(JSON.stringify(ok.cors.cloudflare_r2)).toContain("http://127.0.0.1:7410");
+    expect(JSON.stringify(ok.cors.aws_s3)).toContain("http://127.0.0.1:7410");
+    expect(JSON.stringify(corsTemplates("http://127.0.0.1:7410"))).toContain("PUT");
+
+    const missing = await diagnoseS3Cors(
+      { bucket: "offeru-bucket", region: "us-east-1" },
+      "http://127.0.0.1:7410",
+      async () => new Response(null, { status: 200 }),
+    );
+    expect(missing.ok).toBe(false);
+    expect(missing.message).toContain("Access-Control-Allow-Origin");
+    expect(missing.cors.cloudflare_r2[0]).toMatchObject({ AllowedOrigins: ["http://127.0.0.1:7410"] });
+    await expect(diagnoseS3Cors({ bucket: "b" }, "not-an-origin")).rejects.toThrow(/origin/);
+    await expect(diagnoseS3Cors({ bucket: "" }, "http://127.0.0.1:7410")).rejects.toThrow(/bucket/);
   });
 });

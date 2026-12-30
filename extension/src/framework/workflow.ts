@@ -80,6 +80,8 @@ export interface ReceiptEvidence {
 export interface SubmissionCandidate {
   candidateId: string;
   evidence: ReceiptEvidence;
+  /** Stable key so repeated detections/receipt POSTs deduplicate. */
+  idempotencyKey: string;
   createdAt: number;
 }
 

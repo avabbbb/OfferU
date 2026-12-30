@@ -8,7 +8,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { systemBrowserPath } from "./system-browser";
-import type { BoardContext, BoardCookie, BoardDriver, BoardPage, BoardResponse } from "./driver-types";
+import type { BoardContext, BoardCookie, BoardDriver, BoardOpenPersistentOptions, BoardPage, BoardResponse } from "./driver-types";
 
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> };
 
@@ -191,7 +191,7 @@ function quoteCookies(cookies: BoardCookie[]): Array<Record<string, unknown>> {
   }));
 }
 
-class NativeCdpPage implements BoardPage {
+export class NativeCdpPage implements BoardPage {
   private lastUrl = "about:blank";
   private readonly finished = new Set<string>();
   private readonly waiters = new Map<string, Array<() => void>>();
@@ -349,6 +349,28 @@ class NativeCdpPage implements BoardPage {
       return false;
     }
   }
+
+  async waitForSelector(selector: string, timeoutMs = 10_000, intervalMs = 200): Promise<boolean> {
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+    const pollMs = Math.max(1, intervalMs);
+    for (;;) {
+      const remaining = deadline - Date.now();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timedOut = new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), Math.max(0, remaining));
+      });
+      try {
+        const found = await Promise.race([this.hasSelector(selector), timedOut]);
+        if (found) return true;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      const left = deadline - Date.now();
+      if (left <= 0) return false;
+      await sleep(Math.min(pollMs, left));
+      if (Date.now() >= deadline) return false;
+    }
+  }
 }
 
 class NativeCdpContext implements BoardContext {
@@ -384,7 +406,7 @@ class NativeCdpContext implements BoardContext {
 }
 
 export class NativeCdpBoardDriver implements BoardDriver {
-  async openPersistent(profileDir: string, options: { headless: boolean }): Promise<BoardContext> {
+  async openPersistent(profileDir: string, options: BoardOpenPersistentOptions): Promise<BoardContext> {
     const profile = resolve(profileDir);
     const chrome = systemBrowserPath();
     if (!chrome) throw new Error("本机没有可用的 Chrome / Edge");
@@ -412,6 +434,8 @@ export class NativeCdpBoardDriver implements BoardDriver {
         maxTotalBufferSize: 100_000_000,
         maxResourceBufferSize: 20_000_000,
       });
+      const blocked = (options.blockedUrlPatterns ?? []).map((pattern) => pattern.trim()).filter(Boolean);
+      if (blocked.length > 0) await conn.send("Network.setBlockedURLs", { urls: blocked });
       await conn.send("DOM.enable");
       const page = new NativeCdpPage(conn, target.url ?? "about:blank");
       return new NativeCdpContext(conn, page, child);

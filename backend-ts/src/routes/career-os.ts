@@ -11,6 +11,7 @@
 import type { Hono } from "hono";
 import {
   AGENT_ACTOR,
+  USER_ACTOR,
   BackgroundTaskLedger,
   CAREER_LIFECYCLE_LABELS,
   type BackgroundTask,
@@ -23,6 +24,7 @@ import {
   buildInfraTelemetrySnapshot,
   buildInterviewPrepPlan,
   buildRsiCompoundingLedger,
+  catchUpCareerSchedules,
   clearSampleCareerWorkspace,
   confirmCandidateFactMemory,
   curateRsiFeedback,
@@ -38,16 +40,17 @@ import {
   getPerceptibleInboxFeed,
   globalPromptCache,
   ingestJobEmails,
-  loadMailboxState,
   resolvePendingInboxItem,
   undoInboxItem,
   listCareerGoals,
   listCareerSchedules,
   listDistilledSkills,
   listEvaluatedPanels,
+  listUnifiedSkills,
   listProactiveInsights,
   listRsiFeedback,
   llmClientToReasoningEngine,
+  loadAggregatedInboxFeed,
   loadAllSkills,
   materializeGroundedResumeDoc,
   normalizeAutonomyPolicy,
@@ -63,6 +66,8 @@ import {
   runInstantZeroTokenTriage,
   runProactiveReasoningLoop,
   runRoleIntelligence,
+  computeTriageDiff,
+  normalizeScreeningRules,
   runZeroTokenJobTriage,
   saveDynamicPanel,
   saveRecord,
@@ -85,6 +90,7 @@ import {
   type BackgroundTaskKind,
   type CareerLifecyclePhase,
   type GoalItemStatus,
+  type InboxSyncReport,
   type InsightStatus,
   type Json,
   type RawInboxEmail,
@@ -93,8 +99,10 @@ import {
 
 import {
   agentContext,
+  BodyTooLarge,
   jsonBody,
   requestContext,
+  requireUserActor,
   type AppDeps,
   type AppEnv,
   type AutonomySchedulerController,
@@ -164,7 +172,7 @@ export function resolveReasoningEngine(deps: AppDeps, policy: AutonomyPolicy, pr
   return builtin() ?? external();
 }
 
-async function currentAutonomyPolicy(deps: AppDeps): Promise<AutonomyPolicy> {
+export async function currentAutonomyPolicy(deps: AppDeps): Promise<AutonomyPolicy> {
   if (!deps.config) return defaultAutonomyPolicy();
   const cfg = await deps.config.get().catch(() => null);
   return normalizeAutonomyPolicy(cfg?.autonomy_policy);
@@ -617,22 +625,74 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
 
   // ---- 8. P0 Perceptible Inbox Automation (Golden 3s / 1min) ----
 
+  const inboxItemDateMs = (item: { date?: string | null }): number => {
+    const ms = typeof item.date === "string" && item.date ? Date.parse(item.date) : Number.NaN;
+    return Number.isFinite(ms) ? ms : 0;
+  };
+
+  /** Mixed-account extension batches: sum the per-account reports and keep items newest-first. */
+  const mergeInboxSyncReports = (reports: InboxSyncReport[], account: string | null): InboxSyncReport => {
+    if (reports.length === 1) return reports[0]!;
+    const sum = (pick: (report: InboxSyncReport) => number | undefined) => reports.reduce((total, report) => total + (pick(report) ?? 0), 0);
+    const items = reports.flatMap((report) => report.items).sort((a, b) => inboxItemDateMs(b) - inboxItemDateMs(a));
+    const pending = reports.flatMap((report) => report.needs_confirmation ?? []);
+    const updated = sum((report) => report.updated_count);
+    const listed = sum((report) => report.listed_count ?? report.scanned_count);
+    const related = sum((report) => report.job_related_count);
+    const dedup = sum((report) => report.deduplicated_count);
+    const ambiguous = sum((report) => report.ambiguous_count);
+    const progress = {
+      window_days: Math.max(0, ...reports.map((report) => report.progress?.window_days ?? 0)),
+      head_uid: null,
+      backfill_before_uid: null,
+      ai_calls: sum((report) => report.progress?.ai_calls),
+      tokens_used: sum((report) => report.progress?.tokens_used),
+    };
+    const summary = updated > 0
+      ? `已识别并更新 ${updated} 项求职进度${ambiguous ? `，另有 ${ambiguous} 封待你确认（确认前不改看板）` : ""}（检查 ${listed} 封，求职相关 ${related} 封，去重 ${dedup} 封）。`
+      : `已检查 ${listed} 封邮件，暂无新增求职状态变化（求职相关 ${related} 封，去重 ${dedup} 封）。`;
+    return {
+      synced_at: reports[reports.length - 1]?.synced_at ?? "",
+      duration_ms: sum((report) => report.duration_ms),
+      scanned_count: sum((report) => report.scanned_count),
+      listed_count: listed,
+      checked_count: listed,
+      body_read_count: sum((report) => report.body_read_count),
+      job_related_count: related,
+      updated_count: updated,
+      created_jobs_count: sum((report) => report.created_jobs_count),
+      deduplicated_count: dedup,
+      skipped_noise_count: sum((report) => report.skipped_noise_count),
+      ambiguous_count: ambiguous,
+      new_cursor: null,
+      has_more: reports.some((report) => report.has_more === true),
+      backfill_done: reports.every((report) => report.backfill_done === true),
+      next_before_uid: null,
+      account,
+      accounts: reports.map((report) => report.account).filter((value): value is string => typeof value === "string" && value.length > 0),
+      triage_mode: reports.some((report) => report.triage_mode === "ai_two_stage") ? "ai_two_stage" : "deterministic_fallback",
+      needs_confirmation: pending,
+      progress,
+      items,
+      summary,
+    };
+  };
+
   app.get("/api/agent/inbox/feed", async (c) => {
     const deps = c.get("deps");
     const mailStatus = deps.mail ? await deps.mail.status().catch(() => null) : null;
     const account = mailStatus?.account?.address ?? null;
-    const loaded = await loadMailboxState(deps.store, account);
-    const state = loaded.state;
+    const feed = await loadAggregatedInboxFeed(deps.store, account);
     return c.json({
       connected: Boolean(mailStatus?.connected),
       account,
-      cursor: state.uid_validity && state.head_uid !== null ? `${state.uid_validity}:${state.head_uid}` : null,
-      last_synced_at: state.last_synced_at,
-      items: state.recent_feed,
-      pending_confirmations: state.pending_confirmations,
-      backfill_done: state.backfill_done,
+      cursor: feed.cursor,
+      last_synced_at: feed.last_synced_at,
+      items: feed.items,
+      pending_confirmations: feed.pending_confirmations,
+      backfill_done: feed.backfill_done,
       // Before the first sync there is nothing to "continue": only offer backfill once a head exists.
-      has_more: Boolean(mailStatus?.connected) && state.head_uid !== null && !state.backfill_done,
+      has_more: Boolean(mailStatus?.connected) && feed.has_more,
     });
   });
 
@@ -643,28 +703,47 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const engine = resolveReasoningEngine(deps, policy);
     const ctx = requestContext(c);
     const mailStatus = deps.mail ? await deps.mail.status().catch(() => null) : null;
-    const account = mailStatus?.account?.address ?? null;
+    const primaryAccount = mailStatus?.account?.address ?? null;
+    const bodyAccount = typeof body.account === "string" && body.account.trim() ? body.account.trim() : null;
 
     if (Array.isArray(body.emails) && body.emails.length > 0) {
-      const emails: RawInboxEmail[] = body.emails.map((item, idx) => {
+      // Group a mixed batch by account (multiple open webmail tabs sync together as ext:<provider>;
+      // pasted/manual mail falls back to the body account or the connected IMAP account).
+      const groups = new Map<string, { account: string | null; emails: RawInboxEmail[] }>();
+      body.emails.forEach((item, idx) => {
         const obj = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
-        return {
+        const objAccount = typeof obj.account === "string" && obj.account.trim() ? obj.account.trim() : null;
+        const emailAccount = objAccount ?? bodyAccount ?? primaryAccount;
+        const email: RawInboxEmail = {
           id: String(obj.id ?? `pasted_${Date.now()}_${idx}`),
           from: String(obj.from ?? "HR <hr@company.com>"),
           subject: String(obj.subject ?? "求职进度通知"),
           date: typeof obj.date === "string" ? obj.date : ctx.now,
           text: String(obj.text ?? ""),
           html: typeof obj.html === "string" ? obj.html : null,
-          message_id: typeof obj.message_id === "string" ? obj.message_id : null,
-          account,
+          message_id: typeof obj.message_id === "string" && obj.message_id.trim() ? obj.message_id : null,
+          account: emailAccount,
         };
+        const groupKey = emailAccount ? emailAccount.trim().toLowerCase() : "mail";
+        let group = groups.get(groupKey);
+        if (!group) {
+          group = { account: emailAccount, emails: [] };
+          groups.set(groupKey, group);
+        }
+        group.emails.push(email);
       });
-      return c.json(await ingestJobEmails(deps.store, emails, ctx, {
+      const bodyPolicy: "full" | "compact" | "smart" = body.body_policy === "full" || body.body_policy === "compact" ? body.body_policy : "smart";
+      const options = {
         engine: body.use_model === false ? null : engine,
-        account,
         useModel: body.use_model !== false,
-        bodyPolicy: body.body_policy === "full" || body.body_policy === "compact" ? body.body_policy : "smart",
-      }));
+        bodyPolicy,
+      };
+      const reports: InboxSyncReport[] = [];
+      for (const group of groups.values()) {
+        reports.push(await ingestJobEmails(deps.store, group.emails, ctx, { ...options, account: group.account }));
+      }
+      if (reports.length === 1) return c.json(reports[0]);
+      return c.json(mergeInboxSyncReports(reports, bodyAccount ?? primaryAccount));
     }
 
     const client = deps.mail?.client() ?? null;
@@ -707,8 +786,101 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
   // ---- 9. P1 CareerOps Two-Stage Zero-Token Triage & Daily Focus Budget ----
 
   app.get("/api/agent/triage", async (c) => {
-    const limit = Number(c.req.query("daily_focus_limit") || c.req.query("limit") || 1);
-    return c.json(await runZeroTokenJobTriage(c.get("deps").store, { dailyFocusLimit: limit }));
+    const ctx = requestContext(c);
+    const limitQuery = c.req.query("daily_focus_limit");
+    const limitRaw = limitQuery !== undefined && limitQuery !== "" ? limitQuery : c.req.query("limit");
+    const limit = limitRaw !== undefined && limitRaw !== "" ? Number(limitRaw) : undefined;
+    return c.json(await runZeroTokenJobTriage(c.get("deps").store, {
+      today: ctx.today,
+      ...(limit !== undefined && Number.isFinite(limit) ? { dailyFocusLimit: limit } : {}),
+    }));
+  });
+
+  app.post("/api/agent/triage/preview", async (c) => {
+    const deps = c.get("deps");
+    const ctx = requestContext(c);
+    const parsed = await jsonBody(c);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return c.json({ detail: "请求体需要是 JSON 对象", code: "bad_request" }, 400);
+    }
+    const body = parsed as Json;
+    if (Object.prototype.hasOwnProperty.call(body, "screening_rules")
+      && (!body.screening_rules || typeof body.screening_rules !== "object" || Array.isArray(body.screening_rules))) {
+      return c.json({ detail: "screening_rules 需要是 JSON 对象", code: "bad_request" }, 400);
+    }
+    const rawRules = body.screening_rules && typeof body.screening_rules === "object" && !Array.isArray(body.screening_rules)
+      ? body.screening_rules as Record<string, unknown>
+      : body;
+    const limit = body.daily_focus_limit !== undefined ? Number(body.daily_focus_limit) : undefined;
+    const topCities = Array.isArray(body.preferred_cities)
+      ? body.preferred_cities.map((x) => String(x ?? "").trim()).filter(Boolean)
+      : undefined;
+    const rules = normalizeScreeningRules({
+      ...rawRules,
+      ...(limit !== undefined && Number.isFinite(limit) ? { daily_focus_limit: limit } : {}),
+      ...(topCities !== undefined ? { preferred_cities: topCities } : {}),
+    });
+    const overrideTargetRoles = Array.isArray(body.target_roles)
+      ? body.target_roles.map((x) => String(x ?? "").trim()).filter(Boolean)
+      : undefined;
+    const current = await runZeroTokenJobTriage(deps.store, { today: ctx.today });
+    const preview = await runZeroTokenJobTriage(deps.store, {
+      today: ctx.today,
+      dailyFocusLimit: rules.daily_focus_limit,
+      screeningRules: rules,
+      ...(overrideTargetRoles !== undefined ? { overrideTargetRoles } : {}),
+      ...(topCities !== undefined ? { overrideProfileCity: rules.preferred_cities.join(" / ") } : {}),
+    });
+    return c.json({
+      current,
+      preview,
+      diff: computeTriageDiff(current, preview),
+    });
+  });
+
+  app.put("/api/agent/triage/rules", async (c) => {
+    requireUserActor(c, "修改分桶筛选规则只能由用户本人发起");
+    const deps = c.get("deps");
+    const ctx = requestContext(c, USER_ACTOR);
+    const parsed = await jsonBody(c);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return c.json({ detail: "请求体需要是 JSON 对象", code: "bad_request" }, 400);
+    }
+    const body = parsed as Json;
+    if (Object.prototype.hasOwnProperty.call(body, "screening_rules")
+      && (!body.screening_rules || typeof body.screening_rules !== "object" || Array.isArray(body.screening_rules))) {
+      return c.json({ detail: "screening_rules 需要是 JSON 对象", code: "bad_request" }, 400);
+    }
+    const rawRules = body.screening_rules && typeof body.screening_rules === "object" && !Array.isArray(body.screening_rules)
+      ? body.screening_rules as Record<string, unknown>
+      : body;
+    const limit = body.daily_focus_limit !== undefined ? Number(body.daily_focus_limit) : undefined;
+    const topCities = Array.isArray(body.preferred_cities)
+      ? body.preferred_cities.map((x) => String(x ?? "").trim()).filter(Boolean)
+      : undefined;
+    const rules = normalizeScreeningRules({
+      ...rawRules,
+      ...(limit !== undefined && Number.isFinite(limit) ? { daily_focus_limit: limit } : {}),
+      ...(topCities !== undefined ? { preferred_cities: topCities } : {}),
+    });
+    const existing = await deps.store.first("profile");
+    const profilePatch: Json = { screening_rules: rules };
+    if (Array.isArray(body.target_roles)) {
+      const roles = body.target_roles.map((x) => String(x ?? "").trim()).filter(Boolean);
+      // 显式传 [] 表示用户清空目标方向（不能静默保留旧值）；不传 target_roles 才表示不改 profile.target。
+      profilePatch.target = roles.length ? roles.join(" / ") : "";
+    }
+    if (topCities !== undefined) {
+      // 显式传 preferred_cities（含 []）时同步 profile.city，空数组清空；与 preview 的 overrideProfileCity 保持一致。
+      profilePatch.city = rules.preferred_cities.join(" / ");
+    }
+    await saveRecord(deps.store, {
+      type: "profile",
+      ...(existing ? { id: existing.id } : {}),
+      data: profilePatch,
+    }, { ...ctx, actor: USER_ACTOR });
+    const triage = await runZeroTokenJobTriage(deps.store, { today: ctx.today, dailyFocusLimit: rules.daily_focus_limit });
+    return c.json({ screening_rules: rules, triage });
   });
 
   // ---- 10. P2 Evidence-Grounded Role Intelligence & 「原汤化原食」 Tailoring Workflow ----
@@ -716,6 +888,28 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
   app.post("/api/agent/jobs/:id/role-intelligence", async (c) => {
     const deps = c.get("deps");
     const id = positiveIdParam(c.req.param("id"), "job_id");
+    const parsedBody = await jsonBody(c).catch((cause) => {
+      if (cause instanceof BodyTooLarge) throw cause;
+      return {};
+    });
+    const body = (parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody) ? parsedBody : {}) as Json;
+    const policy = await currentAutonomyPolicy(deps);
+    const engine = resolveReasoningEngine(deps, policy);
+    const ctx = { actor: AGENT_ACTOR, now: nowIso(), today: todayIso() };
+    return c.json(await runRoleIntelligence(deps.store, id, engine, ctx, {
+      search: deps.search?.() ?? null,
+      fetch: deps.fetch ?? null,
+      spaRender: deps.spaRender ?? null,
+      extra_samples: body.extra_samples as string[] | null | undefined,
+    }));
+  });
+
+  // Canonical command alias named by the interview 501 notices.
+  app.post("/api/agent/role-intelligence/run", async (c) => {
+    const deps = c.get("deps");
+    const body = await jsonBody(c).catch(() => ({})) as Json;
+    const rawJobId = body.job_id ?? body.id;
+    const id = positiveIdParam(typeof rawJobId === "number" || typeof rawJobId === "string" ? String(rawJobId) : undefined, "job_id");
     const policy = await currentAutonomyPolicy(deps);
     const engine = resolveReasoningEngine(deps, policy);
     const ctx = { actor: AGENT_ACTOR, now: nowIso(), today: todayIso() };
@@ -735,6 +929,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const result = await runGroundedResumeWorkflow(deps.store, id, engine, ctx, {
       search: deps.search?.() ?? null,
       fetch: deps.fetch ?? null,
+      spaRender: deps.spaRender ?? null,
       refreshRoleIntelligence: Boolean(body.refresh_role_intelligence),
     });
     // Unify with official Resume Editor doc (doc kind=resume) so users edit & export PDF from the single official pipeline
@@ -747,6 +942,10 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
   // ---- 10.5. P3 Self-Evolving Interview System (Prep Reuse -> Debrief -> User Confirm Fact) ----
 
   app.get("/api/agent/jobs/:id/interview-prep", async (c) => {
+    const id = positiveIdParam(c.req.param("id"), "job_id");
+    return c.json(await buildInterviewPrepPlan(c.get("deps").store, id));
+  });
+  app.post("/api/agent/jobs/:id/interview-prep", async (c) => {
     const id = positiveIdParam(c.req.param("id"), "job_id");
     return c.json(await buildInterviewPrepPlan(c.get("deps").store, id));
   });
@@ -765,8 +964,20 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
 
   app.post("/api/agent/memories/:id/confirm-fact", async (c) => {
     const id = positiveIdParam(c.req.param("id"), "memory_id");
+    const rawBody = await jsonBody(c).catch(() => ({}));
+    const body = (rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? rawBody : {}) as Json;
     const ctx = requestContext(c);
-    return c.json(await confirmCandidateFactMemory(c.get("deps").store, id, ctx));
+    const input: { title?: string; body?: string; start?: string; end?: string; mode?: string; promote_global?: boolean } = {};
+    for (const key of ["title", "body", "start", "end", "mode"] as const) {
+      if (typeof body[key] === "string") input[key] = body[key] as string;
+    }
+    if (body.promote_global === true) input.promote_global = true;
+    return c.json(await confirmCandidateFactMemory(c.get("deps").store, id, ctx, input));
+  });
+
+  app.get("/api/agent/skills/unified", async (c) => {
+    const skills = await listUnifiedSkills(c.get("deps").store);
+    return c.json({ skills, total: skills.length });
   });
 
   // ---- 11. P6 Open Agent Skills Standard Export / Import ----
@@ -820,7 +1031,11 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
   });
 
   app.post("/api/agent/schedules", async (c) => {
-    const body = await jsonBody(c) as Json;
+    const parsed = await jsonBody(c);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return c.json({ detail: "请求体需要是 JSON 对象", code: "bad_request" }, 400);
+    }
+    const body = parsed as Json;
     const ctx = requestContext(c);
     const result = await upsertCareerSchedule(c.get("deps").store, {
       id: typeof body.id === "number" ? body.id : undefined,
@@ -863,6 +1078,11 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     return c.json(await deleteCareerSchedule(c.get("deps").store, id, ctx));
   });
 
+  app.post("/api/agent/schedules/catch-up", async (c) => {
+    const ctx = requestContext(c);
+    return c.json(await catchUpCareerSchedules(c.get("deps").store, ctx));
+  });
+
   // ---- 13. BYOA (Bring Your Own Agent) Protocol: 1-Shot Context Pack, Parallel Batch, Failover Status & Specialty Sync ----
 
   app.get("/api/agent/byoa/context", async (c) => {
@@ -885,8 +1105,16 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
 
   app.get("/api/agent/byoa/status", async (c) => {
     const deps = c.get("deps");
-    const executors = deps.superAgent?.listExecutors() ?? [];
-    const failoverChain = executors.filter((e) => e.available && !e.health?.circuit_open).map((e) => e.id);
+    const service = deps.superAgent;
+    const executors = service
+      ? (service.probeExecutors ? await service.probeExecutors() : service.listExecutors())
+      : [];
+    const failoverChain = executors
+      .filter((e) => e.available
+        && e.headless_supported !== false
+        && e.auth_status !== "unauthenticated"
+        && !e.health?.circuit_open)
+      .map((e) => e.id);
     // SECURITY (C2): only user-activated (`active`) specialties are eligible for external Agent sync.
     const specialties = (await listDistilledSkills(deps.store)).filter((s) => s.spec.status === "active");
     return c.json({
@@ -959,7 +1187,11 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
 
   app.post("/api/agent/triage/instant", async (c) => {
     const deps = c.get("deps");
-    const body = await jsonBody(c) as Json;
+    const parsed = await jsonBody(c);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return c.json({ detail: "请求体需要是 JSON 对象", code: "bad_request" }, 400);
+    }
+    const body = parsed as Json;
     const text = String(body.text ?? "").trim();
     const url = typeof body.url === "string" ? body.url.trim() : "";
     if (!text && !url) throw new CoreError("请粘贴一段岗位 JD 或招聘链接", "invalid");
@@ -967,14 +1199,18 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const result = await runInstantZeroTokenTriage(
       deps.store,
       { text: text || url, url, save },
-      save ? requestContext(c) : undefined,
+      requestContext(c),
     );
     return c.json(result);
   });
 
   app.post("/api/agent/ag-ui/stream", async (c) => {
     const deps = c.get("deps");
-    const body = await jsonBody(c) as Json;
+    const parsed = await jsonBody(c);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return c.json({ detail: "请求体需要是 JSON 对象", code: "bad_request" }, 400);
+    }
+    const body = parsed as Json;
     const text = String(body.text ?? "").trim();
     const url = typeof body.url === "string" ? body.url.trim() : "";
     if (!text && !url) throw new CoreError("请提供待流式分析的岗位文本或链接", "invalid");
@@ -982,7 +1218,7 @@ export function registerCareerOs(app: Hono<AppEnv>): void {
     const result = await runInstantZeroTokenTriage(
       deps.store,
       { text: text || url, url, save },
-      save ? requestContext(c) : undefined,
+      requestContext(c),
     );
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({

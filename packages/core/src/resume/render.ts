@@ -6,7 +6,7 @@
 // 每个可编辑的元素带 data-path（如 sections.1.items.0.bullets.2），预览里点哪儿就改哪儿。
 
 import type { CoreStore, Json } from "../types";
-import { contactText, resumeOf, TARGET_PREFIX, type Resume, type ResumeItem } from "./model";
+import { contactText, resumeOf, stripTargetPrefix, TARGET_PREFIX, type Resume, type ResumeItem } from "./model";
 import { escapeHtml, pyStr, truthy } from "./py";
 import { baseName, LEGACY_TEMPLATE, resolveStyle, styleVars, type ResumeStyle } from "./style";
 import { BASE_CSS, TEMPLATE_CSS } from "./templates";
@@ -59,7 +59,7 @@ export function sheet(style: ResumeStyle): string {
 
 /** A template's stylesheet with its default style. Old names (single / photo) still resolve; unknown → classic. */
 export function templateCss(template: string): string {
-  return sheet(template in LEGACY_TEMPLATE ? resolveStyle(null, template) : resolveStyle({ template }));
+  return sheet(Object.hasOwn(LEGACY_TEMPLATE, template) ? resolveStyle(null, template) : resolveStyle({ template }));
 }
 
 const LINE = /^( *)(?:\{(center|right|justify)\} )?(- |\d+\. )?/;
@@ -81,12 +81,56 @@ const BOLD = /\*\*(.+?)\*\*/g;
 const ITALIC = /(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g;
 // 下划线 ++词++：前面不能紧挨字母数字或 +（「C++、C++11」不算），两头不能是空白；\w 只认 ASCII，与 Python re.ASCII、前端 richMarkup 一致。
 const UNDER = /(?<![A-Za-z0-9_+])\+\+(?=[^ \t\n\r\f\v])(.+?)(?<=[^ \t\n\r\f\v])\+\+(?![A-Za-z0-9_+])/g;
-const LINK = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+const METHOD = /https?:\/\//i;
+const URL_OR_LINK = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`，。；：！？（）【】、]+)/gu;
+const TRAILING_PUNCT = /[.,;:!?)\]}>，。；：！？、）】》]/u;
 
-/** 转义，行内认加粗、斜体、++下划线++ 和 [文字](链接)。 */
+/** 去掉裸 URL 末尾的句读；URL 内已有的成对 `()` 保留，只剥多余的右括号。 */
+function trimUrlPunct(url: string): string {
+  let end = url.length;
+  while (end > 0 && TRAILING_PUNCT.test(url[end - 1])) {
+    if (url[end - 1] === ")") {
+      const kept = url.slice(0, end);
+      const opens = (kept.match(/\(/g) ?? []).length;
+      const closes = (kept.match(/\)/g) ?? []).length;
+      if (opens >= closes) break;
+    }
+    end -= 1;
+  }
+  return url.slice(0, end);
+}
+
+function formatInline(text: string): string {
+  return escapeHtml(text, false)
+    .replace(BOLD, "<strong>$1</strong>")
+    .replace(ITALIC, "<em>$1</em>")
+    .replace(UNDER, "<u>$1</u>");
+}
+
+function anchorHtml(url: string, label?: string): string {
+  const href = escapeHtml(url, false).replaceAll('"', "%22");
+  const body = label === undefined ? escapeHtml(url, false) : formatInline(label);
+  return `<a href="${href}">${body}</a>`;
+}
+
+/** 转义，行内认加粗、斜体、++下划线++、[文字](链接) 和裸 http(s) URL；单遍扫描，生成的 <a> 不会嵌套。 */
 export function inlineHtml(text: string): string {
-  const out = escapeHtml(text, false).replace(BOLD, "<strong>$1</strong>").replace(ITALIC, "<em>$1</em>").replace(UNDER, "<u>$1</u>");
-  return out.replace(LINK, (_m, label: string, href: string) => `<a href="${href.replaceAll('"', "%22")}">${label}</a>`);
+  let out = "";
+  let last = 0;
+  URL_OR_LINK.lastIndex = 0;
+  for (let match = URL_OR_LINK.exec(text); match; match = URL_OR_LINK.exec(text)) {
+    const start = match.index;
+    if (match[2] !== undefined) {
+      out += formatInline(text.slice(last, start)) + anchorHtml(match[2], match[1]);
+      last = start + match[0].length;
+      continue;
+    }
+    const url = trimUrlPunct(match[3]);
+    if (!METHOD.test(url) || url.length <= url.indexOf("://") + 3) continue;
+    out += formatInline(text.slice(last, start)) + anchorHtml(url);
+    last = start + url.length;
+  }
+  return out + formatInline(text.slice(last));
 }
 
 function blockStyle(indent: number, align: string): string {
@@ -138,7 +182,8 @@ export function resumeHtml(resume: Resume): string {
   const lines: string[] = [];
   const contacts = basics.contacts.filter((c) => c.value.trim()).map((c) => contactText(c).trim());
   for (let i = 0; i < contacts.length; i += 2) lines.push(contacts.slice(i, i + 2).map(inlineHtml).join(" | "));
-  if (basics.target.trim()) lines.push(inlineHtml(TARGET_PREFIX + basics.target.trim()));
+  const target = stripTargetPrefix(basics.target);
+  if (target) lines.push(inlineHtml(TARGET_PREFIX + target));
   const out: string[] = [];
   const name = basics.name.trim();
   if (name) out.push(`<h1 data-path="basics.name">${inlineHtml(name)}</h1>`);
@@ -177,8 +222,14 @@ export function renderResumeHtml(resume: Resume, style?: unknown, figures: Figur
     ...(resolved.photoShape ? [`ou-photo-${resolved.photoShape}`] : []),
     ...(resolved.linkStyle ? [`ou-link-${resolved.linkStyle}`] : []),
   ].join(" ");
+  const paper = resolved.template === "kami" ? "#f5f4ed" : "#fff";
+  const margins = `${resolved.margin.top}mm 0 ${resolved.margin.bottom}mm 0`;
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>`
-    + `<style>@page { size: A4; margin: 0; } html, body { margin: 0; }${sheet(resolved)}</style></head>`
+    + `<style>@page { size: A4; margin: ${margins}; background: ${paper}; } html, body { margin: 0; }${sheet(resolved)}`
+    + `@media print { html, body { background: ${paper}; -webkit-print-color-adjust: exact; print-color-adjust: exact; } `
+    + `.resume { min-height: 0; padding-top: 0; padding-bottom: 0; background: ${paper}; } `
+    + `.resume h2, .resume h3 { break-after: avoid; page-break-after: avoid; } `
+    + `.resume .item, .resume li { break-inside: avoid; page-break-inside: avoid; } }</style></head>`
     + `<body><main class="${classes}">${tags}${resumeHtml(resume)}</main></body></html>`;
 }
 
@@ -223,7 +274,15 @@ export function safeStem(name: string): string {
 }
 
 export function resumeFileName(doc: Json, profile: Json | null): string {
-  const name = [profile?.name, truthy(doc.title) ? doc.title : "简历"].filter(truthy).map(pyStr).join("-");
+  const owner = profile && truthy(profile.name) ? pyStr(profile.name) : "";
+  let title = truthy(doc.title) ? pyStr(doc.title) : "简历";
+  const ownerText = owner.trim();
+  const trimmedTitle = title.trim();
+  if (ownerText && trimmedTitle.startsWith(ownerText)) {
+    const rest = trimmedTitle.slice(ownerText.length).replace(/^[\s\-_—–·:：|\/\\]+/u, "").trim();
+    title = rest || "简历";
+  }
+  const name = [owner, title].filter(truthy).join("-");
   return (safeStem(name) || "简历") + ".pdf";
 }
 

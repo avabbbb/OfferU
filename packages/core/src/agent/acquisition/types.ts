@@ -105,6 +105,15 @@ export interface RawJob {
   tags?: string[];
   /** Adapter detected an anonymized headhunter company name. */
   company_is_anonymous?: boolean;
+  /** Raw salary text from a list/detail surface (may be obfuscated on login boards). */
+  salary_raw?: string;
+  /** True when the salary text contained obfuscated glyphs; never claim OCR cleanup. */
+  salary_obfuscated?: boolean;
+  address?: string;
+  /** Job is closed and must not be persisted. */
+  closed?: boolean;
+  /** Source can only provide list summaries (no verified detail fetch yet). */
+  list_summary_only?: boolean;
 }
 
 export interface NormalizedJob {
@@ -194,12 +203,46 @@ export interface JobSourceAdapter {
   fetch(input: AdapterFetchInput, ctx: AcquisitionRunContext): Promise<AdapterFetchResult>;
 }
 
+export interface TenantHealth {
+  key: string;
+  failures: number;
+  cooldown_until: string | null;
+  last_error: string;
+  updated_at: string;
+}
+
+export interface TenantHealthStore {
+  get(key: string): Promise<TenantHealth | null>;
+  put(health: TenantHealth): Promise<void>;
+}
+
+export interface BoardTraffic {
+  source: AcquisitionSourceId;
+  daily_day: string;
+  daily_ops: number;
+  manual_resume_required: boolean;
+  updated_at: string;
+}
+
+export interface BoardTrafficStore {
+  get(source: AcquisitionSourceId): Promise<BoardTraffic | null>;
+  put(record: BoardTraffic): Promise<void>;
+}
+
 export interface AcquisitionRunContext {
   actor: string;
   now: string;
   today: string;
   /** Per-run cancellation; adapters should stop between pages. */
   signal?: AbortSignal;
+  /** URL/source-local keys already stored, for pre-detail dedupe. */
+  known_keys?: ReadonlySet<string>;
+  /** Epoch ms after which adapters should stop and return `partial`. */
+  deadline_at?: number;
+  tenant_health?: TenantHealthStore;
+  board_traffic?: BoardTrafficStore;
+  /** Read-only snapshot of the source's persisted state before this run. */
+  source_state?: AcquisitionState | null;
 }
 
 export interface SourceRunSummary {
@@ -214,6 +257,8 @@ export interface SourceRunSummary {
   error: string;
   actions_required: ActionRequired[];
   cursor?: string | null;
+  skipped_missing_jd?: number;
+  skipped_closed?: number;
 }
 
 /** Compatibility alias: v1 called this AcquisitionSourceResult. */
@@ -232,6 +277,8 @@ export type JobAcquisitionResult = Json & {
   error: string;
   source_results: SourceRunSummary[];
   actions_required: ActionRequired[];
+  skipped_missing_jd?: number;
+  skipped_closed?: number;
 };
 
 export interface AcquisitionState {
@@ -250,4 +297,8 @@ export interface AcquisitionStateStore {
   put(state: AcquisitionState): Promise<void>;
   list(): Promise<AcquisitionState[]>;
   delete(source: AcquisitionSourceId): Promise<void>;
+  getTenantHealth?(key: string): Promise<TenantHealth | null>;
+  putTenantHealth?(health: TenantHealth): Promise<void>;
+  getBoardTraffic?(source: AcquisitionSourceId): Promise<BoardTraffic | null>;
+  putBoardTraffic?(record: BoardTraffic): Promise<void>;
 }

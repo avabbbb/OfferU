@@ -4,6 +4,7 @@ import type { ScannedField, FieldOption } from "../core/types.js";
 import { setNativeValue, simulateInput, simulateChange, simulateFocus, simulateBlur } from "./event-simulator.js";
 import { isNoiseValue, normalizeText } from "../shared/text-utils.js";
 import { WRITE } from "../shared/constants.js";
+import { ownerWindowOf, tagNameOf } from "../shared/dom-utils.js";
 
 export async function writeNativeInput(
   element: HTMLInputElement | HTMLTextAreaElement,
@@ -109,8 +110,16 @@ export async function writeNativeSelect(
 
 function readInputValue(element: HTMLInputElement | HTMLTextAreaElement): string {
   try {
-    const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
-    if (proto?.get) return proto.get.call(element) || "";
+    const tag = tagNameOf(element);
+    const win = ownerWindowOf(element) as unknown as {
+      HTMLInputElement?: typeof HTMLInputElement;
+      HTMLTextAreaElement?: typeof HTMLTextAreaElement;
+    };
+    const proto = tag === "TEXTAREA"
+      ? win.HTMLTextAreaElement?.prototype ?? HTMLTextAreaElement.prototype
+      : win.HTMLInputElement?.prototype ?? HTMLInputElement.prototype;
+    const descriptor = Object.getOwnPropertyDescriptor(proto, "value");
+    if (descriptor?.get) return descriptor.get.call(element) || "";
   } catch { /* ignore */ }
   return element.value || "";
 }
@@ -118,6 +127,7 @@ function readInputValue(element: HTMLInputElement | HTMLTextAreaElement): string
 function fuzzyMatch(actual: string, expected: string): boolean {
   const a = normalizeText(actual);
   const e = normalizeText(expected);
+  if (!a && !e) return true;
   if (!a || !e) return false;
   if (a === e) return true;
   if (a.includes(e) || e.includes(a)) return true;

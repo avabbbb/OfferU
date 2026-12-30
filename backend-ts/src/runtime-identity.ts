@@ -5,13 +5,14 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { RuntimeIdentity, RuntimeInfo } from "./routes/agent-extras";
+import { APP_VERSION } from "./version";
+
+export { APP_VERSION };
 
 const COMMIT = /^[0-9a-f]{40}$/;
 const FINGERPRINT = /^sha256:[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RUNTIME_TYPES = new Set(["local", "desktop-sidecar", "lite"]);
-/** The app version this companion reports (kept equal to frontend/package.json by scripts/release/audit_version_consistency.mjs). */
-export const APP_VERSION = "0.2.0";
 
 const text = (value: string | undefined): string | null => (value && value.trim() && value !== "unknown" ? value.trim() : null);
 

@@ -6,8 +6,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { addDays, computeNextRunIso, nowIso, todayIso, userTimeZone } from "@offeru/core";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { addDays, computeNextRunIso, nowIso, setUserTimeZone, todayIso, userTimeZone } from "@offeru/core";
 import { ensureBundledCli, runBundledCli } from "./helpers/fast-cli";
 
 const HK_0117 = new Date("2026-12-04T17:17:00Z"); // 香港 2026-12-05 01:17
@@ -16,6 +16,9 @@ const saved = process.env.OFFERU_TZ;
 
 beforeAll(async () => {
   await ensureBundledCli();
+});
+beforeEach(() => {
+  setUserTimeZone(null);
 });
 afterEach(() => {
   if (saved === undefined) delete process.env.OFFERU_TZ;

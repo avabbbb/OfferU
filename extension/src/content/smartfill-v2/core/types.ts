@@ -80,6 +80,31 @@ export interface ScannedField {
   occurrenceKey?: string;
   occurrenceIndex?: number;
   occurrenceTotal?: number;
+  /** 0 = top document, 1..N = same-origin iframe documents (in traversal order). */
+  frameIndex?: number;
+}
+
+export interface FieldSnapshotRecord {
+  fieldId: string;
+  element: HTMLElement;
+  tagName: string;
+  kind: "input" | "textarea" | "select" | "checkbox" | "radio" | "editable" | "other";
+  value: string;
+  checked?: boolean;
+  selectedIndex?: number;
+  text?: string;
+  frameIndex?: number;
+}
+
+export type FieldStateSnapshot = FieldSnapshotRecord;
+
+export interface RestoreFieldSnapshotsResult {
+  restored: boolean;
+  total: number;
+  restoredCount: number;
+  /** Hard-blocked snapshots (password / file / sensitive) that were intentionally left untouched. */
+  skipped?: number;
+  failed: Array<{ fieldId: string; reason: string }>;
 }
 
 export interface FieldOption {
@@ -238,6 +263,11 @@ export interface CriticalSmartFillPlan {
   skipped: CriticalPlanSkippedItem[];
 }
 
+export interface FullSmartFillPlan extends CriticalSmartFillPlan {
+  mode: "full";
+  beforeSnapshots: FieldSnapshotRecord[];
+}
+
 // ===== Result Types =====
 export interface SmartFillOutcome {
   scannedFields: ScannedField[];
@@ -282,6 +312,7 @@ export interface PipelineResult {
   adapterConfidence: number;
   aiUsed: boolean;
   runId?: string;
+  beforeSnapshots?: FieldSnapshotRecord[];
 }
 
 // ===== ATS Types =====

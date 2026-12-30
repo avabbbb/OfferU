@@ -112,7 +112,7 @@ OfferU 演示已就绪（DEMO / 合成数据，模型 = mock：OFFERU_DEMO_LLM=m
   演示目录：$DIR（库 $DATA/offeru.db；日志 api.log / web.log）
   停止：    bash scripts/demo/start.sh stop      重装：bash scripts/demo/start.sh --reset
 
-现场录入的主线索（岗位 › 添加岗位，贴下面整段，并把「演示种子」打开）：
+现场录入的主线索（岗位 › 添加岗位 → 贴下面整段 → 点开「来源与核验选项（可选）」按下面填写，并把「演示种子」打开）：
 MSG
 python3 - "$DEMO_ROOT/backend-ts/test/fixtures/demo/recruit-loop.demo-seed.json" <<'PY'
 import json, sys

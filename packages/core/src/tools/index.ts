@@ -171,8 +171,8 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
       additionalProperties: false,
       properties: {
         daily_focus_limit: {
-          default: 1,
-          description: "每日精修聚焦岗位名额上限（1 到 3，默认 1）",
+          default: 3,
+          description: "每日精修聚焦岗位名额上限（1 到 3；不传时沿用档案筛选规则，未设置默认 3）",
           maximum: 3,
           minimum: 1,
           title: "Daily Focus Limit",
@@ -191,6 +191,15 @@ export const TS_TOOL_SPECS: ExtraToolSpec[] = [
       additionalProperties: false,
       properties: {
         job_id: { description: "要执行岗位情报对标研究的目标岗位 id", minimum: 1, title: "Job Id", type: "integer" },
+        extra_samples: {
+          anyOf: [
+            { items: { type: "string" }, maxItems: 5, type: "array" },
+            { type: "null" },
+          ],
+          default: null,
+          description: "可选：用户粘贴的 1–5 条高阶同行 JD 原文（每条 40–12000 字），无搜索 Key 时补充 +1/+2 对照",
+          title: "Extra Samples",
+        },
       },
       required: ["job_id"],
       title: "RunRoleIntelligenceIn",
@@ -651,10 +660,10 @@ function saveWarning(args: Record<string, unknown>, actor: string): string | nul
 export * from "./catalog";
 export * from "./preflight";
 export { TOOL_INSTRUCTIONS, TOOL_SPECS } from "./specs";
-export { cleanHtml, cleanText, guard as guardPosting, guardCounts, guardWarning, unescapeHtml } from "./posting-guard";
+export { cleanHtml, cleanText, guard as guardPosting, guardCounts, guardWarning, stripPageChromeHtml, unescapeHtml } from "./posting-guard";
 export type { GuardCounts, GuardFindings } from "./posting-guard";
-export { createSearchClient, fetchPage, webSearch, NO_SEARCH, PASTE_ONLY_DOMAINS, RESTRICTED_DOMAINS } from "./net";
-export type { FetchPageResult, HttpFetch, SearchClient, SearchKeys, SearchResult } from "./net";
+export { createSearchClient, fetchPage, hostIn, isPublicHttpUrl, normalizeHttpHost, webSearch, NO_SEARCH, PASTE_ONLY_DOMAINS, RESTRICTED_DOMAINS } from "./net";
+export type { FetchPageOptions, FetchPageResult, HttpFetch, SearchClient, SearchKeys, SearchResult, SpaRenderer } from "./net";
 export { autoTags, extractIntake, guessIntake, hireFromUrl, normalizeIntake, postingOf } from "./job-intake";
 export { findViaApi, parseWant, splitName } from "./job-sources";
 export { addJob, enrichJobs } from "./jobs";
@@ -735,13 +744,14 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
   save: async (a, d) => {
     const gated = await agentJobStatusGate(a, d);
     if (gated) return gated;
-    const out = await saveRecord(d.store, a, d.ctx) as unknown as Record<string, unknown>;
+    // allowMasterResumeOverwrite 只由宿主内部经 ToolDeps 传入（full 权限 / 用户确认卡），不在工具 schema 里。
+    const out = await saveRecord(d.store, a, d.ctx, d.allowMasterResumeOverwrite === true ? { allowMasterResumeOverwrite: true } : {}) as unknown as Record<string, unknown>;
     const notes = Array.isArray(out.notes) ? out.notes as string[] : [];
     delete out.notes;
     const warning = [saveWarning(a, d.ctx.actor), ...notes].filter(Boolean).join("\n") || null;
     return warning ? { ...out, warning } : out;
   },
-  delete: (a, d) => deleteRecord(d.store, a, d.ctx),
+  delete: (a, d) => deleteRecord(d.store, a, typeof a.batch === "string" && a.batch.trim() ? { ...d.ctx, op: a.batch.trim() } : d.ctx),
   undo: async (a, d) => {
     if (d.ctx.actor === USER_ACTOR) return undoChange(d.store, a, d.ctx);
     // Anyone but the user may only undo their own changes, and leaves a receipt row.
@@ -753,13 +763,14 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
   },
   changes: (a, d) => changesView(d.store, num(a.limit) ?? 20),
   web_search: (a, d) => webSearch(d.search, String(a.query), num(a.limit) ?? 8),
-  fetch_page: (a, d) => fetchPage(d.fetch, String(a.url)),
+  fetch_page: (a, d) => fetchPage(d.fetch, String(a.url), { spaRender: d.spaRender ?? null }),
   split_resume: (a, d) => splitResume(d, a.text as string | null | undefined, a.path as string | null | undefined),
   add_job: (a, d) => addJob(d, String(a.text), a.source_url as string | null | undefined, {
     discovered_at: a.discovered_at as string | null | undefined,
     verification: a.verification as string | null | undefined,
     verification_evidence: a.verification_evidence as Record<string, unknown> | null | undefined,
     demo: a.demo as boolean | null | undefined,
+    skip_llm: a.skip_llm as boolean | null | undefined,
   }),
   evaluate_jobs: (a, d) => evaluateJobs(d.store, d.llm, a, {
     signal: d.signal,
@@ -814,14 +825,20 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
   },
   promote_memory: (a, d) => promoteMemoryToGlobal(d.store, Number(a.id), d.ctx),
   triage_jobs: (a, d) => runZeroTokenJobTriage(d.store, {
-    dailyFocusLimit: typeof a.daily_focus_limit === "number" ? a.daily_focus_limit : 1,
+    today: d.ctx.today,
+    ...(typeof a.daily_focus_limit === "number" ? { dailyFocusLimit: a.daily_focus_limit } : {}),
   }),
   run_role_intelligence: (a, d) => runRoleIntelligence(
     d.store,
     Number(a.job_id),
     llmClientToReasoningEngine(d.llm),
     d.ctx,
-    { search: d.search ?? null, fetch: d.fetch ?? null },
+    {
+      search: d.search ?? null,
+      fetch: d.fetch ?? null,
+      spaRender: d.spaRender ?? null,
+      extra_samples: Array.isArray(a.extra_samples) ? a.extra_samples as string[] : (a.extra_samples as null | undefined),
+    },
   ),
   tailor_resume_grounded: async (a, d) => {
     const result = await runGroundedResumeWorkflow(
@@ -832,6 +849,7 @@ export const CORE_HANDLERS: Record<string, ToolHandler> = {
       {
         search: d.search ?? null,
         fetch: d.fetch ?? null,
+        spaRender: d.spaRender ?? null,
         refreshRoleIntelligence: Boolean(a.refresh_role_intelligence),
         skills: parseSkillOverride(a.skills),
       },

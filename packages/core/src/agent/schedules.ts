@@ -37,6 +37,32 @@ export interface CareerScheduleSpec {
   last_run_at: string | null;
   next_run_at: string;
   last_summary: string | null;
+  /** Last completed/failed run receipt (persisted so retries survive restarts). */
+  last_run_status?: "ok" | "failed" | null;
+  last_run_error?: string | null;
+  consecutive_failures?: number;
+  retry_after?: string | null;
+}
+
+/** Only custom_prompt schedules need an LLM; these four run deterministically at L0. */
+export function isZeroLlmSchedule(spec: Pick<CareerScheduleSpec, "action_kind">): boolean {
+  return spec.action_kind === "daily_briefing"
+    || spec.action_kind === "triage_focus"
+    || spec.action_kind === "interview_countdown"
+    || spec.action_kind === "weekly_review";
+}
+
+function wallIsoOf(value: string): string {
+  const raw = String(value ?? "");
+  if (/([Zz]|[+-]\d{2}:?\d{2})$/.test(raw) && !Number.isNaN(Date.parse(raw))) return localNowIso(new Date(raw));
+  return raw;
+}
+
+function addMinutesWall(wall: string, minutes: number): string {
+  const base = new Date(`${wall.slice(0, 16)}:00Z`);
+  if (Number.isNaN(base.getTime())) return wall.slice(0, 16);
+  base.setUTCMinutes(base.getUTCMinutes() + Math.max(1, Math.round(minutes)));
+  return base.toISOString().slice(0, 16);
 }
 
 export interface CareerScheduleView {
@@ -143,9 +169,9 @@ export function parseScheduleInstruction(
     else actionKind = "custom_prompt";
   }
 
-  const focusMatch = /(\d)\s*个?岗位/.exec(text);
+  const focusMatch = /(\d+)\s*个?岗位/.exec(text);
   const dailyFocusLimit = (overrides.daily_focus_limit
-    ?? (focusMatch ? Math.min(3, Math.max(1, Number(focusMatch[1]))) : 2)) as 1 | 2 | 3;
+    ?? (focusMatch ? Math.min(3, Math.max(1, Number(focusMatch[1]))) : undefined)) as 1 | 2 | 3 | undefined;
 
   const spec: CareerScheduleSpec = {
     cadence,
@@ -155,11 +181,15 @@ export function parseScheduleInstruction(
     action_kind: actionKind,
     instruction: text,
     enabled: overrides.enabled !== false,
-    daily_focus_limit: dailyFocusLimit,
+    ...(dailyFocusLimit !== undefined ? { daily_focus_limit: dailyFocusLimit } : {}),
     run_count: overrides.run_count ?? 0,
     last_run_at: overrides.last_run_at ?? null,
     next_run_at: computeNextRunIso({ cadence, time_of_day: timeOfDay, day_of_week: dayOfWeek, interval_hours: intervalHours }, nowIso),
     last_summary: overrides.last_summary ?? null,
+    last_run_status: overrides.last_run_status ?? null,
+    last_run_error: overrides.last_run_error ?? null,
+    consecutive_failures: overrides.consecutive_failures ?? 0,
+    retry_after: overrides.retry_after ?? null,
   };
 
   const titlePrefix: Record<ScheduleActionKind, string> = {
@@ -201,11 +231,15 @@ export function scheduleFromRecord(doc: StoredRecord): CareerScheduleView | null
       action_kind: actionKind,
       instruction: String(raw.instruction ?? doc.title ?? ""),
       enabled: raw.enabled !== false,
-      daily_focus_limit: ([1, 2, 3].includes(Number(raw.daily_focus_limit)) ? Number(raw.daily_focus_limit) : 2) as 1 | 2 | 3,
+      ...([1, 2, 3].includes(Number(raw.daily_focus_limit)) ? { daily_focus_limit: Number(raw.daily_focus_limit) as 1 | 2 | 3 } : {}),
       run_count: Math.max(0, Math.trunc(Number(raw.run_count) || 0)),
       last_run_at: typeof raw.last_run_at === "string" ? raw.last_run_at : null,
       next_run_at: String(raw.next_run_at ?? ""),
       last_summary: typeof raw.last_summary === "string" ? raw.last_summary : null,
+      last_run_status: raw.last_run_status === "ok" || raw.last_run_status === "failed" ? raw.last_run_status : null,
+      last_run_error: typeof raw.last_run_error === "string" ? raw.last_run_error : null,
+      consecutive_failures: Math.max(0, Math.trunc(Number(raw.consecutive_failures) || 0)),
+      retry_after: typeof raw.retry_after === "string" ? raw.retry_after : null,
     },
     created_at: doc.created_at,
     updated_at: doc.updated_at,
@@ -307,7 +341,10 @@ export async function runCareerScheduleNow(
   let details: Record<string, unknown> = {};
 
   if (current.spec.action_kind === "triage_focus") {
-    const triage = await runZeroTokenJobTriage(store, { dailyFocusLimit: current.spec.daily_focus_limit ?? 2 });
+    const triage = await runZeroTokenJobTriage(store, {
+      today: ctx.today,
+      ...(typeof current.spec.daily_focus_limit === "number" ? { dailyFocusLimit: current.spec.daily_focus_limit } : {}),
+    });
     const topLabels = triage.focus_today.map((j) => j.label).join("、") || "暂无新聚焦岗位";
     summary = `今日聚焦 ${triage.focus_today.length} 个岗位（${topLabels}）；不确定待确认 ${triage.uncertain.length} 个，已过滤低优 ${triage.low_priority.length} 个。`;
     details = { focus_today: triage.focus_today.map((j) => ({ id: j.job_id, label: j.label, score: j.triage_score })), uncertain_count: triage.uncertain.length };
@@ -344,7 +381,10 @@ export async function runCareerScheduleNow(
     // daily_briefing (and zero-LLM fallback for custom_prompt)
     const [view, triage, goal] = await Promise.all([
       overview(store, ctx),
-      runZeroTokenJobTriage(store, { dailyFocusLimit: current.spec.daily_focus_limit ?? 2 }),
+      runZeroTokenJobTriage(store, {
+        today: ctx.today,
+        ...(typeof current.spec.daily_focus_limit === "number" ? { dailyFocusLimit: current.spec.daily_focus_limit } : {}),
+      }),
       getActiveCareerGoal(store),
     ]);
     const upcomingCount = view.todos.overdue.length + view.todos.today.length;
@@ -358,6 +398,10 @@ export async function runCareerScheduleNow(
     last_run_at: ctx.now,
     next_run_at: computeNextRunIso(current.spec, ctx.now),
     last_summary: summary,
+    last_run_status: "ok",
+    last_run_error: null,
+    consecutive_failures: 0,
+    retry_after: null,
   };
   const saved = await saveRecord(store, {
     type: "doc",
@@ -371,4 +415,95 @@ export async function runCareerScheduleNow(
   }, ctx);
 
   return { schedule: scheduleFromRecord(saved.record)!, summary, details, change_id: saved.change_id };
+}
+
+/** Persist a failed run receipt + retry backoff on the schedule doc. */
+export async function recordCareerScheduleFailure(
+  store: CoreStore,
+  id: number,
+  error: string,
+  ctx: CoreContext,
+): Promise<CareerScheduleView | null> {
+  const row = await store.get("doc", id);
+  const current = row ? scheduleFromRecord(row) : null;
+  if (!current) return null;
+  const failures = Math.max(0, current.spec.consecutive_failures ?? 0) + 1;
+  const backoffMinutes = Math.min(60, 5 * 2 ** Math.min(4, failures - 1));
+  const nowWall = wallIsoOf(ctx.now);
+  const nextSpec: CareerScheduleSpec = {
+    ...current.spec,
+    last_run_at: ctx.now,
+    last_run_status: "failed",
+    last_run_error: String(error || "运行失败").slice(0, 400),
+    consecutive_failures: failures,
+    retry_after: addMinutesWall(nowWall, backoffMinutes),
+  };
+  const saved = await saveRecord(store, {
+    type: "doc",
+    id,
+    data: {
+      kind: "note",
+      title: current.title,
+      body: `${String(row?.body ?? "")}\n最近失败（${ctx.now}）：${nextSpec.last_run_error}`.trim(),
+      schedule_spec: nextSpec,
+    },
+  }, ctx);
+  return scheduleFromRecord(saved.record);
+}
+
+export interface ScheduleCatchUpResult {
+  now: string;
+  executed: Array<{
+    schedule_id: number;
+    title: string;
+    action_kind: ScheduleActionKind;
+    summary: string;
+    change_id: number | null;
+    next_run_at: string;
+  }>;
+  skipped: Array<{ schedule_id: number; title: string; reason: string }>;
+}
+
+const catchUpLocks = new WeakMap<CoreStore, Promise<unknown>>();
+
+/**
+ * Browser-only / local-web catch-up: run each overdue enabled 0-LLM schedule ONCE and advance
+ * next_run_at directly past now. Serialized per store and idempotent (a second call runs 0).
+ */
+export async function catchUpCareerSchedules(store: CoreStore, ctx: CoreContext): Promise<ScheduleCatchUpResult> {
+  const previous = catchUpLocks.get(store) ?? Promise.resolve();
+  const work = previous.catch(() => undefined).then(async (): Promise<ScheduleCatchUpResult> => {
+    const now = wallIsoOf(ctx.now).slice(0, 16);
+    const executed: ScheduleCatchUpResult["executed"] = [];
+    const skipped: ScheduleCatchUpResult["skipped"] = [];
+    for (const schedule of await listCareerSchedules(store)) {
+      if (!schedule.spec.enabled) {
+        skipped.push({ schedule_id: schedule.id, title: schedule.title, reason: "已暂停" });
+        continue;
+      }
+      if (!schedule.spec.next_run_at || schedule.spec.next_run_at > now) continue;
+      if (!isZeroLlmSchedule(schedule.spec)) {
+        skipped.push({ schedule_id: schedule.id, title: schedule.title, reason: "需要模型的定时任务只在伴侣后台执行" });
+        continue;
+      }
+      try {
+        const ran = await runCareerScheduleNow(store, schedule.id, ctx);
+        executed.push({
+          schedule_id: ran.schedule.id,
+          title: ran.schedule.title,
+          action_kind: ran.schedule.spec.action_kind,
+          summary: ran.summary,
+          change_id: ran.change_id,
+          next_run_at: ran.schedule.spec.next_run_at,
+        });
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        await recordCareerScheduleFailure(store, schedule.id, message, ctx).catch(() => null);
+        skipped.push({ schedule_id: schedule.id, title: schedule.title, reason: message });
+      }
+    }
+    return { now, executed, skipped };
+  });
+  catchUpLocks.set(store, work.catch(() => undefined));
+  return work;
 }

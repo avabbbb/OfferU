@@ -19,6 +19,14 @@ describe("toDay / fromDay", () => {
     expect(toDay("")).toBeNull();
     expect(toDay("坏日期")).toBeNull();
   });
+
+  it("兼容 YYYY/MM/DD、YYYY年MM月DD日 和两位月日，且拒绝不存在的日期", () => {
+    const iso = d("2026-11-25");
+    expect(toDay("2026/11/25")).toBe(iso);
+    expect(toDay("2026年11月25日")).toBe(iso);
+    expect(toDay("2026年1月5日")).toBe(d("2026-01-05"));
+    expect(toDay("2026/02/30")).toBeNull();
+  });
 });
 
 describe("barOf", () => {
@@ -89,9 +97,17 @@ describe("dragDays / shiftAt", () => {
     expect(Object.is(dragDays(-10, 32), 0)).toBe(true);
   });
 
-  it("挪日期保留时刻，跨月正常，坏格式原样返回", () => {
+  it("挪日期保留时刻，跨月正常，兼容非 ISO 日期输入并输出合法 ISO，坏格式原样返回", () => {
     expect(shiftAt("2026-11-06T14:00:00", 2)).toBe("2026-11-08T14:00:00");
     expect(shiftAt("2026-10-31", 1)).toBe("2026-11-01");
+    expect(shiftAt("2026年11月25日", 1)).toBe("2026-11-26");
+    expect(shiftAt("2026/11/25", 1)).toBe("2026-11-26");
+    expect(shiftAt("2026-1-5 10:00", 1)).toBe("2026-01-06T10:00");
+    expect(toDay(shiftAt("2026年11月25日 10:00", 1))).toBe(d("2026-11-26"));
+    expect(shiftAt("2026年11月25日 10:00", 1)).toBe("2026-11-26T10:00");
+    expect(shiftAt("2026年11月25日10:00", 1)).toBe("2026-11-26T10:00");
+    expect(shiftAt(" 2026-11-25T10:00 ", 1)).toBe("2026-11-26T10:00");
+    expect(toDay(shiftAt("2026年11月25日10:00", 1))).toBe(d("2026-11-26"));
     expect(shiftAt("坏日期", 3)).toBe("坏日期");
   });
 });

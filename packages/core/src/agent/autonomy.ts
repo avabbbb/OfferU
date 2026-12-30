@@ -247,3 +247,119 @@ export function extractJsonPayload<T = unknown>(raw: string): T | null {
     return null;
   }
 }
+
+/**
+ * Explicit opt-in salvage for truncated model JSON (never called by extractJsonPayload):
+ * walks tokens from the first `{`/`[`, remembers the last position where a complete value ended,
+ * discards the incomplete trailing key/value/array item and closes open containers.
+ */
+export function repairTruncatedJson<T = unknown>(raw: string): T | null {
+  const text = String(raw ?? "").trim();
+  if (!text) return null;
+  const fenced = /```(?:json)?\s*([\s\S]*?)(?:```|$)/i.exec(text);
+  const candidate = (fenced ? fenced[1] : text).trim();
+  const startObj = candidate.indexOf("{");
+  const startArr = candidate.indexOf("[");
+  const start = startObj >= 0 && (startArr < 0 || startObj < startArr) ? startObj : startArr;
+  if (start < 0) return null;
+  const src = candidate.slice(start);
+  try {
+    return JSON.parse(src) as T;
+  } catch {
+    // Truncated or malformed trailing content: repair below.
+  }
+  type ContainerKind = "object" | "array";
+  const openKinds: ContainerKind[] = [];
+  let pos = 0;
+  let lastSafe: { end: number; open: ContainerKind[] } | null = null;
+  const TRUNCATED = Symbol("truncated");
+  const markSafe = () => {
+    lastSafe = { end: pos, open: [...openKinds] };
+  };
+  const skipWs = () => {
+    while (pos < src.length && /\s/.test(src[pos])) pos += 1;
+  };
+  const readString = (): void => {
+    pos += 1; // opening quote
+    let escaped = false;
+    while (pos < src.length) {
+      const ch = src[pos];
+      if (escaped) { escaped = false; pos += 1; continue; }
+      if (ch === "\\") { escaped = true; pos += 1; continue; }
+      if (ch === "\"") { pos += 1; return; }
+      pos += 1;
+    }
+    throw TRUNCATED;
+  };
+  const readScalar = (): void => {
+    const rest = src.slice(pos);
+    const match = /^(?:-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/.exec(rest);
+    if (!match) throw TRUNCATED;
+    const after = pos + match[0].length;
+    if (after >= src.length) throw TRUNCATED; // trailing token without delimiter may be cut mid-value
+    const next = src[after];
+    if (!/[\s,}\]]/.test(next)) throw TRUNCATED;
+    pos = after;
+  };
+  const parseValue = (): void => {
+    skipWs();
+    if (pos >= src.length) throw TRUNCATED;
+    const ch = src[pos];
+    if (ch === "{") { parseObject(); return; }
+    if (ch === "[") { parseArray(); return; }
+    if (ch === "\"") { readString(); markSafe(); return; }
+    readScalar();
+    markSafe();
+  };
+  const parseObject = (): void => {
+    pos += 1;
+    openKinds.push("object");
+    skipWs();
+    if (pos >= src.length) throw TRUNCATED;
+    if (src[pos] === "}") { pos += 1; openKinds.pop(); markSafe(); return; }
+    for (;;) {
+      skipWs();
+      if (pos >= src.length || src[pos] !== "\"") throw TRUNCATED;
+      readString();
+      skipWs();
+      if (pos >= src.length || src[pos] !== ":") throw TRUNCATED;
+      pos += 1;
+      parseValue();
+      skipWs();
+      if (pos >= src.length) throw TRUNCATED;
+      if (src[pos] === ",") { pos += 1; continue; }
+      if (src[pos] === "}") { pos += 1; openKinds.pop(); markSafe(); return; }
+      throw TRUNCATED;
+    }
+  };
+  const parseArray = (): void => {
+    pos += 1;
+    openKinds.push("array");
+    skipWs();
+    if (pos >= src.length) throw TRUNCATED;
+    if (src[pos] === "]") { pos += 1; openKinds.pop(); markSafe(); return; }
+    for (;;) {
+      parseValue();
+      skipWs();
+      if (pos >= src.length) throw TRUNCATED;
+      if (src[pos] === ",") { pos += 1; continue; }
+      if (src[pos] === "]") { pos += 1; openKinds.pop(); markSafe(); return; }
+      throw TRUNCATED;
+    }
+  };
+  const rootKind: ContainerKind = src[0] === "{" ? "object" : "array";
+  lastSafe = { end: 1, open: [rootKind] };
+  try {
+    if (rootKind === "object") parseObject(); else parseArray();
+  } catch (cause) {
+    if (cause !== TRUNCATED) return null;
+  }
+  if (!lastSafe) return null;
+  const snapshot = lastSafe as { end: number; open: ContainerKind[] };
+  const closers = [...snapshot.open].reverse().map((kind) => (kind === "object" ? "}" : "]")).join("");
+  try {
+    return JSON.parse(src.slice(0, snapshot.end) + closers) as T;
+  } catch {
+    return null;
+  }
+}

@@ -42,6 +42,12 @@ export function jobKeywords(job: Record<string, unknown>): string[] {
 const LIST_PREFIX = /^(\s*(?:[-+*•·]|\d+[、.)）])\s*)/u;
 const CONTENT = /[\p{L}\p{Nd}]/u;
 const CLAUSE = /(?<=[，,；;。！!？?])/u;
+/** 同一分句里的并列小句（「460 人、满意度 4.6/5.0」「…且…」「…并…」「…与…」）；词内的「且/并/与」不算分隔。 */
+const MIXED_SPLIT = /([、]|并且|(?<![而暂况尚苟姑权过并])(?<=\S)且|(?<![合兼吞归裁一])(?<=\S)并(?!(?:[行入列购网肩排举存重称非未不无进论蒂轨案线拢驾流口力表]|发(?!布)|茂|蓄|吞|立(?!即)|包(?![括含])|联(?!系|络)))|(?<![参给赋授赠相])(?<=\S)与(?!(?:其(?!他|余|它)|会(?!议)|共(?!享|建)|众(?!多)|世(?!界)|日俱|时俱|生俱|人为善|虎|狼|闻|赛|伦|媲)))/u;
+const TRAILING_CLAUSE_PUNCT = /[，,；;。！!？?]+$/u;
+const MIN_KEPT_SEGMENT_CHARS = 4;
+/** 单字连词可能只是词内字；只有紧邻这些分隔符的短中文段才按误拆残片处理（`、`/`并且` 是明确分隔）。 */
+const AMBIGUOUS_SPLIT = new Set(["并", "与", "且"]);
 const REVERT_MIN_OVERLAP = 0.4;
 
 const norm = (text: string) => text.replace(LIST_PREFIX, "").replace(/\*\*/g, "").replace(/\s+/g, "").trim();
@@ -55,11 +61,74 @@ function inflation(fragment: string, sources: string): string {
   ].filter(Boolean).join("；");
 }
 
-function unsupported(fragment: string, sources: string, keywords: readonly string[]): { kind: "number" | "keyword"; detail: string } | null {
+type Unsupported = { kind: "number" | "keyword"; detail: string };
+
+function unsupported(fragment: string, sources: string, keywords: readonly string[]): Unsupported | null {
   const number = checkResumeFacts(fragment, sources).block.find((item) => item.kind === "number");
   if (number) return { kind: "number", detail: number.detail };
   const keys = unsourcedKeywords(fragment, keywords, sources);
   return keys.length ? { kind: "keyword", detail: `岗位关键词在档案和原简历里找不到出处：${keys.join("、")}` } : null;
+}
+
+/** 无出处的分句里混着有据和无据的小句时，只删无据的部分（保留「满意度 4.6/5.0」）。 */
+function pruneMixedClause(
+  piece: string,
+  sources: string,
+  keywords: readonly string[],
+  whole: Unsupported,
+  record: (why: Unsupported, text: string) => void,
+): string {
+  const trailing = piece.match(TRAILING_CLAUSE_PUNCT)?.[0] ?? "";
+  const tokens = piece.split(MIXED_SPLIT);
+  const segs: string[] = [];
+  const delims: string[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (i % 2 === 0) segs.push(tokens[i]);
+    else delims.push(tokens[i]);
+  }
+  if (segs.length < 2) {
+    record(whole, piece.trim());
+    return "";
+  }
+  const checked = segs.map((seg) => {
+    if (!CONTENT.test(seg)) return { content: false, keep: false, why: null as Unsupported | null };
+    const why = unsupported(seg, sources, keywords);
+    return { content: true, keep: !why, why };
+  });
+  const contentIdx = checked.map((item, index) => (item.content ? index : -1)).filter((index) => index >= 0);
+  if (!contentIdx.length || contentIdx.every((index) => checked[index].keep)) {
+    record(whole, piece.trim());
+    return "";
+  }
+  // 拆分只用于有把握的中文并列小句；若单字连词拆出的短中文段（如「协助」「参与兼」）像词内残片，就整体删掉，
+  // 但不误伤「Go」「SQL」等合法短技术词或 `、` 列表里的短项。
+  const cutFragment = segs.some((seg, index) => {
+    if (!checked[index].keep) return false;
+    const visible = [...seg.replace(/[\s\p{P}\p{S}]/gu, "")];
+    if (visible.length >= MIN_KEPT_SEGMENT_CHARS || !/\p{Script=Han}/u.test(seg)) return false;
+    const before = delims[index - 1];
+    const after = delims[index];
+    return (before !== undefined && AMBIGUOUS_SPLIT.has(before)) || (after !== undefined && AMBIGUOUS_SPLIT.has(after));
+  });
+  if (cutFragment) {
+    record(whole, piece.trim());
+    return "";
+  }
+  for (let i = 0; i < segs.length; i += 1) {
+    const item = checked[i];
+    if (item.content && !item.keep && item.why) record(item.why, segs[i].trim());
+  }
+  let out = "";
+  let last = -1;
+  for (let i = 0; i < segs.length; i += 1) {
+    if (!checked[i].keep) continue;
+    if (last >= 0) out += delims[i - 1];
+    out += segs[i].trim();
+    last = i;
+  }
+  // 末尾被删的小句可能连同分句标点（，。；）一起被删；补回标点，避免和下一分句黏在一起。
+  if (out && trailing && !TRAILING_CLAUSE_PUNCT.test(out)) out += trailing;
+  return out;
 }
 
 /** 档案 / 原简历里和这句讲同一件事的原话（去掉列表符号），对不上返回 null。 */
@@ -147,12 +216,15 @@ export function gateResumeClaims(
     }
     if (unsupported(rest, sources, keywords)) {
       const pieces = rest.split(CLAUSE);
-      const kept = pieces.filter((piece) => {
-        const why = CONTENT.test(piece) ? unsupported(piece, sources, keywords) : null;
-        if (!why) return true;
-        result.items.push({ line: trimmed, kind: why.kind, detail: why.detail, action: "removed", text: piece.trim() });
-        result.removed.push(piece.trim());
-        return false;
+      const record = (why: Unsupported, text: string) => {
+        result.items.push({ line: trimmed, kind: why.kind, detail: why.detail, action: "removed", text });
+        result.removed.push(text);
+      };
+      const kept = pieces.map((piece) => {
+        if (!CONTENT.test(piece)) return piece;
+        const why = unsupported(piece, sources, keywords);
+        if (!why) return piece;
+        return pruneMixedClause(piece, sources, keywords, why, record);
       });
       rest = kept.join("");
     }

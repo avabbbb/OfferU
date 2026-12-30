@@ -1,10 +1,11 @@
 import type { WebmailId } from "../contract.js";
 import { gmailAdapter } from "./gmail.js";
 import { neteaseAdapter } from "./netease.js";
+import { outlookAdapter } from "./outlook.js";
 import { qqAdapter } from "./qq.js";
 import { matchesHost, type WebmailAdapter } from "./types.js";
 
-export const WEBMAIL_ADAPTERS: readonly WebmailAdapter[] = [gmailAdapter, qqAdapter, neteaseAdapter];
+export const WEBMAIL_ADAPTERS: readonly WebmailAdapter[] = [gmailAdapter, qqAdapter, neteaseAdapter, outlookAdapter];
 
 export function adapterFor(id: WebmailId): WebmailAdapter {
   return WEBMAIL_ADAPTERS.find((adapter) => adapter.id === id)!;

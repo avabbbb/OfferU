@@ -25,6 +25,8 @@ export function InfraControlHud({ telemetryOverride }: { telemetryOverride?: Inf
 
   const kvPct = tel.kv_cache.prefix_hit_rate_pct;
   const savePct = tel.recap.estimated_savings_pct;
+  const factuality = tel.gepa_rsi.best_factuality_score;
+  const kvLabel = kvPct == null ? "KV 待采样" : `KV 命中 ${kvPct}%`;
 
   return (
     <Popover
@@ -40,7 +42,7 @@ export function InfraControlHud({ telemetryOverride }: { telemetryOverride?: Inf
         >
           <span className="ou-hud-dot" aria-hidden />
           <Zap size={12} aria-hidden className="text-[var(--ou-color-purple)]" />
-          <span>KV 命中 {kvPct}% · 省 {savePct}% 算力</span>
+          <span>{kvLabel} · 省 {savePct}% 算力</span>
           <ChevronDown size={12} aria-hidden className="text-[var(--ou-text-tertiary)]" />
         </button>
       }
@@ -56,29 +58,29 @@ export function InfraControlHud({ telemetryOverride }: { telemetryOverride?: Inf
 
         {/* Core live telemetry grid */}
         <div className="grid grid-cols-2 gap-2">
-          <div className="ou-canvas-well space-y-0.5 p-2.5">
+          <div className="ou-canvas-well space-y-0.5 p-2.5" data-testid="infra-kv-cache-card">
             <p className="text-xs text-[var(--ou-text-tertiary)]">KV 静态前缀命中</p>
-            <p className="text-sm font-bold tabular-nums text-[var(--ou-text-primary)]">{kvPct}%</p>
+            <p className="text-sm font-bold tabular-nums text-[var(--ou-text-primary)]">{kvPct == null ? "待采样" : `${kvPct}%`}</p>
             <p className="text-xs text-[var(--ou-text-secondary)]">
-              {tel.kv_cache.system_prefix_immutable ? "前缀锁死不可变" : "自适应前缀"}
+              {kvPct == null ? "还没有真实缓存请求采样" : tel.kv_cache.system_prefix_immutable ? "前缀锁死不可变" : "自适应前缀"}
             </p>
           </div>
           <div className="ou-canvas-well space-y-0.5 p-2.5">
             <p className="text-xs text-[var(--ou-text-tertiary)]">ReCAP 可逆压缩</p>
             <p className="text-sm font-bold tabular-nums text-[var(--ou-tone-green-text)]">
-              省 {savePct}% · {tel.recap.compression_ratio}×
+              {savePct > 0 ? `省 ${savePct}% · ${tel.recap.compression_ratio}×` : "省 0%（暂无真实样本）"}
             </p>
             <p className="text-xs text-[var(--ou-text-secondary)]">
               金盾证据 {tel.recap.shielded_evidence_count} 条
             </p>
           </div>
-          <div className="ou-canvas-well space-y-0.5 p-2.5">
+          <div className="ou-canvas-well space-y-0.5 p-2.5" data-testid="infra-factuality-card">
             <p className="text-xs text-[var(--ou-text-tertiary)]">GEPA 专长进化</p>
             <p className="text-sm font-bold tabular-nums text-[var(--ou-text-primary)]">
               {tel.gepa_rsi.active_specialties} 项激活
             </p>
             <p className="text-xs text-[var(--ou-text-secondary)]">
-              事实忠实度 {tel.gepa_rsi.best_factuality_score || 100}%
+              {factuality == null ? "事实忠实度 待评测" : `事实忠实度 ${factuality}%`}
             </p>
           </div>
           <div className="ou-canvas-well space-y-0.5 p-2.5">

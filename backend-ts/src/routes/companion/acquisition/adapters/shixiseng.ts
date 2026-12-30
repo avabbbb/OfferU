@@ -2,6 +2,7 @@
 // contract. No login, no Cookie, no anti-bot bypass.
 
 import {
+  jobUrlKey,
   sourceDefinition,
   type AdapterFetchInput,
   type AdapterFetchResult,
@@ -12,23 +13,37 @@ import {
   type RawJob,
 } from "@offeru/core";
 
-import { ShixisengFetcher } from "../../shixiseng";
+import {
+  ShixisengFetcher,
+  shixisengSourceJobId,
+  type ShixisengFetchContext,
+} from "../../shixiseng";
 
-function sourceJobId(url: string): string {
-  const intern = /\/intern\/(inn_[0-9A-Za-z]+)/.exec(url);
-  if (intern) return intern[1];
-  const path = new URL(url).pathname.replace(/\/+$/, "");
-  return path.slice(path.lastIndexOf("/") + 1).replace(/\.(?:html?|shtml)$/i, "");
+interface ShixisengFetcherLike {
+  fetch(
+    input: { keywords: string[]; location: string; max_results: number },
+    options?: ShixisengFetchContext,
+  ): Promise<JobAcquisitionItem[]>;
+  lastWarnings?: string[];
+  lastStatus?: "completed" | "partial";
+}
+
+/** Check every key shape the core service preloads into `known_keys`. */
+function knownShixisengItem(url: string, knownKeys?: ReadonlySet<string>): boolean {
+  if (!knownKeys || knownKeys.size === 0) return false;
+  const value = url.trim();
+  if (!value) return false;
+  if (knownKeys.has(value)) return true;
+  const urlKey = jobUrlKey(value);
+  if (urlKey && knownKeys.has(urlKey)) return true;
+  const sourceJobId = shixisengSourceJobId(value);
+  if (!sourceJobId) return false;
+  return knownKeys.has(`shixiseng:${sourceJobId}`) || knownKeys.has(sourceJobId);
 }
 
 function toRaw(item: JobAcquisitionItem): RawJob {
   const url = String(item.url ?? "").trim();
-  let id = "";
-  try {
-    id = sourceJobId(url);
-  } catch {
-    id = "";
-  }
+  const id = shixisengSourceJobId(url);
   return {
     source: "shixiseng",
     source_job_id: id,
@@ -54,16 +69,34 @@ export class ShixisengAdapter implements JobSourceAdapter {
 
   constructor(private readonly fetcher: JobAcquisitionFetcher = new ShixisengFetcher()) {}
 
-  async fetch(input: AdapterFetchInput, _ctx: AcquisitionRunContext): Promise<AdapterFetchResult> {
-    const items = await this.fetcher.fetch({
+  async fetch(input: AdapterFetchInput, ctx: AcquisitionRunContext): Promise<AdapterFetchResult> {
+    const fetcher = this.fetcher as unknown as ShixisengFetcherLike;
+    const fetchOptions: ShixisengFetchContext = {};
+    if (ctx.known_keys) fetchOptions.known_keys = ctx.known_keys;
+    if (typeof ctx.deadline_at === "number") fetchOptions.deadline_at = ctx.deadline_at;
+    const signal = input.signal ?? ctx.signal;
+    if (signal) fetchOptions.signal = signal;
+
+    const items = await fetcher.fetch({
       keywords: input.keywords,
       location: input.location,
       max_results: input.max_results,
-    });
+    }, fetchOptions);
+
+    const known = ctx.known_keys;
+    const fresh = known && known.size > 0
+      ? items.filter((item) => !knownShixisengItem(String(item.url ?? ""), known))
+      : items;
+    const warnings = Array.isArray(fetcher.lastWarnings) ? [...fetcher.lastWarnings] : [];
+    const status: AdapterFetchResult["status"] = fetcher.lastStatus === "partial"
+      ? "partial"
+      : "completed";
+
     return {
-      status: "completed",
-      items: items.map(toRaw),
+      status,
+      items: fresh.map(toRaw),
       cursor: null,
+      warnings,
     };
   }
 }

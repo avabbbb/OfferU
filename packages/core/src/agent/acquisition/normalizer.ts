@@ -108,6 +108,7 @@ export function normalizeJob(raw: RawJob, options: NormalizeJobOptions): Normali
   const tags = cleanTags([
     ...(anonymous ? ["猎头"] : []),
     options.sourceLabel ?? sourceLabel(raw.source),
+    ...(raw.list_summary_only === true ? ["仅列表摘要"] : []),
     options.batchTag,
     ...(raw.tags ?? []),
   ]);
@@ -126,6 +127,10 @@ export function normalizeJob(raw: RawJob, options: NormalizeJobOptions): Normali
     tags,
   };
   if (raw.salary) data.salary = raw.salary;
+  if (raw.salary_raw !== undefined) data.salary_raw = raw.salary_raw;
+  if (raw.salary_obfuscated !== undefined) data.salary_obfuscated = raw.salary_obfuscated;
+  if (raw.address !== undefined) data.address = raw.address;
+  if (raw.list_summary_only !== undefined) data.list_summary_only = raw.list_summary_only;
   if (raw.apply_url) data.apply_url = raw.apply_url;
   if (raw.posted_at) {
     data.posted_at = raw.posted_at;

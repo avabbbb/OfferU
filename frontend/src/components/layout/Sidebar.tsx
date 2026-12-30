@@ -63,7 +63,7 @@ export function Sidebar() {
     <>
       <aside className="offeru-sidebar relative hidden h-full w-[var(--ou-sidebar-width)] shrink-0 overflow-hidden md:flex md:flex-col">
         <div className="offeru-sidebar-brand relative z-[var(--ou-layer-sticky)] px-4 pb-3 pt-6">
-          <Link href="/" className="flex items-center gap-2 rounded-md px-1.5 py-1" aria-label="OfferU 首页">
+          <Link href="/" className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1" aria-label="OfferU 首页">
             <OfferULogo subtitle="求职计划，Agent 帮你做" />
           </Link>
         </div>

@@ -12,6 +12,10 @@ import type {
   WriteResult,
   AiFieldMapping,
   CriticalSmartFillPlan,
+  FullSmartFillPlan,
+  CriticalPlanItem,
+  CriticalPlanSkippedItem,
+  FieldSnapshotRecord,
 } from "./core/types.js";
 import { detectSite } from "./ats/detector.js";
 import { scanFields } from "./scan/scanner.js";
@@ -20,11 +24,20 @@ import { normalizeProfile, buildFlatFieldEntries, buildProfileSignature } from "
 import { buildProfileCatalog } from "./core/catalog.js";
 import { matchFieldsWithRules, mergeAiCandidates } from "./core/match-engine.js";
 import { writeBatch } from "./write/writer.js";
+import { captureFieldSnapshots } from "./write/recovery.js";
 import { logPipelineStage, logRunEntry } from "./shared/logger.js";
 import { sleep } from "../../lib/async.js";
 import { MATCH, AI as AiConst } from "./shared/constants.js";
 import { atsRegistry } from "./ats/registry.js";
-import { buildCriticalSmartFillPlan, candidatesFromCriticalPlan } from "./core/critical-plan.js";
+import {
+  __CriticalPlanInternals,
+  buildCriticalSmartFillPlan,
+  candidatesFromCriticalPlan,
+  isHardBlockedField,
+  readCurrentFieldValue,
+} from "./core/critical-plan.js";
+
+export { restoreFieldSnapshots } from "./write/recovery.js";
 
 // These adapters register themselves on import
 import "./ats/adapters/feishu.adapter.js";
@@ -38,12 +51,48 @@ import "./ats/adapters/hotjob.adapter.js";
 import "./ats/adapters/alibaba.adapter.js";
 import "./ats/adapters/chinatelecom.adapter.js";
 import "./ats/adapters/netease.adapter.js";
+import "./ats/adapters/greenhouse.adapter.js";
+import "./ats/adapters/lever.adapter.js";
+import "./ats/adapters/workday.adapter.js";
 
 // Profile cache with TTL — respects backend updates
 const PROFILE_CACHE_TTL_MS = 60_000; // 60 seconds
 const MAX_SMART_FILL_ROUNDS = 3;
 const ROUND_SETTLE_DELAY_MS = 800;
+export const SMART_FILL_PLAN_TTL_MS = 15 * 60_000;
 const cachedProfiles = new Map<"full" | "critical", { profile: NormalizedProfile; cachedAt: number }>();
+
+/** Plan URLs are compared by origin + pathname (query/hash changes keep plans valid). */
+export function planUrlKey(url: string): string {
+  const raw = String(url || "");
+  try {
+    const parsed = new URL(raw);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return raw.split(/[?#]/)[0] || "";
+  }
+}
+
+function assertPlanValid(plan: { pageUrl: string; createdAt: number }): void {
+  if (planUrlKey(plan.pageUrl) !== planUrlKey(window.location.href)) {
+    throw new Error("页面已变化，请重新扫描");
+  }
+  if (Date.now() - plan.createdAt > SMART_FILL_PLAN_TTL_MS) {
+    throw new Error("填写计划已过期，请重新扫描");
+  }
+}
+
+async function safeScanFields(
+  root: Document,
+  options: Parameters<typeof scanFields>[1],
+): Promise<ScannedField[]> {
+  try {
+    const result = await scanFields(root, options);
+    return Array.isArray(result) ? result : [];
+  } catch {
+    return [];
+  }
+}
 
 export function invalidateProfileCache(): void {
   cachedProfiles.clear();
@@ -239,6 +288,7 @@ export async function prepareCriticalSmartFillPlan(
   const selectorOverrides = adapter?.getSelectorOverrides?.();
 
   report({ stage: "scan", detail: "正在扫描可填写字段", percent: 35 });
+  const scanStats = { crossOriginIframeCount: 0 };
   const fields = await scanFields(document, {
     adapter: {
       supportedFrameworks: detection.capabilities.supportedFrameworks as string[],
@@ -250,6 +300,7 @@ export async function prepareCriticalSmartFillPlan(
     sectionSelector: selectorOverrides?.sectionSelector,
     expandSections: false,
     signal,
+    stats: scanStats,
   });
   if (signal?.aborted) throw new Error("Aborted");
 
@@ -289,18 +340,14 @@ export async function applyCriticalSmartFillPlan(
 ): Promise<PipelineResult> {
   const { signal, onProgress } = options || {};
   const report = (stage: PipelineProgress) => onProgress?.(stage);
-  if (plan.pageUrl !== window.location.href) {
-    throw new Error("页面已变化，请重新扫描");
-  }
-  if (Date.now() - plan.createdAt > 2 * 60_000) {
-    throw new Error("填写计划已过期，请重新扫描");
-  }
+  assertPlanValid(plan);
   if (signal?.aborted) throw new Error("Aborted");
 
+  const safeItems = plan.items.filter((item) => !isHardBlockedField(item.field, item.candidate));
   const candidates = candidatesFromCriticalPlan(plan);
-  const fields = plan.items.map((item) => item.field);
+  const fields = safeItems.map((item) => item.field);
   report({ stage: "write", detail: `正在填写 ${fields.length} 个关键字段`, percent: 55 });
-  const results = await writeBatch(fields, candidates, {
+  const results = fields.length === 0 ? [] : await writeBatch(fields, candidates, {
     signal,
     adapterId: plan.adapterId,
     preserveExistingValues: true,
@@ -315,7 +362,7 @@ export async function applyCriticalSmartFillPlan(
 
   report({ stage: "verify", detail: "正在回读校验填写结果", percent: 90 });
   const outcome = evaluateOutcome(
-    plan.items.map((item) => item.field),
+    fields,
     results,
     plan.aiUsed,
   );
@@ -334,12 +381,280 @@ export async function applyCriticalSmartFillPlan(
   report({ stage: "verify", detail: "关键字段填写完成", percent: 100 });
 
   return {
-    fields: plan.items.map((item) => item.field),
+    fields,
     outcome,
     adapterId: plan.adapterId,
     adapterName: plan.adapterName,
     adapterConfidence: plan.adapterConfidence,
     aiUsed: plan.aiUsed,
+  };
+}
+
+function buildFullPlanItems(
+  fields: ScannedField[],
+  candidates: Map<string, MatchCandidate>,
+): { items: CriticalPlanItem[]; skipped: CriticalPlanSkippedItem[] } {
+  const items: CriticalPlanItem[] = [];
+  const skipped: CriticalPlanSkippedItem[] = [];
+  for (const field of fields) {
+    const candidate = candidates.get(field.fieldId);
+    const label = (field.semanticLabel || field.label || field.name || "未命名字段").trim();
+    if (!candidate) {
+      skipped.push({ field, label, reason: isHardBlockedField(field) ? "sensitive" : "not_critical" });
+      continue;
+    }
+    if (isHardBlockedField(field, candidate)) {
+      skipped.push({ field, label, reason: "sensitive" });
+      continue;
+    }
+    if (!field.runtime.writable) {
+      skipped.push({ field, label, reason: "unsupported_control" });
+      continue;
+    }
+    if (readCurrentFieldValue(field)) {
+      skipped.push({ field, label, reason: "existing_value" });
+      continue;
+    }
+    if (candidate.confidence < MATCH.minAcceptableConfidence) {
+      skipped.push({ field, label, reason: "low_confidence" });
+      continue;
+    }
+    items.push({
+      field,
+      candidate,
+      label,
+      valuePreview: __CriticalPlanInternals.previewValue(
+        candidate.value,
+        __CriticalPlanInternals.fieldIdentity(field, candidate),
+      ),
+    });
+  }
+  return { items, skipped };
+}
+
+export async function prepareFullSmartFillPlan(
+  options?: PipelineOptions,
+): Promise<FullSmartFillPlan> {
+  const { signal, onProgress } = options || {};
+  const report = (stage: PipelineProgress) => onProgress?.(stage);
+  const pageUrl = window.location.href;
+
+  report({ stage: "detect", detail: "正在识别当前网申页面", percent: 5 });
+  const detection = detectSite(document, pageUrl);
+  const adapter = atsRegistry.get(detection.adapterId);
+  const selectorOverrides = adapter?.getSelectorOverrides?.();
+
+  report({ stage: "expand", detail: "展开可编辑区域", percent: 10 });
+  await expandEditableSections({
+    editLabels: adapter?.getSectionExpandInstructions?.()
+      ?.flatMap((s) => [s.expandButtonText]) || undefined,
+    sectionExpandSelectors: detection.capabilities.sectionExpandSelectors,
+    signal,
+  });
+  if (signal?.aborted) throw new Error("Aborted");
+
+  report({ stage: "addEntries", detail: "添加新条目", percent: 15 });
+  const profile = await loadProfile("full");
+  if ((profile.availableCount || 0) <= 0) {
+    throw new Error("档案中暂无可填写信息");
+  }
+
+  let moduleCountMap = new Map<string, number>();
+  try {
+    const mcResponse = await chrome.runtime.sendMessage({ type: "SMART_FILL_MODULE_COUNT" });
+    if (mcResponse?.ok && Array.isArray(mcResponse.modules)) {
+      for (const mod of mcResponse.modules) {
+        moduleCountMap.set(mod.module_name, mod.count);
+      }
+    }
+  } catch { /* module-count unavailable */ }
+
+  if (moduleCountMap.size > 0 && typeof addNewEntriesFromModuleCount === "function") {
+    await addNewEntriesFromModuleCount(moduleCountMap, {
+      signal,
+      adapterAddInstructions: adapter?.getAddButtonInstructions?.(),
+    });
+  } else if (typeof addNewEntries === "function") {
+    await addNewEntries(profile, { signal });
+  }
+  if (signal?.aborted) throw new Error("Aborted");
+
+  report({ stage: "profile", detail: "读取档案数据", percent: 30 });
+  const aliases = adapter?.getIntentAliases?.() || {};
+  const scanStats = { crossOriginIframeCount: 0 };
+  const scanOptions = {
+    adapter: {
+      supportedFrameworks: detection.capabilities.supportedFrameworks as string[],
+      sectionExpandSelectors: detection.capabilities.sectionExpandSelectors,
+      pageStructure: selectorOverrides?.pageStructure,
+    },
+    labelSelector: selectorOverrides?.labelSelector,
+    containerSelector: selectorOverrides?.containerSelector,
+    sectionSelector: selectorOverrides?.sectionSelector,
+    expandSections: false,
+    signal,
+    stats: scanStats,
+  };
+
+  const allFields: ScannedField[] = [];
+  const candidates = new Map<string, MatchCandidate>();
+  let aiUsed = false;
+  let lastRoundFields: ScannedField[] = [];
+
+  for (let roundIndex = 1; roundIndex <= MAX_SMART_FILL_ROUNDS; roundIndex++) {
+    report({
+      stage: "scan",
+      detail: `正在扫描表单字段 (${roundIndex}/${MAX_SMART_FILL_ROUNDS})`,
+      percent: roundIndex === 1 ? 35 : 70,
+    });
+    const scanned = await safeScanFields(document, scanOptions);
+    if (signal?.aborted) throw new Error("Aborted");
+    const freshFields = roundIndex === 1
+      ? scanned
+      : scanned.filter((field) => {
+        const key = field.structureToken || field.cssPath || field.fieldId;
+        return !allFields.some((existing) => (existing.structureToken || existing.cssPath || existing.fieldId) === key);
+      });
+    lastRoundFields = freshFields;
+    if (freshFields.length === 0) break;
+    mergeScannedFields(allFields, freshFields);
+
+    report({
+      stage: "match",
+      detail: `正在匹配字段 (${roundIndex}/${MAX_SMART_FILL_ROUNDS})`,
+      percent: 50,
+    });
+    const roundResolved = await resolveCandidates(
+      freshFields,
+      profile,
+      detection,
+      aliases,
+      true,
+    );
+    if (roundResolved.aiUsed) aiUsed = true;
+    for (const [fieldId, candidate] of roundResolved.candidates) {
+      if (!candidates.has(fieldId)) candidates.set(fieldId, candidate);
+    }
+    if (roundIndex > 1) {
+      const hasNewCandidate = freshFields.some((field) => candidates.has(field.fieldId));
+      if (!hasNewCandidate) break;
+    }
+  }
+
+  const fields = allFields.length > 0 ? allFields : lastRoundFields;
+  if (fields.length === 0) {
+    return {
+      mode: "full",
+      pageUrl,
+      createdAt: Date.now(),
+      adapterId: detection.adapterId,
+      adapterName: detection.adapterName,
+      adapterConfidence: detection.confidence,
+      aiUsed,
+      scannedFields: [],
+      items: [],
+      skipped: [],
+      beforeSnapshots: [],
+    };
+  }
+
+  const { items, skipped } = buildFullPlanItems(fields, candidates);
+  // Snapshot only fields the plan will actually write; skipped existing/sensitive/file fields
+  // (and anything a user types later into password/ID uploads) must never be touched by undo.
+  const plannedFields = items
+    .filter((item) => !isHardBlockedField(item.field, item.candidate))
+    .map((item) => item.field);
+  const beforeSnapshots = captureFieldSnapshots(plannedFields);
+  const plan: FullSmartFillPlan = {
+    mode: "full",
+    pageUrl,
+    createdAt: Date.now(),
+    adapterId: detection.adapterId,
+    adapterName: detection.adapterName,
+    adapterConfidence: detection.confidence,
+    aiUsed,
+    scannedFields: fields,
+    items,
+    skipped,
+    beforeSnapshots,
+  };
+
+  logPipelineStage("match", `完整填写计划: ${plan.items.length} 项`, {
+    scannedCount: fields.length,
+    skippedCount: plan.skipped.length,
+    aiUsed,
+  });
+  report({ stage: "verify", detail: "计划已生成，等待确认", percent: 100 });
+  return plan;
+}
+
+export async function applyFullSmartFillPlan(
+  plan: FullSmartFillPlan,
+  options?: PipelineOptions,
+): Promise<PipelineResult> {
+  const { signal, onProgress } = options || {};
+  const report = (stage: PipelineProgress) => onProgress?.(stage);
+  assertPlanValid(plan);
+  if (signal?.aborted) throw new Error("Aborted");
+
+  const safeItems = plan.items.filter((item) => !isHardBlockedField(item.field, item.candidate));
+  const candidateMap = new Map<string, MatchCandidate>();
+  for (const item of safeItems) candidateMap.set(item.field.fieldId, item.candidate);
+  const fields = safeItems.map((item) => item.field);
+
+  const beforeSnapshots: FieldSnapshotRecord[] = Array.isArray(plan.beforeSnapshots)
+    ? [...plan.beforeSnapshots]
+    : [];
+  const snapshotElements = new Set(beforeSnapshots.map((snapshot) => snapshot.element));
+  const missingSnapshotFields = fields.filter((field) => !snapshotElements.has(field.element));
+  if (missingSnapshotFields.length > 0) {
+    beforeSnapshots.push(...captureFieldSnapshots(missingSnapshotFields));
+  }
+  plan.beforeSnapshots = beforeSnapshots;
+
+  const adapter = atsRegistry.get(plan.adapterId);
+  const optionSelectorConfig = adapter?.getSelectorOverrides?.()?.optionSelectorConfig;
+
+  report({ stage: "write", detail: `正在填写 ${fields.length} 个字段`, percent: 55 });
+  const results = fields.length === 0 ? [] : await writeBatch(fields, candidateMap, {
+    signal,
+    adapterId: plan.adapterId,
+    optionSelectorConfig,
+    preserveExistingValues: true,
+    onFieldDone: (result) => {
+      logRunEntry({
+        scope: "smart-fill.field",
+        severity: result.written ? "info" : "warn",
+        payload: { mode: "full-confirmed", ...result },
+      });
+    },
+  });
+
+  report({ stage: "verify", detail: "正在回读校验填写结果", percent: 90 });
+  const outcome = evaluateOutcome(fields, results, plan.aiUsed);
+  const relevantSkipped = plan.skipped.filter((item) => item.reason !== "not_critical");
+  outcome.skippedCount += relevantSkipped.length;
+  outcome.protectedCount += relevantSkipped.filter((item) => (
+    item.reason === "existing_value" || item.reason === "sensitive"
+  )).length;
+  outcome.submitReadiness = false;
+
+  logPipelineStage("verify", `完整填写完成: ${outcome.filledCount}/${fields.length}`, {
+    filledCount: outcome.filledCount,
+    pendingCount: outcome.pendingCount,
+    preservedExistingCount: outcome.protectedCount,
+    skippedCount: outcome.skippedCount,
+  });
+  report({ stage: "verify", detail: "完整填写完成", percent: 100 });
+
+  return {
+    fields,
+    outcome,
+    adapterId: plan.adapterId,
+    adapterName: plan.adapterName,
+    adapterConfidence: plan.adapterConfidence,
+    aiUsed: plan.aiUsed,
+    beforeSnapshots,
   };
 }
 
@@ -389,6 +704,7 @@ export async function runSmartFillPipeline(
     await addNewEntries(profile, { signal });
   }
 
+  const scanStats = { crossOriginIframeCount: 0 };
   const scanOptions = {
     adapter: {
       supportedFrameworks: detection.capabilities.supportedFrameworks as string[],
@@ -399,6 +715,7 @@ export async function runSmartFillPipeline(
     containerSelector: selectorOverrides?.containerSelector,
     sectionSelector: selectorOverrides?.sectionSelector,
     signal,
+    stats: scanStats,
   };
 
   // Stage 4: PROFILE - profile already loaded in addEntries stage
@@ -413,7 +730,8 @@ export async function runSmartFillPipeline(
   for (let roundIndex = 1; roundIndex <= MAX_SMART_FILL_ROUNDS; roundIndex++) {
     // Stage 3: SCAN - scan DOM for form fields
     report({ stage: "scan", detail: `正在扫描表单字段 (${roundIndex}/${MAX_SMART_FILL_ROUNDS})`, percent: roundIndex === 1 ? 20 : 80 });
-    const fields = (await scanFields(document, scanOptions))
+    const scanResult = await scanFields(document, scanOptions);
+    const fields = (Array.isArray(scanResult) ? scanResult : [])
       .filter((field) => field.element.getAttribute("data-offeru-filled") !== "1");
     if (signal?.aborted) throw new Error("Aborted");
     lastRoundFields = fields;
@@ -473,9 +791,12 @@ export async function runSmartFillPipeline(
       }
     } catch { /* AI failed, continue with rule candidates */ }
 
-    // Stage 7: WRITE - write values to fields
+    // Stage 7: WRITE - write values to fields (hard-blocked fields never reach the writer)
     report({ stage: "write", detail: `正在填写表单 (${roundIndex}/${MAX_SMART_FILL_ROUNDS})`, percent: 80 });
-    const results = await writeBatch(fields, candidates, {
+    const writableFields = fields.filter(
+      (field) => !isHardBlockedField(field, candidates.get(field.fieldId)),
+    );
+    const results = await writeBatch(writableFields, candidates, {
       signal,
       adapterId: detection.adapterId,
       optionSelectorConfig: selectorOverrides?.optionSelectorConfig,

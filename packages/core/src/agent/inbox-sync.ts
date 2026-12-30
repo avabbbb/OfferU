@@ -7,7 +7,7 @@
 // and returns a human-visible Perceptible Automation Feed with original email evidence quotes
 // & 1-click Undo change IDs.
 
-import { JOB_ORDER, JOB_STATUS, label, plain, stable } from "../labels";
+import { JOB_ORDER, JOB_STATUS, label, plain, stable, USER_ACTOR } from "../labels";
 import { MAIL_ACTOR, saveRecord, undoChange } from "../operations";
 import { companyKey, newBatchId } from "../job-identity";
 import type { MailAttachmentMeta, MailClient, MailSummary } from "../mail/account";
@@ -23,7 +23,7 @@ import {
   type MailAiUsage,
   type Stage1Verdict,
 } from "../mail/classifier";
-import { cleanCompany, cleanRole, hasOfferEvidence, hasRejectionEvidence, isRoleShaped, mailEmailKey, validateExtraction, type MailEvidenceSource } from "../mail/validator";
+import { cleanCompany, cleanRole, hasOfferEvidence, hasRejectionEvidence, isRoleShaped, mailEmailKey, normalizeMessageId, validateExtraction, type MailEvidenceSource } from "../mail/validator";
 import { CoreError, type CoreContext, type CoreStore, type JobStatus, type StoredRecord } from "../types";
 import { extractJsonPayload, wrapUntrustedExternalContent, type ReasoningEngine } from "./autonomy";
 
@@ -119,6 +119,10 @@ export type MailboxSyncAccountState = {
     seen_at: string;
     disposition: "applied" | "pending" | "skipped" | "undone" | "ignored";
     job_id?: number | null;
+    /** Normalized RFC Message-ID (or provider id) of this mail, for cross-account dedupe. */
+    message_id?: string | null;
+    /** (normalizedFrom + normalizedSubject + dateMinute), for cross-account dedupe without Message-ID. */
+    fingerprint?: string | null;
   }>;
   recent_feed: InboxAutomationItem[];
   pending_confirmations: InboxAutomationItem[];
@@ -143,6 +147,8 @@ export interface InboxSyncReport {
   backfill_done?: boolean;
   next_before_uid?: string | null;
   account?: string | null;
+  /** Per-account buckets covered by a mixed-account batch report. */
+  accounts?: string[];
   triage_mode?: "ai_two_stage" | "deterministic_fallback";
   needs_confirmation?: InboxAutomationItem[];
   progress?: {
@@ -703,6 +709,69 @@ export async function getPerceptibleInboxFeed(
   };
 }
 
+export interface AggregatedInboxFeed {
+  account: string | null;
+  accounts: string[];
+  cursor: string | null;
+  last_synced_at: string | null;
+  items: InboxAutomationItem[];
+  pending_confirmations: InboxAutomationItem[];
+  backfill_done: boolean;
+  has_more: boolean;
+}
+
+/**
+ * Feed for the UI: IMAP cursor metadata comes strictly from primaryAccount (single-account cursor
+ * isolation), while recent_feed + pending_confirmations merge primaryAccount with every ext:*
+ * bucket written by the browser extension (deduped by email_key, newest first), so extension mail
+ * and confirmations never vanish when desktop IMAP is disconnected or different.
+ */
+export async function loadAggregatedInboxFeed(store: CoreStore, primaryAccount?: string | null): Promise<AggregatedInboxFeed> {
+  const { doc, state: primary } = await loadMailboxState(store, primaryAccount ?? null);
+  const meta = (doc?.inbox_sync_state && typeof doc.inbox_sync_state === "object" ? doc.inbox_sync_state : {}) as Record<string, unknown>;
+  const rawAccounts = (meta.accounts && typeof meta.accounts === "object" ? meta.accounts : {}) as Record<string, unknown>;
+  const primaryKey = accountKey(primaryAccount);
+  const states: Array<{ key: string; state: MailboxSyncAccountState }> = [{ key: primaryKey, state: primary }];
+  for (const [rawKey, value] of Object.entries(rawAccounts)) {
+    const key = accountKey(rawKey);
+    if (key === primaryKey || !key.startsWith("ext:")) continue;
+    if (!value || typeof value !== "object") continue;
+    states.push({ key, state: { ...emptyAccountState(key), ...structuredClone(value as MailboxSyncAccountState) } });
+  }
+  const feedByKey = new Map<string, InboxAutomationItem>();
+  for (const entry of states) {
+    for (const item of entry.state.recent_feed ?? []) {
+      if (!item || typeof item !== "object") continue;
+      const itemKey = item.email_key || item.email_id || `${item.subject ?? ""}|${item.date ?? ""}|${item.from ?? ""}`;
+      if (!feedByKey.has(itemKey)) feedByKey.set(itemKey, item);
+    }
+  }
+  const items = [...feedByKey.values()].sort((a, b) => byMailDateAsc(b, a));
+  const pendingByKey = new Map<string, InboxAutomationItem>();
+  for (const entry of states) {
+    for (const item of entry.state.pending_confirmations ?? []) {
+      if (!item || typeof item !== "object" || item.ignored || item.undone) continue;
+      const itemKey = item.email_key || item.email_id || `${item.subject ?? ""}|${item.date ?? ""}|${item.from ?? ""}`;
+      if (!pendingByKey.has(itemKey)) pendingByKey.set(itemKey, item);
+    }
+  }
+  const pending_confirmations = [...pendingByKey.values()].sort((a, b) => byMailDateAsc(b, a));
+  const extSynced = states.slice(1)
+    .map((entry) => entry.state.last_synced_at)
+    .filter((value): value is string => typeof value === "string" && value.length > 0)
+    .sort();
+  return {
+    account: primaryAccount ?? null,
+    accounts: states.map((entry) => entry.key),
+    cursor: primary.uid_validity && primary.head_uid !== null ? `${primary.uid_validity}:${primary.head_uid}` : null,
+    last_synced_at: primary.last_synced_at ?? extSynced.at(-1) ?? null,
+    items,
+    pending_confirmations,
+    backfill_done: primary.backfill_done,
+    has_more: primary.head_uid !== null && !primary.backfill_done,
+  };
+}
+
 function accountKey(account: string | null | undefined): string {
   return String(account || "mail").trim().toLowerCase() || "mail";
 }
@@ -892,10 +961,10 @@ function resolveOwnership(jobs: readonly StoredRecord[], output: EmailExtraction
   const none: OwnershipResolution = { job: null, newCycle: false, previousJobId: null, needsConfirmation: false, confirmationKind: null, reason: null, candidates: [] };
   const active = jobs.filter((job) => ACTIVE_JOB_STATUSES.has(String(job.status)));
   // Thread ownership is unambiguous even when the reply has no company/role.
-  const threadIds = new Set([email.in_reply_to ?? "", ...(email.references ?? [])].map((id) => String(id).replace(/[<>]/g, "").toLowerCase()).filter(Boolean));
+  const threadIds = new Set([email.in_reply_to ?? "", ...(email.references ?? [])].map((id) => normalizeMessageId(id) ?? "").filter(Boolean));
   if (threadIds.size) {
     const threaded = active.find((job) => Array.isArray(job.mail_threads)
-      && job.mail_threads.some((id: unknown) => threadIds.has(String(id).replace(/[<>]/g, "").toLowerCase())));
+      && job.mail_threads.some((id: unknown) => threadIds.has(normalizeMessageId(id) ?? "")));
     if (threaded) return { ...none, job: threaded, candidates: [threaded] };
   }
   if (output.confidence < 0.8) {
@@ -997,7 +1066,142 @@ function byMailDateAsc(a: { date?: string | null }, b: { date?: string | null })
 }
 
 function normalizedMessageId(id: unknown): string {
-  return String(id ?? "").replace(/[<>]/g, "").trim().toLowerCase();
+  return normalizeMessageId(id) ?? "";
+}
+
+/**
+ * Message-ID candidates for cross-account dedupe: the RFC id as sent, plus the raw id when the
+ * extension passes its prefixed stable id ("gmail:msg:<raw>" / "qq:msg:<raw>" …).
+ */
+function crossAccountMessageIds(id: unknown): string[] {
+  const out = new Set<string>();
+  const direct = normalizeMessageId(id);
+  if (direct) out.add(direct);
+  const raw = String(id ?? "").trim();
+  const prefixed = /^(?:gmail|qq|163|outlook):msg:(.+)$/i.exec(raw);
+  if (prefixed) {
+    const inner = normalizeMessageId(prefixed[1]);
+    if (inner) out.add(inner);
+  }
+  return [...out];
+}
+
+function normalizeFromForFingerprint(from: unknown): string {
+  const raw = typeof from === "string" ? from.trim() : "";
+  if (!raw) return "";
+  const bracketed = /<([^<>\s]+@[^<>\s]+)>/.exec(raw)?.[1];
+  const plainAddr = !bracketed && /^[^<>\s]+@[^<>\s]+$/.test(raw) ? raw : "";
+  return (bracketed ?? plainAddr ?? raw).toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+function normalizeSubjectForFingerprint(subject: unknown): string {
+  return typeof subject === "string"
+    ? subject.replace(/^(?:(?:re|fw|fwd|回复|转发)\s*[:：]\s*)+/i, "").toLowerCase().replace(/\s+/g, " ").trim().slice(0, 200)
+    : "";
+}
+
+function dateMinuteKey(date: unknown): string {
+  if (typeof date !== "string" || !date.trim()) return "";
+  const parsed = Date.parse(date);
+  if (Number.isFinite(parsed)) return new Date(Math.floor(parsed / 60_000) * 60_000).toISOString().slice(0, 16);
+  return date.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 24);
+}
+
+/** Cross-account identity when Message-ID is missing: sender + subject + minute of the mail date. */
+function mailFingerprint(from: unknown, subject: unknown, date: unknown): string | null {
+  const fromKey = normalizeFromForFingerprint(from);
+  const subjectKey = normalizeSubjectForFingerprint(subject);
+  const minute = dateMinuteKey(date);
+  if (!fromKey || !subjectKey || !minute) return null;
+  return `${fromKey}|${subjectKey}|${minute}`;
+}
+
+type CrossAccountIndex = {
+  messageIds: Map<string, number | null>;
+  fingerprints: Map<string, number | null>;
+};
+
+function indexEmailIdentity(
+  index: CrossAccountIndex,
+  input: { from?: unknown; subject?: unknown; date?: unknown; messageId?: unknown; emailKey?: unknown; jobId?: number | null },
+): void {
+  const jobId = typeof input.jobId === "number" ? input.jobId : null;
+  const addMessageId = (candidate: unknown) => {
+    for (const id of crossAccountMessageIds(candidate)) {
+      if (!index.messageIds.has(id) || (index.messageIds.get(id) === null && jobId !== null)) index.messageIds.set(id, jobId);
+    }
+  };
+  addMessageId(input.messageId);
+  if (typeof input.emailKey === "string") {
+    const sep = input.emailKey.indexOf("|mid:");
+    if (sep >= 0) addMessageId(input.emailKey.slice(sep + 5));
+  }
+  const fp = mailFingerprint(input.from, input.subject, input.date);
+  if (fp && (!index.fingerprints.has(fp) || (index.fingerprints.get(fp) === null && jobId !== null))) {
+    index.fingerprints.set(fp, jobId);
+  }
+}
+
+async function buildCrossAccountIndex(store: CoreStore, currentState: MailboxSyncAccountState): Promise<CrossAccountIndex> {
+  const index: CrossAccountIndex = { messageIds: new Map(), fingerprints: new Map() };
+  const docs = await store.all("doc");
+  const doc = docs.find((item) => item.kind === "note" && item.title === SYNC_STATE_TITLE) ?? null;
+  const meta = (doc?.inbox_sync_state && typeof doc.inbox_sync_state === "object" ? doc.inbox_sync_state : {}) as Record<string, unknown>;
+  const accounts = (meta.accounts && typeof meta.accounts === "object" ? meta.accounts : {}) as Record<string, MailboxSyncAccountState>;
+  const states = new Map<string, MailboxSyncAccountState>();
+  for (const [key, value] of Object.entries(accounts)) {
+    if (value && typeof value === "object") states.set(accountKey(key), value);
+  }
+  states.set(accountKey(currentState.account), currentState);
+  for (const state of states.values()) {
+    const ledger = state.processed_keys && typeof state.processed_keys === "object" ? state.processed_keys : {};
+    for (const [ledgerKey, entry] of Object.entries(ledger)) {
+      if (!entry || typeof entry !== "object") continue;
+      const jobId = typeof entry.job_id === "number" ? entry.job_id : null;
+      const sep = ledgerKey.indexOf("|mid:");
+      if (sep >= 0) {
+        for (const id of crossAccountMessageIds(ledgerKey.slice(sep + 5))) {
+          if (!index.messageIds.has(id) || (index.messageIds.get(id) === null && jobId !== null)) index.messageIds.set(id, jobId);
+        }
+      }
+      if (entry.message_id) {
+        for (const id of crossAccountMessageIds(entry.message_id)) {
+          if (!index.messageIds.has(id) || (index.messageIds.get(id) === null && jobId !== null)) index.messageIds.set(id, jobId);
+        }
+      }
+      if (typeof entry.fingerprint === "string" && entry.fingerprint && !index.fingerprints.has(entry.fingerprint)) {
+        index.fingerprints.set(entry.fingerprint, jobId);
+      }
+    }
+    for (const item of [...(Array.isArray(state.recent_feed) ? state.recent_feed : []), ...(Array.isArray(state.pending_confirmations) ? state.pending_confirmations : [])]) {
+      if (!item || typeof item !== "object") continue;
+      indexEmailIdentity(index, {
+        from: item.from,
+        subject: item.subject,
+        date: item.date,
+        messageId: item.evidence?.message_id ?? null,
+        emailKey: item.email_key,
+        jobId: typeof item.job_id === "number" ? item.job_id : null,
+      });
+    }
+  }
+  return index;
+}
+
+function matchCrossAccount(index: CrossAccountIndex, messageIds: readonly string[], fingerprint: string | null): { matched: boolean; jobId: number | null } {
+  let matched = false;
+  let jobId: number | null = null;
+  for (const id of messageIds) {
+    if (!index.messageIds.has(id)) continue;
+    matched = true;
+    if (jobId === null && typeof index.messageIds.get(id) === "number") jobId = index.messageIds.get(id)!;
+  }
+  if (!matched && fingerprint && index.fingerprints.has(fingerprint)) {
+    matched = true;
+    const found = index.fingerprints.get(fingerprint);
+    if (typeof found === "number") jobId = found;
+  }
+  return { matched, jobId };
 }
 
 const PROCESSED_KEYS_MAX = 2000;
@@ -1034,7 +1238,7 @@ function jobLastActivity(job: StoredRecord): string | null {
 function mailThreadsOf(job: StoredRecord | null, email: RawInboxEmail): string[] {
   const existing = Array.isArray(job?.mail_threads) ? job!.mail_threads.map(String) : [];
   const incoming = [email.message_id, email.in_reply_to, ...(email.references ?? [])]
-    .map((id) => String(id ?? "").replace(/[<>]/g, "").toLowerCase())
+    .map((id) => normalizeMessageId(id) ?? "")
     .filter(Boolean);
   return [...new Set([...existing, ...incoming])].slice(-50);
 }
@@ -1083,6 +1287,7 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
   }
   const jobs = await store.all("job");
   const events = await store.all("event");
+  const crossIndex = await buildCrossAccountIndex(store, state);
   const ledger = state.processed_keys;
   const baseFeed = state.recent_feed;
   const pending = [...state.pending_confirmations];
@@ -1170,12 +1375,25 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
       deduplicatedCount += 1;
       continue;
     }
-    const messageId = normalizedMessageId(email.message_id);
-    const owner = messageId ? jobs.find((job) => Array.isArray(job.mail_threads) && job.mail_threads.some((id: unknown) => normalizedMessageId(id) === messageId)) : null;
+    const messageIds = crossAccountMessageIds(email.message_id);
+    const messageId = messageIds[0] ?? "";
+    const fingerprint = mailFingerprint(email.from, email.subject, email.date);
+    const owner = messageIds.length
+      ? jobs.find((job) => Array.isArray(job.mail_threads) && job.mail_threads.some((id: unknown) => messageIds.includes(normalizedMessageId(id))))
+      : null;
     if (owner) {
-      ledger[key] = { seen_at: ctx.now, disposition: "applied", job_id: owner.id };
+      ledger[key] = { seen_at: ctx.now, disposition: "applied", job_id: owner.id, message_id: messageId || null, fingerprint };
       deduplicatedCount += 1;
       continue;
+    }
+    if (messageIds.length || fingerprint) {
+      const duplicate = matchCrossAccount(crossIndex, messageIds, fingerprint);
+      if (duplicate.matched) {
+        // Same mail already ingested under another account (IMAP ↔ extension webmail): never create a second job/event.
+        ledger[key] = { seen_at: ctx.now, disposition: "applied", job_id: duplicate.jobId, message_id: messageId || null, fingerprint };
+        deduplicatedCount += 1;
+        continue;
+      }
     }
     const ready = await preparedEmail(email, key);
     if (!ready) {
@@ -1264,7 +1482,8 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
       };
       newItems.push(item);
       pending.push(item);
-      ledger[key] = { seen_at: ctx.now, disposition: "pending" };
+      ledger[key] = { seen_at: ctx.now, disposition: "pending", message_id: messageId || null, fingerprint };
+      indexEmailIdentity(crossIndex, { from: email.from, subject: email.subject, date: email.date, messageId: messageId || null, emailKey: key, jobId: null });
       continue;
     }
 
@@ -1316,6 +1535,60 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
         ambiguousCount += 1;
       }
       if (updated.change_id) changeIds.push(updated.change_id);
+    }
+    if (statusPending) {
+      // Fallback gate: saveRecord refused a terminal status under the mail actor and attached
+      // pending_confirmation on the job instead of moving it. Surface it as a real pending card
+      // (never as an applied item) so the user can confirm or ignore it.
+      const proposal = proposedChange(output.company, output.role_title, job, false, nextStatus);
+      const pendingJob = job;
+      const item: InboxAutomationItem = {
+        email_id: email.id,
+        subject: email.subject,
+        from: email.from,
+        date: email.date,
+        intent: output.intent as JobEmailIntent,
+        company: output.company ?? "",
+        role_title: output.role_title ?? "",
+        job_id: pendingJob.id,
+        job_label: label(pendingJob),
+        before_status: beforeStatus,
+        after_status: afterStatus,
+        event_id: null,
+        event_title: null,
+        event_at: output.event_at,
+        event_timezone: output.event_timezone,
+        event_url: output.event_url,
+        source_quote: evidence.quote,
+        change_ids: [...changeIds],
+        created_job: createdJob,
+        deduplicated: false,
+        needs_confirmation: true,
+        ambiguity_reason: `${proposal}，需你确认。`,
+        candidate_job_ids: [pendingJob.id],
+        evidence,
+        department: output.department,
+        round: output.round,
+        application_cycle: output.application_cycle ?? cycle,
+        confidence: output.confidence,
+        confirmation_kind: "terminal_status",
+        candidate_jobs: [{
+          id: pendingJob.id,
+          label: label(pendingJob),
+          status: String(beforeStatus),
+          application_cycle: typeof pendingJob.application_cycle === "string" ? pendingJob.application_cycle : null,
+        }],
+        email_key: key,
+        proposed_status: nextStatus,
+        proposed_from: beforeStatus,
+        proposed_change: proposal,
+        decided_by: ready.decided_by,
+      };
+      newItems.push(item);
+      pending.push(item);
+      ledger[key] = { seen_at: ctx.now, disposition: "pending", job_id: pendingJob.id, message_id: messageId || null, fingerprint };
+      indexEmailIdentity(crossIndex, { from: email.from, subject: email.subject, date: email.date, messageId: messageId || null, emailKey: key, jobId: pendingJob.id });
+      continue;
     }
     const latestMailAt = emailMs !== null && (latestMs === null || emailMs > latestMs) ? email.date : job.latest_mail_at ?? email.date;
     const metadata = await saveRecord(store, {
@@ -1428,14 +1701,10 @@ async function ingestJobEmailsLocked(store: CoreStore, emails: readonly RawInbox
       historical_guard: historical,
       email_key: key,
       decided_by: ready.decided_by,
-      ...(statusPending ? {
-        proposed_status: nextStatus,
-        proposed_from: beforeStatus,
-        proposed_change: `将把「${label(job)}」从「${statusText(beforeStatus)}」改为「${statusText(nextStatus)}」，已在岗位上挂了待确认项`,
-      } : {}),
     };
     newItems.push(item);
-    ledger[key] = { seen_at: ctx.now, disposition: "applied", job_id: job.id };
+    ledger[key] = { seen_at: ctx.now, disposition: "applied", job_id: job.id, message_id: messageId || null, fingerprint };
+    indexEmailIdentity(crossIndex, { from: email.from, subject: email.subject, date: email.date, messageId: messageId || null, emailKey: key, jobId: job.id });
   }
 
   state.pending_confirmations = pending.slice(-500);
@@ -1706,13 +1975,23 @@ async function applyConfirmedItem(store: CoreStore, item: InboxAutomationItem, j
   const changeIds: number[] = [];
   const nextStatus = targetStatusForIntent(item.intent);
   let current = job;
+  const terminalConfirm = item.confirmation_kind === "terminal_status";
   // Forward-only like the automatic path; the one explicit override is the user
   // confirming an Offer for a job that was rejected.
   const offerAfterRejection = item.confirmation_kind === "offer_after_rejection" && nextStatus === "offer";
   if (shouldAdvanceStatus(current.status as JobStatus, nextStatus) || (offerAfterRejection && current.status !== "offer")) {
-    const updated = await saveRecord(store, { type: "job", id: current.id, data: { status: nextStatus } }, ctx);
+    const updated = await saveRecord(store, {
+      type: "job",
+      id: current.id,
+      data: { status: nextStatus, ...(terminalConfirm && current.pending_confirmation ? { pending_confirmation: null } : {}) },
+    }, ctx);
     current = updated.record;
     if (updated.change_id) changeIds.push(updated.change_id);
+  }
+  if (terminalConfirm && current.pending_confirmation) {
+    const cleared = await saveRecord(store, { type: "job", id: current.id, data: { pending_confirmation: null } }, { ...ctx, actor: USER_ACTOR });
+    current = cleared.record;
+    if (cleared.change_id) changeIds.push(cleared.change_id);
   }
   const itemKind = /笔试|测评|考试|coding|assessment/i.test(`${item.subject}\n${item.round ?? ""}`) ? "test" : "interview";
   if (item.event_at && ["interview_invite", "test_invite", "deadline", "reschedule", "offer"].includes(item.intent)) {
@@ -1782,11 +2061,30 @@ async function resolvePendingInboxItemLocked(store: CoreStore, emailKey: string,
     const ignoredFeed = state.recent_feed.find((entry) => entry.email_key === emailKey);
     if (ignoredFeed) Object.assign(ignoredFeed, item);
     state.processed_keys[emailKey] = { seen_at: ctx.now, disposition: "ignored" };
+    if (item.confirmation_kind === "terminal_status") {
+      // Ignoring a terminal-status confirmation must also clear the job-level pending_confirmation
+      // that the mail gate attached, otherwise an orphan card stays stuck on DecisionCard / JobDetail.
+      const candidateIds = new Set<number>();
+      if (typeof item.job_id === "number") candidateIds.add(item.job_id);
+      for (const id of item.candidate_job_ids ?? []) if (typeof id === "number") candidateIds.add(id);
+      const changeIds: number[] = [];
+      for (const jobId of candidateIds) {
+        const job = await store.get("job", jobId);
+        if (!job || !job.pending_confirmation) continue;
+        const cleared = await saveRecord(store, { type: "job", id: jobId, data: { pending_confirmation: null } }, { ...ctx, actor: USER_ACTOR });
+        if (cleared.change_id) changeIds.push(cleared.change_id);
+      }
+      item.change_ids = changeIds;
+      if (ignoredFeed) Object.assign(ignoredFeed, item);
+    }
     await saveMailboxState(store, doc?.id, state, ctx);
-    return { item, change_ids: [] };
+    return { item, change_ids: item.change_ids ?? [] };
   }
   // 确认这封邮件带来的写入（新建岗位、状态、事项）也是一个批次。
   ctx = ctx.op ? ctx : { ...ctx, op: newBatchId("mail") };
+  // The user's explicit confirmation of a terminal-status card is a user write: it may advance
+  // the job to the terminal status and clear pending_confirmation (not re-gate itself).
+  if (item.confirmation_kind === "terminal_status") ctx = { ...ctx, actor: USER_ACTOR };
   let job = input.action === "attach_job" && input.job_id ? await store.get("job", input.job_id) : null;
   const changeIds: number[] = [];
   if (input.action === "create_job") {

@@ -28,6 +28,8 @@ export interface BoardPage {
   content(): Promise<string>;
   /** True when the rendered DOM actually contains the selector (not just HTML text). */
   hasSelector?(selector: string): Promise<boolean>;
+  /** Poll until the selector appears; resolves false on timeout instead of throwing. */
+  waitForSelector?(selector: string, timeoutMs?: number): Promise<boolean>;
 }
 
 export interface BoardContext {
@@ -37,6 +39,12 @@ export interface BoardContext {
   close(): Promise<void>;
 }
 
+export interface BoardOpenPersistentOptions {
+  headless: boolean;
+  /** URL patterns to block at the browser transport (CDP Network.setBlockedURLs); only forwarded when non-empty. */
+  blockedUrlPatterns?: readonly string[];
+}
+
 export interface BoardDriver {
-  openPersistent(profileDir: string, options: { headless: boolean }): Promise<BoardContext>;
+  openPersistent(profileDir: string, options: BoardOpenPersistentOptions): Promise<BoardContext>;
 }

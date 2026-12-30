@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>北森申请表</title>
+</head>
+<body>
+  <form data-ats="beisen" class="beisen-application" novalidate>
+    <section class="application-section">
+      <h2 class="section-title">基本信息</h2>
+      <div class="form-item">
+        <label for="bs-name">姓名</label>
+        <input id="bs-name" name="name" required />
+      </div>
+      <div class="form-item">
+        <label for="bs-email">邮箱</label>
+        <input id="bs-email" type="email" name="email" required />
+      </div>
+      <div class="form-item">
+        <label for="bs-phone">手机号</label>
+        <input id="bs-phone" type="tel" name="phone" required />
+      </div>
+      <div class="form-item">
+        <label for="bs-city">所在城市</label>
+        <input id="bs-city" name="city" />
+      </div>
+    </section>
+    <section class="application-section">
+      <h2 class="section-title">教育经历</h2>
+      <div class="form-item">
+        <label for="bs-school">毕业院校</label>
+        <input id="bs-school" name="school" />
+      </div>
+      <div class="form-item">
+        <label for="bs-major">专业</label>
+        <input id="bs-major" name="major" />
+      </div>
+      <div class="form-item">
+        <label for="bs-degree">学历</label>
+        <select id="bs-degree" name="degree">
+          <option value="">请选择</option>
+          <option value="bachelor">本科</option>
+          <option value="master">硕士</option>
+        </select>
+      </div>
+      <div class="form-item">
+        <label for="bs-graduation">毕业时间</label>
+        <input id="bs-graduation" name="graduationDate" />
+      </div>
+      <div class="form-item">
+        <label for="bs-resume">简历附件</label>
+        <input id="bs-resume" type="file" name="resume" />
+      </div>
+    </section>
+  </form>
+</body>
+</html>

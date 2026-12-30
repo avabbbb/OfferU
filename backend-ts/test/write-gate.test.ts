@@ -1,13 +1,16 @@
 // 第一波统一写入闸门（W1-1 / W1-2 / W1-4）：每条在 c59cf5d 上都是红的。
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  APPROVAL_POLICY_TABLE,
   buildApprovalPreview,
   checkApprovalFreshness,
   classifyHighRisk,
+  describePermissionRules,
   ingestJobEmails,
   needsApproval,
   resolvePendingInboxItem,
   saveRecord,
+  undoChange,
   type ReasoningEngine,
 } from "@offeru/core";
 import { SqliteCoreStore } from "../src/store";
@@ -59,8 +62,46 @@ describe("W1-2 writes through other tools ask too", () => {
     expect(media).toMatchObject({ highRisk: true, rule: "main_resume" });
     expect((await classifyHighRisk(s, "set_resume_media", { doc_id: resume.id, template: "kami" })).highRisk).toBe(false);
     const undo = await classifyHighRisk(s, "undo", { change_id: 1 });
-    expect(undo).toMatchObject({ highRisk: true, rule: "undo" });
-    expect(needsApproval("full", undo)).toBe(true);
+    expect(undo).toMatchObject({ highRisk: false, rule: "undo" });
+    expect(needsApproval("edit", undo)).toBe(false);
+    expect(needsApproval("full", undo)).toBe(false);
+
+    // Non-high-risk career_schedule / set_resume_media approvals get a real target so freshness works.
+    const schedPreview = await buildApprovalPreview(s, "career_schedule", { action: "update", id: String(schedule.id), enabled: false });
+    expect(schedPreview.record_updated_at).toBeTruthy();
+    expect((await checkApprovalFreshness(s, "career_schedule", { action: "update", id: String(schedule.id) }, schedPreview.record_updated_at)).fresh).toBe(true);
+    const mediaPreview = await buildApprovalPreview(s, "set_resume_media", { doc_id: resume.id, template: "kami", allow_original_edit: true });
+    expect(mediaPreview.record_updated_at).toBe(resume.updated_at);
+  });
+
+  it("APPROVAL_POLICY_TABLE is the single truth table driving classify/needsApproval/prompt rules", () => {
+    expect(APPROVAL_POLICY_TABLE.delete.approval).toEqual({ edit: true, full: true });
+    expect(APPROVAL_POLICY_TABLE.main_resume.approval).toEqual({ edit: true, full: false });
+    expect(APPROVAL_POLICY_TABLE.undo).toMatchObject({ highRisk: false, approval: { edit: false, full: false } });
+    expect(APPROVAL_POLICY_TABLE.job_status.approval).toEqual({ edit: false, full: false });
+    expect(APPROVAL_POLICY_TABLE.external_send.approval).toEqual({ edit: true, full: true });
+    expect(describePermissionRules("edit")).toMatch(/删除.*投递状态.*主简历/);
+    expect(describePermissionRules("edit")).toContain("确认卡");
+    expect(describePermissionRules("full")).toMatch(/无需.*确认卡/);
+    expect(describePermissionRules("full")).toContain("删除记录仍会弹确认卡");
+    expect(describePermissionRules("full")).toMatch(/对外|发信|发送/);
+    expect(describePermissionRules("read_only")).toContain("只读");
+  });
+
+  it("undo batch escalates beyond the 5000-row window instead of silently truncating sibling changes", async () => {
+    const s = store();
+    const batchCtx = { ...USER, op: "big-undo-batch" };
+    const first = await saveRecord(s, { type: "memory", data: { kind: "project", title: "批量一", body: "a", confirmed: true } }, batchCtx);
+    const second = await saveRecord(s, { type: "memory", data: { kind: "project", title: "批量二", body: "b", confirmed: true } }, batchCtx);
+    const rows = (await s.changes(100)).filter((row) => row.op === "big-undo-batch");
+    expect(rows).toHaveLength(2);
+    for (let i = 0; i < 5005; i += 1) {
+      await s.addChange({ at: USER.now, actor: "你", summary: `padding ${i}`, type: "memory", record_id: 999999, before: null, after: null });
+    }
+    const target = rows.find((row) => row.record_id === first.record.id)!;
+    await undoChange(s, { change_id: target.id }, USER);
+    expect(await s.get("memory", first.record.id)).toBeNull();
+    expect(await s.get("memory", second.record.id)).toBeNull();
   });
 
   it("the Agent can only undo its own changes, and its undo leaves a receipt", async () => {

@@ -196,6 +196,18 @@ describe("login-board profiles stay local", () => {
 });
 
 describe("import everything", () => {
+  it("restoring an older export over modified records forces full restore (ignores stale base_hash)", async () => {
+    const source = await seeded();
+    const [job] = await source.store.all("job");
+    const originalStatus = job.status;
+    const { files } = await exportBundle(source, { now: NOW });
+    await saveRecord(source.store, { type: "job", id: job.id, data: { status: "offer" } }, me());
+    expect((await source.store.get("job", job.id))?.status).toBe("offer");
+    const report = await importBundle(source, files, me());
+    expect(report.errors).toEqual([]);
+    expect((await source.store.get("job", job.id))?.status).toBe(originalStatus);
+  });
+
   it("right passphrase: records (undoable), settings, keys, attachments and Agent history all come back", async () => {
     const source = await seeded();
     const { files } = await exportBundle(source, { now: NOW, passphrase: PASS, ui: { "offeru.jobs.mode": "board" }, kdfIterations: 1000 });

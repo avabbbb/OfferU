@@ -35,6 +35,15 @@ import {
   DEFAULT_OFFERU_SERVER_URL,
   normalizeOfferUServerUrl,
 } from "./background/server-url.js";
+import {
+  advanceApplySessionStep,
+  bindApplySessionTab,
+  clearApplySession,
+  createApplySession,
+  getApplySessionForTab,
+  type ApplySessionInput,
+  type ApplySessionStore,
+} from "./background/apply-session.js";
 import { handleRelayPort, isOfferUOrigin, relayCapabilities, type RelayPort } from "./background/llm-relay.js";
 import { enqueueWebJob, handleMailMessage, isMailMessage, type KeyValueStore, type MailBackgroundDeps } from "./background/mail.js";
 import {
@@ -172,6 +181,136 @@ async function getSmartFillSettings(): Promise<SmartFillAiSettings> {
 
 function nowMs(): number {
   return Date.now();
+}
+
+interface BackendHttpError extends Error {
+  status?: number;
+  reason?: string;
+}
+
+function applySessionArea(): chrome.storage.StorageArea {
+  return chrome.storage.session ?? chrome.storage.local;
+}
+
+function applySessionStore(): ApplySessionStore {
+  const area = applySessionArea();
+  return {
+    get: async (key) => (await area.get(key))[key],
+    set: async (key, value) => { await area.set({ [key]: value }); },
+    remove: async (key) => { await area.remove(key); },
+  };
+}
+
+function smartFillHeaders(
+  settings: Pick<ExtensionSettings, "ingestToken">,
+  extra: Record<string, string> = {},
+): Record<string, string> {
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...extra };
+  const token = typeof settings.ingestToken === "string" ? settings.ingestToken.trim() : "";
+  if (token) headers["x-offeru-ingest-token"] = token;
+  return headers;
+}
+
+function isBridgeFallbackEligible(error: unknown): boolean {
+  const status = (error as { status?: unknown } | null)?.status;
+  if (typeof status !== "number") return true; // network / CORS / abort
+  return status === 403 || status === 404 || status === 501;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function parseDownloadFileName(disposition: string, fallback: string): string {
+  const utf8 = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(disposition)?.[1];
+  if (utf8) {
+    try {
+      const decoded = decodeURIComponent(utf8.trim().replace(/^["']|["']$/g, ""));
+      if (decoded) return decoded.slice(0, 160);
+    } catch { /* keep fallback */ }
+  }
+  const plain = /filename\s*=\s*"?([^";]+)"?/i.exec(disposition)?.[1];
+  if (plain && plain.trim()) return plain.trim().slice(0, 160);
+  return fallback;
+}
+
+async function offeruTabsForBridge(): Promise<Array<{ id: number; url: string }>> {
+  try {
+    const tabs = await chrome.tabs.query({
+      url: ["https://offeru.avabbbb.com/*", "http://localhost/*", "http://127.0.0.1/*"],
+    });
+    const list = tabs
+      .filter((tab) => tab.id !== undefined && typeof tab.url === "string")
+      .map((tab) => ({ id: tab.id!, url: tab.url! }));
+    // Prefer the production web app and the default local web port before other local tabs.
+    const score = (url: string): number => {
+      try {
+        const parsed = new URL(url);
+        if (parsed.origin === "https://offeru.avabbbb.com") return 0;
+        if (parsed.port === "7410") return 1;
+        return 2;
+      } catch {
+        return 3;
+      }
+    };
+    return list.sort((a, b) => score(a.url) - score(b.url));
+  } catch {
+    return [];
+  }
+}
+
+function sendTabMessageWithTimeout(
+  tabId: number,
+  message: unknown,
+  timeoutMs = 4000,
+): Promise<Record<string, unknown> | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (value: Record<string, unknown> | null): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => done(null), timeoutMs);
+    try {
+      chrome.tabs.sendMessage(tabId, message, (response: unknown) => {
+        void chrome.runtime.lastError;
+        done(response && typeof response === "object" ? (response as Record<string, unknown>) : null);
+      });
+    } catch {
+      done(null);
+    }
+  });
+}
+
+async function bridgeToOfferUWebTab(
+  type: "OFFERU_SMARTFILL_PROFILE_READ" | "OFFERU_SUBMIT_RECEIPT" | "OFFERU_BOARD_ACTIVITY_SYNC",
+  payload: Record<string, unknown>,
+  timeoutMs = 3500,
+): Promise<Record<string, unknown> | null> {
+  const tabs = await offeruTabsForBridge();
+  for (const tab of tabs) {
+    const reply = await sendTabMessageWithTimeout(tab.id, { type, ...payload }, timeoutMs);
+    if (reply && reply.ok) return reply;
+  }
+  return null;
+}
+
+async function fetchProfileViaLocalWebBridge(
+  settings: ExtensionSettings,
+  resumeId?: number | null,
+): Promise<unknown> {
+  const reply = await bridgeToOfferUWebTab("OFFERU_SMARTFILL_PROFILE_READ", {
+    ...(typeof resumeId === "number" && resumeId > 0 ? { resume_id: resumeId } : {}),
+    serverUrl: settings.serverUrl,
+  }, 4500);
+  if (!reply || !reply.ok || !reply.profile) return null;
+  return reply.profile;
 }
 
 async function isSmartFillDebugEnabledInBackground(): Promise<boolean> {
@@ -475,7 +614,19 @@ async function fetchJsonWithTimeout<T>(
     });
     if (!response.ok) {
       const errorId = response.headers.get("X-OfferU-Error-Id")?.trim();
-      throw new Error(errorId ? `HTTP ${response.status}（错误 ID: ${errorId}）` : `HTTP ${response.status}`);
+      let detail = "";
+      let reason = "";
+      try {
+        const body = (await response.json()) as { detail?: unknown; error?: unknown; reason?: unknown };
+        const candidate = typeof body?.detail === "string" ? body.detail : typeof body?.error === "string" ? body.error : "";
+        if (candidate) detail = candidate.slice(0, 300);
+        if (typeof body?.reason === "string") reason = body.reason;
+      } catch { /* non-JSON error body */ }
+      const message = detail || (errorId ? `HTTP ${response.status}（错误 ID: ${errorId}）` : `HTTP ${response.status}`);
+      const error = new Error(message) as BackendHttpError;
+      error.status = response.status;
+      if (reason) error.reason = reason;
+      throw error;
     }
     return (await response.json()) as T;
   } finally {
@@ -483,22 +634,31 @@ async function fetchJsonWithTimeout<T>(
   }
 }
 
-async function fetchSmartFillProfilePayload(): Promise<SmartFillProfileNormalized> {
+async function fetchSmartFillProfilePayload(resumeId?: number | null): Promise<SmartFillProfileNormalized> {
   const settings = await getSettings();
   const base = settings.serverUrl.replace(/\/+$/, "");
-  const separator = base.includes("?") ? "&" : "?";
-  const profileUrl = `${base}/api/profile/${separator}_ts=${Date.now()}`;
-  const rawProfile = await fetchJsonWithTimeout<unknown>(
-    profileUrl,
-    {
-      method: "GET",
-      cache: "no-store",
-      headers: {
-        "Cache-Control": "no-cache",
-        Pragma: "no-cache",
+  const profileUrl = typeof resumeId === "number" && resumeId > 0
+    ? `${base}/api/profile?_ts=${Date.now()}&resume_id=${resumeId}`
+    : `${base}/api/profile?_ts=${Date.now()}`;
+  let rawProfile: unknown;
+  try {
+    rawProfile = await fetchJsonWithTimeout<unknown>(
+      profileUrl,
+      {
+        method: "GET",
+        cache: "no-store",
+        headers: smartFillHeaders(settings, {
+          "Cache-Control": "no-cache",
+          Pragma: "no-cache",
+        }),
       },
-    },
-  );
+    );
+  } catch (localError) {
+    if (!isBridgeFallbackEligible(localError)) throw localError;
+    const bridged = await fetchProfileViaLocalWebBridge(settings, resumeId).catch(() => null);
+    if (bridged === null) throw localError;
+    rawProfile = bridged;
+  }
   const normalized = normalizeSmartFillProfile(rawProfile);
   const availableCount = countSmartFillAvailableFields(normalized);
   if (availableCount <= 0) {
@@ -517,6 +677,163 @@ async function fetchSmartFillProfileContext(): Promise<{
     throw new Error("未读取到可用于智填的档案数据");
   }
   return { profile, profileValues };
+}
+
+function normalizeApplyHandoff(raw: unknown): { ok: true; value: ApplySessionInput & { url: string } } | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "投递上下文无效" };
+  const body = raw as Record<string, unknown>;
+  const jobId = Number(body.job_id);
+  if (!Number.isFinite(jobId) || jobId <= 0) return { ok: false, error: "job_id 无效" };
+  const url = typeof body.url === "string" ? body.url.trim() : "";
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return { ok: false, error: "官网链接无效" };
+  } catch {
+    return { ok: false, error: "官网链接无效" };
+  }
+  const resumeIdRaw = body.resume_id === null || body.resume_id === undefined ? null : Number(body.resume_id);
+  const resumeId = resumeIdRaw !== null && Number.isFinite(resumeIdRaw) && resumeIdRaw > 0 ? Math.trunc(resumeIdRaw) : null;
+  const resumePdfRaw = typeof body.resume_pdf_url === "string" ? body.resume_pdf_url.trim() : "";
+  const resolvedPdf = resumePdfRaw || (resumeId ? `/api/resume/${resumeId}/pdf` : "");
+  return {
+    ok: true,
+    value: {
+      job_id: Math.trunc(jobId),
+      company: typeof body.company === "string" ? body.company : "",
+      title: typeof body.title === "string" ? body.title : "",
+      url,
+      resume_id: resumeId,
+      resume_title: typeof body.resume_title === "string" ? body.resume_title : null,
+      resume_pdf_url: resolvedPdf || null,
+    },
+  };
+}
+
+async function handleApplyHandoffMessage(
+  message: Record<string, unknown>,
+  sender: chrome.runtime.MessageSender,
+): Promise<{ ok: boolean; error?: string; sessionId?: string; tabId?: number | null }> {
+  if (sender.id !== chrome.runtime.id) return { ok: false, error: "来源不被允许" };
+  if (!isOfferUOrigin(senderOrigin(sender))) return { ok: false, error: "只接受 OfferU 网页的投递交接" };
+  const parsed = normalizeApplyHandoff(message.handoff);
+  if (!parsed.ok) return { ok: false, error: parsed.error };
+  const settings = await getSettings();
+  const now = Date.now();
+  let record;
+  try {
+    record = await createApplySession(parsed.value, {
+      store: applySessionStore(),
+      tabId: null,
+      now,
+      serverUrl: settings.serverUrl,
+    });
+  } catch (error) {
+    return { ok: false, error: safeExtensionError(error, "记录投递上下文失败") };
+  }
+  let tabId: number | null = null;
+  try {
+    const created = await chrome.tabs.create({ url: parsed.value.url, active: true });
+    tabId = typeof created?.id === "number" ? created.id : null;
+  } catch (error) {
+    return { ok: false, error: safeExtensionError(error, "打开官网失败") };
+  }
+  if (tabId !== null) {
+    await bindApplySessionTab(applySessionStore(), record.session.sessionId, tabId, now).catch(() => null);
+  }
+  return { ok: true, sessionId: record.session.sessionId, tabId };
+}
+
+async function submitReceiptWithFallback(
+  receipt: unknown,
+  tabId: number | null,
+): Promise<Record<string, unknown>> {
+  const settings = await getSettings();
+  try {
+    const result = await fetchJsonWithTimeout<Record<string, unknown>>(
+      `${settings.serverUrl}/api/companion/submit/receipt`,
+      {
+        method: "POST",
+        headers: smartFillHeaders(settings, { "x-offeru-actor": encodeURIComponent("插件") }),
+        body: JSON.stringify(receipt ?? {}),
+      },
+      15000,
+    );
+    if (tabId !== null) await clearApplySession(applySessionStore(), tabId).catch(() => false);
+    return { ok: true, ...result };
+  } catch (localError) {
+    if (isBridgeFallbackEligible(localError)) {
+      const bridged = await bridgeToOfferUWebTab("OFFERU_SUBMIT_RECEIPT", { receipt }, 4500).catch(() => null);
+      if (bridged && bridged.ok) {
+        if (tabId !== null) await clearApplySession(applySessionStore(), tabId).catch(() => false);
+        const result = bridged.result && typeof bridged.result === "object"
+          ? bridged.result as Record<string, unknown>
+          : bridged;
+        return { ok: true, ...result };
+      }
+    }
+    return { ok: false, error: safeExtensionError(localError, "记录投递回执失败") };
+  }
+}
+
+async function syncBoardActivityWithFallback(items: unknown): Promise<Record<string, unknown>> {
+  const settings = await getSettings();
+  try {
+    const result = await fetchJsonWithTimeout<Record<string, unknown>>(
+      `${settings.serverUrl}/api/boards/sync-status`,
+      {
+        method: "POST",
+        headers: smartFillHeaders(settings, { "x-offeru-actor": encodeURIComponent("插件") }),
+        body: JSON.stringify({ items }),
+      },
+      15000,
+    );
+    return { ok: true, ...result };
+  } catch (localError) {
+    if (isBridgeFallbackEligible(localError)) {
+      const bridged = await bridgeToOfferUWebTab("OFFERU_BOARD_ACTIVITY_SYNC", { items }, 4500).catch(() => null);
+      if (bridged && bridged.ok) {
+        const result = bridged.result && typeof bridged.result === "object"
+          ? bridged.result as Record<string, unknown>
+          : bridged;
+        return { ok: true, ...result };
+      }
+    }
+    return { ok: false, error: safeExtensionError(localError, "同步站内进度失败") };
+  }
+}
+
+async function fetchResumePdfPayload(resumeId: number): Promise<Record<string, unknown>> {
+  const settings = await getSettings();
+  if (!Number.isFinite(resumeId) || resumeId <= 0) return { ok: false, error: "没有绑定简历" };
+  try {
+    const headers: Record<string, string> = {};
+    if (settings.ingestToken) headers["x-offeru-ingest-token"] = settings.ingestToken;
+    const response = await fetch(`${settings.serverUrl}/api/resume/${Math.trunc(resumeId)}/pdf`, {
+      method: "GET",
+      headers,
+      redirect: "error",
+    });
+    if (!response.ok) {
+      let detail = "";
+      try {
+        const body = (await response.json()) as { detail?: unknown };
+        if (typeof body?.detail === "string") detail = body.detail;
+      } catch { /* binary or empty */ }
+      return { ok: false, status: response.status, error: detail || `HTTP ${response.status}` };
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (!bytes.length) return { ok: false, error: "简历 PDF 是空的" };
+    const disposition = response.headers.get("content-disposition") || "";
+    const fileName = parseDownloadFileName(disposition, `OfferU_Resume_${Math.trunc(resumeId)}.pdf`);
+    return {
+      ok: true,
+      base64: bytesToBase64(bytes),
+      fileName,
+      contentType: response.headers.get("content-type") || "application/pdf",
+    };
+  } catch (error) {
+    return { ok: false, error: safeExtensionError(error, "下载简历 PDF 失败") };
+  }
 }
 
 async function ensureHostPermissionForUrl(url: string): Promise<void> {
@@ -639,7 +956,7 @@ async function backendPing(): Promise<{ ok: true }> {
     `${settings.serverUrl}/api/profile/smart-fill/ping`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: smartFillHeaders(settings),
       body: JSON.stringify({ mode: "smart-fill" }),
     },
     12000,
@@ -713,7 +1030,7 @@ async function backendMap(
     `${settings.serverUrl}/api/profile/smart-fill/map`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: smartFillHeaders(settings),
       body: JSON.stringify({ fields, profile, profileValues, catalog }),
     },
   );
@@ -729,7 +1046,7 @@ async function backendCatalog(): Promise<SmartFillCatalogItem[]> {
     `${settings.serverUrl}/api/profile/smart-fill/catalog`,
     {
       method: "GET",
-      headers: { "Content-Type": "application/json" },
+      headers: smartFillHeaders(settings),
     },
     12000,
   );
@@ -775,7 +1092,7 @@ async function backendCacheGet(params: {
     `${settings.serverUrl}/api/profile/smart-fill/cache/get`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: smartFillHeaders(settings),
       body: JSON.stringify(params),
     },
   );
@@ -803,7 +1120,7 @@ async function backendCacheSet(params: {
     `${settings.serverUrl}/api/profile/smart-fill/cache/set`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: smartFillHeaders(settings),
       body: JSON.stringify(params),
     },
   );
@@ -819,7 +1136,7 @@ async function backendRunLog(params: {
     `${settings.serverUrl}/api/profile/smart-fill/runs/log`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: smartFillHeaders(settings),
       body: JSON.stringify(params),
     },
     8000,
@@ -950,7 +1267,8 @@ chrome.runtime.onMessage.addListener(
   (message: Message, _sender, sendResponse: (response: unknown) => void) => {
     switch (message.type) {
       case "GET_SMART_FILL_PROFILE":
-        fetchSmartFillProfilePayload().then(
+        fetchSmartFillProfilePayload(message.resume_id)
+          .then(
           (profile) => {
             sendResponse({
               ok: true,
@@ -1165,7 +1483,7 @@ chrome.runtime.onMessage.addListener(
               `${settings.serverUrl}/api/profile/smart-fill/option-match`,
               {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: smartFillHeaders(settings),
                 body: JSON.stringify({
                   candidates: message.candidates,
                   resume_value: message.resumeValue,
@@ -1211,7 +1529,7 @@ chrome.runtime.onMessage.addListener(
               `${settings.serverUrl}/api/profile/smart-fill/field-map`,
               {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: smartFillHeaders(settings),
                 body: JSON.stringify({
                   fragments: message.fragments,
                 }),
@@ -1247,7 +1565,7 @@ chrome.runtime.onMessage.addListener(
               `${settings.serverUrl}/api/profile/smart-fill/module-count`,
               {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: smartFillHeaders(settings),
                 body: JSON.stringify({}),
               },
               15000,
@@ -1296,10 +1614,57 @@ chrome.runtime.onMessage.addListener(
 
       case "SAVE_LIST_JOBS":
         getSettings()
-          .then((settings) => saveListJobs(settings.serverUrl, message.cards, settings.ingestToken))
+          .then((settings) => saveListJobs(settings.serverUrl, message.cards, settings.ingestToken, {
+            enqueue: (job) => enqueueWebJob(job, mailDeps),
+          }))
           .then(sendResponse, (error: unknown) => {
             sendResponse({ ok: false, message: safeExtensionError(error, "存岗位失败") });
           });
+        return true;
+
+      case "GET_APPLY_SESSION":
+        getApplySessionForTab({
+          store: applySessionStore(),
+          tabId: _sender?.tab?.id ?? null,
+          openerTabId: _sender?.tab?.openerTabId ?? null,
+          url: message.url || _sender?.url || "",
+          now: nowMs(),
+        }).then(
+          (session) => sendResponse({ ok: true, session }),
+          (error: unknown) => sendResponse({ ok: false, session: null, error: safeExtensionError(error, "读取投递上下文失败") }),
+        );
+        return true;
+
+      case "ADVANCE_APPLY_SESSION_STEP":
+        advanceApplySessionStep({
+          store: applySessionStore(),
+          tabId: _sender?.tab?.id ?? null,
+          openerTabId: _sender?.tab?.openerTabId ?? null,
+          url: message.url || _sender?.url || "",
+          now: nowMs(),
+        }).then(
+          (session) => sendResponse({ ok: Boolean(session), session }),
+          (error: unknown) => sendResponse({ ok: false, session: null, error: safeExtensionError(error, "更新步骤失败") }),
+        );
+        return true;
+
+      case "CLEAR_APPLY_SESSION":
+        clearApplySession(applySessionStore(), _sender?.tab?.id ?? null, nowMs()).then(
+          (cleared) => sendResponse({ ok: true, cleared }),
+          () => sendResponse({ ok: false, cleared: false }),
+        );
+        return true;
+
+      case "SUBMIT_RECEIPT":
+        submitReceiptWithFallback(message.receipt, _sender?.tab?.id ?? null).then(sendResponse);
+        return true;
+
+      case "SYNC_BOARD_ACTIVITY":
+        syncBoardActivityWithFallback(message.items).then(sendResponse);
+        return true;
+
+      case "FETCH_RESUME_PDF":
+        fetchResumePdfPayload(Number(message.resume_id)).then(sendResponse);
         return true;
 
       case "SAVE_PAGE_AS_JOB":
@@ -1308,8 +1673,14 @@ chrome.runtime.onMessage.addListener(
         return true;
 
       default:
-        // 模型直连握手 / 邮箱桥 / 日程提醒由下方单独的监听器回答
-        if ((message as { type?: string }).type === "OFFERU_LLM_HELLO" || (message as { type?: string }).type === INGEST_PAIR_MESSAGE || isMailMessage(message) || isReminderMessage(message)) return false;
+        // 模型直连握手 / 邮箱桥 / 日程提醒 / 投递交接由下方单独的监听器回答
+        if (
+          (message as { type?: string }).type === "OFFERU_LLM_HELLO"
+          || (message as { type?: string }).type === "OFFERU_APPLY_HANDOFF"
+          || (message as { type?: string }).type === INGEST_PAIR_MESSAGE
+          || isMailMessage(message)
+          || isReminderMessage(message)
+        ) return false;
         sendResponse({ error: "Unknown message type" });
     }
   }
@@ -1359,8 +1730,16 @@ chrome.runtime.onMessage.addListener((message: { type?: string } | null, sender,
   return undefined;
 });
 
+// ---- 投递交接（OfferU 网页「去官网投递」→ 插件记 apply session 并打开官网）----
+chrome.runtime.onMessage.addListener((message: { type?: string } | null, sender, sendResponse) => {
+  if (message?.type !== "OFFERU_APPLY_HANDOFF") return undefined;
+  handleApplyHandoffMessage(message as Record<string, unknown>, sender)
+    .then(sendResponse, (error) => sendResponse({ ok: false, error: safeExtensionError(error, "投递交接失败") }));
+  return true;
+});
+
 // ---- 采集 Token 自动配对：本机 OfferU 页面经 content script 推来 ingest_token，校验通过才存 ----
-chrome.runtime.onMessage.addListener((message: { type?: string; token?: unknown } | null, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message: { type?: string; token?: unknown; serverUrl?: unknown } | null, sender, sendResponse) => {
   if (message?.type !== INGEST_PAIR_MESSAGE) return undefined;
   if (sender.id !== chrome.runtime.id) {
     sendResponse({ ok: false });
@@ -1368,6 +1747,12 @@ chrome.runtime.onMessage.addListener((message: { type?: string; token?: unknown 
   }
   void handleIngestPair(message, senderOrigin(sender), {
     serverUrl: async () => (await getSettings()).serverUrl,
+    saveServerUrl: async (url) => {
+      const stored = ((await chrome.storage.local.get(SETTINGS_KEY))[SETTINGS_KEY] as Partial<ExtensionSettings> | undefined) || {};
+      if (normalizeOfferUServerUrl(stored.serverUrl) === url) return;
+      await chrome.storage.local.set({ [SETTINGS_KEY]: { ...stored, serverUrl: url } });
+      settingsMemoryCache = null;
+    },
     saveToken: async (token) => {
       const stored = ((await chrome.storage.local.get(SETTINGS_KEY))[SETTINGS_KEY] as Partial<ExtensionSettings> | undefined) || {};
       if (stored.ingestToken === token) return;
@@ -1397,7 +1782,15 @@ const mailDeps: MailBackgroundDeps = {
   },
   webmailTabs: async () => {
     const tabs = await chrome.tabs.query({
-      url: ["https://mail.google.com/*", "https://mail.qq.com/*", "https://wx.mail.qq.com/*", "https://mail.163.com/*"],
+      url: [
+        "https://mail.google.com/*",
+        "https://mail.qq.com/*",
+        "https://wx.mail.qq.com/*",
+        "https://mail.163.com/*",
+        "https://outlook.live.com/*",
+        "https://outlook.office.com/*",
+        "https://outlook.office365.com/*",
+      ],
     });
     return tabs.filter((tab) => tab.id !== undefined && tab.url).map((tab) => ({ id: tab.id!, url: tab.url! }));
   },
@@ -1472,6 +1865,10 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
     .then(sendResponse)
     .catch((error) => sendResponse({ ok: false, error: safeExtensionError(error, "插件日程提醒失败") }));
   return true;
+});
+
+chrome.tabs?.onRemoved?.addListener((tabId) => {
+  void clearApplySession(applySessionStore(), tabId).catch(() => undefined);
 });
 
 chrome.alarms?.onAlarm?.addListener((alarm) => {

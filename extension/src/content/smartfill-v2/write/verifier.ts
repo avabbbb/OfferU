@@ -2,6 +2,7 @@
 import type { MatchCandidate, ScannedField } from "../core/types.js";
 import { isShapeCompatible } from "../core/value-gates.js";
 import { normalizeText, isNoiseValue, isJsonStringValue } from "../shared/text-utils.js";
+import { ownerWindowOf, tagNameOf } from "../shared/dom-utils.js";
 
 export function verifyWrite(field: ScannedField, expectedValue: string, candidate?: MatchCandidate): boolean {
   const actual = readFieldValue(field);
@@ -98,7 +99,7 @@ export function readFieldValue(field: ScannedField): string {
   const el = field.element;
   if (!el || !el.isConnected) return "";
 
-  const tag = el.tagName.toLowerCase();
+  const tag = tagNameOf(el).toLowerCase();
   const controlType = field.controlType;
 
   const displayInput = field.runtime.displayInput;
@@ -110,8 +111,15 @@ export function readFieldValue(field: ScannedField): string {
   // Input / Textarea
   if (tag === "input" || tag === "textarea") {
     try {
-      const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
-      if (proto?.get) return proto.get.call(el) || "";
+      const win = ownerWindowOf(el) as unknown as {
+        HTMLInputElement?: typeof HTMLInputElement;
+        HTMLTextAreaElement?: typeof HTMLTextAreaElement;
+      };
+      const proto = tag === "textarea"
+        ? win.HTMLTextAreaElement?.prototype ?? HTMLTextAreaElement.prototype
+        : win.HTMLInputElement?.prototype ?? HTMLInputElement.prototype;
+      const descriptor = Object.getOwnPropertyDescriptor(proto, "value");
+      if (descriptor?.get) return descriptor.get.call(el) || "";
     } catch { /* ignore */ }
     return (el as HTMLInputElement).value || "";
   }
@@ -155,9 +163,25 @@ export function hasExistingMeaningfulValue(field: ScannedField): boolean {
   return !isNoiseValue(value);
 }
 
+/** Honest readback after a DataTransfer upload; never assumes success. */
+export function verifyFileUpload(element: HTMLElement | null | undefined, fileName: string): boolean {
+  if (!element) return false;
+  try {
+    const input = element as HTMLInputElement;
+    const files = input.files;
+    if (!files || files.length === 0) return false;
+    const file = files[0] as File | undefined;
+    if (!file) return false;
+    return file.name === fileName && Number(file.size) > 0;
+  } catch {
+    return false;
+  }
+}
+
 export const __VerifierInternals = {
   readFieldValue,
   verifyWrite,
   typedReadbackMatches,
   isShortChoiceReadback,
+  verifyFileUpload,
 };

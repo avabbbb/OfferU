@@ -6,7 +6,7 @@ import Link from "next/link";
 import useSWR from "swr";
 import { MoonStar } from "lucide-react";
 
-import { formatCadence } from "@/components/settings/SchedulesPanel";
+import { browserOnlyScheduleMode, formatCadence, useScheduleCatchUp } from "@/components/settings/SchedulesPanel";
 import { careerOsApi, type CareerScheduleView, type ProductDreamPreviewView } from "@/lib/api";
 import { beginAgentWork } from "@/lib/agentStatus";
 
@@ -48,17 +48,32 @@ export function DreamingBlock() {
   );
 }
 
-/** 后台在做：已开启的定时任务；一个都没有就不显示。 */
+/** 已开启的定时任务：本机伴侣后台执行；纯网页版（local-web 未连伴侣）打开/切回页面时自动补跑。 */
 export function BackgroundTasks() {
-  const { data } = useSWR<{ schedules: CareerScheduleView[] }>("career-os-schedules", () => careerOsApi.schedules(), { revalidateOnFocus: false });
+  const { data, mutate } = useSWR<{ schedules: CareerScheduleView[] }>("career-os-schedules", () => careerOsApi.schedules(), { revalidateOnFocus: false });
+  const browserOnly = browserOnlyScheduleMode();
+  useScheduleCatchUp(browserOnly, () => { void mutate(); });
   const enabled = (data?.schedules ?? []).filter((item) => item.spec.enabled);
   if (!enabled.length) return null;
   return (
     <div className="ou-agent-sub" data-testid="background-tasks">
-      <h3 className="ou-agent-sub-title">后台在做</h3>
+      <h3 className="ou-agent-sub-title">{browserOnly ? "打开页面时自动补跑" : "后台在做"}</h3>
+      {browserOnly && (
+        <p className="ou-agent-sub-note" data-testid="background-tasks-browser-note">
+          网页版不在后台常驻：打开页面或切回本页时自动补跑过期的 0-LLM 定时任务（每 60 秒最多一次）。
+        </p>
+      )}
       <ul className="ou-agent-auto">
         {enabled.map((item) => (
-          <li key={item.id}><span className="ou-agent-auto-dot" aria-hidden />{item.title || formatCadence(item.spec)}</li>
+          <li key={item.id}>
+            <span className="ou-agent-auto-dot" aria-hidden />
+            {item.title || formatCadence(item.spec)}
+            {item.spec.last_run_at && (
+              <span className="ou-agent-sub-note">
+                {" "}· 上次 {item.spec.last_run_status === "failed" ? "失败" : "运行"} {item.spec.last_run_at.replace("T", " ")}
+              </span>
+            )}
+          </li>
         ))}
       </ul>
     </div>

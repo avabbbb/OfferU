@@ -103,6 +103,7 @@ describe("GroundedDiffStudio original-resume preservation confirmation", () => {
     // Confirming calls applyResumeDiff with preserveOriginal: true and forwards the cloned doc_id
     fireEvent.click(screen.getByTestId("diff-confirm-apply"));
     await waitFor(() => expect(applyMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId("diff-score-live")).toHaveTextContent("简历关键词覆盖分 74 → 86"));
     expect(applyMock).toHaveBeenCalledWith(
       1,
       [
@@ -117,5 +118,103 @@ describe("GroundedDiffStudio original-resume preservation confirmation", () => {
       { jobId: 9, preserveOriginal: true },
     );
     expect(onApplied).toHaveBeenCalledWith(expect.any(Object), 22);
+  });
+
+  it("shows truthful verified_ri badge, lifts the 2-item cap and warns on inferred_without_samples", async () => {
+    previewMock.mockResolvedValue({
+      doc_id: 1,
+      job_id: 9,
+      job_label: "米哈游 · Agent 策略运营",
+      company: "米哈游",
+      role_title: "Agent 策略运营",
+      score_before: 74,
+      score_after_all: 86,
+      tokens_used: 0,
+      elapsed_ms: 8,
+      factuality_summary: {
+        passed: true, total_hunks: 0, cited_hunks: 0, blocked_hallucinations: 0, ai_fluff_cleaned: 0,
+        factuality_score: null, checked_hunks: 0,
+      },
+      role_intelligence: {
+        common_ground: [
+          { skill: "Agent 工作流编排", why: "S1/S2" },
+          { skill: "Eval 评测", why: "S1" },
+          { skill: "工具调用", why: "S2" },
+        ],
+        senior_plus_one: [
+          { level: "+1", capability: "端到端评测基准", phrasing: "搭建评测体系", inferred_without_samples: true },
+          { level: "+1", capability: "工具调用稳定性", phrasing: "建立可观测闭环", inferred_without_samples: true },
+          { level: "+2", capability: "跨团队评测治理", phrasing: "主导集团级标准", inferred_without_samples: true },
+          { level: "+2", capability: "平台化路线规划", phrasing: "负责平台路线图", inferred_without_samples: true },
+        ],
+        evidence_gaps: [{ requirement: "线上指标", honest_question: "提升了多少？" }],
+        source_mode: "heuristic_fallback",
+        sample_count: 1,
+        valid_full_jd_count: 0,
+        confidence: "low",
+        senior_benchmark_mode: "inferred_without_samples",
+        peer_benchmark_mode: "target_jd_only",
+        doc_id: 33,
+      },
+      hunks: [],
+    });
+    render(<GroundedDiffStudio docId={1} jobId={9} jobs={jobs} disabled={false} onApplied={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("open-diff-studio-btn"));
+    await screen.findByTestId("diff-studio-body");
+    // fallback badge when source_mode is heuristic_fallback
+    expect(screen.getByTestId("diff-ri-source-badge").textContent).toContain("快速预估 · 未联网对标");
+    fireEvent.click(screen.getByTestId("diff-toggle-intel"));
+    await screen.findByTestId("diff-role-intel-grid");
+    fireEvent.click(screen.getByTestId("diff-intel-tab-senior"));
+    expect(screen.getByTestId("diff-senior-inferred-banner").textContent).toContain("无实证高阶样本 · 行业常规推断");
+    expect(screen.getByTestId("diff-senior-item-0")).toBeInTheDocument();
+    expect(screen.getByTestId("diff-senior-item-3")).toBeInTheDocument();
+    cleanup();
+
+    previewMock.mockResolvedValue({
+      doc_id: 1,
+      job_id: 9,
+      job_label: "米哈游 · Agent 策略运营",
+      company: "米哈游",
+      role_title: "Agent 策略运营",
+      score_before: 74,
+      score_after_all: 86,
+      tokens_used: 0,
+      elapsed_ms: 8,
+      factuality_summary: {
+        passed: true, total_hunks: 0, cited_hunks: 0, blocked_hallucinations: 0, ai_fluff_cleaned: 0,
+        factuality_score: null, checked_hunks: 0,
+      },
+      role_intelligence: {
+        common_ground: [{ skill: "实证共性", why: "S1" }],
+        senior_plus_one: [
+          { level: "+1", capability: "端到端评测基准", phrasing: "搭建自动化 Eval 评测体系" },
+          { level: "+1", capability: "工具调用稳定性治理", phrasing: "建立工具调用可观测闭环" },
+          { level: "+2", capability: "跨团队评测治理", phrasing: "主导集团级评测标准" },
+          { level: "+2", capability: "平台化路线规划", phrasing: "负责平台路线图" },
+        ],
+        evidence_gaps: [{ requirement: "线上指标", honest_question: "提升了多少？" }],
+        source_mode: "verified_ri",
+        sample_count: 5,
+        valid_full_jd_count: 4,
+        confidence: "high",
+        senior_benchmark_mode: "grounded",
+        peer_benchmark_mode: "grounded",
+        doc_id: 34,
+        citations: [{ sample_id: "S2", label: "样本", url: "https://jobs.example.com/a", quote: "负责多 Agent 编排" }],
+        role_delta: [{ skill: "评测门控", why_differentiating: "高阶强调", is_inference: true }],
+      },
+      hunks: [],
+    });
+    render(<GroundedDiffStudio docId={1} jobId={9} jobs={jobs} disabled={false} onApplied={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("open-diff-studio-btn"));
+    await screen.findByTestId("diff-studio-body");
+    expect(screen.getByTestId("diff-ri-source-badge").textContent).toContain("已接入实证三维标尺");
+    expect(screen.getByTestId("diff-ri-source-badge").textContent).toContain("4 份完整 JD");
+    fireEvent.click(screen.getByTestId("diff-toggle-intel"));
+    await screen.findByTestId("diff-role-intel-grid");
+    fireEvent.click(screen.getByTestId("diff-intel-tab-senior"));
+    expect(screen.queryByTestId("diff-senior-inferred-banner")).toBeNull();
+    expect(screen.getByTestId("diff-senior-item-3")).toBeInTheDocument();
   });
 });

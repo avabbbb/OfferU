@@ -15,7 +15,7 @@ import {
   type MemoryKind,
 } from "@offeru/core";
 
-import { request } from "@/lib/api";
+import { request, type RoleIntelligenceSpecView } from "@/lib/api";
 import { resolveApiBase } from "@/lib/apiBase";
 import { bridgeActive, bridgeHeaders } from "@/lib/bridge";
 import { DEMO_TOOL_NAMES, demoTool } from "@/lib/demo/tools";
@@ -29,12 +29,29 @@ export type Posting = {
   responsibilities?: string[]; hard_reqs?: string[]; soft_reqs?: string[]; keywords?: string[]; essence?: string;
   collaborators?: string[]; evidence?: Array<{ req: string; need: string }>;
 };
-export type Job = Base & { company?: string; title?: string; status: JobStatus; url?: string; city?: string; jd?: string; notes?: string; applied_at?: string; score?: number; reasons?: string[]; greeting?: string; posting?: Posting; tags?: string[]; auto_tags?: string[]; tags_muted?: string[]; source?: string; source_job_id?: string; canonical_key?: string; also_seen_on?: number[];
+export type BoardSyncRecord = {
+  platform?: "boss" | "zhilian" | "job51" | "liepin" | string;
+  board_status?: "greeted" | "delivered" | "viewed" | "replied" | "interview" | "rejected" | string;
+  synced_at?: string;
+  hr_name?: string;
+  last_message?: string;
+  interview_at?: string;
+  history?: Array<{ at?: string; platform?: string; board_status?: string; hr_name?: string; last_message?: string; interview_at?: string; occurred_at?: string }>;
+};
+export type Job = Base & { company?: string; title?: string; status: JobStatus; url?: string; city?: string; jd?: string; notes?: string; applied_at?: string; applied_resume_id?: number | null; score?: number; reasons?: string[]; greeting?: string; posting?: Posting; tags?: string[]; auto_tags?: string[]; tags_muted?: string[]; source?: string; source_job_id?: string; canonical_key?: string; also_seen_on?: number[];
+  /** 国内招聘站同步来的站内进度（HR 已读 / 已约面 / HR 回复等）。 */
+  board_sync?: BoardSyncRecord;
+  /** 扩展插件提交回执写入的证据（幂等键、来源 URL、发生时间）。 */
+  submission_receipt?: Record<string, unknown>;
   /** 源站发布/刷新日期（YYYY-MM-DD）；kind=refreshed 表示源站只给了最近刷新日（如实习僧）。 */
   posted_at?: string; posted_at_kind?: "published" | "refreshed";
   /** 线索来源（演示闭环 M2）：发现时间、核验级别及其证据、演示种子标记、失效 / 待复核及证据、Agent 挂的待确认项。 */
   discovered_at?: string; verification?: LeadVerification; verification_evidence?: { url?: string; excerpt?: string; fetched_at?: string; source?: string };
   demo?: boolean; lead_status?: "stale" | "needs_review"; lead_evidence?: string[]; applied_reported?: string;
+  /** 0-Token 初筛结果留在岗位上的独立字段；与深度评估 job.score 分开，互不污染。 */
+  triage_score?: number | null; triage_bucket?: "focus_today" | "worth_eval" | "uncertain" | "low_priority";
+  /** 人工否定 0-Token 硬筛 / 文本失效判断后写回；核心引擎据此救回。 */
+  triage_override?: "rescue" | null;
   pending_confirmation?: { kind: "job_status"; to: JobStatus; from: JobStatus | null; requested_by: string; requested_at: string; reason?: string; user_said?: string } };
 export type Event = Base & { title: string; kind?: EventKind; at?: string; done?: boolean; notes?: string; url?: string; job_label?: string };
 export const MEMORY_KIND: Record<MemoryKind, string> = {
@@ -43,7 +60,7 @@ export const MEMORY_KIND: Record<MemoryKind, string> = {
 export type Profile = Partial<Record<"name" | "school" | "major" | "degree" | "grad_year" | "phone" | "email" | "city" | "target" | "about" | "photo", string>> & { id?: number };
 // source / confirmed 和后端 tools._provenance 一致；老记录没有 confirmed 算确认过
 export type Memory = Base & { kind: MemoryKind; title?: string; body?: string; start?: string; end?: string; mode?: string; quote?: string; said_at?: string; source?: "user" | "resume" | "agent"; confirmed?: boolean };
-export type Doc = Base & { kind: string; title?: string; body?: string; resume?: unknown; template?: string; style?: import("@/lib/resumeStyle").StyleInput; source_resume_id?: number | null; origin?: string | null };
+export type Doc = Base & { kind: string; title?: string; body?: string; resume?: unknown; template?: string; style?: import("@/lib/resumeStyle").StyleInput; role_intelligence?: RoleIntelligenceSpecView; source_resume_id?: number | null; origin?: string | null };
 export type Change = { id: number; at: string; actor: string; summary: string; undone_at: string | null; type?: string; record_id?: number; created?: boolean; deleted?: boolean;
   /** 批次 id：同一次自动动作（一次邮件同步、一次 Agent 工具调用、删岗连带的事项）的改动，撤销时一起撤。 */
   batch?: string };

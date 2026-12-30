@@ -6,6 +6,7 @@ import { applyTransform, isCatalogCompatibleWithField, isProfileEntryCompatibleW
 import { textMatchScore, normalizeText, compactText, expandMatchVariants, isJsonStringValue } from "../shared/text-utils.js";
 import { classifyFieldBucket, isBucketCompatible, SemanticBucket } from "./semantic-buckets.js";
 import { findGroupByText } from "./equality-groups.js";
+import { isHardBlockedField } from "./critical-plan.js";
 import { MATCH } from "../shared/constants.js";
 
 // Prohibit cross-category matches that are clearly wrong
@@ -19,6 +20,34 @@ const INCOMPATIBLE_CATEGORY_PAIRS: Array<[RegExp, RegExp]> = [
 
 const WEAK_FIELD_LABEL = /^(时间|日期|开始时间|结束时间|起止时间|名称|描述|职责|内容|证明人)$/;
 
+// Adapter aliases are bridged only on an EXACT full-label match (after compacting
+// punctuation/whitespace). Ambiguous generic labels (Name / Title / City / ...) are capped
+// below the critical-plan threshold (0.82); specific explicit aliases (First Name / Email /
+// School / Major / ...) may reach critical-grade confidence. This deliberately has no
+// substring/phrase bridge: "Award Name", "Reference First Name", "父亲姓名" and similar
+// compound labels must not inherit an unrelated identity match.
+const DANGEROUS_EXACT_ALIASES = new Set([
+  "name", "title", "position", "company", "employer", "address", "city",
+  "location", "summary", "skills", "skill", "coverletter",
+]);
+
+function labelKey(value: string): string {
+  return compactText(value).toLowerCase();
+}
+
+/** Exact target match against the entry's own label/aliases (never a substring of a compound alias like 专业技能). */
+function matchesAliasTarget(entry: ProfileEntry, aliasTargets: string[]): boolean {
+  if (aliasTargets.length === 0) return false;
+  const entryKeys = new Set<string>();
+  const labelKeyNorm = labelKey(entry.label);
+  if (labelKeyNorm) entryKeys.add(labelKeyNorm);
+  for (const alias of entry.aliases) {
+    const key = labelKey(alias);
+    if (key) entryKeys.add(key);
+  }
+  return aliasTargets.some((target) => entryKeys.has(labelKey(target)));
+}
+
 function areCategoriesCompatible(a: string, b: string): boolean {
   if (!a || !b) return true;
   if (a === b) return true;
@@ -26,6 +55,25 @@ function areCategoriesCompatible(a: string, b: string): boolean {
     if (pa.test(a) && pb.test(b)) return false;
   }
   return true;
+}
+
+// Known cross-bucket pairs that still describe the same profile concept (safe to match).
+const COMPATIBLE_BUCKET_PAIRS: Array<[SemanticBucket, SemanticBucket]> = [
+  [SemanticBucket.DEGREE, SemanticBucket.EDUCATION_LEVEL],
+  [SemanticBucket.COMPANY_NAME, SemanticBucket.INTERNSHIP_COMPANY],
+  [SemanticBucket.JOB_TITLE, SemanticBucket.INTERNSHIP_TITLE],
+  [SemanticBucket.JOB_TITLE, SemanticBucket.PROJECT_ROLE],
+  [SemanticBucket.WORK_DATE_RANGE, SemanticBucket.INTERNSHIP_DATE_RANGE],
+  [SemanticBucket.WORK_DATE_RANGE, SemanticBucket.EDUCATION_DATE_RANGE],
+  [SemanticBucket.WORK_DATE_RANGE, SemanticBucket.PROJECT_DATE_RANGE],
+  [SemanticBucket.INTERNSHIP_DATE_RANGE, SemanticBucket.EDUCATION_DATE_RANGE],
+  [SemanticBucket.PROJECT_DATE_RANGE, SemanticBucket.INTERNSHIP_DATE_RANGE],
+  [SemanticBucket.PROJECT_DATE_RANGE, SemanticBucket.EDUCATION_DATE_RANGE],
+];
+
+function areBucketsCompatible(a: SemanticBucket, b: SemanticBucket): boolean {
+  if (a === SemanticBucket.CUSTOM || b === SemanticBucket.CUSTOM || a === b) return true;
+  return COMPATIBLE_BUCKET_PAIRS.some(([x, y]) => (a === x && b === y) || (a === y && b === x));
 }
 
 // Score a single field against a single profile entry
@@ -50,6 +98,27 @@ function scoreFieldEntry(
   const fieldCategory = field.level1Title || field.moduleName || "";
   if (!areCategoriesCompatible(fieldCategory, entry.category)) return 0;
 
+  // Semantic bucket gate: prevents a short label from matching an unrelated compound alias
+  // (e.g. 专业 / MAJOR field matching 技能名称 / SKILL via alias 专业技能) while keeping
+  // legitimate same-concept containment (公司→公司名称, 电话→联系电话, 技能→技能名称).
+  const fieldContext = [
+    field.level1Title,
+    field.level2Title,
+    field.qualifiedLabel,
+    field.moduleName,
+    field.nearbyText,
+  ].filter(Boolean).join(" ").toLowerCase();
+  const fieldBucket = classifyFieldBucket(fieldLabel, field.controlType, fieldContext);
+  const entryBucket = classifyFieldBucket(entry.label, "input", entry.category);
+  // Explicit declared aliases (所在地区→所在城市, 求职意向→目标岗位, 简介/summary→个人简介) and
+  // section-scoped weak labels (描述 in 项目经历) must bypass bucket mismatches caused by
+  // keyword-priority classification. Only ambiguous containment (专业→专业技能) is gated.
+  const fieldLabelKey = compactText(fieldLabel).toLowerCase();
+  const exactEntryMatch = [entry.label, ...entry.aliases]
+    .some((label) => compactText(label).toLowerCase() === fieldLabelKey);
+  const sectionWeakMatch = isWeakFieldLabel(fieldLabel) && hasReliableStructureContext(field, entry);
+  if (!exactEntryMatch && !sectionWeakMatch && !areBucketsCompatible(fieldBucket, entryBucket)) return 0;
+
   // Direct text match (max across multiple comparisons)
   let directScore = 0;
   directScore = Math.max(directScore, textMatchScore(fieldCombined, entry.label));
@@ -64,13 +133,6 @@ function scoreFieldEntry(
 
   // === Category context matching (critical for disambiguation) ===
   // Strong bonus when field context matches entry category (e.g., 教育经历 vs 教育经历)
-  const fieldContext = [
-    field.level1Title,
-    field.level2Title,
-    field.qualifiedLabel,
-    field.moduleName,
-    field.nearbyText,
-  ].filter(Boolean).join(" ").toLowerCase();
   const entryCategoryLower = entry.category.toLowerCase();
 
   // Category exact match: field is in "教育经历" section and entry is from "教育经历" category
@@ -82,8 +144,6 @@ function scoreFieldEntry(
   if (isContextMatch) score += 6;
 
   // Semantic bucket match bonus
-  const fieldBucket = classifyFieldBucket(fieldLabel, field.controlType, fieldContext);
-  const entryBucket = classifyFieldBucket(entry.label, "input", entry.category);
   if (fieldBucket !== SemanticBucket.CUSTOM && entryBucket !== SemanticBucket.CUSTOM && fieldBucket === entryBucket) {
     score += 8;
   }
@@ -177,30 +237,22 @@ export function matchFieldsWithRules(
     let bestEntry: ProfileEntry | null = null;
     let bestScore = 0;
 
-    // Pre-compute adapter alias match: does the field label match any ATS alias?
-    // Collect all matching intents, prefer longest alias match for disambiguation
-    const fieldLabelNorm = normalizeText(field.label || field.semanticLabel).toLowerCase();
-    const matchedIntents = new Map<string, number>(); // intent → alias length
-    for (const [atsLabel, intent] of Object.entries(adapterAliases)) {
-      const aliasNorm = normalizeText(atsLabel).toLowerCase();
-      if (!aliasNorm) continue;
-      // Short aliases (< 3 chars normalized): exact match only to avoid false positives
-      // (e.g., "名" matching "姓名" would be wrong; "家属姓名" containing "姓名" is fine)
-      if (aliasNorm.length < 3) {
-        if (fieldLabelNorm === aliasNorm) {
-          matchedIntents.set(intent, Math.max(matchedIntents.get(intent) || 0, aliasNorm.length));
-        }
-      } else {
-        if (fieldLabelNorm === aliasNorm || fieldLabelNorm.includes(aliasNorm)) {
-          matchedIntents.set(intent, Math.max(matchedIntents.get(intent) || 0, aliasNorm.length));
+    // Adapter alias matching: exact full-label match only. Compound labels ("Reference First
+    // Name", "父亲姓名", "Award Name") stay out of the alias bridge entirely.
+    const fieldLabelKey = labelKey(field.label || field.semanticLabel || "");
+    let aliasMatchedIntent = "";
+    let aliasMatchedText = "";
+    if (fieldLabelKey) {
+      let aliasMatchLength = -1;
+      for (const [atsLabel, intent] of Object.entries(adapterAliases)) {
+        const aliasKey = labelKey(atsLabel);
+        if (!aliasKey || aliasKey !== fieldLabelKey) continue;
+        if (aliasKey.length > aliasMatchLength) {
+          aliasMatchLength = aliasKey.length;
+          aliasMatchedIntent = intent;
+          aliasMatchedText = aliasKey;
         }
       }
-    }
-    // Pick the intent with the longest matching alias (most specific match)
-    let aliasMatchedIntent = "";
-    let aliasMaxLen = 0;
-    for (const [intent, len] of matchedIntents) {
-      if (len > aliasMaxLen) { aliasMaxLen = len; aliasMatchedIntent = intent; }
     }
 
     for (const entry of profile.entries) {
@@ -210,13 +262,17 @@ export function matchFieldsWithRules(
 
       let score = scoreFieldEntry(field, entry);
 
-      // Adapter alias bonus: if field label matches ATS alias and entry label matches the alias target intent
+      // Strict adapter alias bridge: exact field label + exact target entry label/alias only.
+      // Explicit aliases may reach critical-grade confidence; generic exact labels are capped
+      // below critical (0.82).
       if (aliasMatchedIntent) {
-        const entryLabelNorm = normalizeText(entry.label).toLowerCase();
         const aliasTargets = reverseAliases.get(aliasMatchedIntent) || [];
-        if (aliasTargets.some((t) => entryLabelNorm.includes(t) || t.includes(entryLabelNorm))
-          || entry.aliases.some((a) => aliasTargets.includes(normalizeText(a).toLowerCase()))) {
-          score += 12; // strong bonus for ATS-aligned match
+        if (matchesAliasTarget(entry, aliasTargets)) {
+          if (DANGEROUS_EXACT_ALIASES.has(aliasMatchedText)) {
+            score = Math.min(Math.max(score, 66) + 12, 96);
+          } else {
+            score = Math.max(score + 18, 108);
+          }
         }
       }
 
@@ -241,7 +297,7 @@ export function matchFieldsWithRules(
     }
 
     if (bestEntry && bestScore >= MATCH.minAcceptableConfidence * 10) {
-      candidates.set(field.fieldId, {
+      const candidate: MatchCandidate = {
         fieldId: field.fieldId,
         value: bestEntry.value,
         confidence: Math.min(bestScore / 120, 1.0), // normalize to 0-1
@@ -251,8 +307,12 @@ export function matchFieldsWithRules(
         profilePath: bestEntry.path || bestEntry.key,
         catalogKey: bestEntry.key,
         valueType: bestEntry.valueType,
-      });
-      usedEntries.add(bestEntry.index);
+      };
+      candidates.set(field.fieldId, candidate);
+      // A hard-blocked field (身份证 / 父亲姓名 / References section) may still surface as a
+      // skipped candidate for UI diagnostics, but must never consume a profile entry:
+      // otherwise a sensitive field above the real 姓名/邮箱 halves the real field's score.
+      if (!isHardBlockedField(field, candidate)) usedEntries.add(bestEntry.index);
     }
   }
 

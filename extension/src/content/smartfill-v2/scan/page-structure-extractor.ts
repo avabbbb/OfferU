@@ -1,6 +1,7 @@
 import type { PageStructureConfig } from "../ats/adapters/adapter.interface.js";
 import { WEAK_FIELD_LABELS } from "../core/types.js";
 import { normalizeText } from "../shared/text-utils.js";
+import { ownerDocumentOf, ownerWindowOf } from "../shared/dom-utils.js";
 
 export interface FieldStructureContext {
   level1Title?: string;
@@ -135,7 +136,7 @@ export function findRepeatGroupIndex(element: HTMLElement, config?: PageStructur
   const group = closestBySelector(element, config.groupSelector);
   if (!group) return 0;
 
-  const allGroups = safeQueryAll(document, config.groupSelector);
+  const allGroups = safeQueryAll(ownerDocumentOf(element), config.groupSelector);
   const sameBand = filterGroupsInSameModule(element, group, allGroups, config);
   const ordered = sameBand.length > 0 ? sameBand : allGroups;
   const index = ordered.indexOf(group);
@@ -145,7 +146,7 @@ export function findRepeatGroupIndex(element: HTMLElement, config?: PageStructur
 
 function findNearestPrecedingText(element: HTMLElement, selector?: string): string {
   if (!selector) return "";
-  const candidates = safeQueryAll(document, selector);
+  const candidates = safeQueryAll(ownerDocumentOf(element), selector);
   const targetTop = element.getBoundingClientRect().top;
   let best: HTMLElement | null = null;
   let bestTop = Number.NEGATIVE_INFINITY;
@@ -192,7 +193,7 @@ function filterGroupsInSameModule(
     return groups.filter((item) => item.parentElement === parent);
   }
 
-  const headings = safeQueryAll(document, config.level1Selector);
+  const headings = safeQueryAll(ownerDocumentOf(element), config.level1Selector);
   const targetTop = element.getBoundingClientRect().top;
   let start = Number.NEGATIVE_INFINITY;
   let end = Number.POSITIVE_INFINITY;
@@ -287,7 +288,7 @@ function safeQueryAll(root: ParentNode, selector: string): HTMLElement[] {
 }
 
 function hasUsableBox(element: HTMLElement, rect = element.getBoundingClientRect()): boolean {
-  const style = window.getComputedStyle(element);
+  const style = ownerWindowOf(element).getComputedStyle(element);
   if (style.display === "none" || style.visibility === "hidden") return false;
   return rect.width > 0 || rect.height > 0;
 }

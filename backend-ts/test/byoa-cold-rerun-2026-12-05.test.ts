@@ -73,7 +73,7 @@ describe("tailor_resume_grounded says when the resume header has no name", () =>
     const mem = await saveRecord(store, { type: "memory", data: { kind: "experience", title: "某中心 · AI 产品", body: "- 沉淀三套 SOP，交付从 60 天压缩至 4 天", start: "2025-07", end: "至今", mode: "全职" } }, ctx());
     const job = await saveRecord(store, { type: "job", data: { company: "米哈游", title: "AI应用产品经理", status: "saved", jd: "把 Workflow 升级为产品" } }, ctx());
     const superAgent = fakeSuperAgent((prompt) => prompt.includes("岗位情报与职级对标")
-      ? JSON.stringify({ common_ground: [], role_delta: [], senior_benchmark: [], evidence_gaps: [], capability_matrix: [] })
+      ? JSON.stringify({ common_ground: [{ skill: "Workflow 产品化", evidence_note: "S1" }], role_delta: [], senior_benchmark: [], evidence_gaps: [], capability_matrix: [] })
       : JSON.stringify({
         quadrant_mapping: [{ requirement: "Workflow 产品化", quadrant: "full_match", matched_memory_ids: [mem.record.id], authentic_phrasing: "SOP", scoped_bullet: "沉淀三套 SOP，交付从 60 天压缩至 4 天" }],
         tailored_bullets: ["沉淀三套 SOP，交付从 60 天压缩至 4 天"], socratic_asks: [],

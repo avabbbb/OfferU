@@ -31,7 +31,7 @@ function fakeAdapter(
 }
 
 function raw(partial: Partial<RawJob> & { source: RawJob["source"]; title: string; company: string; url: string }): RawJob {
-  return { ...partial };
+  return { jd: "负责核心业务功能的设计、开发与维护，参与需求评审和技术方案设计。", ...partial };
 }
 
 function input(sourceIds: JobSourceAdapter["id"][], overrides: Record<string, unknown> = {}) {
@@ -375,7 +375,7 @@ describe("AcquisitionService", () => {
     }, ctx);
     registry.register(fakeAdapter("shixiseng", async () => ({
       status: "completed",
-      items: [raw({ source: "shixiseng", source_job_id: "inn_manual", title: "前端实习生", company: "小红书", location: "上海", url, jd: "JD" })],
+      items: [raw({ source: "shixiseng", source_job_id: "inn_manual", title: "前端实习生", company: "小红书", location: "上海", url, jd: "负责前端页面开发与性能优化，熟悉 React 与 TypeScript。" })],
     })));
 
     const result = await service().executeInput(input(["shixiseng"]), ctx);
@@ -498,7 +498,7 @@ describe("AcquisitionService", () => {
       company: "小红书",
       location: "上海",
       url: "https://www.shixiseng.com/intern/inn_refresh?from=search",
-      jd: "短 JD",
+      jd: "第一版岗位描述：负责前端页面开发与交互优化。",
     });
     registry.register(fakeAdapter("shixiseng", async () => ({ status: "completed", items: [item] })));
 
@@ -508,7 +508,7 @@ describe("AcquisitionService", () => {
 
     now = "2026-12-06T10:00:00.000Z";
     item.url = "https://www.shixiseng.com/intern/inn_refresh?from=other";
-    item.jd = "更完整、更长的 JD";
+    item.jd = "更完整、更长的岗位描述：负责前端架构设计、性能优化与团队协作，熟悉 React 与 TypeScript。";
     const second = await svc.executeInput(input(["shixiseng"]), { ...ctx, now, today: "2026-12-06" });
 
     expect(second.created_count).toBe(0);
@@ -516,7 +516,7 @@ describe("AcquisitionService", () => {
     const jobs = await store.all("job");
     expect(jobs).toHaveLength(1);
     expect(jobs[0].last_seen_at).toBe(now);
-    expect(jobs[0].jd).toBe("更完整、更长的 JD");
+    expect(jobs[0].jd).toBe("更完整、更长的岗位描述：负责前端架构设计、性能优化与团队协作，熟悉 React 与 TypeScript。");
   });
 
   it("links cross-source peers when a placeholder refresh gains a canonical key", async () => {
@@ -592,7 +592,7 @@ describe("AcquisitionService", () => {
       company: "美团",
       location: "北京",
       url: "https://www.shixiseng.com/intern/inn_applied",
-      jd: "第一次抓到的 JD",
+      jd: "第一次抓到的岗位描述：负责数据产品需求分析与指标体系设计。",
     });
     registry.register(fakeAdapter("shixiseng", async () => ({ status: "completed", items: [item] })));
     const svc = service();
@@ -607,6 +607,7 @@ describe("AcquisitionService", () => {
 
     now = "2026-12-06T10:00:00.000Z";
     item.jd = "";
+    item.list_summary_only = true;
     item.tags = ["新标签"];
     const second = await svc.executeInput(input(["shixiseng"]), { ...ctx, now, today: "2026-12-06" });
 

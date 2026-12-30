@@ -1,4 +1,4 @@
-// 三个邮箱适配器对着精简的静态写信 / 读信页夹具跑（jsdom）。夹具只模仿结构，不是真实邮箱页面的快照：
+// 四个邮箱适配器对着精简的静态写信 / 读信 / 收件箱页夹具跑（jsdom）。夹具只模仿结构，不是真实邮箱页面的快照：
 // 真实页面改版时，先更新夹具再改选择器。
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fallbackText, fillCompose, waitForCompose } from "./compose.js";
 import type { ComposeRequest } from "./contract.js";
 import { adapterFor, adapterForHost, WEBMAIL_MATCHES } from "./providers/index.js";
+import { scanWebmailTwoStage } from "./webmail-content.js";
 
 const fixture = (name: string) => readFileSync(join(__dirname, "__fixtures__", `${name}.html`), "utf8");
 
@@ -171,6 +172,102 @@ describe("163 mail adapter", () => {
   });
 });
 
+describe("Outlook mail adapter", () => {
+  const outlook = adapterFor("outlook");
+
+  it("fills compose fields and attaches the PDF without clicking send", () => {
+    const doc = load("outlook-compose");
+    const send = guardSend(doc);
+    const fields = outlook.findCompose(doc)!;
+    expect(fields).not.toBeNull();
+    const report = fillCompose(fields, request({ provider: "outlook" }), pdf(), fakeList);
+    expect(report.ok).toBe(true);
+    expect((doc.querySelector('input[aria-label="收件人"]') as HTMLInputElement).value).toBe("hr@example.com");
+    expect((doc.querySelector('input[aria-label="主题"]') as HTMLInputElement).value).toBe("应聘-前端开发实习-张三");
+    expect(doc.querySelector('[role="textbox"]')!.textContent).toContain("简历见附件");
+    expect((doc.querySelector('input[type="file"]') as HTMLInputElement).files?.[0]?.name).toBe("张三-前端开发实习.pdf");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("keeps Bcc separate from Cc even when Bcc appears first", () => {
+    const doc = load("outlook-compose");
+    doc.querySelector(".compose-row")!.insertAdjacentHTML("afterend", '<input aria-label="Bcc"><input aria-label="Cc">');
+    const fields = outlook.findCompose(doc)!;
+    const report = fillCompose(fields, request({ provider: "outlook", cc: ["team@example.com"], bcc: ["private@example.com"] }), pdf(), fakeList);
+    expect(report.ok).toBe(true);
+    expect(fields.cc?.value).toBe("team@example.com");
+    expect(fields.bcc?.value).toBe("private@example.com");
+  });
+
+  it("opens the Outlook compose deep link with to/cc/subject/body", () => {
+    const url = new URL(outlook.composeUrl(request({ provider: "outlook", cc: ["lead@example.com"] })));
+    expect(url.origin + url.pathname).toBe("https://outlook.live.com/mail/0/deeplink/compose");
+    expect(url.searchParams.get("to")).toBe("hr@example.com");
+    expect(url.searchParams.get("cc")).toBe("lead@example.com");
+    expect(url.searchParams.get("subject")).toBe("应聘-前端开发实习-张三");
+    expect(url.searchParams.get("body")).toContain("简历见附件");
+  });
+
+  it("reads the open message: sender, subject, date, text and links", () => {
+    const message = outlook.readOpen(load("outlook-read"))!;
+    expect(message.from).toBe("腾讯校园招聘 <campus@tencent.com>");
+    expect(message.subject).toBe("【腾讯】2027 校招 · 后端开发实习 一面面试邀请");
+    expect(message.date).toBe("2026年11月26日 上午10:30");
+    expect(message.text).toContain("2026-12-01 14:00");
+    expect(message.links).toEqual(["https://meeting.tencent.com/dm/owa"]);
+    expect(message.messageId).toBe("owa-msg-001");
+    expect(message.bodyScope).toBe("full");
+  });
+
+  it("scans inbox rows with stable message ids and sender/subject/preview/date", () => {
+    const rows = adapterFor("outlook").scanInbox!(load("outlook-inbox"));
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      from: "字节跳动校园招聘 <campus@bytedance.com>",
+      subject: "【字节跳动】前端开发实习 笔试邀请",
+      date: "2026年11月26日 下午3:12",
+      messageId: "owa-inbox-1",
+      bodyScope: "snippet",
+    });
+    expect(rows[0].text).toContain("2026-11-29 20:00");
+    expect(rows[1].messageId).toBe("owa-inbox-2");
+  });
+
+  it("is not on a read page while composing", () => {
+    expect(outlook.readOpen(load("outlook-compose"))).toBeNull();
+  });
+});
+
+describe("passive webmail scan", () => {
+  it("returns inbox rows with fetchFullBody: false and zero row clicks / history.back calls", async () => {
+    const doc = load("outlook-inbox");
+    let clicks = 0;
+    doc.querySelectorAll('[role="option"], [role="option"] *').forEach((node) => {
+      node.addEventListener("click", () => { clicks += 1; });
+    });
+    const backSpy = vi.fn();
+    doc.querySelectorAll('[role="listbox"]').forEach((node) => node.setAttribute("data-marker", "kept"));
+    const scan = await scanWebmailTwoStage(
+      {
+        document: doc,
+        location: { href: "https://outlook.office.com/mail/inbox" } as Location,
+        history: { back: backSpy } as unknown as History,
+      },
+      adapterFor("outlook"),
+      { fetchFullBody: false, jobOnly: true, settleMs: 0, sleep: async () => undefined },
+    );
+    expect(clicks).toBe(0);
+    expect(backSpy).not.toHaveBeenCalled();
+    expect(scan.stage2_fetched).toBe(0);
+    expect(scan.messages.length).toBeGreaterThanOrEqual(1);
+    expect(scan.messages[0]).toMatchObject({
+      subject: "【字节跳动】前端开发实习 笔试邀请",
+      bodyScope: "snippet",
+    });
+    expect(scan.messages[0].messageId).toContain("outlook:msg:owa-inbox-1");
+  });
+});
+
 describe("fallbacks", () => {
   it("reports each missing field and copies only what was not filled", () => {
     document.body.innerHTML = '<div><input aria-label="主题"><div contenteditable="true"></div></div>';
@@ -190,6 +287,9 @@ describe("registry", () => {
     expect(adapterForHost("mail.google.com")?.id).toBe("gmail");
     expect(adapterForHost("wx.mail.qq.com")?.id).toBe("qq");
     expect(adapterForHost("mail.163.com")?.id).toBe("163");
+    expect(adapterForHost("outlook.live.com")?.id).toBe("outlook");
+    expect(adapterForHost("outlook.office.com")?.id).toBe("outlook");
+    expect(adapterForHost("outlook.office365.com")?.id).toBe("outlook");
     expect(adapterForHost("offeru.avabbbb.com")).toBeNull();
     const entry = readFileSync(join(__dirname, "../../entrypoints/mail.content.ts"), "utf8");
     for (const match of WEBMAIL_MATCHES) expect(entry).toContain(`"${match}"`);

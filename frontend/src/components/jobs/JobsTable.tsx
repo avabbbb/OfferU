@@ -2,17 +2,21 @@
 
 import { type ColumnDef, type ColumnSizingState, type Updater, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import { AlignLeft, Calendar, ChevronRight, CircleChevronDown, Hash, List, Plus } from "lucide-react";
-import { type ReactNode, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { JobTag, StatusPicker, TagPicker } from "@/components/jobs/JobPickers";
 import { DatePicker, LabelPicker } from "@/components/ui";
+import type { TriagedJobItemView } from "@/lib/api";
 import { JOB_STATUS, type Job, type JobStatus, write } from "@/lib/core";
+import { SHOWCASE } from "@/lib/showcase";
 import {
   FIELDS, MAX_WIDTH, MIN_WIDTH, PRIMARY, ROW_HEIGHT, STATUS_ORDER, STATUS_TONE, groupJobs, tagPatch,
   type FieldKey, type FieldType, type Group, type ViewConfig,
 } from "@/lib/jobView";
 
 import { FieldsPanel, Popover, ghost, type Patch } from "./ViewPanels";
+import { JobBadges } from "./TriageBucketBar";
+import { JobsBulkBar } from "./JobsBulkBar";
 
 // 表格视图（Notion 式极简扁平）：没有外框、卡片和竖线，只有很淡的横线；表头灰字 + 字段类型小图标。
 // 分组时组头是「▸ 胶囊 数量」，组间留白；每组末尾一行灰色「+ 新建」在该组加一条（预填组的值），按状态分组时最下面「+ 新建分组」。
@@ -47,7 +51,7 @@ export const TYPE_ICON: Record<FieldType, typeof AlignLeft> = {
 export const saveJob = (job: Job, data: Record<string, unknown>) => write("save", { type: "job", id: job.id, data });
 
 const DEFAULT_WIDTH: Record<FieldKey, number> = {
-  company: 160, title: 220, status: 104, city: 90, hire_type: 100, tags: 160, score: 72, applied_at: 108, created_at: 108,
+  company: 196, title: 220, status: 104, city: 90, hire_type: 100, tags: 160, score: 72, applied_at: 108, created_at: 108,
 };
 const LEAD = 32;
 const ADD_COL = 40;
@@ -99,8 +103,9 @@ function TextEdit({ initial, onDone, onCancel }: { initial: string; onDone: (v: 
 
 const faint = (s: string) => <span className="text-[var(--foreground-faint)]">{s}</span>;
 
-function CellView({ job, field, editing, setEditing, tagOptions, wrap }: {
+function CellView({ job, field, editing, setEditing, tagOptions, wrap, triage }: {
   job: Job; field: FieldKey; editing: Editing; setEditing: (e: Editing) => void; tagOptions: string[]; wrap: boolean;
+  triage?: TriagedJobItemView;
 }): ReactNode {
   const on = editing?.id === job.id && editing.field === field;
   const close = () => setEditing(null);
@@ -111,9 +116,19 @@ function CellView({ job, field, editing, setEditing, tagOptions, wrap }: {
     const key = field as "company" | "title" | "city";
     const value = job[key] ?? "";
     if (on) return <TextEdit initial={value} onCancel={close} onDone={(v) => { close(); if (v !== value) void saveJob(job, { [key]: v || null }); }} />;
+    if (field === PRIMARY) {
+      return (
+        <span className="flex min-w-0 items-center gap-1">
+          <span className={line + " jb-primary-name min-w-0 flex-1 cursor-text font-medium"} title={value || undefined} onDoubleClick={start}>
+            {value || faint("未填公司")}
+          </span>
+          <JobBadges job={job} triage={triage} compact />
+        </span>
+      );
+    }
     return (
-      <span className={line + " block cursor-text" + (field === PRIMARY ? " pr-12 font-medium" : "")} title={value || undefined} onDoubleClick={start}>
-        {value || (field === PRIMARY ? faint("未填公司") : "")}
+      <span className={line + " block cursor-text"} title={value || undefined} onDoubleClick={start}>
+        {value}
       </span>
     );
   }
@@ -155,18 +170,20 @@ function GroupLabel({ g }: { g: Group }) {
   return <OptionPill text={g.label} />;
 }
 
-export function JobsTable({ jobs, view, patch, openId, onOpen }: {
+export function JobsTable({ jobs, view, patch, openId, onOpen, triageByJobId, triageReady = true, onRefresh }: {
   jobs: Job[];
   view: ViewConfig;
   patch: Patch;
   openId: number | null;
   onOpen: (id: number) => void;
   onAdd?: () => void;
+  triageByJobId?: Map<number, TriagedJobItemView>;
+  triageReady?: boolean;
+  onRefresh?: () => void | Promise<void>;
 }) {
   const [editing, setEditing] = useState<Editing>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [batchBusy, setBatchBusy] = useState(false);
   const [error, setError] = useState("");
 
   const fields = view.order.filter((k) => !view.hidden.includes(k));
@@ -199,9 +216,37 @@ export function JobsTable({ jobs, view, patch, openId, onOpen }: {
   const tagOptions = useMemo(() => [...new Set(jobs.flatMap((j) => j.tags ?? []))].sort((a, b) => a.localeCompare(b, "zh")), [jobs]);
   const groups = useMemo(() => (view.group.length ? groupJobs(jobs, view.group) : null), [jobs, view.group]);
 
-  const visibleIds = jobs.map((j) => j.id);
-  const chosen = visibleIds.filter((id) => selected.has(id));
-  const allOn = visibleIds.length > 0 && chosen.length === visibleIds.length;
+  const visibleIds = useMemo(() => jobs.map((j) => j.id), [jobs]);
+  const displayedIds = useMemo(() => {
+    if (!groups) return visibleIds;
+    const ids: number[] = [];
+    for (const g of groups) {
+      if (collapsed.has(g.key)) continue;
+      if (g.children.length) {
+        for (const c of g.children) {
+          if (collapsed.has(c.key)) continue;
+          for (const job of c.jobs) ids.push(job.id);
+        }
+      } else {
+        for (const job of g.jobs) ids.push(job.id);
+      }
+    }
+    return [...new Set(ids)];
+  }, [groups, collapsed, visibleIds]);
+  const displayedSet = useMemo(() => new Set(displayedIds), [displayedIds]);
+  useEffect(() => {
+    setSelected((current) => {
+      let changed = false;
+      const next = new Set<number>();
+      for (const id of current) {
+        if (displayedSet.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : current;
+    });
+  }, [displayedSet]);
+  const chosen = displayedIds.filter((id) => selected.has(id));
+  const allOn = displayedIds.length > 0 && chosen.length === displayedIds.length;
   const toggle = (id: number) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const fold = (key: string) => setCollapsed((c) => { const n = new Set(c); if (n.has(key)) n.delete(key); else n.add(key); return n; });
   const height = ROW_HEIGHT[view.rowHeight];
@@ -210,16 +255,6 @@ export function JobsTable({ jobs, view, patch, openId, onOpen }: {
   const clickHeader = (f: FieldKey) => {
     const s = sortOf(f);
     patch({ sort: !s ? [{ field: f, desc: false }] : !s.desc ? [{ field: f, desc: true }] : [] });
-  };
-
-  const batch = async (fn: (job: Job) => Promise<unknown>) => {
-    setBatchBusy(true);
-    try {
-      for (const job of jobs.filter((j) => selected.has(j.id))) await fn(job);
-      setSelected(new Set());
-    } finally {
-      setBatchBusy(false);
-    }
   };
 
   // 新加一条空记录（预填组的值），然后直接编辑公司名。
@@ -261,23 +296,26 @@ export function JobsTable({ jobs, view, patch, openId, onOpen }: {
             <tr key={prefix + "#" + job.id} className="group" data-testid="jobs-row" style={{ height }}>
               <td className={lead + " " + bg}>
                 <div className="flex items-center justify-center">
-                  <input type="checkbox" aria-label={"选中 " + (job.company ?? "") + " " + (job.title ?? "")} checked={on} onChange={() => toggle(job.id)}
-                    className={on ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100"} />
+                  {!SHOWCASE && (
+                    <label className="jb-table-check-hit">
+                      <input type="checkbox" aria-label={"选中 " + (job.company ?? "") + " " + (job.title ?? "")} checked={on} onChange={() => toggle(job.id)}
+                        className={on ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100"} />
+                    </label>
+                  )}
                 </div>
               </td>
               {fields.map((f) => (
                 <td key={f} style={f === PRIMARY ? primaryLeft : undefined}
                   className={(f === PRIMARY ? "sticky z-10 " : "") + line + " px-2 align-middle " + bg}>
-                  <CellView job={job} field={f} editing={editing} setEditing={setEditing} tagOptions={tagOptions} wrap={wrap} />
-                  {f === PRIMARY && (
-                    <button type="button" aria-label="打开详情" title="打开详情" onClick={() => onOpen(job.id)}
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded border border-[var(--border)] bg-[var(--surface-opaque)] px-1.5 text-[11px] leading-5 tracking-wide text-[var(--foreground-muted)] opacity-0 hover:text-[var(--foreground)] group-hover:opacity-100 focus:opacity-100">
-                      打开
-                    </button>
-                  )}
+                  <CellView job={job} field={f} editing={editing} setEditing={setEditing} tagOptions={tagOptions} wrap={wrap} triage={triageByJobId?.get(job.id)} />
                 </td>
               ))}
-              <td className={line + " " + bg} />
+              <td className={line + " relative " + bg}>
+                <button type="button" aria-label="打开详情" title="打开详情" onClick={() => onOpen(job.id)}
+                  className="jb-table-open absolute right-1 top-1/2 -translate-y-1/2 rounded border border-[var(--border)] bg-[var(--surface-opaque)] px-1.5 text-[length:var(--ou-type-xs)] leading-5 tracking-wide text-[var(--foreground-muted)] opacity-0 hover:text-[var(--foreground)] group-hover:opacity-100 focus:opacity-100">
+                  打开
+                </button>
+              </td>
             </tr>
           );
         })}
@@ -337,8 +375,9 @@ export function JobsTable({ jobs, view, patch, openId, onOpen }: {
   const missing = byStatus && groups ? STATUS_ORDER.filter((s) => !groups.some((g) => g.value === s)) : [];
 
   return (
-    <div className="ou-jobs-sheet relative">
-      <div className="overflow-auto" style={{ maxHeight: "calc(100dvh - 220px)" }}>
+    <>
+      <div className="ou-jobs-sheet relative">
+        <div className="overflow-auto" style={{ maxHeight: "calc(100dvh - 220px)" }}>
         <div style={{ width: total }} className="pb-3">
           <div className="sticky top-0 z-20 bg-[var(--surface-opaque)]">
             <table className={tableCls} style={tableStyle}>
@@ -347,8 +386,14 @@ export function JobsTable({ jobs, view, patch, openId, onOpen }: {
                 <tr className="h-9 text-left text-[13px] text-[var(--foreground-muted)]">
                   <th className={lead + " bg-[var(--surface-opaque)] font-normal " + line}>
                     <div className="flex justify-center">
-                      <input type="checkbox" aria-label="全选" checked={allOn} onChange={() => setSelected(allOn ? new Set() : new Set(visibleIds))}
-                        className={allOn || chosen.length ? "" : "opacity-0 hover:opacity-100 focus:opacity-100"} />
+                      {!SHOWCASE && (
+                        <label className="jb-table-check-hit">
+                          <input type="checkbox" aria-label="全选" checked={allOn}
+                            ref={(el) => { if (el) el.indeterminate = chosen.length > 0 && !allOn; }}
+                            onChange={() => setSelected(allOn ? new Set() : new Set(displayedIds))}
+                            className={allOn || chosen.length ? "" : "opacity-0 hover:opacity-100 focus:opacity-100"} />
+                        </label>
+                      )}
                     </div>
                   </th>
                   {headers.map((h) => {
@@ -400,23 +445,10 @@ export function JobsTable({ jobs, view, patch, openId, onOpen }: {
       <p className="mt-1.5 pl-1 text-[12px] text-[var(--foreground-faint)]">
         计数 {jobs.length}{error && <span role="alert" className="ml-3 text-[var(--primary-red)]">{error}</span>}
       </p>
+      </div>
 
-      {chosen.length > 0 && (
-        <div role="toolbar" aria-label="批量操作" style={{ boxShadow: "0 8px 24px var(--shadow-medium)" }}
-          className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-opaque)] px-3 py-2 text-[13px]">
-          <span>已选 {chosen.length} 个</span>
-          <LabelPicker label="批量改状态" placeholder="改成…" multiple={false} value={[]} side="top"
-            options={STATUS_ORDER.map((s) => ({ value: s, label: JOB_STATUS[s], tone: STATUS_TONE[s] }))}
-            onChange={([status]) => { if (status) void batch((job) => saveJob(job, { status })); }}
-            trigger={<button type="button" disabled={batchBusy} className="ou-button ou-button-secondary ou-button-sm">改状态…</button>} />
-          <button type="button" disabled={batchBusy} className={ghost + " text-red-600 hover:text-red-700"}
-            onClick={() => { if (window.confirm("删除选中的 " + chosen.length + " 个岗位？每条都能在「最近改动」里撤销。")) void batch((job) => write("delete", { type: "job", id: job.id })); }}>
-            删除
-          </button>
-          <button type="button" className={ghost} onClick={() => setSelected(new Set())}>取消</button>
-          {batchBusy && <span className="text-[12px] text-[var(--foreground-muted)]">正在处理…</span>}
-        </div>
-      )}
-    </div>
+      <JobsBulkBar jobs={jobs} selectedIds={chosen} onClear={() => setSelected(new Set())}
+        triageByJobId={triageByJobId} triageReady={triageReady} onDone={onRefresh} />
+    </>
   );
 }

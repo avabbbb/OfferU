@@ -16,7 +16,7 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
   return (
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
       <RadixDialog.Portal>
-        <RadixDialog.Overlay className="ou-scrim" />
+        <RadixDialog.Overlay className="ou-scrim ou-scrim-dialog" />
         <RadixDialog.Content className={cx("ou-dialog", className)}>
           <div className="ou-dialog-head">
             <RadixDialog.Title className="ou-dialog-title">{title}</RadixDialog.Title>

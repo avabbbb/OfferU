@@ -30,9 +30,11 @@ import {
   resumeFromMarkdown,
   resumeToMarkdown,
   retainedFacts,
+  REVIEW_PROMPT,
   runTailor,
   safeStem,
   searchSchoolLogos,
+  TAILOR_PROMPT,
   templateCss,
   type LlmClient,
   type LlmMessage,
@@ -49,6 +51,51 @@ import { callTool } from "../src/tools";
 const here = dirname(fileURLToPath(import.meta.url));
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const G: any = JSON.parse(readFileSync(join(here, "fixtures/resume/golden.json"), "utf8"));
+
+// Expected deltas for G.tailor_run only: prompt wording now preserves header links / education / GPA
+// and forbids re-asking about education already on the resume (E06).
+const expectedTailorRun = (() => {
+  const expected = structuredClone(G.tailor_run);
+  expected.draft_messages[0].content = TAILOR_PROMPT;
+  for (const messages of [...expected.review_messages, ...expected.review_only_messages]) messages[0].content = REVIEW_PROMPT;
+  return expected;
+})();
+
+// Expected deltas over the Python golden outputs: bundled sans font, wrap-safe links,
+// @page margins + @media print rules, and bare URLs in contacts becoming anchors.
+const SANS_OLD = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif';
+const SANS_NEW = '"OfferU Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif';
+const LINK_RULE_OLD = ".resume a { color: inherit; text-decoration: none; }";
+const LINK_RULE_NEW = ".resume a { color: inherit; text-decoration: none; overflow-wrap: anywhere; word-break: break-word; }\n.resume p.contact { overflow-wrap: anywhere; }";
+const CLASSIC_SEP_OLD = '.resume h3 .sep::before { content: "-"; margin: 0; color: #000; }';
+const CLASSIC_SEP_NEW = '.resume h3 .sep::before { content: "-"; margin: 0 1.4mm; color: #000; }';
+
+function expectedCss(oldCss: string): string {
+  return oldCss.replaceAll(SANS_OLD, SANS_NEW).replace(LINK_RULE_OLD, LINK_RULE_NEW).replace(CLASSIC_SEP_OLD, CLASSIC_SEP_NEW);
+}
+
+function printRules(style: unknown): string {
+  const resolved = resolveStyle(style);
+  const paper = resolved.template === "kami" ? "#f5f4ed" : "#fff";
+  return `@media print { html, body { background: ${paper}; -webkit-print-color-adjust: exact; print-color-adjust: exact; } `
+    + `.resume { min-height: 0; padding-top: 0; padding-bottom: 0; background: ${paper}; } `
+    + `.resume h2, .resume h3 { break-after: avoid; page-break-after: avoid; } `
+    + `.resume .item, .resume li { break-inside: avoid; page-break-inside: avoid; } }`;
+}
+
+function expectedHtml(oldHtml: string, style: unknown): string {
+  const resolved = resolveStyle(style);
+  const m = resolved.margin;
+  const paper = resolved.template === "kami" ? "#f5f4ed" : "#fff";
+  let html = oldHtml.replace(
+    "<style>@page { size: A4; margin: 0; } html, body { margin: 0; }",
+    `<style>@page { size: A4; margin: ${m.top}mm 0 ${m.bottom}mm 0; background: ${paper}; } html, body { margin: 0; }`,
+  );
+  html = html.replaceAll(SANS_OLD, SANS_NEW).replace(LINK_RULE_OLD, LINK_RULE_NEW).replace(CLASSIC_SEP_OLD, CLASSIC_SEP_NEW);
+  html = html.replace("</style>", `${printRules(style)}</style>`);
+  return html.replace(/(<p class="contact"[^>]*>)([\s\S]*?)(<\/p>)/, (_m, open: string, body: string, close: string) =>
+    open + body.replace(/(^|[^\w"'=/])(https?:\/\/[^\s<]+)/g, (_all, pre: string, url: string) => `${pre}<a href="${url}">${url}</a>`) + close);
+}
 
 const b64 = (text: string): Uint8Array => new Uint8Array(Buffer.from(text, "base64"));
 const errOf = (fn: () => unknown): string | null => {
@@ -99,8 +146,16 @@ function fakeLlm(replies: string[]): LlmClient & { calls: LlmMessage[][] } {
 }
 
 describe("resume contract: templates, markdown, normalize, style", () => {
-  it("template CSS matches Python byte-for-byte", () => {
-    for (const [name, css] of Object.entries(G.css)) expect(templateCss(name), name).toBe(css);
+  it("template CSS matches Python byte-for-byte (plus intentional deltas)", () => {
+    for (const [name, css] of Object.entries(G.css)) expect(templateCss(name), name).toBe(expectedCss(css as string));
+  });
+
+  it("E06 prompts pin header-link / GPA / education retention and no redundant education asks", () => {
+    expect(TAILOR_PROMPT).toContain("保留抬头信息");
+    expect(TAILOR_PROMPT).toContain("GitHub、个人网站、作品集等链接要原样保留");
+    expect(TAILOR_PROMPT).toContain("保留教育背景与 GPA");
+    expect(REVIEW_PROMPT).toContain("保留抬头里的 GitHub / 个人网站 / 作品集链接，以及教育背景和 GPA");
+    expect(REVIEW_PROMPT).toContain("不要对简历或档案里已经提供的教育信息（学校、专业、学历、时间、GPA）重复发起追问");
   });
 
   it("markdown → structure → markdown", () => {
@@ -132,7 +187,7 @@ describe("resume contract: render / doc_html", () => {
     const files = goldenFiles();
     for (const c of G.render) {
       const figures = await figuresFor(resolveStyle(c.style), c.photo, files);
-      expect(renderResumeHtml(normalizeResume(c.resume), c.style, figures, c.title), JSON.stringify(c.style)).toBe(c.html);
+      expect(renderResumeHtml(normalizeResume(c.resume), c.style, figures, c.title), JSON.stringify(c.style)).toBe(expectedHtml(c.html, c.style));
     }
   });
 
@@ -142,7 +197,8 @@ describe("resume contract: render / doc_html", () => {
     const profile = await store.first("profile");
     const files = goldenFiles();
     for (const c of G.doc_html) {
-      expect(await resumeDocHtml(store, c.doc, files), JSON.stringify(c.doc).slice(0, 60)).toBe(c.html);
+      expect(await resumeDocHtml(store, c.doc, files), JSON.stringify(c.doc).slice(0, 60))
+        .toBe(expectedHtml(c.html, resolveStyle(c.doc.style, c.doc.template)));
       expect(resumeFileName(c.doc, profile)).toBe(c.file_name);
     }
     for (const [input, stem] of Object.entries(G.safe_stem)) expect(safeStem(input), input).toBe(stem);
@@ -210,7 +266,7 @@ describe("resume contract: tailor", () => {
   async function tailorStore(): Promise<{ store: SqliteCoreStore; docId: number; jobId: number }> {
     const store = openMemoryStore();
     const ids: Record<string, number> = {};
-    for (const [type, data] of G.tailor_run.setup) {
+    for (const [type, data] of expectedTailorRun.setup) {
       const rec = await save(store, type, data);
       ids[type] ??= rec.id;
     }
@@ -233,13 +289,13 @@ describe("resume contract: tailor", () => {
   it("full run with a fake model: same prompts, events, saved copy", async () => {
     const { store, docId, jobId } = await tailorStore();
     const drafts: LlmMessage[][] = [];
-    const llm = fakeLlm(G.tailor_run.review_replies);
+    const llm = fakeLlm(expectedTailorRun.review_replies);
     const deps = {
       store,
       llm,
       stream: async function* (messages: LlmMessage[]) {
         drafts.push(messages);
-        yield* G.tailor_run.new_chunks as string[];
+        yield* expectedTailorRun.new_chunks as string[];
       },
       measure: async () => 1.0,
       deadlineMs: 5000,
@@ -247,20 +303,20 @@ describe("resume contract: tailor", () => {
     };
     const events = [];
     for await (const e of runTailor(deps, docId, jobId)) events.push(e);
-    expect(drafts[0]).toEqual(G.tailor_run.draft_messages);
-    expect(llm.calls).toEqual(G.tailor_run.review_messages);
-    expect(comparable(events)).toEqual(comparable(G.tailor_run.events));
+    expect(drafts[0]).toEqual(expectedTailorRun.draft_messages);
+    expect(llm.calls).toEqual(expectedTailorRun.review_messages);
+    expect(comparable(events)).toEqual(comparable(expectedTailorRun.events));
     const done = events.at(-1) as { doc_id: number };
     const target = await store.get("doc", done.doc_id);
     const picked = Object.fromEntries(["kind", "title", "job_id", "body", "style", "pending_asks"].map((k) => [k, target?.[k] ?? null]));
-    expect(picked).toEqual(G.tailor_run.target);
-    expect((await store.changes(1))[0].actor).toBe(G.tailor_run.change_actor);
+    expect(picked).toEqual(expectedTailorRun.target);
+    expect((await store.changes(1))[0].actor).toBe(expectedTailorRun.change_actor);
 
-    const again = fakeLlm(G.tailor_run.review_replies);
+    const again = fakeLlm(expectedTailorRun.review_replies);
     const events2 = [];
     for await (const e of runTailor({ ...deps, llm: again, stream: null }, docId, jobId, { reviewOnly: true })) events2.push(e);
-    expect(again.calls).toEqual(G.tailor_run.review_only_messages);
-    expect(comparable(events2)).toEqual(comparable(G.tailor_run.review_only_events));
+    expect(again.calls).toEqual(expectedTailorRun.review_only_messages);
+    expect(comparable(events2)).toEqual(comparable(expectedTailorRun.review_only_events));
   });
 
   it("no JD → error event, nothing written", async () => {
@@ -311,9 +367,9 @@ describe("resume HTTP layer", () => {
     const { app: a } = app();
     const css = await a.request("/api/resume/templates/kami.css");
     expect(css.headers.get("content-type")).toContain("text/css");
-    expect(await css.text()).toBe(G.css.kami);
+    expect(await css.text()).toBe(expectedCss(G.css.kami));
     const res = await a.request("/api/resume/render", json({ resume: G.render[0].resume, style: G.render[0].style }));
-    expect(await res.text()).toBe(G.render[0].html);
+    expect(await res.text()).toBe(expectedHtml(G.render[0].html, G.render[0].style));
     // underline end to end (Python test_render_underline_end_to_end)
     const resume = { basics: { name: "林同学" }, sections: [{ type: "skills", title: "专业技能", items: [{ text: "熟悉 ++Python++ 和 C++、C++11" }] }] };
     const saved = (await (await a.request("/api/tools/save", json({ type: "doc", data: { kind: "resume", title: "主简历", resume } }))).json()) as { record: { resume: unknown } };

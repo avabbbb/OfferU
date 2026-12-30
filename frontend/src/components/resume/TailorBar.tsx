@@ -10,6 +10,8 @@ import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 
 import { tool, type Job } from "@/lib/core";
+import { renderResumeHtml } from "@/lib/resumeExport";
+import { type ResumeStyle, resolveStyle } from "@/lib/resumeStyle";
 import { Sparkles } from "lucide-react";
 
 import { Button, Select } from "@/components/ui";
@@ -18,6 +20,8 @@ import { describeSkillsUsed, userSkillsApi, type SkillUsage } from "@/lib/userSk
 
 type Props = {
   docId: number; jobId: number | null; jobs: Job[]; disabled: boolean; onDone: (docId: number) => Promise<unknown>;
+  /** 改写预览按当前简历的排版渲染（缺省用默认排版）。 */
+  style?: ResumeStyle;
   // 改写开始 / 结束时告诉上层，让左侧表单只读：否则写完那一刻你这边的自动保存会盖掉改写结果。
   onRunning?: (running: boolean) => void;
 };
@@ -35,8 +39,40 @@ type Result = {
 };
 const results = new Map<number, Result>();
 
-export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: Props) {
+/** 改写终稿的 A4 预览：和导出的 PDF 同一份 HTML；渲染失败时退回纯文本，至少还能核对内容。 */
+function TailorPreviewBody({ body, style }: { body: string; style: ResumeStyle }) {
+  const [html, setHtml] = useState("");
+  const [failed, setFailed] = useState(false);
+  const key = JSON.stringify([body, style]);
+  useEffect(() => {
+    let live = true;
+    setHtml("");
+    setFailed(false);
+    void (async () => {
+      try {
+        const rendered = await renderResumeHtml({ resume: null, body, style });
+        if (!live) return;
+        setHtml(rendered);
+      } catch {
+        if (live) setFailed(true);
+      }
+    })();
+    return () => { live = false; };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="tb-preview" data-testid="tailor-preview-body">
+      {html && !failed ? (
+        <iframe className="tb-preview-frame" title="改写后的简历预览（和导出的 PDF 一致）" srcDoc={html} sandbox="" />
+      ) : (
+        <pre className="tb-preview-fallback">{body}</pre>
+      )}
+    </div>
+  );
+}
+
+export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning, style }: Props) {
   const withJd = jobs.filter((job) => job.jd?.trim());
+  const previewStyle = style ?? resolveStyle();
   const saved = results.get(docId);
   const [picked, setPicked] = useState<number | null>(withJd[0]?.id ?? null);
   const [running, setRunning] = useState(false);
@@ -270,7 +306,7 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
       {message && <p className="tb-message" role="status">{message}</p>}
       {!running && pending && (
         <div className="tb-asks" aria-label="改写预览">
-          <pre className="tb-preview" data-testid="tailor-preview-body">{pending.preview.body}</pre>
+          <TailorPreviewBody body={pending.preview.body} style={previewStyle} />
           <div className="tb-foot">
             <Button variant="secondary" className="tb-action" disabled={committing || disabled || pending.preview.blocked}
               title={pending.preview.blocked ? "有找不到出处的数字，不能写入" : disabled ? "等当前修改存好再写入" : undefined} onClick={() => void confirm()}>
@@ -282,8 +318,15 @@ export function TailorBar({ docId, jobId, jobs, disabled, onDone, onRunning }: P
       )}
       {skillsUsed.length > 0 && <p className="tb-message tb-skills-used" role="status" data-testid="tailor-skills-used">{describeSkillsUsed(skillsUsed)}</p>}
       {roleIntelligence && (
-        <p className="tb-message" role="status">
-          岗位对标（原汤化原食）：参考 {roleIntelligence.sample_count} 份样本（有效完整 JD {roleIntelligence.valid_full_jd_count} 份 · 置信度 {roleIntelligence.confidence}）
+        <p className="tb-message" role="status" data-testid="tailor-role-intel-summary">
+          岗位对标（原汤化原食）：参考 {roleIntelligence.sample_count} 份样本（有效完整 JD {roleIntelligence.valid_full_jd_count} 份 · 置信度 {roleIntelligence.confidence}
+          {roleIntelligence.senior_benchmark_mode === "grounded"
+            ? ` · 高阶实证 +1 ${roleIntelligence.plus1_count ?? 0} / +2 ${roleIntelligence.plus2_count ?? 0}`
+            : roleIntelligence.senior_benchmark_mode === "snippet_only"
+              ? " · 高阶仅摘要参考"
+              : roleIntelligence.senior_benchmark_mode === "inferred_without_samples"
+                ? " · 无实证高阶样本 · 行业常规推断"
+                : ""}）
           {roleIntelligence.common_ground.length > 0 ? ` · 核心共性：${roleIntelligence.common_ground.join(" / ")}` : ""}
         </p>
       )}

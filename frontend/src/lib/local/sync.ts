@@ -11,6 +11,7 @@ import {
   S3BlobStore,
   SyncEngine,
   SyncError,
+  diagnoseBrowserCors,
   isSyncError,
   type FetchLike,
   type S3Config,
@@ -76,8 +77,9 @@ export class BrowserSyncController implements SyncController {
 
   async status(): Promise<SyncStatusView> {
     const config = await this.readConfig();
-    const state = await this.state.load();
     const pending = config ? (await this.engineFor(config).status()).pending : null;
+    // Load state after engine.status() so a dataset reset/restore clears stale conflicts first.
+    const state = await this.state.load();
     return {
       configured: Boolean(config),
       config: config
@@ -96,7 +98,26 @@ export class BrowserSyncController implements SyncController {
       pending,
       last_result: this.lastResult,
       last_error: this.lastError,
+      unresolved_conflicts: state?.unresolved_conflicts ?? [],
     };
+  }
+
+  async resolveConflict(uid: string, choice: "local" | "remote"): Promise<unknown> {
+    const config = await this.readConfig();
+    if (!config) throw new SyncError("config", "还没有设置同步：先填存储桶和口令");
+    const resolved = await this.engineFor(config).resolveConflict(uid, choice);
+    return { ...resolved, status: await this.status() };
+  }
+
+  async diagnoseCors(input: Record<string, unknown> = {}): Promise<unknown> {
+    const config = await this.readConfig();
+    const endpoint = text(input.endpoint) || config?.endpoint || "";
+    const bucket = text(input.bucket) || config?.bucket || "";
+    const region = text(input.region) || config?.region || "auto";
+    const prefix = config?.prefix ?? (text(input.prefix) || "offeru");
+    const pathStyle = typeof input.pathStyle === "boolean" ? input.pathStyle : config?.pathStyle;
+    const origin = text(input.origin);
+    return diagnoseBrowserCors({ endpoint, bucket, region, prefix, pathStyle }, origin, this.options.fetch);
   }
 
   /** Same rules as the companion: opens the repo first (initializes an empty bucket, checks the passphrase). */

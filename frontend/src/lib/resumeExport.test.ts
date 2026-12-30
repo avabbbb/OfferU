@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/core", () => ({
   apiUrl: (path: string) => "http://api" + path,
-  tool: vi.fn(async () => ({ record: { id: 7, kind: "resume", title: "主简历", body: "# 张三\n", template: "photo", style: { accent: "#123456" } } })),
+  tool: vi.fn(async (_name: string, args: { type?: string } = {}) => ({
+    record: args.type === "profile"
+      ? { id: 1, name: "张三" }
+      : { id: 7, kind: "resume", title: "主简历", body: "# 张三\n", template: "photo", style: { accent: "var(--ou-action-primary)" } },
+  })),
 }));
 
 import { tool } from "@/lib/core";
@@ -42,23 +46,46 @@ describe("resumeExport", () => {
       .mockResolvedValueOnce(new Response("<!doctype html><title>简历</title>", { status: 200 }));
     const print = vi.fn();
     const append = document.body.appendChild.bind(document.body);
+    const frameWindow = { document: { title: "" }, addEventListener: vi.fn(), focus: vi.fn(), print };
     const spy = vi.spyOn(document.body, "appendChild").mockImplementation((node) => {
       const out = append(node);
       if (node instanceof HTMLIFrameElement) {
-        Object.defineProperty(node, "contentWindow", {
-          value: { document: { title: "" }, addEventListener: vi.fn(), focus: vi.fn(), print },
-        });
+        Object.defineProperty(node, "contentWindow", { value: frameWindow });
       }
       return out;
     });
     expect(await exportResume(7, "pdf")).toBe("printed");
     expect(tool).toHaveBeenCalledWith("get", { type: "doc", id: 7 });
+    expect(tool).toHaveBeenCalledWith("get", { type: "profile" });
+    expect(frameWindow.document.title).toBe("张三-主简历");
     const [url, init] = fetchMock.mock.calls[1];
     expect(url).toBe("http://api/api/resume/render");
     const body = JSON.parse(init.body);
     expect(body.body).toBe("# 张三\n");
-    expect(body.style).toMatchObject({ template: "clear", photo: true, accent: "#123456" });
+    expect(body.style).toMatchObject({ template: "clear", photo: true, accent: "var(--ou-action-primary)" });
     expect(print).toHaveBeenCalledOnce();
+    spy.mockRestore();
+  });
+
+  it("web print falls back to resume.basics.name when the file name is generic", async () => {
+    vi.mocked(tool).mockImplementation(async (_name: string, args: { type?: string } = {}) => ({
+      record: args.type === "profile"
+        ? null
+        : { id: 8, kind: "resume", title: "", body: "", resume: { basics: { name: "李四" }, sections: [] } },
+    }));
+    fetchMock
+      .mockResolvedValueOnce(new Response("{}", { status: 501 }))
+      .mockResolvedValueOnce(new Response("<!doctype html>", { status: 200 }));
+    const print = vi.fn();
+    const append = document.body.appendChild.bind(document.body);
+    const frameWindow = { document: { title: "" }, addEventListener: vi.fn(), focus: vi.fn(), print };
+    const spy = vi.spyOn(document.body, "appendChild").mockImplementation((node) => {
+      const out = append(node);
+      if (node instanceof HTMLIFrameElement) Object.defineProperty(node, "contentWindow", { value: frameWindow });
+      return out;
+    });
+    expect(await exportResume(8, "pdf")).toBe("printed");
+    expect(frameWindow.document.title).toBe("李四");
     spy.mockRestore();
   });
 

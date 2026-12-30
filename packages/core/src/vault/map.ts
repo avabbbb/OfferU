@@ -11,6 +11,7 @@ import {
 } from "./layout";
 import { joinFrontmatter, splitFrontmatter, YamlError } from "./yaml";
 import { vaultGuide } from "./guide";
+import { sha256HexSync } from "./sha256";
 
 export type VaultFile = { path: string; content: string };
 
@@ -19,7 +20,7 @@ export const VAULT_VERSION = 1;
 
 const TYPES: RecordType[] = ["profile", "memory", "job", "event", "doc"];
 /** Frontmatter keys the vault owns; never record fields. */
-const LINK_KEYS = new Set(["uid", "type", "job", "job_uid", "resume_uid", "applied_resume_uid", "attachments", "created_at", "updated_at"]);
+const LINK_KEYS = new Set(["uid", "type", "job", "job_uid", "resume_uid", "applied_resume_uid", "attachments", "created_at", "updated_at", "base_hash"]);
 const KEY_ORDER: Record<RecordType, string[]> = {
   profile: ["name", "school", "major", "degree", "grad_year", "phone", "email", "city", "target", "stage"],
   memory: ["kind", "title", "start", "end", "mode", "tags", "source", "confirmed", "quote", "said_at"],
@@ -122,6 +123,55 @@ function filesNamedBy(value: unknown, attachments: Record<string, string>, found
 const linkOf = (path: string) => `[[${path.replace(/\.md$/, "")}]]`;
 const dirOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
+function stableJson(value: unknown): string {
+  if (value === null || value === undefined) return "null";
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record)
+      .filter((key) => record[key] !== undefined)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * Deterministic SHA-256 over a record's canonical vault content, excluding updated_at / id / uid.
+ * Bodies are normalized exactly like exportVault/parseVaultFile round-trips them (trimmed, empty omitted),
+ * and cross-record references are normalized to vault uids so the hash survives a fresh-store round-trip.
+ */
+export function vaultBaseHash(record: StoredRecord, uidOf?: (id: number) => string | null): string {
+  const { id: _id, updated_at: _updatedAt, uid: _uid, type, created_at, job_id, resume_id, applied_resume_id, ...raw } = record;
+  const data: Json = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (value === undefined || value === null) continue;
+    data[key] = value;
+  }
+  if (type === "job") {
+    for (const field of ["jd", "notes"]) {
+      const value = typeof data[field] === "string" ? String(data[field]).trim() : "";
+      if (value) data[field] = value;
+      else delete data[field];
+    }
+  } else {
+    const bodyField = BODY_FIELD[type];
+    const value = typeof data[bodyField] === "string" ? String(data[bodyField]).trim() : "";
+    if (value) data[bodyField] = value;
+    else delete data[bodyField];
+  }
+  const normalized = {
+    type,
+    created_at: created_at ?? null,
+    data,
+    job_uid: typeof job_id === "number" ? (uidOf ? uidOf(job_id) ?? null : null) : null,
+    resume_uid: typeof resume_id === "number" ? (uidOf ? uidOf(resume_id) ?? null : null) : null,
+    applied_resume_uid: typeof applied_resume_id === "number" ? (uidOf ? uidOf(applied_resume_id) ?? null : null) : null,
+  };
+  return sha256HexSync(stableJson(normalized));
+}
+
 /** records → vault files (Markdown + YAML frontmatter, plus OFFERU.md / AGENTS.md / .offeru/vault.json). */
 export function exportVault(records: StoredRecord[], options: VaultExportOptions): VaultExport {
   const existing = options.existing ?? {};
@@ -178,7 +228,7 @@ export function exportVault(records: StoredRecord[], options: VaultExportOptions
     const path = pathOf.get(uid);
     if (!path) continue; // a second profile row: the vault has one 档案.md
     const links: Json = {};
-    if ((record.type === "event" || record.type === "doc") && record.job_id !== null && jobs.has(record.job_id)) {
+    if ((record.type === "event" || record.type === "doc" || record.type === "memory") && record.job_id !== null && jobs.has(record.job_id)) {
       const jobUid = uidOf.get(record.job_id)!;
       links.job = linkOf(pathOf.get(jobUid)!);
       links.job_uid = jobUid;
@@ -195,6 +245,7 @@ export function exportVault(records: StoredRecord[], options: VaultExportOptions
     const fm = frontmatterOf(record, uid, links);
     if (links.resume_uid) delete fm.resume_id;
     if (links.applied_resume_uid) delete fm.applied_resume_id;
+    fm.base_hash = vaultBaseHash(record, (id) => uidOf.get(id) ?? null);
     files.push({ path, content: joinFrontmatter(fm, bodyOf(record)) });
     counts[record.type] += 1;
   }
@@ -229,6 +280,8 @@ export type ParsedVaultFile = {
   /** job: the resume the user applied with (applied_resume_id), by uid. */
   appliedResumeUid: string | null;
   createdAt: string | null;
+  /** Deterministic optimistic-concurrency hash emitted by exportVault; null for handmade files. */
+  baseHash: string | null;
   frontmatter: Json | null;
   /** Fields taken from the path / file name, written into the frontmatter on uid write-back. */
   inferred: Json;
@@ -311,6 +364,7 @@ export function parseVaultFile(path: string, content: string): ParsedVaultFile {
     resumeUid: asString(fm?.resume_uid),
     appliedResumeUid: asString(fm?.applied_resume_uid),
     createdAt: createdAt && !Number.isNaN(Date.parse(createdAt)) ? createdAt : null,
+    baseHash: asString(fm?.base_hash),
     frontmatter: fm,
     inferred,
     body,
@@ -327,11 +381,15 @@ export type VaultImportReport = {
   unchanged: number;
   /** Several files claim the same uid: none of them is imported. */
   conflicts: Array<{ uid: string; paths: string[] }>;
+  /** Files skipped because their base_hash no longer matches the stored record (unless force). */
+  stale: Array<{ path: string; uid: string; record_id: number; base_hash: string; current_hash: string }>;
   /** Files skipped: bad YAML, bad type, a field the rules reject. Nothing else is affected. */
   errors: Array<{ path: string; error: string; code: string }>;
   warnings: Array<{ path: string; warning: string }>;
   /** Files that had no uid: the caller writes these back so the next import updates instead of duplicating. */
   writes: VaultFile[];
+  /** Undoable change rows produced by this import. */
+  change_ids: number[];
 };
 
 function same(a: unknown, b: unknown): boolean {
@@ -358,9 +416,9 @@ export async function importVault(
   store: CoreStore,
   files: VaultFile[],
   ctx: CoreContext,
-  options: { dryRun?: boolean } = {},
+  options: { dryRun?: boolean; force?: boolean } = {},
 ): Promise<VaultImportReport> {
-  const report: VaultImportReport = { dry_run: Boolean(options.dryRun), created: [], updated: [], unchanged: 0, conflicts: [], errors: [], warnings: [], writes: [] };
+  const report: VaultImportReport = { dry_run: Boolean(options.dryRun), created: [], updated: [], unchanged: 0, conflicts: [], stale: [], errors: [], warnings: [], writes: [], change_ids: [] };
   const parsed: ParsedVaultFile[] = [];
   for (const file of files) {
     if (!isRecordPath(file.path)) continue;
@@ -394,12 +452,15 @@ export async function importVault(
     const existing = await vaultRecords(store);
     const idOfUid = new Map<string, number>();
     const recordOfUid = new Map<string, StoredRecord>();
+    const uidById = new Map<number, string>();
     for (const record of existing) {
       const uid = recordUid(record);
       idOfUid.set(uid, record.id);
       recordOfUid.set(uid, record);
+      uidById.set(record.id, uid);
     }
-    const order: RecordType[] = ["profile", "memory", "job", "event", "doc"];
+    // jobs must be imported before memories/events/docs so job_uid links resolve on fresh stores.
+    const order: RecordType[] = ["profile", "job", "memory", "event", "doc"];
     const queue = unique
       .filter((file) => file.type !== "profile" || file === profiles[0])
       .sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type) || Number(Boolean(a.resumeUid)) - Number(Boolean(b.resumeUid)) || (a.path < b.path ? -1 : 1));
@@ -425,7 +486,7 @@ export async function importVault(
         if (current) current = await store.get(current.type, current.id);
         const desired: Json = { ...file.data };
         let jobId: number | null | undefined;
-        if (file.type === "event" || file.type === "doc") {
+        if (file.type === "event" || file.type === "doc" || file.type === "memory") {
           const jobUid = jobUidOf(file);
           jobId = jobUid ? idOfUid.get(jobUid) ?? null : null;
           if (jobUid && jobId === null) report.warnings.push({ path: file.path, warning: `找不到 job_uid ${jobUid} 对应的岗位，先不挂岗位` });
@@ -452,9 +513,11 @@ export async function importVault(
             if (typeof data.body === "string" && !same(derived, data.body)) delete data.resume;
             else delete data.body;
           }
-          const saved = await saveRecordInTx(store, { type: file.type, data }, ctx, { createdAt: file.createdAt ?? undefined });
+          const saved = await saveRecordInTx(store, { type: file.type, data }, ctx, { createdAt: file.createdAt ?? undefined, allowCrossJobResume: true });
           idOfUid.set(uid, saved.record.id);
           recordOfUid.set(uid, saved.record);
+          uidById.set(saved.record.id, uid);
+          if (saved.change_id != null) report.change_ids.push(saved.change_id);
           report.created.push({ path: file.path, uid, type: file.type, id: saved.record.id });
           continue;
         }
@@ -463,7 +526,14 @@ export async function importVault(
         delete have.uid;
         const patch: Json = {};
         for (const [key, value] of Object.entries(desired)) if (!same(have[key], value)) patch[key] = value;
-        for (const key of Object.keys(have)) if (!(key in desired) && key !== "resume") patch[key] = null;
+        const bodyField = file.type === "job" ? null : BODY_FIELD[file.type];
+        for (const key of Object.keys(have)) {
+          if (key in desired || key === "resume") continue;
+          // An emptied Markdown body means "" rather than deleting the field to undefined.
+          if (bodyField && key === bodyField && (have[key] === "" || have[key] === undefined)) continue;
+          patch[key] = null;
+        }
+        if (bodyField && patch[bodyField] === null) patch[bodyField] = "";
         if (file.type === "doc" && (current.kind === "resume" || desired.kind === "resume")) {
           if ("resume" in patch) delete patch.body;
           else if ("body" in patch) delete patch.resume;
@@ -473,8 +543,17 @@ export async function importVault(
           report.unchanged += 1;
           continue;
         }
-        const saved = await saveRecordInTx(store, { type: file.type, id: current.id, data: patch }, ctx);
+        if (file.baseHash && !options.force) {
+          const currentHash = vaultBaseHash(current, (refId) => uidById.get(refId) ?? null);
+          if (currentHash !== file.baseHash) {
+            report.stale.push({ path: file.path, uid, record_id: current.id, base_hash: file.baseHash, current_hash: currentHash });
+            continue;
+          }
+        }
+        const saved = await saveRecordInTx(store, { type: file.type, id: current.id, data: patch }, ctx, { allowCrossJobResume: true });
         recordOfUid.set(uid, saved.record);
+        uidById.set(current.id, uid);
+        if (saved.change_id != null) report.change_ids.push(saved.change_id);
         report.updated.push({ path: file.path, uid, type: file.type, id: current.id });
       } catch (cause) {
         report.errors.push({ path: file.path, error: cause instanceof Error ? cause.message : String(cause), code: isCoreError(cause) ? cause.code : "invalid" });
@@ -489,7 +568,8 @@ export async function importVault(
         continue;
       }
       try {
-        await saveRecordInTx(store, { type: "job", id: jobId, data: { applied_resume_id: resumeId } }, ctx);
+        const saved = await saveRecordInTx(store, { type: "job", id: jobId, data: { applied_resume_id: resumeId } }, ctx, { allowCrossJobResume: true });
+        if (saved.change_id != null) report.change_ids.push(saved.change_id);
       } catch (cause) {
         report.errors.push({ path: file.path, error: cause instanceof Error ? cause.message : String(cause), code: isCoreError(cause) ? cause.code : "invalid" });
       }

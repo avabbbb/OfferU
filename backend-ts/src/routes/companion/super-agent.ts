@@ -229,17 +229,18 @@ function invokeDescriptor(
   let runPromise: Promise<string>;
 
   if (desc.id === "agy") {
-    // Guard against Windows CreateProcess 32KB command-line ceiling
-    const safeArgPrompt = combined.length > 26_000
-      ? `${combined.slice(0, 25_900)}\n[提示词已按 Windows 命令行上限截断]`
-      : combined;
+    // D1: short prompts keep the verified `stdin: ignore` + `-p=<prompt>` path.
+    // Long prompts must NEVER be silently truncated: fail explicitly so the engine fails over to a stdin-streaming agent.
+    if (combined.length > 26_000) {
+      throw new CoreError(`agy 超出 Windows 命令行长度限制（${combined.length} 字符），已拒绝静默截断并自动故障转移至支持 stdin 的外部 Agent`, "invalid");
+    }
     runPromise = runCommandWithPrompt(exe, [
       "--disable-slash-commands",
       "--effort", "low",
       "--print-timeout", `${timeoutSec}s`,
       "--output-format", "text",
-      `-p=${safeArgPrompt}`,
-    ], { timeoutMs: timeoutMs + 5000, cwd: isolatedCwd, redact: [combined, safeArgPrompt] });
+      `-p=${combined}`,
+    ], { timeoutMs: timeoutMs + 5000, cwd: isolatedCwd, redact: [combined] });
   } else if (desc.id === "claude") {
     runPromise = runCommandWithPrompt(exe, ["-p", "--tools", "", "--output-format", "text"], { stdinText: combined, timeoutMs, cwd: isolatedCwd, redact: [combined] });
   } else if (desc.id === "codex") {
@@ -262,8 +263,35 @@ function invokeDescriptor(
   }));
 }
 
+export type SuperAgentAuthProbeResult = string | {
+  output?: string;
+  error?: string;
+  status?: "ready" | "unauthenticated" | "unknown";
+  headless_supported?: boolean;
+};
+
+const AUTH_FAILURE_RE = /(?:401|unauthenticated|not logged in|login required|not authenticated)/i;
+const AUTH_READY_RE = /\b(?:ready|logged in|authenticated|signed in)\b/i;
+const CREDENTIAL_PATHS: Partial<Record<SuperAgentDescriptor["id"], string[]>> = {
+  claude: [join(homedir(), ".claude", ".credentials.json"), join(homedir(), ".claude.json")],
+  codex: [join(homedir(), ".codex", "auth.json")],
+  gemini: [join(homedir(), ".gemini", "oauth_creds.json")],
+  opencode: [join(homedir(), ".local", "share", "opencode", "auth.json")],
+  omp: [join(homedir(), ".omp", "auth.json")],
+  pi: [join(homedir(), ".pi", "auth.json")],
+};
+
+function classifyAuthProbeText(text: string): "ready" | "unauthenticated" | "unknown" {
+  if (AUTH_FAILURE_RE.test(text)) return "unauthenticated";
+  if (AUTH_READY_RE.test(text)) return "ready";
+  return "unknown";
+}
+
 export class NodeSuperAgentRuntime implements SuperAgentService {
   private readonly health = new Map<SuperAgentDescriptor["id"], HealthEntry>();
+  private readonly authStatus = new Map<SuperAgentDescriptor["id"], "ready" | "unauthenticated" | "unknown">();
+  private readonly headlessSupport = new Map<SuperAgentDescriptor["id"], boolean>();
+  private probeCache: { at: number; list: SuperAgentDescriptor[] } | null = null;
 
   constructor(
     private readonly options: {
@@ -271,12 +299,64 @@ export class NodeSuperAgentRuntime implements SuperAgentService {
       cwd?: string;
       /** Injectable executor for deterministic failover unit testing. */
       invoke?: (desc: SuperAgentDescriptor, req: ReasoningRequest) => Promise<ReasoningResponse>;
+      /** Injectable auth liveness probe for deterministic G13 tests. */
+      probeAuth?: (desc: SuperAgentDescriptor) => Promise<SuperAgentAuthProbeResult> | SuperAgentAuthProbeResult;
+      probeTtlMs?: number;
       now?: () => number;
     } = {},
   ) {}
 
   private now(): number {
     return this.options.now ? this.options.now() : Date.now();
+  }
+
+  private async probeAuthFor(desc: SuperAgentDescriptor): Promise<{ status: "ready" | "unauthenticated" | "unknown"; headless_supported?: boolean }> {
+    if (this.options.probeAuth) {
+      try {
+        const result = await this.options.probeAuth(desc);
+        if (typeof result === "string") return { status: classifyAuthProbeText(result) };
+        if (result && typeof result === "object") {
+          if (result.status === "ready" || result.status === "unauthenticated" || result.status === "unknown") {
+            return { status: result.status, headless_supported: result.headless_supported };
+          }
+          const text = `${result.output ?? ""}\n${result.error ?? ""}`;
+          return { status: classifyAuthProbeText(text), headless_supported: result.headless_supported };
+        }
+      } catch (cause) {
+        return { status: classifyAuthProbeText(cause instanceof Error ? cause.message : String(cause)) };
+      }
+    }
+    // Real companion (no custom env): a missing known credential file is explicit unauthenticated evidence.
+    if (this.options.env === undefined) {
+      const paths = CREDENTIAL_PATHS[desc.id];
+      if (paths && paths.length) return { status: paths.some((file) => existsSync(file)) ? "ready" : "unauthenticated" };
+    }
+    // Custom env / inconclusive probe output stays "unknown" and remains in failover_chain.
+    return { status: "unknown" };
+  }
+
+  async probeExecutors(): Promise<SuperAgentDescriptor[]> {
+    const now = this.now();
+    const ttl = this.options.probeTtlMs ?? 30_000;
+    if (this.probeCache && now - this.probeCache.at < ttl) return this.probeCache.list;
+    const base = this.listExecutors();
+    const probed = await Promise.all(base.map(async (desc) => {
+      if (!desc.available || !desc.executable) return { ...desc, auth_status: "unknown" as const };
+      const result = await this.probeAuthFor(desc);
+      return {
+        ...desc,
+        auth_status: result.status,
+        headless_supported: result.headless_supported ?? desc.headless_supported,
+      };
+    }));
+    this.authStatus.clear();
+    this.headlessSupport.clear();
+    for (const item of probed) {
+      this.authStatus.set(item.id, item.auth_status ?? "unknown");
+      this.headlessSupport.set(item.id, item.headless_supported);
+    }
+    this.probeCache = { at: now, list: probed };
+    return probed;
   }
 
   private healthEntry(id: SuperAgentDescriptor["id"]): HealthEntry {
@@ -315,7 +395,8 @@ export class NodeSuperAgentRuntime implements SuperAgentService {
         name: DISPLAY_NAME[id],
         executable,
         available: Boolean(executable),
-        headless_supported: true,
+        headless_supported: this.headlessSupport.get(id) ?? true,
+        auth_status: this.authStatus.get(id) ?? "unknown",
         health: this.healthView(id),
       };
     });
@@ -327,7 +408,9 @@ export class NodeSuperAgentRuntime implements SuperAgentService {
    * and automatically fails over to the next healthy installed Agent on transient failure.
    */
   engine(preferredId?: string): ReasoningEngine | null {
-    const available = this.listExecutors().filter((item) => item.available && item.executable);
+    // Exclude unauthenticated / non-headless hosts (auth_status unknown stays eligible).
+    const available = this.listExecutors().filter((item) =>
+      item.available && item.executable && item.headless_supported !== false && item.auth_status !== "unauthenticated");
     if (!available.length) return null;
 
     const ordered = preferredId

@@ -1,7 +1,16 @@
 // 网页一侧的邮箱插件契约（插件那一侧：extension/src/content/mail-bridge.test.ts）。
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, renderHook } from "@testing-library/react";
 
-import { createExtensionMail, fileToAttachment, handoffPrompt, type ExtensionMailWindow } from "./extensionMail";
+import {
+  createExtensionMail,
+  fileToAttachment,
+  handoffPrompt,
+  useExtensionMail,
+  WEBMAIL_LABEL,
+  WEBMAIL_OPTIONS,
+  type ExtensionMailWindow,
+} from "./extensionMail";
 
 const ORIGIN = "https://offeru.avabbbb.com";
 type Ev = Record<string, unknown>;
@@ -125,5 +134,74 @@ describe("extension mail contract", () => {
     expect(synced).toEqual(status);
     expect(sent[0]).toMatchObject({ source: "offeru-page", type: "reminders-sync" });
     expect(await mail.remindersStatus()).toEqual(status);
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe("extension mail v2：Outlook、严格深度读取、投递交接与钩子兜底", () => {
+  it("includes Outlook in webmail labels / options while keeping protocol 1", () => {
+    expect(WEBMAIL_LABEL.outlook).toBe("Outlook");
+    expect(WEBMAIL_OPTIONS.map((item) => item.value)).toContain("outlook");
+    const { win } = fakeWindow((msg, emit) => {
+      if (msg.type === "mail-hello") {
+        emit({
+          type: "mail-hello-ack",
+          id: msg.id,
+          ok: true,
+          mail: { ...CAPS, providers: [...CAPS.providers, { id: "outlook", label: "Outlook" }], provider: "outlook" },
+        });
+      }
+    });
+    return createExtensionMail(win, { helloTimeoutMs: 50 }).detect().then((caps) => {
+      expect(caps?.protocol).toBe(1);
+      expect(caps?.provider).toBe("outlook");
+    });
+  });
+
+  it("defaults scan to snippets only and only reads full bodies on explicit opt-in", async () => {
+    const { win, sent } = fakeWindow((msg, emit) => {
+      if (msg.type === "mail-scan-inbox") emit({ type: "mail-scan-inbox-ack", id: msg.id, ok: true, scanned_tabs: 1, messages: [] });
+    });
+    const mail = createExtensionMail(win, { requestTimeoutMs: 50 });
+    await mail.scanInbox({ limit: 10 });
+    expect(sent[0]).toMatchObject({ type: "mail-scan-inbox", fetch_full_body: false });
+    await mail.scanInbox({ limit: 10, fetchFullBody: true });
+    expect(sent[1]).toMatchObject({ type: "mail-scan-inbox", fetch_full_body: true });
+  });
+
+  it("hands the job and bound resume to the extension and reports missing extensions as false", async () => {
+    const handoff = {
+      job_id: 7,
+      company: "DemoCo",
+      title: "Agent 产品实习生",
+      url: "https://jobs.democo.example/apply/7",
+      resume_id: 12,
+      resume_title: "简历 · DemoCo",
+      resume_pdf_url: "/api/resume/12/pdf",
+    };
+    const { win, sent } = fakeWindow((msg, emit) => {
+      if (msg.type === "apply-handoff") emit({ type: "apply-handoff-ack", id: msg.id, ok: true });
+    });
+    const mail = createExtensionMail(win, { requestTimeoutMs: 50, handoffTimeoutMs: 50 });
+    await expect(mail.handoffApply(handoff)).resolves.toBe(true);
+    expect(sent[0]).toMatchObject({ source: "offeru-page", type: "apply-handoff", handoff });
+    await expect(createExtensionMail(fakeWindow().win, { handoffTimeoutMs: 20 }).handoffApply(handoff)).resolves.toBe(false);
+  });
+
+  it("useExtensionMail settles to missing within 1.6s without an extension and recheck() retries", () => {
+    vi.useFakeTimers();
+    const { result, unmount } = renderHook(() => useExtensionMail(true));
+    expect(result.current[0].status).toBe("checking");
+    act(() => { vi.advanceTimersByTime(1600); });
+    expect(result.current[0].status).toBe("missing");
+    act(() => { result.current[2](); });
+    expect(result.current[0].status).toBe("checking");
+    act(() => { vi.advanceTimersByTime(1600); });
+    expect(result.current[0].status).toBe("missing");
+    unmount();
   });
 });

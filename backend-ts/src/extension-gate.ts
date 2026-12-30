@@ -3,9 +3,25 @@
 //   confirm — record writes the user approves in their own OfferU window first (HITL);
 //   deny    — everything else: anything that spends money (model config, API keys, model calls),
 //             sends things out (mail), or overwrites data wholesale (import / restore). Unknown routes deny.
-import { buildApprovalPreview, checkApprovalFreshness, type CoreStore } from "@offeru/core";
+import { buildApprovalPreview, checkApprovalFreshness, type CoreStore, type SmartFillAiMapping } from "@offeru/core";
 
 export type ExtensionWriteTier = "allow" | "confirm" | "deny";
+
+/** Auxiliary non-record POST routes the paired extension may call directly with its ingest token. */
+export const EXTENSION_ALLOW_PATHS = new Set<string>([
+  "/api/companion/ingest/jobs",
+  "/api/companion/submit/receipt",
+  "/api/boards/sync-status",
+  "/api/profile/smart-fill/ping",
+  "/api/profile/smart-fill/map",
+  "/api/profile/smart-fill/option-match",
+  "/api/profile/smart-fill/field-map",
+  "/api/profile/smart-fill/module-count",
+  "/api/profile/smart-fill/cache/get",
+  "/api/profile/smart-fill/cache/set",
+  "/api/profile/smart-fill/runs/log",
+  "/api/feedback",
+]);
 
 /** Tools (POST /api/tools/:name) an extension may ask for, once the user approves. None calls a model. */
 export const CONFIRM_TOOLS = ["save", "delete", "run_job_acquisition", "control_acquisition_task"] as const;
@@ -18,7 +34,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 
 export async function classifyExtensionWrite(method: string, path: string, body: () => Promise<unknown>): Promise<ExtensionWriteTier> {
   if (method !== "POST") return "deny";
-  if (path === "/api/companion/ingest/jobs") return "allow";
+  if (EXTENSION_ALLOW_PATHS.has(path)) return "allow";
   if (BOARD_LOGIN.test(path) || BOSS_LOGIN.test(path)) return "confirm";
   const tool = /^\/api\/tools\/([a-z_]+)$/.exec(path)?.[1];
   if (!tool || !CONFIRM_TOOL_SET.has(tool)) return "deny";
@@ -37,7 +53,8 @@ export async function ingestTokenAllows(method: string, path: string, body: () =
   return (await classifyExtensionWrite(method, path, body)) === "allow";
 }
 
-export const APPROVAL_TTL_MS = 5 * 60_000;
+export const APPROVAL_TTL_MS = 24 * 60 * 60_000;
+export const EXPIRED_RETENTION_MS = 7 * 24 * 60 * 60_000;
 export const MAX_PENDING = 20;
 
 export type ApprovalStatus = "pending" | "approved" | "rejected" | "expired" | "stale" | "failed";
@@ -75,24 +92,90 @@ function toolOf(path: string): string | null {
 
 export type Replay = (method: string, path: string, body: string) => Promise<{ status: number; body: unknown }>;
 
+export interface SmartFillCacheRow {
+  cacheKey: string;
+  adapterId: string;
+  modelSignature: string;
+  mappings: SmartFillAiMapping[];
+  channel: "plugin-direct" | "backend" | "none";
+  fallbackUsed: boolean;
+  runId?: string;
+  expiresAt: number;
+}
+
+export interface SubmissionReceiptRow {
+  idempotency_key: string;
+  job_id: number;
+  applied_resume_id: number | null;
+  source_url: string;
+  company: string;
+  role: string;
+  application_id: string;
+  occurred_at: number;
+  change_id: number | null;
+  created_at: string;
+}
+
+export interface ExtensionApprovalPersistence {
+  loadAllApprovals(): ExtensionApproval[];
+  saveApproval(item: ExtensionApproval, updatedAtMs?: number): void;
+  deleteApproval(id: string): void;
+}
+
+export interface ExtensionStorePort extends ExtensionApprovalPersistence {
+  getCache(cacheKey: string, adapterId: string, modelSignature: string, nowMs: number): SmartFillCacheRow | null;
+  setCache(entry: SmartFillCacheRow, nowMs: number): void;
+  insertFeedback(id: string, content: string, contact: string, createdAt: string): void;
+  getReceipt(idempotencyKey: string): SubmissionReceiptRow | null;
+  insertReceipt(row: SubmissionReceiptRow): boolean;
+  updateReceiptResult?(idempotencyKey: string, changeId: number | null, appliedResumeId: number | null): void;
+  deleteReceipt?(idempotencyKey: string): void;
+  countCacheRows?(): number;
+}
+
+const VALID_APPROVAL_STATUSES = new Set<ApprovalStatus>(["pending", "approved", "rejected", "expired", "stale", "failed"]);
+
 /**
- * Pending extension writes waiting for the user. In memory only: a restart drops them, which is the safe
- * direction. Each one is single-use, expires, and replays exactly the bytes the extension sent (the extension cannot
+ * Pending extension writes waiting for the user. When a persistence port is supplied (SQLite on
+ * the companion), queued approvals survive restarts; otherwise they stay in memory only. Each one
+ * is single-use, expires, and replays exactly the bytes the extension sent (the extension cannot
  * touch a queued item: no route edits one, and the token gate refuses approve / reject).
  */
 export class ExtensionApprovals {
   private readonly items = new Map<string, ExtensionApproval>();
 
-  constructor(private readonly store: CoreStore | null | undefined, private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly store: CoreStore | null | undefined,
+    private readonly now: () => number = Date.now,
+    private readonly persistence: ExtensionApprovalPersistence | null | undefined = null,
+  ) {
+    if (this.persistence) {
+      for (const item of this.persistence.loadAllApprovals()) {
+        const expires = Date.parse(item.expires_at);
+        if (!VALID_APPROVAL_STATUSES.has(item.status) || !Number.isFinite(expires)) {
+          this.persistence.deleteApproval(item.id);
+          continue;
+        }
+        this.items.set(item.id, item);
+      }
+      this.sweep();
+    }
+  }
 
   private sweep(): void {
     const t = this.now();
     for (const item of this.items.values()) {
-      if (item.status === "pending" && Date.parse(item.expires_at) <= t) item.status = "expired";
+      if (item.status === "pending" && Date.parse(item.expires_at) <= t) {
+        item.status = "expired";
+        this.persistence?.saveApproval(item, t);
+      }
     }
-    // Keep finished ones for a while so the extension can read the outcome, then forget them.
+    // Keep finished ones for a while so the extension can read the outcome or retry, then forget them.
     for (const [id, item] of this.items) {
-      if (item.status !== "pending" && Date.parse(item.expires_at) + APPROVAL_TTL_MS <= t) this.items.delete(id);
+      if (item.status !== "pending" && Date.parse(item.expires_at) + EXPIRED_RETENTION_MS <= t) {
+        this.items.delete(id);
+        this.persistence?.deleteApproval(id);
+      }
     }
   }
 
@@ -135,6 +218,7 @@ export class ExtensionApprovals {
       record_updated_at,
     };
     this.items.set(item.id, item);
+    this.persistence?.saveApproval(item, created);
     return view(item);
   }
 
@@ -149,12 +233,47 @@ export class ExtensionApprovals {
     return [...this.items.values()].filter((i) => i.status === "pending").map(view);
   }
 
+  /** Expired/failed requests kept for the user to retry or dismiss (never pending ones). */
+  listExpired(): ApprovalView[] {
+    this.sweep();
+    return [...this.items.values()].filter((i) => i.status === "expired" || i.status === "failed").map(view);
+  }
+
   reject(id: string): ApprovalView | null {
     this.sweep();
     const item = this.items.get(id);
     if (!item) return null;
-    if (item.status === "pending") item.status = "rejected";
+    if (item.status === "pending") {
+      item.status = "rejected";
+      this.persistence?.saveApproval(item, this.now());
+    }
     return view(item);
+  }
+
+  /** Re-queue a previously expired/failed request. Keeps record_updated_at so stale edits still fail freshness. */
+  retry(id: string): { item: ApprovalView; retried: boolean; full?: boolean } | null {
+    this.sweep();
+    const item = this.items.get(id);
+    if (!item) return null;
+    if (item.status !== "expired" && item.status !== "failed") return { item: view(item), retried: false };
+    if (this.pendingCount() >= MAX_PENDING) return { item: view(item), retried: false, full: true };
+    item.status = "pending";
+    item.expires_at = new Date(this.now() + APPROVAL_TTL_MS).toISOString();
+    delete item.error;
+    delete item.http_status;
+    this.persistence?.saveApproval(item, this.now());
+    return { item: view(item), retried: true };
+  }
+
+  /** Dismiss an expired/failed request; pending/approved/rejected/stale items cannot be deleted this way. */
+  dismiss(id: string): { item: ApprovalView; removed: boolean } | null {
+    this.sweep();
+    const item = this.items.get(id);
+    if (!item) return null;
+    if (item.status !== "expired" && item.status !== "failed") return { item: view(item), removed: false };
+    this.items.delete(id);
+    this.persistence?.deleteApproval(id);
+    return { item: view(item), removed: true };
   }
 
   /** Runs the exact request once. Anything but a live pending item is a no-op that reports its status. */
@@ -164,25 +283,35 @@ export class ExtensionApprovals {
     if (!item) return null;
     if (item.status !== "pending") return { item: view(item), ran: false };
     item.status = "approved"; // claim first: a second approve racing this one sees a non-pending item
-    const tool = toolOf(item.path);
-    if (tool && this.store) {
-      let args: Record<string, unknown> = {};
-      try { const parsed = JSON.parse(item.body); if (isObject(parsed)) args = parsed; } catch { /* ignore */ }
-      const fresh = await checkApprovalFreshness(this.store, tool, args, item.record_updated_at);
-      if (!fresh.fresh) {
-        item.status = "stale";
-        item.error = fresh.reason;
-        return { item: view(item), ran: false };
+    this.persistence?.saveApproval(item, this.now()); // persist claim before any await so a crash cannot replay
+    try {
+      const tool = toolOf(item.path);
+      if (tool && this.store) {
+        let args: Record<string, unknown> = {};
+        try { const parsed = JSON.parse(item.body); if (isObject(parsed)) args = parsed; } catch { /* ignore */ }
+        const fresh = await checkApprovalFreshness(this.store, tool, args, item.record_updated_at);
+        if (!fresh.fresh) {
+          item.status = "stale";
+          item.error = fresh.reason;
+          this.persistence?.saveApproval(item, this.now());
+          return { item: view(item), ran: false };
+        }
       }
-    }
-    const res = await replay(item.method, item.path, item.body);
-    item.http_status = res.status;
-    if (res.status >= 400) {
+      const res = await replay(item.method, item.path, item.body);
+      item.http_status = res.status;
+      if (res.status >= 400) {
+        item.status = "failed";
+        const detail = isObject(res.body) && typeof res.body.detail === "string" ? res.body.detail : `HTTP ${res.status}`;
+        item.error = detail;
+      }
+      this.persistence?.saveApproval(item, this.now());
+      return { item: view(item), ran: true, result: res.body };
+    } catch (error) {
       item.status = "failed";
-      const detail = isObject(res.body) && typeof res.body.detail === "string" ? res.body.detail : `HTTP ${res.status}`;
-      item.error = detail;
+      item.error = error instanceof Error ? error.message : String(error);
+      this.persistence?.saveApproval(item, this.now());
+      return { item: view(item), ran: false };
     }
-    return { item: view(item), ran: true, result: res.body };
   }
 }
 

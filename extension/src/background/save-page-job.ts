@@ -2,7 +2,7 @@
 // 只在点击时注入、不常驻，不发任何额外请求：读的就是用户已经看到的页面，等同复制粘贴。
 // 任何网站都能用（飞书 / Moka / 北森 / BOSS / 小红书……），不按站点适配。
 
-import { NEEDS_PAIRING_MESSAGE } from "./ingest-pair.js";
+import { needsPairingMessage } from "./ingest-pair.js";
 
 export interface PageSnapshot {
   url: string;
@@ -163,7 +163,7 @@ export async function savePageAsJob(
   }
   const body = await resp.json();
   // 403 = 采集 Token 空或已变化（首次使用 / 换了数据目录）：给出恢复办法，而不是只说「被拒绝」。
-  if (resp.status === 403 && (body?.reason === "needs_pairing" || !ingestToken)) return { ok: false, message: "没存上：" + NEEDS_PAIRING_MESSAGE, needsPairing: true };
+  if (resp.status === 403 && (body?.reason === "needs_pairing" || !ingestToken)) return { ok: false, message: "没存上：" + needsPairingMessage(serverUrl), needsPairing: true };
   if (!resp.ok) return { ok: false, message: "没存上：" + (body.detail ?? resp.status) };
   return { ok: true, message: (body.existed ? "这个岗位之前存过，已更新：" : "已存为岗位：") + body.record.title, id: body.record.id };
 }

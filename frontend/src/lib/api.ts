@@ -14,6 +14,8 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { liteToken } from "./liteSession";
 import { parseAgentAttachment, type AgentAttachment } from "./agentAttachments";
 import type { AgentInputAnswerBody, AgentInputAnswerResult, AgentPermissionMode } from "./agentAsk";
+import type { DailyTriageReport, TriagePreviewDiff, TriageScreeningRules, TriagedJobItem } from "@offeru/core";
+import type { SyncConflictItem, SyncCorsDiagnosis } from "@offeru/sync";
 export interface AgentContextRequest {
   scope: string;
   route: string;
@@ -60,6 +62,15 @@ function buildQuery(params?: Record<string, unknown>) {
     sp.set(key, String(value));
   }
   return sp.toString();
+}
+
+function browserTimeZoneHeaders(): Record<string, string> {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return tz ? { "X-OfferU-TZ": tz } : {};
+  } catch {
+    return {};
+  }
 }
 
 export async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -1208,6 +1219,26 @@ export interface JobAcquisitionTaskList {
   latest_notification_failure: { task_id: string; error: string } | null;
 }
 
+export const triageApi = {
+  get: (dailyFocusLimit?: number) =>
+    request<DailyTriageReportView>(
+      dailyFocusLimit ? `/api/agent/triage?daily_focus_limit=${dailyFocusLimit}` : "/api/agent/triage",
+      { headers: browserTimeZoneHeaders() },
+    ),
+  preview: (payload: TriagePreviewPayload) =>
+    request<TriagePreviewView>("/api/agent/triage/preview", {
+      method: "POST",
+      body: JSON.stringify(payload),
+      headers: browserTimeZoneHeaders(),
+    }),
+  saveRules: (payload: TriageRulesPayload) =>
+    request<TriageRulesSaveResult>("/api/agent/triage/rules", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+      headers: browserTimeZoneHeaders(),
+    }),
+};
+
 export const careerOsApi = {
   backgroundTasks: (params: { conversation_id?: string; kind?: string; limit?: number } = {}) => {
     const query = buildQuery({
@@ -1235,6 +1266,19 @@ export const careerOsApi = {
   memoryLayers: () => request<LayeredMemorySummary>("/api/agent/memory/layers"),
   promoteMemory: (id: number) =>
     request<{ record: Record<string, unknown>; change_id: number | null }>(`/api/agent/memory/${id}/promote`, { method: "POST" }),
+  confirmMemory: (
+    id: number,
+    input: { title?: string; body?: string; start?: string; end?: string; mode?: string; promote_global?: boolean } = {},
+  ) =>
+    request<{ record: Record<string, unknown>; change_id: number | null }>(`/api/agent/memories/${id}/confirm-fact`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  debriefEvolve: (id: number) =>
+    request<InterviewDebriefView>(`/api/agent/interviews/${id}/debrief-evolve`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
   panels: (tag?: string, panelId?: number) => {
     const query = buildQuery({ tag, panel_id: panelId });
     return request<{ panels: EvaluatedDynamicPanel[] }>(query ? `/api/agent/panels?${query}` : "/api/agent/panels");
@@ -1329,7 +1373,7 @@ export const careerOsApi = {
       method: "POST",
     }),
   inboxFeed: () => request<InboxFeedResponse>("/api/agent/inbox/feed"),
-  syncInbox: (payload: { days?: number; limit?: number; page_size?: number; max_pages?: number; backfill?: boolean; use_model?: boolean; body_policy?: "smart" | "full" | "compact"; emails?: Array<{ id?: string; from?: string; subject: string; date?: string; text: string }> } = {}) =>
+  syncInbox: (payload: { days?: number; limit?: number; page_size?: number; max_pages?: number; backfill?: boolean; use_model?: boolean; body_policy?: "smart" | "full" | "compact"; account?: string | null; emails?: Array<{ id?: string; from?: string; subject: string; date?: string; text: string; html?: string | null; message_id?: string | null; account?: string | null }> } = {}) =>
     request<InboxSyncReportView>("/api/agent/inbox/sync", {
       method: "POST",
       body: JSON.stringify(payload),
@@ -1351,12 +1395,13 @@ export const careerOsApi = {
       method: "POST",
       body: JSON.stringify({ email_key: emailKey }),
     }),
-  triage: (dailyFocusLimit = 1) =>
-    request<DailyTriageReportView>(`/api/agent/triage?daily_focus_limit=${dailyFocusLimit}`),
-  roleIntelligence: (jobId: number) =>
+  triage: (dailyFocusLimit?: number) => triageApi.get(dailyFocusLimit),
+  triagePreview: (payload: TriagePreviewPayload) => triageApi.preview(payload),
+  saveTriageRules: (payload: TriageRulesPayload) => triageApi.saveRules(payload),
+  roleIntelligence: (jobId: number, opts?: { extra_samples?: string[] }) =>
     request<{ doc_id: number; spec: RoleIntelligenceSpecView; duration_ms: number }>(`/api/agent/jobs/${jobId}/role-intelligence`, {
       method: "POST",
-      body: JSON.stringify({}),
+      body: JSON.stringify(opts?.extra_samples?.length ? { extra_samples: opts.extra_samples } : {}),
     }),
   tailorGrounded: (jobId: number, refreshRoleIntelligence = false) =>
     request<GroundedTailoringResultView>(`/api/agent/jobs/${jobId}/tailor-grounded`, {
@@ -1371,6 +1416,17 @@ export const careerOsApi = {
       body: JSON.stringify({ markdown }),
     }),
   schedules: () => request<{ schedules: CareerScheduleView[] }>("/api/agent/schedules"),
+  catchUpSchedules: () =>
+    request<{
+      now: string;
+      executed: Array<{ schedule_id: number; title: string; action_kind: string; summary: string; change_id: number | null; next_run_at: string }>;
+      skipped: Array<{ schedule_id: number; title: string; reason: string }>;
+    }>("/api/agent/schedules/catch-up", { method: "POST", body: JSON.stringify({}) }),
+  unifiedSkills: () => request<{ skills: UnifiedSkillView[]; total: number }>("/api/agent/skills/unified"),
+  resolveSyncConflict: (uid: string, choice: "local" | "remote") =>
+    request<unknown>("/api/sync/conflicts/resolve", { method: "POST", body: JSON.stringify({ uid, choice }) }),
+  diagnoseSyncCors: (input: { endpoint?: string; bucket?: string; origin?: string; region?: string; prefix?: string; pathStyle?: boolean }) =>
+    request<SyncCorsDiagnosis>("/api/sync/diagnose-cors", { method: "POST", body: JSON.stringify(input) }),
   createSchedule: (payload: {
     id?: number;
     title?: string;
@@ -1471,6 +1527,18 @@ export const careerOsApi = {
     }),
 };
 
+export interface InterviewDebriefView {
+  review_id: number;
+  job_id: number | null;
+  expression_gaps: Array<{ topic: string; observation: string; drill: string }>;
+  evidence_gaps: Array<{ requirement: string; missing_proof: string; question_for_candidate: string }>;
+  skill_gaps: Array<{ skill: string; severity: "high" | "normal"; learning_action: string }>;
+  external_factors: string[];
+  proposed_fact_memory_ids: number[];
+  added_learning_tasks: string[];
+  executor: string;
+}
+
 export interface ProductDreamActionView {
   id: string;
   op: "MERGE" | "CORRECT" | "PROMOTE";
@@ -1543,8 +1611,17 @@ export interface ResumeDiffHunkView {
 
 export interface RoleIntelBriefCardView {
   common_ground: Array<{ skill: string; why: string }>;
-  senior_plus_one: Array<{ level: "+1" | "+2"; capability: string; phrasing: string }>;
+  senior_plus_one: Array<{ level: "+1" | "+2"; capability: string; phrasing: string; inferred_without_samples?: boolean }>;
   evidence_gaps: Array<{ requirement: string; honest_question: string }>;
+  source_mode?: "verified_ri" | "heuristic_fallback";
+  sample_count?: number;
+  valid_full_jd_count?: number;
+  confidence?: "high" | "medium" | "low";
+  senior_benchmark_mode?: "grounded" | "snippet_only" | "inferred_without_samples";
+  peer_benchmark_mode?: "grounded" | "snippet_only" | "target_jd_only";
+  doc_id?: number;
+  citations?: Array<{ sample_id: string; label: string; url?: string; quote: string; is_target_jd?: boolean }>;
+  role_delta?: Array<{ skill: string; why_differentiating: string; is_inference: boolean }>;
 }
 
 export interface ResumeDiffPreviewView {
@@ -1637,7 +1714,8 @@ export interface InfraTelemetryView {
     undoable_changes_count: number;
   };
   kv_cache: {
-    prefix_hit_rate_pct: number;
+    measured?: boolean;
+    prefix_hit_rate_pct: number | null;
     system_prefix_immutable: boolean;
     cache_aware_clears: number;
     tokens_saved: number;
@@ -1662,7 +1740,7 @@ export interface InfraTelemetryView {
     verified_skills: number;
     feedback_count: number;
     noise_rejection_pct: number;
-    best_factuality_score: number;
+    best_factuality_score: number | null;
   };
   protocols: {
     ag_ui_version: string;
@@ -1723,10 +1801,35 @@ export interface CareerScheduleView {
     last_run_at: string | null;
     next_run_at: string;
     last_summary: string | null;
+    last_run_status?: "ok" | "failed" | null;
+    last_run_error?: string | null;
+    consecutive_failures?: number;
+    retry_after?: string | null;
   };
   created_at: string;
   updated_at: string;
 }
+
+export interface UnifiedSkillView {
+  id: string;
+  source: "skill" | "user_skill";
+  doc_id: number;
+  title: string;
+  description: string;
+  body: string;
+  version: string;
+  status: "draft" | "verified" | "active" | "rolled_back" | "disabled";
+  enabled: boolean;
+  applies_to: string[];
+  match: { company: string[]; role: string[] };
+  keywords: string[];
+  when: string;
+  updated_at: string;
+  factuality_score: number | null;
+}
+
+export type SyncConflictView = SyncConflictItem;
+export type { SyncCorsDiagnosis };
 
 export interface InboxEvidenceView {
   message_id: string | null;
@@ -1821,46 +1924,88 @@ export interface InboxSyncReportView {
   summary: string;
 }
 
-export interface TriagedJobItemView {
-  job_id: number;
-  label: string;
-  company: string;
-  title: string;
-  city: string;
-  status: string;
-  triage_score: number;
-  existing_llm_score: number | null;
-  bucket: "focus_today" | "worth_eval" | "uncertain" | "low_priority";
-  confidence?: "high" | "medium" | "low";
-  matched_signals: string[];
-  risk_flags: string[];
-  has_tailored_resume: boolean;
-  expired?: boolean;
-  duplicate_of_job_id?: number | null;
-  is_official_source?: boolean;
+// 零 Token 分桶契约直接复用 @offeru/core 的形状，避免前后端各自手写一份漂移。
+export type TriagedJobItemView = TriagedJobItem;
+export type DailyTriageReportView = DailyTriageReport;
+
+export interface TriageRulesPayload {
+  screening_rules: TriageScreeningRules;
+  target_roles?: string[];
+  preferred_cities?: string[];
+  daily_focus_limit?: 1 | 2 | 3;
 }
 
-export interface DailyTriageReportView {
-  daily_focus_limit: 1 | 2 | 3;
-  total_saved_jobs: number;
-  focus_today: TriagedJobItemView[];
-  worth_eval: TriagedJobItemView[];
-  uncertain?: TriagedJobItemView[];
-  low_priority: TriagedJobItemView[];
-  estimated_token_savings_pct: number;
-  summary: string;
+export interface TriagePreviewPayload {
+  screening_rules: TriageScreeningRules;
+  target_roles?: string[];
+  preferred_cities?: string[];
+  daily_focus_limit?: 1 | 2 | 3;
+}
+
+export interface TriagePreviewView {
+  current: DailyTriageReport;
+  preview: DailyTriageReport;
+  diff: TriagePreviewDiff;
+}
+
+export interface TriageRulesSaveResult {
+  screening_rules: TriageScreeningRules;
+  triage: DailyTriageReport;
+}
+
+export interface RoleIntelligenceSampleQualityView {
+  valid_full_jd_count: number;
+  snippet_only_count: number;
+  excluded_sample_count: number;
+  peer_count: number;
+  plus1_count: number;
+  plus2_count: number;
+  web_search_used: boolean;
+  backfill_rounds: number;
+  confidence_reasons: string[];
+}
+
+export interface RoleIntelligenceSampleView {
+  sample_id: string;
+  label: string;
+  kind: "target_jd" | "local_peer_jd" | "public_full_jd" | "public_search_snippet" | "user_pasted_jd";
+  tier: "target" | "peer" | "+1" | "+2";
+  url?: string;
+  date?: string;
+  source_verified: boolean;
+  full_jd_fetched: boolean;
+  expired: boolean;
+  role_relevance_score: number;
+  excluded_reason?: string;
+  excerpt: string;
+}
+
+export interface CapabilityCitationItemView {
+  capability: string;
+  peer_frequency: string;
+  senior_frequency: string;
+  tier_signal: "common_ground" | "role_delta" | "senior_benchmark";
+  citations: Array<{ sample_id: string; label: string; url?: string; quote: string; is_target_jd?: boolean }>;
 }
 
 export interface RoleIntelligenceSpecView {
-  version: 1;
+  version: 1 | 2;
   job_id: number;
   target_role: string;
   sample_count: number;
   confidence: "high" | "medium" | "low";
+  sources?: Array<{ label: string; kind: string; url?: string; date?: string; tier?: string; full_jd_fetched?: boolean }>;
+  samples?: RoleIntelligenceSampleView[];
+  sample_quality?: RoleIntelligenceSampleQualityView;
+  capability_matrix?: CapabilityCitationItemView[];
   common_ground: Array<{ skill: string; evidence_note: string }>;
   role_delta: Array<{ skill: string; why_differentiating: string; is_inference: boolean }>;
-  senior_benchmark: Array<{ level: "+1" | "+2"; capability: string; authentic_phrasing: string }>;
+  senior_benchmark: Array<{ level: "+1" | "+2"; capability: string; authentic_phrasing: string; inferred_without_samples?: boolean }>;
   evidence_gaps: Array<{ requirement: string; priority: "high" | "normal"; mining_question: string }>;
+  senior_benchmark_mode?: "grounded" | "snippet_only" | "inferred_without_samples";
+  peer_benchmark_mode?: "grounded" | "snippet_only" | "target_jd_only";
+  generated_at?: string;
+  executor?: string;
 }
 
 export interface GroundedTailoringResultView {
@@ -2231,13 +2376,150 @@ export const boardLoginApi = {
 export type ExtensionApproval = {
   id: string; method: string; path: string; created_at: string; expires_at: string;
   status: "pending" | "approved" | "rejected" | "expired" | "stale" | "failed";
-  action_label: string; preview_lines: string[]; error?: string;
+  action_label: string; preview_lines: string[]; error?: string; http_status?: number;
 };
 
+export interface ExtensionApprovalList {
+  items: ExtensionApproval[];
+  /** 仅在请求 includeExpired 时返回：已过期或执行失败的请求，可重试执行或清除。 */
+  expired?: ExtensionApproval[];
+}
+
 export const extensionApprovalsApi = {
-  list: () => request<{ items: ExtensionApproval[] }>("/api/companion/extension-approvals"),
+  list: (options?: { includeExpired?: boolean }) => {
+    const query = buildQuery({ include_expired: options?.includeExpired ? 1 : undefined });
+    const endpoint = query
+      ? `/api/companion/extension-approvals?${query}`
+      : "/api/companion/extension-approvals";
+    return request<ExtensionApprovalList>(endpoint);
+  },
   approve: (id: string) => request<ExtensionApproval>(`/api/companion/extension-approvals/${encodeURIComponent(id)}/approve`, { method: "POST" }),
   reject: (id: string) => request<ExtensionApproval>(`/api/companion/extension-approvals/${encodeURIComponent(id)}/reject`, { method: "POST" }),
+  /** 重试执行过期 / 失败的请求；默认让后端重新排队并执行一次（execute=false 只重新排队）。 */
+  retry: (id: string, execute = true) => request<ExtensionApproval & { detail?: string; result?: unknown }>(
+    `/api/companion/extension-approvals/${encodeURIComponent(id)}/retry`,
+    { method: "POST", body: JSON.stringify({ execute }) },
+  ),
+  /** 清除一条已过期 / 失败的请求。 */
+  dismiss: (id: string) => request<{ ok: boolean; id: string; removed: boolean }>(
+    `/api/companion/extension-approvals/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+  ),
+};
+
+export type BoardPlatformView = "boss" | "zhilian" | "job51" | "liepin";
+export type BoardActivityStatusView = "greeted" | "delivered" | "viewed" | "replied" | "interview" | "rejected";
+export type BoardFollowupKind = "hr_replied" | "stale_applied" | "upcoming_interview";
+export type FollowupDraftKind = "greet" | "followup" | "interview_confirm";
+
+export interface BoardSyncStatusItem {
+  platform: BoardPlatformView;
+  board_status: BoardActivityStatusView;
+  company: string;
+  title: string;
+  url?: string;
+  job_id?: number;
+  hr_name?: string;
+  last_message?: string;
+  interview_at?: string;
+  occurred_at?: string;
+}
+
+export interface BoardActivitySyncResult {
+  ok: true;
+  total: number;
+  created: number;
+  updated: number;
+  unchanged: number;
+  pending_confirmation: number;
+  skipped: number;
+  op: string;
+  change_ids: number[];
+  items: Array<Record<string, unknown>>;
+}
+
+export interface BoardFollowupItemView {
+  id: string;
+  kind: BoardFollowupKind;
+  job_id: number;
+  company: string;
+  title: string;
+  status: string;
+  platform: BoardPlatformView | null;
+  board_status: BoardActivityStatusView | null;
+  reason: string;
+  draft_kind: FollowupDraftKind;
+  hr_name?: string;
+  last_message?: string;
+  since?: string;
+  event_id?: number;
+  due_at?: string;
+  last_sync_at?: string;
+}
+
+export interface BoardFollowupListResponse {
+  items: BoardFollowupItemView[];
+  counts: Record<BoardFollowupKind, number>;
+  generated_at: string;
+}
+
+export interface FollowupDraftView {
+  kind: FollowupDraftKind;
+  job_id: number;
+  platform: BoardPlatformView | null;
+  company: string;
+  title: string;
+  hr_name: string | null;
+  subject: string;
+  body: string;
+  copy_only: true;
+  auto_send: false;
+  grounded_fields: string[];
+}
+
+/** 国内 4 站站内进度与跟进：只读同步、只生成复制话术（OfferU 不自动发消息）。 */
+export const boardFollowupApi = {
+  list: () => request<BoardFollowupListResponse>("/api/boards/followups"),
+  draft: (jobId: number, kind: FollowupDraftKind) =>
+    request<FollowupDraftView>("/api/boards/followups/draft", {
+      method: "POST",
+      body: JSON.stringify({ job_id: jobId, kind }),
+    }),
+  syncStatus: (items: BoardSyncStatusItem[]) =>
+    request<BoardActivitySyncResult>("/api/boards/sync-status", {
+      method: "POST",
+      body: JSON.stringify({ items }),
+    }),
+};
+
+export interface SubmissionReceiptPayload {
+  job_id: number;
+  applied_resume_id?: number | null;
+  source_url: string;
+  company?: string;
+  role?: string;
+  application_id?: string;
+  occurred_at?: number;
+  idempotency_key: string;
+}
+
+export interface SubmissionReceiptResult {
+  ok: boolean;
+  status: "processed" | "already-processed";
+  job_id: number;
+  job_status: string;
+  applied_resume_id: number | null;
+  change_id: number | null;
+  idempotency_key: string;
+}
+
+/** 插件提交回执：网页版（local-web）由页面内的本地后端处理，本机版由伴侣处理。 */
+export const submissionReceiptApi = {
+  submit: (payload: SubmissionReceiptPayload) =>
+    request<SubmissionReceiptResult>("/api/companion/submit/receipt", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };
 
 /** Config connection probe (replaces raw fetch in settings page; carries bridgeHeaders + showcase guard). */
@@ -2248,3 +2530,168 @@ export function testLlmConfig() {
 }
 
 /** 100-Agent Canvas batch orchestration endpoints (replaces raw fetch in canvas page). */
+
+// ---- Multi-source acquisition config & batch launcher ----
+
+export interface AcquisitionConfigSource {
+  id: string;
+  label: string;
+  enabled: boolean;
+  default_enabled: boolean;
+  requires_login: boolean;
+  ready: boolean;
+  note: string;
+  verification_status?: string;
+  badges: string[];
+  consent_required: boolean;
+  consent_agreed: boolean;
+  manual_resume_required: boolean;
+  locked_until?: string | null;
+  daily_ops: number;
+  daily_day?: string;
+  daily_limit: number;
+}
+
+export interface AcquisitionPreferences {
+  preferred_industries: string[];
+  expand_cross_industry: boolean;
+}
+
+export interface AcquisitionIndustry {
+  id: string;
+  label: string;
+}
+
+export interface AcquisitionConfigTenant {
+  source_id: string;
+  key: string;
+  name: string;
+  industry?: string | null;
+  custom: boolean;
+  enabled: boolean;
+  last_verified_at?: string | null;
+  slug?: string;
+  org?: string;
+  siteId?: string;
+  site?: string;
+  host?: string;
+  region?: string;
+}
+
+export interface AcquisitionConfig {
+  sources: AcquisitionConfigSource[];
+  preferences: AcquisitionPreferences;
+  industries: AcquisitionIndustry[];
+  tenants: AcquisitionConfigTenant[];
+  consent: { agreed: boolean };
+}
+
+export interface ParsedPortalUrl {
+  source_id: string;
+  key: string;
+  name: string;
+  tenant: Record<string, unknown>;
+}
+
+export interface AcquisitionTenantPatch {
+  enabled?: boolean;
+  name?: string;
+}
+
+export interface AcquisitionLaunchPayload {
+  source_ids: string[];
+  keywords: string[];
+  query: string;
+  location: string;
+  max_results: number;
+  hire_type: "intern" | "campus" | "experienced" | "any";
+  include_login_sources: boolean;
+  include_boss: boolean;
+}
+
+export interface EnqueueBackgroundTaskBody {
+  kind: string;
+  title: string;
+  trigger?: "schedule" | "event" | "manual";
+  dedup_key?: string;
+  payload?: Record<string, unknown>;
+  requires_approval?: boolean;
+}
+
+export interface EnqueueBackgroundTaskResult {
+  task?: BackgroundTaskView;
+  deduplicated?: boolean;
+}
+
+export const acquisitionApi = {
+  config: () => request<AcquisitionConfig>("/api/acquisition/config"),
+  setSource: (id: string, enabled: boolean) =>
+    request<{ ok?: boolean; source?: AcquisitionConfigSource }>(`/api/acquisition/sources/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ enabled }),
+    }),
+  setPreferences: (preferences: AcquisitionPreferences) =>
+    request<{ preferences: AcquisitionPreferences }>("/api/acquisition/preferences", {
+      method: "PUT",
+      body: JSON.stringify({
+        preferred_industries: preferences.preferred_industries,
+        expand_cross_industry: preferences.expand_cross_industry,
+      }),
+    }),
+  parseUrl: (url: string) =>
+    request<{ parsed: ParsedPortalUrl }>("/api/acquisition/tenants/parse-url", {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    }),
+  addTenant: (body: Record<string, unknown>) =>
+    request<{ tenant: AcquisitionConfigTenant }>("/api/acquisition/tenants", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  patchTenant: (sourceId: string, key: string, patch: AcquisitionTenantPatch) =>
+    request<{ tenant: AcquisitionConfigTenant }>(
+      `/api/acquisition/tenants/${encodeURIComponent(sourceId)}/${encodeURIComponent(key)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    ),
+  removeTenant: (sourceId: string, key: string) =>
+    request<{ ok: true }>(
+      `/api/acquisition/tenants/${encodeURIComponent(sourceId)}/${encodeURIComponent(key)}`,
+      { method: "DELETE" },
+    ),
+  resumeBoard: (id: string) =>
+    request<{ ok: true; source?: AcquisitionConfigSource }>(
+      `/api/acquisition/boards/${encodeURIComponent(id)}/resume`,
+      { method: "POST" },
+    ),
+  enqueueBackgroundTask: (body: EnqueueBackgroundTaskBody) =>
+    request<EnqueueBackgroundTaskResult>("/api/agent/background/tasks", {
+      method: "POST",
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15000),
+    }),
+  enqueueAcquisition: (input: Partial<AcquisitionLaunchPayload> & { title?: string; dedup_key?: string }) => {
+    const keywords = (input.keywords ?? []).map((keyword) => keyword.trim()).filter(Boolean);
+    const query = (input.query ?? keywords.join("、")).trim();
+    return acquisitionApi.enqueueBackgroundTask({
+      kind: "job_acquisition",
+      title: input.title ?? `采集岗位：${query || "关键词"}`,
+      trigger: "manual",
+      dedup_key: input.dedup_key ?? `job_acquisition:manual:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}`,
+      payload: {
+        source_ids: input.source_ids ?? [],
+        keywords,
+        query,
+        location: input.location ?? "",
+        max_results: input.max_results ?? 30,
+        hire_type: input.hire_type ?? "any",
+        include_login_sources: Boolean(input.include_login_sources),
+        include_boss: Boolean(input.include_boss),
+      },
+    });
+  },
+  wakeScheduler: () =>
+    request<{ processed?: unknown[]; enqueued?: unknown[]; skipped_reason?: string }>("/api/agent/background/tick", {
+      method: "POST",
+      body: JSON.stringify({ force: false }),
+    }),
+};

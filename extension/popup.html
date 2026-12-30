@@ -5,10 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>OfferU 浏览器助手</title>
 
-
-
-    <script type="module" crossorigin src="chunks/popup-BZ_oP_hY.js"></script>
-    <link rel="stylesheet" crossorigin href="assets/popup-BbkgWQqy.css">
+    <script type="module" crossorigin src="chunks/popup-Cy2JQPst.js"></script>
+    <link rel="stylesheet" crossorigin href="assets/popup-CPoADtwh.css">
   </head>
   <body>
     <div class="popup-shell">
@@ -40,6 +38,7 @@
         <section class="tab-panel active" id="panel-cart" data-panel="cart">
           <div class="panel-head">
             <div class="panel-title">当前招聘页</div>
+            <div class="cart-conn-pill" id="writeTargetBadge" data-testid="write-target-badge" title="写入目标">写入目标检测中…</div>
             <div class="cart-conn-pill" id="cartConnPill">
               <span class="service-dot" id="cartConnDot"></span>
               <span id="cartConnText">检测连接中</span>
@@ -130,6 +129,10 @@
             </div>
             <input type="url" id="serverUrl" placeholder="http://127.0.0.1:8766" spellcheck="false">
             <p class="help-text">网页入口固定为 http://127.0.0.1:7410；8080 仅可能是模型服务端点，请勿在浏览器打开。</p>
+            <div class="settings-row">
+              <span class="settings-label">本机采集 Token（写入岗位时需要）</span>
+            </div>
+            <input type="password" id="ingestToken" placeholder="打开本机 OfferU 页面会自动配对；也可从 http://127.0.0.1:8766/api/pairing 复制 ingest_token" spellcheck="false" autocomplete="off">
             <div class="inline-actions">
               <button class="mini-tag" id="saveSettingsBtn" type="button">保存</button>
               <button class="mini-tag" id="checkServerBtn" type="button">检查连接</button>

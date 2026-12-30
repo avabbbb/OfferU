@@ -51,11 +51,27 @@ describe("定时任务按 next_run_at 自动触发", () => {
     expect(result.processed.some((task) => task.kind === "career_schedule" && task.status === "completed")).toBe(true);
     expect(await runCount()).toBe(1);
   });
-  it("停用的定时任务不跑；用户暂停后台（L0）时也不跑", async () => {
+  it("L0 runs overdue 0-LLM schedules, still blocks custom_prompt; disabled schedules never run", async () => {
     const paused = setup({ ...defaultAutonomyPolicy(), level: "L0" });
     await dueSchedule(paused.store);
     await paused.tick();
-    expect(await paused.runCount()).toBe(0);
+    expect(await paused.runCount()).toBe(1);
+    const [ran] = await listCareerSchedules(paused.store);
+    expect(ran.spec).toMatchObject({ last_run_status: "ok", last_run_error: null, consecutive_failures: 0, retry_after: null });
+    expect(ran.spec.last_run_at).not.toBeNull();
+
+    // custom_prompt needs the model → still blocked at L0.
+    const past = nowIso(new Date(Date.now() - 3 * 3600_000));
+    const custom = await upsertCareerSchedule(paused.store, {
+      instruction: "根据我的档案写一段个性求职建议",
+      cadence: "interval_hours",
+      interval_hours: 1,
+      action_kind: "custom_prompt",
+    }, { actor: "你", now: past, today: todayIso() });
+    await paused.tick();
+    const customAfter = (await listCareerSchedules(paused.store)).find((item) => item.id === custom.schedule.id)!;
+    expect(customAfter.spec.run_count).toBe(0);
+
     const { store, tick, runCount } = setup();
     const schedule = await dueSchedule(store);
     await upsertCareerSchedule(store, { id: schedule.id, instruction: schedule.spec.instruction, cadence: "interval_hours", interval_hours: 1, enabled: false }, { actor: "你", now: nowIso(new Date(Date.now() - 3 * 3600_000)), today: todayIso() });

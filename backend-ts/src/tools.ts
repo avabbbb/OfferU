@@ -29,6 +29,8 @@ export type ToolRuntime = {
   llm?: () => LlmClient | null;
   search?: () => SearchClient | null;
   fetch?: HttpFetch;
+  /** Companion-only headless SPA renderer fallback for thin JS-heavy public pages. */
+  spaRender?: ToolDeps["spaRender"];
   jobAcquisition?: JobAcquisitionToolDeps | null;
   companion?: {
     handlers: Record<string, ToolHandler>;
@@ -75,6 +77,7 @@ export function toolDeps(
     llm: runtime.llm?.() ?? null,
     search: runtime.search?.() ?? null,
     fetch: runtime.fetch,
+    spaRender: runtime.spaRender ?? null,
     jobAcquisition: runtime.jobAcquisition ?? null,
     conversationId,
     runId,

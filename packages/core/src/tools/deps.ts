@@ -5,7 +5,7 @@ import type { LlmClient } from "../llm";
 import type { MailClient } from "../mail/account";
 import type { FileSource, FileStore } from "../resume/render";
 import type { CoreContext, CoreStore } from "../types";
-import type { HttpFetch, SearchClient } from "./net";
+import type { HttpFetch, SearchClient, SpaRenderer } from "./net";
 
 export interface JobAcquisitionToolDeps {
   sources(): AcquisitionSource[];
@@ -31,6 +31,8 @@ export type ToolDeps = {
   ctx: CoreContext;
   llm?: LlmClient | null;
   fetch?: HttpFetch;
+  /** Companion-only headless SPA renderer fallback for JS-heavy public pages; absent on web / Worker. */
+  spaRender?: SpaRenderer | null;
   search?: SearchClient | null;
   /** Caller disconnected / cancelled: long tools (evaluate) stop between jobs. */
   signal?: AbortSignal;
@@ -58,6 +60,12 @@ export type ToolDeps = {
   /** Current conversation/run for tools that enqueue conversation-bound work. */
   conversationId?: string;
   runId?: string;
+  /**
+   * Internal host flag (never in any tool schema / HTTP / CLI / MCP input): the Agent host sets
+   * this for full-permission runs and user-approved high-risk cards so save may overwrite the
+   * original master resume. Raw callers leave it unset and get 403 from operations.
+   */
+  allowMasterResumeOverwrite?: boolean;
   /** Companion-only job acquisition adapter; absent = unsupported on web / Worker. */
   jobAcquisition?: JobAcquisitionToolDeps | null;
 };

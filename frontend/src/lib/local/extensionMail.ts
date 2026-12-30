@@ -6,9 +6,9 @@
 
 import { useEffect, useState } from "react";
 
-export type WebmailId = "gmail" | "qq" | "163";
+export type WebmailId = "gmail" | "qq" | "163" | "outlook";
 
-export const WEBMAIL_LABEL: Record<WebmailId, string> = { gmail: "Gmail", qq: "QQ 邮箱", "163": "网易 163 邮箱" };
+export const WEBMAIL_LABEL: Record<WebmailId, string> = { gmail: "Gmail", qq: "QQ 邮箱", "163": "网易 163 邮箱", outlook: "Outlook" };
 export const WEBMAIL_OPTIONS = (Object.keys(WEBMAIL_LABEL) as WebmailId[]).map((id) => ({ value: id, label: WEBMAIL_LABEL[id] }));
 
 export const MAIL_PROTOCOL = 1;
@@ -16,6 +16,9 @@ const PAGE_SOURCE = "offeru-page";
 const EXT_SOURCE = "offeru-ext";
 const HELLO_TIMEOUT_MS = 1500;
 const REQUEST_TIMEOUT_MS = 8000;
+const HANDOFF_TIMEOUT_MS = 1500;
+/** useExtensionMail 的兜底时限：无插件或旧插件不回应时，必须在 1.6s 内落到「没检测到插件」，不能一直检测中。 */
+export const EXTENSION_MAIL_DETECT_TIMEOUT_MS = 1500;
 /** 和插件的上限一致（storage.session 10 MB，base64 再膨胀 4/3）。 */
 export const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 
@@ -119,15 +122,27 @@ export interface ExtensionMailWindow {
   postMessage(message: unknown, targetOrigin: string): void;
 }
 
+export interface ApplyHandoff {
+  job_id: number;
+  company: string;
+  title: string;
+  url: string;
+  resume_id: number | null;
+  resume_title: string | null;
+  resume_pdf_url: string | null;
+}
+
 export interface ExtensionMail {
   /** 握手（每次都问，便于拿到最新的默认邮箱）；没有插件或插件太旧回 null。 */
   detect(): Promise<ExtensionMailCapabilities | null>;
   setProvider(provider: WebmailId): Promise<WebmailId>;
   /** 让插件打开邮箱写信页并填好；返回后草稿还没发，由用户在邮箱里点发送。 */
   compose(request: ComposeRequest): Promise<void>;
+  /** 把「去官网投递」的岗位与绑定简历交给插件，由插件记录投递上下文并打开官网。没插件/插件不回时返回 false。 */
+  handoffApply(handoff: ApplyHandoff): Promise<boolean>;
   /** 取走用户「交给 OfferU」的邮件。 */
   takeInbox(): Promise<HandoffMessage[]>;
-  /** 两阶段只读扫描当前已打开的 Gmail / QQ / 163 邮箱收件箱（求职相关邮件自动取完整正文与链接）。 */
+  /** 两阶段只读扫描当前已打开的 Gmail / QQ / 163 / Outlook 邮箱收件箱；默认只读列表摘要（fetchFullBody 仅在显式 true 时读正文）。 */
   scanInbox(options?: { limit?: number; openIfNone?: boolean; openProvider?: WebmailId; fetchFullBody?: boolean; skipMessageIds?: string[] }): Promise<ScanInboxResult>;
   /** 取走插件在无本地伴侣时直送线上网页版的岗位快照队列。 */
   takeJobInbox(): Promise<QueuedWebJob[]>;
@@ -167,7 +182,7 @@ function capable(value: unknown): ExtensionMailCapabilities | null {
   };
 }
 
-export function createExtensionMail(win: ExtensionMailWindow, options: { helloTimeoutMs?: number; requestTimeoutMs?: number } = {}): ExtensionMail {
+export function createExtensionMail(win: ExtensionMailWindow, options: { helloTimeoutMs?: number; requestTimeoutMs?: number; handoffTimeoutMs?: number } = {}): ExtensionMail {
   const origin = win.location.origin;
   const listeners = new Set<() => void>();
   const jobListeners = new Set<() => void>();
@@ -220,6 +235,15 @@ export function createExtensionMail(win: ExtensionMailWindow, options: { helloTi
       const data = await ask("mail-compose", "mail-compose-ack", { compose: request }, requestTimeout);
       if (!data?.ok) fail(data, "插件没有回应，确认插件已启用后刷新页面");
     },
+    async handoffApply(handoff) {
+      const data = await ask(
+        "apply-handoff",
+        "apply-handoff-ack",
+        { handoff },
+        options.handoffTimeoutMs ?? HANDOFF_TIMEOUT_MS,
+      );
+      return Boolean(data?.ok);
+    },
     async takeInbox() {
       const data = await ask("mail-inbox-take", "mail-inbox-ack", {}, requestTimeout);
       return data?.ok && Array.isArray(data.messages) ? (data.messages as HandoffMessage[]) : [];
@@ -231,7 +255,8 @@ export function createExtensionMail(win: ExtensionMailWindow, options: { helloTi
         {
           limit: opts.limit ?? 25,
           open_if_none: Boolean(opts.openIfNone),
-          fetch_full_body: opts.fetchFullBody !== false,
+          // Strict opt-in: only an explicit fetchFullBody === true reads message bodies (default: list snippets only).
+          fetch_full_body: opts.fetchFullBody === true,
           ...(opts.openProvider ? { open_provider: opts.openProvider } : {}),
           ...(opts.skipMessageIds?.length ? { skip_message_ids: opts.skipMessageIds } : {}),
         },
@@ -281,27 +306,57 @@ export function getExtensionMail(): ExtensionMail | null {
 
 export type ExtensionMailState = { status: "checking" } | { status: "missing" } | { status: "ready"; caps: ExtensionMailCapabilities };
 
-/** React：插件在不在、默认邮箱是哪个。插件晚于页面装好（mail-ready）时会自动重查。 */
-export function useExtensionMail(enabled = true): [ExtensionMailState, (provider: WebmailId) => Promise<void>] {
+/**
+ * React：插件在不在、默认邮箱是哪个。插件晚于页面装好（mail-ready）时会自动重查；
+ * 无插件 / 插件不回应时最迟 1.5s 落到 missing，第三项 recheck() 可手动重新检测。
+ */
+export function useExtensionMail(enabled = true): [ExtensionMailState, (provider: WebmailId) => Promise<void>, () => void] {
   const [state, setState] = useState<ExtensionMailState>({ status: enabled ? "checking" : "missing" });
+  const [nonce, setNonce] = useState(0);
   useEffect(() => {
     const ext = enabled ? getExtensionMail() : null;
     if (!ext) { setState({ status: "missing" }); return undefined; }
     let cancelled = false;
-    const check = () => void ext.detect().then((caps) => {
-      if (!cancelled) setState(caps ? { status: "ready", caps } : { status: "missing" });
-    });
+    let resolved = false;
+    setState({ status: "checking" });
+    const timer = setTimeout(() => {
+      if (!cancelled && !resolved) setState({ status: "missing" });
+    }, EXTENSION_MAIL_DETECT_TIMEOUT_MS);
+    const check = () => {
+      let pending: Promise<ExtensionMailCapabilities | null>;
+      try {
+        pending = ext.detect();
+      } catch {
+        resolved = true;
+        if (!cancelled) setState({ status: "missing" });
+        return;
+      }
+      void pending.then((caps) => {
+        if (cancelled) return;
+        resolved = true;
+        setState(caps ? { status: "ready", caps } : { status: "missing" });
+      }).catch(() => {
+        if (cancelled) return;
+        resolved = true;
+        setState({ status: "missing" });
+      });
+    };
     check();
     const off = ext.onIncoming(check);
-    return () => { cancelled = true; off(); };
-  }, [enabled]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      off();
+    };
+  }, [enabled, nonce]);
   const choose = async (provider: WebmailId) => {
     const ext = getExtensionMail();
     if (!ext) return;
     await ext.setProvider(provider);
     setState((current) => (current.status === "ready" ? { status: "ready", caps: { ...current.caps, provider } } : current));
   };
-  return [state, choose];
+  const recheck = () => setNonce((value) => value + 1);
+  return [state, choose, recheck];
 }
 
 /** 本地文件（用户选的简历 PDF）转成插件能带过去的附件。 */
@@ -325,4 +380,41 @@ export function handoffPrompt(message: HandoffMessage): string {
   if (message.links.length) lines.push("链接：", ...message.links.map((link) => `- ${link}`));
   lines.push("", "正文：", message.text);
   return lines.join("\n");
+}
+
+/**
+ * 线上网页版（local-web）里，插件无法直接读写页面内的 IndexedDB 后端：
+ * 插件把运行时消息经内容脚本转发到页面（source "offeru-ext"），页面用本地后端处理后回 ack（source "offeru-page"）。
+ * 兼容运行时 uppercase 常量与短横线消息名两种写法；ack 同时回两种命名，方便内容脚本按自身约定匹配。
+ *   OFFERU_SMARTFILL_PROFILE_READ { id, resume_id? } -> { ok, profile }
+ *   OFFERU_SUBMIT_RECEIPT { id, receipt } -> { ok, result, ...result }
+ *   OFFERU_BOARD_ACTIVITY_SYNC { id, items } -> { ok, result, ...result }
+ */
+export type LocalWebBridgeKind = "smartfill_profile" | "submit_receipt" | "board_activity_sync";
+
+export function localWebBridgeKind(type: unknown): LocalWebBridgeKind | null {
+  switch (String(type ?? "").trim()) {
+    case "OFFERU_SMARTFILL_PROFILE_READ":
+    case "smartfill-profile-read":
+    case "smartfill-profile-request":
+      return "smartfill_profile";
+    case "OFFERU_SUBMIT_RECEIPT":
+    case "submit-receipt":
+      return "submit_receipt";
+    case "OFFERU_BOARD_ACTIVITY_SYNC":
+    case "board-activity-sync":
+      return "board_activity_sync";
+    default:
+      return null;
+  }
+}
+
+const BRIDGE_ACK_NAMES: Record<LocalWebBridgeKind, [string, string]> = {
+  smartfill_profile: ["OFFERU_SMARTFILL_PROFILE_READ_ACK", "smartfill-profile-read-ack"],
+  submit_receipt: ["OFFERU_SUBMIT_RECEIPT_ACK", "submit-receipt-ack"],
+  board_activity_sync: ["OFFERU_BOARD_ACTIVITY_SYNC_ACK", "board-activity-sync-ack"],
+};
+
+export function localWebBridgeAckTypes(kind: LocalWebBridgeKind): [string, string] {
+  return BRIDGE_ACK_NAMES[kind];
 }

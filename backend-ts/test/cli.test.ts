@@ -291,8 +291,16 @@ describe("CLI", () => {
     expect(restored.code).toBe(0);
     expect(JSON.parse(restored.out)).toMatchObject({ secrets: "restored", restored: { attachments: 1 } });
     const mail = join(target, "offeru-mail.json");
-    expect(JSON.parse(readFileSync(mail, "utf8"))).toMatchObject({ address: "lin@qq.com", password: MAIL_CODE });
-    if (process.platform !== "win32") expect(statSync(mail).mode & 0o777).toBe(0o600);
+    const restoredMail = JSON.parse(readFileSync(mail, "utf8")) as Record<string, unknown>;
+    expect(restoredMail).toMatchObject({ address: "lin@qq.com" });
+    if (process.platform === "win32") {
+      // Windows companion stores the auth code DPAPI-encrypted (never plaintext).
+      expect(restoredMail.password).toBeUndefined();
+      expect(restoredMail.password_enc).toMatchObject({ scheme: "win-dpapi-v1", value: expect.any(String) });
+    } else {
+      expect(restoredMail).toMatchObject({ password: MAIL_CODE });
+      expect(statSync(mail).mode & 0o777).toBe(0o600);
+    }
     expect(JSON.parse(readFileSync(join(target, "offeru-ts-config.json"), "utf8")).llm_api_configs[0].api_key).toBe(MODEL_KEY);
     expect(readFileSync(join(target, "files", "photo1.png"))).toEqual(Buffer.from([1, 2, 3]));
   }, 60_000);

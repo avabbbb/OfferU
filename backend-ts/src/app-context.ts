@@ -10,9 +10,12 @@ import {
   nowIso,
   todayIso,
   type AgentRunStore,
+  type AcquisitionSourceId,
   type BackgroundTask,
   type BackgroundTaskLedger,
   type BackupFiles,
+  type BoardActivityItem,
+  type BoardSyncResult,
   type ConfigStore,
   type ConsentStore,
   type CoreContext,
@@ -32,12 +35,16 @@ import {
   type PageRenderer,
   type ReasoningEngine,
   type SearchClient,
+  type SpaRenderer,
   type StoredConfig,
   type TaskNotifier,
   type ToolDeps,
 } from "@offeru/core";
 
+import type { SyncConflictItem } from "@offeru/sync";
+
 import type { ToolRuntime } from "./tools";
+import type { ExtensionStorePort } from "./extension-gate";
 
 /** Shared, runtime-agnostic login-window contract (no companion imports). */
 export type BoardLoginSource = "boss" | "zhilian" | "job51" | "liepin";
@@ -53,6 +60,100 @@ export type BoardLoginSession = {
   cancel(): Promise<BoardLoginView>;
   logout(): Promise<BoardLoginView>;
 };
+
+/** One row of GET /api/acquisition/config (pinned contract shared with Part B-5). */
+export type AcquisitionSourceConfigView = {
+  id: AcquisitionSourceId;
+  label: string;
+  enabled: boolean;
+  default_enabled: boolean;
+  requires_login: boolean;
+  ready: boolean;
+  note: string;
+  verification_status?: string;
+  badges: string[];
+  consent_required: boolean;
+  consent_agreed: boolean;
+  manual_resume_required: boolean;
+  locked_until: string | null;
+  daily_ops: number;
+  daily_day: string;
+  daily_limit: number;
+};
+
+export type AcquisitionPreferencesView = {
+  preferred_industries: string[];
+  expand_cross_industry: boolean;
+};
+
+export type AcquisitionTenantView = {
+  source_id: AcquisitionSourceId;
+  key: string;
+  name: string;
+  industry?: string;
+  custom: boolean;
+  enabled: boolean;
+  last_verified_at: string | null;
+  slug?: string;
+  org?: string;
+  siteId?: string;
+  site?: string;
+  host?: string;
+  region?: string;
+};
+
+export type ParsedAcquisitionTenant = {
+  source_id: AcquisitionSourceId;
+  key: string;
+  name?: string;
+  tenant: Record<string, unknown>;
+};
+
+export type AcquisitionConfigView = {
+  sources: AcquisitionSourceConfigView[];
+  preferences: AcquisitionPreferencesView;
+  industries: Array<{ id: string; label: string }>;
+  tenants: AcquisitionTenantView[];
+  consent: { agreed: boolean };
+};
+
+/** Companion-only /api/acquisition/* service (SQLite-backed in routes/companion/acquisition/config-store.ts). */
+export interface AcquisitionConfigService {
+  view(): Promise<AcquisitionConfigView>;
+  setSourceEnabled(id: AcquisitionSourceId, enabled: boolean): Promise<AcquisitionSourceConfigView>;
+  setPreferences(preferences: AcquisitionPreferencesView): Promise<AcquisitionPreferencesView>;
+  parseUrl(url: string): ParsedAcquisitionTenant | null;
+  addTenant(input: Record<string, unknown>): Promise<AcquisitionTenantView>;
+  updateTenant(source_id: AcquisitionSourceId, key: string, patch: Record<string, unknown>): Promise<AcquisitionTenantView>;
+  deleteTenant(source_id: AcquisitionSourceId, key: string): Promise<void>;
+  resumeBoard(id: BoardLoginSource): Promise<{ ok: true; source: AcquisitionSourceConfigView }>;
+  /** Live effective switch (env override > persisted toggle > source default). */
+  isSourceEnabled?(id: AcquisitionSourceId): boolean;
+}
+
+/** Runtime-agnostic result of the companion's consent-gated read-only BOSS activity pull. */
+export type BoardActivitySyncActionKind = "login_required" | "verification_required" | "risk_locked";
+export interface BoardActivitySyncActionResult {
+  source: "boss";
+  kind: BoardActivitySyncActionKind;
+  message: string;
+  login_url?: string;
+  locked_until?: string;
+  cooldown_minutes?: number;
+}
+export interface BoardActivitySyncResult {
+  ok: boolean;
+  source: "boss";
+  status: "completed" | "waiting_user_action";
+  items: BoardActivityItem[];
+  synced?: BoardSyncResult;
+  action_required?: BoardActivitySyncActionResult;
+  message: string;
+}
+/** Implemented by the Node companion (routes/companion/board-followup.ts); web/Worker return 501. */
+export interface BoardActivitySyncService {
+  sync(): Promise<BoardActivitySyncResult>;
+}
 
 /** What the companion implements (routes/companion/agent-board.ts). */
 export interface AgentBoardService {
@@ -158,6 +259,8 @@ export type SyncStatusView = {
   pending: number | null;
   last_result: unknown;
   last_error: { code: string; message: string; at: string } | null;
+  /** Field-level conflicts awaiting explicit user resolution (optional for Wave-2 backward compatibility). */
+  unresolved_conflicts?: SyncConflictItem[];
 };
 
 /** The stored sync settings, secrets included: only 「导出全部数据」 reads them (into the sealed secrets file). */
@@ -181,6 +284,16 @@ export interface SyncController {
   exportSettings?(): Promise<SyncSettings | null>;
   /** Restore from an export as-is (no bucket check: the import may run offline). The next sync checks the passphrase. */
   importSettings?(settings: Record<string, unknown>): Promise<void>;
+  /** Resolve one persisted field-level conflict by adopting local or remote. */
+  resolveConflict?(uid: string, choice: "local" | "remote"): Promise<unknown>;
+  /** Real OPTIONS preflight CORS diagnosis + copyable R2/AWS templates. */
+  diagnoseCors?(input: Record<string, unknown>): Promise<unknown>;
+  /** Companion auto-sync: debounced notification after committed local mutations. */
+  notifyRecordChange?(): void;
+  /** True while a sync run is in flight (loop prevention for auto-sync hooks). */
+  isSyncing?(): boolean;
+  /** Clear pending debounce timers on server shutdown. */
+  stop?(): void;
 }
 
 export interface SuperAgentHealth {
@@ -199,11 +312,14 @@ export interface SuperAgentDescriptor {
   executable: string | null;
   available: boolean;
   headless_supported: boolean;
+  auth_status?: "ready" | "unauthenticated" | "unknown";
   health?: SuperAgentHealth;
 }
 
 export interface SuperAgentService {
   listExecutors(): SuperAgentDescriptor[];
+  /** Optional cached async auth-liveness probe (G13). Absent = only listExecutors is used. */
+  probeExecutors?(): Promise<SuperAgentDescriptor[]>;
   engine(preferredId?: string): ReasoningEngine | null;
 }
 
@@ -253,8 +369,12 @@ export interface AppDeps {
   jobAcquisitionFetcher?: JobAcquisitionFetcher | null;
   /** Companion-only tool adapter for job acquisition (sources/enqueue/status). */
   jobAcquisition?: JobAcquisitionToolDeps | null;
+  /** Companion-only persisted acquisition config (/api/acquisition/*). Absent = 501. */
+  acquisitionConfig?: AcquisitionConfigService | null;
   /** Outbound fetch for fetch_page / add_job (global fetch on Node and Workers). */
   fetch?: HttpFetch;
+  /** Companion only: headless SPA renderer fallback for thin JS-heavy public pages; absent elsewhere. */
+  spaRender?: SpaRenderer | null;
   /** Node companion only: local-file tools (read_file, find_files). */
   companion?: ToolRuntime["companion"];
   /** Uploads (<data>/files on the companion); absent on the stateless Worker. */
@@ -307,6 +427,10 @@ export interface AppDeps {
   autonomyScheduler?: AutonomySchedulerController | null;
   /** Companion only: durable terminal-notification engine for background tasks. */
   taskNotifier?: TaskNotifier | null;
+  /** Companion only: SQLite persistence for extension approvals, SmartFill cache, feedback, and submission receipts. */
+  extensionStore?: ExtensionStorePort | null;
+  /** Companion only: consent/risk-gated read-only BOSS in-site activity pull; absent = 501. */
+  boardActivitySync?: BoardActivitySyncService | null;
 }
 
 export type AppEnv = { Variables: { deps: AppDeps; actor: string; actorExplicit: boolean } };

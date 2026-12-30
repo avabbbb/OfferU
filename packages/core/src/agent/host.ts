@@ -14,7 +14,7 @@ import { classifyLlmError } from "../llm-error-kind";
 import { runAgentLoop, type CompactionRequest, type LoopEvent } from "./loop";
 import type { AgentTool, AgentToolResult } from "./tools";
 import { buildApprovalPreview, checkApprovalFreshness, classifyHighRisk, needsApproval } from "./approval";
-import { isConfirmableFactMemory } from "./role-intelligence";
+import { isConfirmableFactMemory } from "./memory-layer";
 import { reconcileApprovalExecEntries, reconcileToolBatch } from "./reconcile";
 import { delegateTool } from "./subagent";
 import { compactionPolicyFor, estimateMessages, type CompactionPolicy } from "./compaction";
@@ -27,6 +27,7 @@ import {
   applyPermissionMode,
   DEFAULT_PERMISSION_MODE,
   isPermissionMode,
+  isReadOnlyCall,
   resolveRunPermissionMode,
   sandboxFromPermissionMode,
   type PermissionMode,
@@ -342,13 +343,14 @@ export function promptWithContext(goal: string, contextMessages: Array<{ role: s
  * 每轮结束时的上下文用量（前端用量环读它）。窗口和压缩线用这次 Run 真实的（按模型 / 设置算出的）窗口，
  * 不是固定 256K；没有服务端 usage 时按和压缩同一口径估算：系统提示词 + 工具说明 + 消息（中文按 0.7 token / 字）。
  */
-function contextUsage(event: Extract<LoopEvent, { type: "turn_end" }>, contextWindow = CONTEXT_WINDOW_TOKENS): Json {
+function contextUsage(event: Extract<LoopEvent, { type: "turn_end" }>, contextWindow = CONTEXT_WINDOW_TOKENS): Json | null {
   const window = event.windowTokens ?? contextWindow;
   const compactAt = event.compactAt ?? window - compactionPolicyFor(window).reserveTokens;
   const usage = event.usage;
-  if (usage && usage.input_tokens > 0 && !usage.estimated) {
+  if (usage && (usage.input_tokens > 0 || usage.output_tokens > 0) && !usage.estimated) {
     return { used: usage.input_tokens + usage.output_tokens, window, compact_at: compactAt, estimated: false };
   }
+  if (event.failed) return null;
   const used = Math.max(1, (event.fixedTokens ?? 0) + estimateMessages(event.messages));
   return { used, window, compact_at: compactAt, estimated: true };
 }
@@ -538,7 +540,7 @@ const REQUEST_USER_INPUT_DESCRIPTION = "向用户提出一个结构化问题（A
   + "互斥选项用 selection_mode=single（默认）；只有可同时成立的"
   + "选项才用 multiple。最可能的选项标 recommended=true。";
 
-const RUN_OPTION_KEYS = ["llm_config_id", "model", "reasoning_effort", "max_steps"] as const;
+const RUN_OPTION_KEYS = ["llm_config_id", "model", "reasoning_effort", "max_steps", "approval_mode"] as const;
 /** Routes send "" / 0 for "not chosen"; those never override what the Run started with. */
 const isSetOption = (value: unknown): boolean => value !== undefined && value !== null && value !== "" && value !== 0;
 
@@ -581,17 +583,23 @@ export class AgentHost {
   /** Hark-style client idempotency key deduplication (5 min TTL, bounded to 256 entries) + in-flight singleflight. */
   private readonly idempotencyCache = new LruCache<string, RunResult>({ maxEntries: 256, ttlMs: 5 * 60_000 });
   private readonly idempotencyInFlight = new Map<string, Promise<RunResult>>();
-  /** Shared cached tool sets per sandbox mode (avoids duplicating 30 tool schemas across 100 concurrent runs). */
-  private readonly cachedSandboxTools = new Map<SandboxMode, { tools: AgentTool[]; describe: Map<string, string>; activeToolNames: readonly string[] }>();
+  /** Shared cached tool sets per permission mode (edit and full share the writable sandbox but not the master-resume overwrite allowance). */
+  private readonly cachedSandboxTools = new Map<PermissionMode, { tools: AgentTool[]; describe: Map<string, string>; activeToolNames: readonly string[] }>();
 
   private toolSetFor(mode: PermissionMode): { tools: AgentTool[]; describe: Map<string, string>; activeToolNames: readonly string[] } {
-    const sandbox = sandboxFromPermissionMode(mode);
-    let set = this.cachedSandboxTools.get(sandbox);
+    let set = this.cachedSandboxTools.get(mode);
     if (!set) {
-      const builtTools = applyPermissionMode(this.deps.tools(), mode);
+      const baseTools = mode === "full"
+        ? this.deps.tools().map((tool) => ({
+          ...tool,
+          execute: (args: Record<string, unknown>, context: Parameters<AgentTool["execute"]>[1]) =>
+            tool.execute(args, { ...context, allowMasterResumeOverwrite: true }),
+        }))
+        : this.deps.tools();
+      const builtTools = applyPermissionMode(baseTools, mode);
       const names = [...builtTools.map((tool) => tool.name), ...(this.deps.subagents === false ? [] : ["delegate_research"]), "request_user_input"];
       set = { tools: builtTools, describe: new Map(builtTools.map((tool) => [tool.name, tool.description])), activeToolNames: Object.freeze(names) };
-      this.cachedSandboxTools.set(sandbox, set);
+      this.cachedSandboxTools.set(mode, set);
     }
     return set;
   }
@@ -1139,6 +1147,7 @@ export class AgentHost {
           status: "configuring",
           permission_mode: permissionMode,
           sandbox: sandboxFromPermissionMode(permissionMode),
+          approval_mode: options.approval_mode ?? "auto",
           run_options: pickRunOptions(options),
         },
         run_id: input.requestedRunId,
@@ -1381,18 +1390,20 @@ export class AgentHost {
         onEvent: (type, payload) => persistWorkerEvent(type, payload, type),
       })];
       const allTools = [...tools, ...delegate, askTool];
-      const allToolsByMode = new Map<SandboxMode, AgentTool[]>([[sandbox, allTools]]);
+      const allToolsByMode = new Map<PermissionMode, AgentTool[]>([[permissionMode, allTools]]);
       const currentTools = () => {
-        const mode = sandboxFromPermissionMode(activeRun.permissionMode);
+        const mode = activeRun.permissionMode;
         let set = allToolsByMode.get(mode);
         if (!set) {
-          set = [...this.toolSetFor(activeRun.permissionMode).tools, ...delegate, askTool];
+          set = [...this.toolSetFor(mode).tools, ...delegate, askTool];
           allToolsByMode.set(mode, set);
         }
         return set;
       };
       let announcedMode = permissionMode;
       const current = await state.loadRun(runId) || run;
+      const approvalMode = options.approval_mode
+        ?? (current.llm_runtime?.approval_mode === "ask" || current.llm_runtime?.approval_mode === "auto" ? current.llm_runtime.approval_mode : "auto");
       run = await state.saveRun({
         ...current,
         llm_runtime: {
@@ -1402,6 +1413,7 @@ export class AgentHost {
           session_id: runId,
           permission_mode: permissionMode,
           sandbox,
+          approval_mode: approvalMode,
           active_tools: activeToolNames as string[],
         },
       });
@@ -1487,10 +1499,13 @@ export class AgentHost {
           ? async (remainingCalls) => {
             const hookMode = activeRun.permissionMode;
             if (!remainingCalls.length || hookMode === "read_only") return { suspend: false };
+            const askMode = approvalMode === "ask";
+            const callNeedsApproval = (mode: PermissionMode, classified: Awaited<ReturnType<typeof classifyHighRisk>>, name: string, args: Record<string, unknown>) =>
+              needsApproval(mode, classified) || (askMode && !isReadOnlyCall(name, args));
             const first = remainingCalls[0];
             const firstArgs = isPlainObject(first.args) ? first.args : {};
             const firstClass = await classifyHighRisk(approvalStore, first.name, firstArgs);
-            if (!needsApproval(hookMode, firstClass)) return { suspend: false };
+            if (!callNeedsApproval(hookMode, firstClass, first.name, firstArgs)) return { suspend: false };
 
             const items: ApprovalCardItem[] = [];
             const batchCalls: ApprovalBatchCall[] = [];
@@ -1498,7 +1513,7 @@ export class AgentHost {
               const call = remainingCalls[index];
               const callArgs = isPlainObject(call.args) ? call.args : {};
               const classified = index === 0 ? firstClass : await classifyHighRisk(approvalStore, call.name, callArgs);
-              if (needsApproval(hookMode, classified)) {
+              if (callNeedsApproval(hookMode, classified, call.name, callArgs)) {
                 const preview = await buildApprovalPreview(approvalStore, call.name, callArgs);
                 items.push({
                   tool_call_id: call.id,
@@ -1570,8 +1585,10 @@ export class AgentHost {
               return persistWorkerEvent("runtime.agent_started", {}, "kernel.agent_start");
             case "turn_start":
               return persistWorkerEvent("runtime.turn_started", {}, "kernel.turn_start");
-            case "turn_end":
-              return persistWorkerEvent("runtime.turn_completed", { context_usage: contextUsage(event, contextWindow) }, "kernel.turn_end");
+            case "turn_end": {
+              const usagePayload = contextUsage(event, contextWindow);
+              return persistWorkerEvent("runtime.turn_completed", usagePayload ? { context_usage: usagePayload } : {}, "kernel.turn_end");
+            }
             case "agent_end":
               return persistWorkerEvent("runtime.agent_settled", {}, "kernel.agent_end");
             case "stream_retry":
@@ -1892,7 +1909,7 @@ export class AgentHost {
       conversationMode: convId ? latestConversationPermissionMode(await state.store.listConversationEntries(convId)) : null,
       isResume: true,
     });
-    const tools = applyPermissionMode(this.deps.tools(), mode);
+    const tools = this.toolSetFor(mode).tools;
     const toolsByName = new Map(tools.map((tool) => [tool.name, tool]));
     const decisions = isPlainObject(answer.decisions) ? answer.decisions : {};
     const overrides = isPlainObject(answer.action_overrides) ? answer.action_overrides : {};
@@ -1908,7 +1925,7 @@ export class AgentHost {
       }));
     const store = this.deps.store;
 
-    const executeCheckedTool = async (item: ApprovalBatchCall, args: Record<string, unknown>) => {
+    const executeCheckedTool = async (item: ApprovalBatchCall, args: Record<string, unknown>, allowMasterResumeOverwrite = false) => {
       if (item.tool === "request_user_input") {
         return {
           tool_call_id: item.tool_call_id,
@@ -1946,6 +1963,7 @@ export class AgentHost {
           runId,
           signal,
           conversationId: run.conversation_id,
+          ...(allowMasterResumeOverwrite ? { allowMasterResumeOverwrite: true } : {}),
         });
       } catch (cause) {
         const failure = classifyToolError(cause, item.tool);
@@ -2065,7 +2083,7 @@ export class AgentHost {
           results.push(cloneFailure);
           continue;
         }
-        results.push(await executeCheckedTool(item, execArgs));
+        results.push(await executeCheckedTool(item, execArgs, item.rule === "main_resume" && override?.mode !== "save_as_copy"));
       } else {
         if (store && mode !== "read_only") {
           const reclassified = await classifyHighRisk(store, item.tool, args);
@@ -2081,7 +2099,7 @@ export class AgentHost {
             continue;
           }
         }
-        results.push(await executeCheckedTool(item, args));
+        results.push(await executeCheckedTool(item, args, mode === "full"));
       }
     }
     return results;

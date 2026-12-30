@@ -9,12 +9,15 @@ import { writeCascaderValue } from "./cascader-writer.js";
 import { writeDatePickerValue, writeDateRangeValue } from "./date-picker-writer.js";
 import { writeRichTextValue } from "./rich-text-writer.js";
 import { highlightFileUpload } from "./file-upload-writer.js";
+export { cleanUploadHints, uploadResumeFile } from "./file-upload-writer.js";
+export { verifyFileUpload } from "./verifier.js";
 import { writeWithRecovery } from "./recovery.js";
 import { verifyWrite } from "./verifier.js";
 import { logPipelineStage } from "../shared/logger.js";
 import { isJsonStringValue, containsJsonStringFragment } from "../shared/text-utils.js";
 import { UI as UIConstants } from "../shared/constants.js";
-import { readCurrentFieldValue } from "../core/critical-plan.js";
+import { isHardBlockedField, readCurrentFieldValue } from "../core/critical-plan.js";
+import { tagNameOf } from "../shared/dom-utils.js";
 import { writeFeishuUDField } from "./site-writers/feishu-ud-writer.js";
 import { writeBeisenPhoenixField } from "./site-writers/beisen-phoenix-writer.js";
 import { writeMokaField } from "./site-writers/moka-writer.js";
@@ -33,6 +36,13 @@ export async function writeSingleField(
 
   if (!field.element.isConnected) {
     return { fieldId: field.fieldId, written: false, verified: false, failureReason: "not_found", recovered: false, recoveryPath: [] };
+  }
+
+  if (isHardBlockedField(field, candidate)) {
+    if (field.controlType === "file-upload") {
+      await highlightFileUpload(field.element, field);
+    }
+    return { fieldId: field.fieldId, written: false, verified: false, failureReason: "sensitive", recovered: false, recoveryPath: [] };
   }
 
   if (!field.runtime.writable) {
@@ -89,8 +99,15 @@ async function dispatchWrite(
   if (isJsonStringValue(value) || containsJsonStringFragment(value)) return false;
 
   const el = field.element;
-  const tag = el.tagName.toLowerCase();
-  const type = (el as HTMLInputElement).type?.toLowerCase() || "";
+  const tag = tagNameOf(el).toLowerCase();
+  const type = tag === "input" ? (el as HTMLInputElement).type?.toLowerCase() || "" : "";
+
+  // Defense-in-depth hard blocks (password / sensitive / file upload)
+  if (field.controlType === "file-upload" || (tag === "input" && type === "file")) {
+    await highlightFileUpload(el, field);
+    return false;
+  }
+  if (isHardBlockedField(field)) return false;
 
   const siteResult = await applySiteWriter(field, value, adapterId);
   if (siteResult.handled) return siteResult.success;
@@ -162,11 +179,6 @@ async function dispatchWrite(
     if (ok) return true;
   }
 
-  if (field.controlType === "file-upload") {
-    await highlightFileUpload(el, field);
-    return true;
-  }
-
   if (field.controlType === "custom") {
     if (/picker|calendar/i.test((el as HTMLElement).className || "")) {
       const ok = await writeDatePickerValue(el, value, field.frameworkHint);
@@ -183,10 +195,10 @@ async function dispatchWrite(
 function findBootstrapSelect(field: ScannedField): HTMLSelectElement | null {
   const roots = [field.element, field.runtime.hostElement].filter(Boolean) as HTMLElement[];
   for (const root of roots) {
-    if (root instanceof HTMLSelectElement) return root;
+    if (tagNameOf(root) === "SELECT") return root as HTMLSelectElement;
     try {
       const select = root.querySelector("select.selectpicker, select.form-control, select");
-      if (select instanceof HTMLSelectElement) return select;
+      if (select && tagNameOf(select) === "SELECT") return select as HTMLSelectElement;
     } catch { /* ignore */ }
   }
   return null;
@@ -256,6 +268,22 @@ export async function writeBatch(
 
     const candidate = candidates.get(field.fieldId);
     if (!candidate) continue;
+    if (isHardBlockedField(field, candidate)) {
+      if (field.controlType === "file-upload") {
+        await highlightFileUpload(field.element, field);
+      }
+      const result: WriteResult = {
+        fieldId: field.fieldId,
+        written: false,
+        verified: false,
+        failureReason: "sensitive",
+        recovered: false,
+        recoveryPath: [],
+      };
+      results.push(result);
+      options?.onFieldDone?.(result);
+      continue;
+    }
     if (options?.preserveExistingValues && readCurrentFieldValue(field)) {
       const result: WriteResult = {
         fieldId: field.fieldId,

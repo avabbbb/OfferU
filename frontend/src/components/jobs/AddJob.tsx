@@ -46,6 +46,7 @@ export function AddJob() {
   const [evidenceUrl, setEvidenceUrl] = useState("");
   const [excerpt, setExcerpt] = useState("");
   const [demo, setDemo] = useState(false);
+  const [leadOpen, setLeadOpen] = useState(false);
 
   const paste = async () => {
     setBusy(true); setError(""); setNotice("");
@@ -58,9 +59,9 @@ export function AddJob() {
       if (warning) setNotice(warning);
       // 存完接着评估，报告出在岗位页；评估失败只提示，不影响已存的岗位。
       if (existed) { setError("这个岗位之前存过，已合并到原记录，没有重复新建"); return; }
-      void write("evaluate_jobs", { ids: [record.id] }).catch((e) => setError("岗位已存，评估没做完：" + (e instanceof Error ? e.message : String(e))));
+      void write("evaluate_jobs", { ids: [record.id] }).catch((e) => setError("岗位已存，评估没做完：" + (e instanceof Error && e.message ? e.message : "请稍后重试")));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(e instanceof Error && e.message ? e.message : "保存失败，请重试");
     } finally {
       setBusy(false);
     }
@@ -75,7 +76,7 @@ export function AddJob() {
       // 同公司同岗位（或同一链接）已经存过：合并到原记录，告诉用户没有重复新建。
       if (existed) setError("这个岗位之前存过，已合并到原记录，没有重复新建");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(e instanceof Error && e.message ? e.message : "保存失败，请重试");
     }
   };
 
@@ -85,18 +86,26 @@ export function AddJob() {
         <textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} rows={3} aria-label="岗位链接或 JD"
           placeholder="贴岗位链接、整段 JD，或只写「公司 岗位」（会去官网找）" className="jb-textarea"
           onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && text.trim() && !busy) { e.preventDefault(); void paste(); } }} />
-        <div className="jb-add-lead" data-testid="jobs-add-lead">
-          <input value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} placeholder="来源链接（贴 JD 文字时填）" aria-label="来源链接" className="jb-field" />
-          <input type="datetime-local" value={discoveredAt} onChange={(e) => setDiscoveredAt(e.target.value)} aria-label="发现时间" className="jb-field" />
-          <Select aria-label="核验级别" value={verification} onValueChange={setVerification} options={VERIFICATION_OPTIONS} />
-          <label className="jb-add-lead-demo"><Switch checked={demo} onCheckedChange={setDemo} aria-label="演示种子" />演示种子</label>
+        <div className="jb-add-lead-toggle">
+          <button type="button" className="jb-text" aria-expanded={leadOpen} aria-controls={leadOpen ? "jobs-add-lead-options" : undefined}
+            data-testid="jobs-add-lead-toggle" onClick={() => setLeadOpen((open) => !open)}>
+            来源与核验选项（可选）<span aria-hidden="true">{leadOpen ? " ▴" : " ▾"}</span>
+          </button>
         </div>
-        {verification === "official" && (
-          <div className="jb-add-lead" data-testid="jobs-add-evidence">
-            <input value={evidenceUrl} onChange={(e) => setEvidenceUrl(e.target.value)} placeholder="官方岗位页链接（必填，否则记成未核验）" aria-label="官方证据链接" className="jb-field" />
-            <input value={excerpt} onChange={(e) => setExcerpt(e.target.value)} placeholder="官方页面摘录（如「产品实习生 · 杭州 · 招聘中」）" aria-label="官方页面摘录" className="jb-field" />
+        <DisclosurePanel open={leadOpen} id="jobs-add-lead-options">
+          <div className="jb-add-lead" data-testid="jobs-add-lead">
+            <input value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} placeholder="来源链接（贴 JD 文字时填）" aria-label="来源链接" className="jb-field" />
+            <input type="datetime-local" value={discoveredAt} onChange={(e) => setDiscoveredAt(e.target.value)} aria-label="发现时间" className="jb-field" />
+            <Select aria-label="核验级别" value={verification} onValueChange={setVerification} options={VERIFICATION_OPTIONS} />
+            <label className="jb-add-lead-demo"><Switch checked={demo} onCheckedChange={setDemo} aria-label="演示种子" />演示种子</label>
           </div>
-        )}
+          {verification === "official" && (
+            <div className="jb-add-lead" data-testid="jobs-add-evidence">
+              <input value={evidenceUrl} onChange={(e) => setEvidenceUrl(e.target.value)} placeholder="官方岗位页链接（必填，否则记成未核验）" aria-label="官方证据链接" className="jb-field" />
+              <input value={excerpt} onChange={(e) => setExcerpt(e.target.value)} placeholder="官方页面摘录（如「产品实习生 · 杭州 · 招聘中」）" aria-label="官方页面摘录" className="jb-field" />
+            </div>
+          )}
+        </DisclosurePanel>
         <div className="jb-add-row">
           <button type="submit" disabled={!text.trim() || busy} className="jb-primary">{busy ? "正在读…" : "添加"}</button>
           <button type="button" className="jb-text" aria-expanded={manual} onClick={() => setManual((v) => !v)}>手动填</button>

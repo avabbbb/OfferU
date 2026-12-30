@@ -13,7 +13,12 @@ vi.mock("@/lib/runtimeIdentityApi", () => ({
   restartDesktopBackend: () => api.restart(),
 }));
 vi.mock("@/lib/extensionPairing", () => ({ pairExtensionWithCompanion: async () => "no_extension" }));
-vi.mock("@/lib/local/mode", () => ({ APP_VERSION: "test", LOCAL_WEB: false }));
+vi.mock("@/lib/local/mode", () => ({
+  APP_VERSION: "test",
+  LOCAL_WEB: false,
+  isCompanionServedRuntime: () => false,
+  isLocalWebRuntime: () => false,
+}));
 vi.mock("@/lib/showcase", () => ({ SHOWCASE: false }));
 
 import { BackendReadyGate, desktopFailureHint, probeRetryDelay } from "./providers";
