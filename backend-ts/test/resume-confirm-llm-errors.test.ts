@@ -11,6 +11,7 @@ import {
   MemoryBackgroundTaskStore,
   runTailor,
   saveRecord,
+  todayIso,
   USER_ACTOR,
   type FetchLike,
   type StoredConfig,
@@ -177,7 +178,7 @@ describe("W3-2 后台模型失败：不记「已完成」、计入日上限、�
       const { task } = await scheduler.ledger.enqueue({ kind: "daily_briefing", title: "简报", trigger: "manual", dedup_key: `brief:${status}:${i}` });
       statuses.push((await scheduler.runTaskById(task.id, { manualTrigger: true })).status);
     }
-    return { statuses, runs: (await taskStore.getDailyUsage(new Date().toISOString().slice(0, 10))).runs, taskStore };
+    return { statuses, runs: (await taskStore.getDailyUsage(todayIso())).runs, taskStore };
   }
 
   it("503 连续失败：记失败不记完成，第 3 次熔断暂停，次数计入日上限", async () => {

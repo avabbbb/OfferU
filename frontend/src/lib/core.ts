@@ -30,6 +30,8 @@ export type Posting = {
   collaborators?: string[]; evidence?: Array<{ req: string; need: string }>;
 };
 export type Job = Base & { company?: string; title?: string; status: JobStatus; url?: string; city?: string; jd?: string; notes?: string; applied_at?: string; score?: number; reasons?: string[]; greeting?: string; posting?: Posting; tags?: string[]; auto_tags?: string[]; tags_muted?: string[]; source?: string; source_job_id?: string; canonical_key?: string; also_seen_on?: number[];
+  /** 源站发布/刷新日期（YYYY-MM-DD）；kind=refreshed 表示源站只给了最近刷新日（如实习僧）。 */
+  posted_at?: string; posted_at_kind?: "published" | "refreshed";
   /** 线索来源（演示闭环 M2）：发现时间、核验级别及其证据、演示种子标记、失效 / 待复核及证据、Agent 挂的待确认项。 */
   discovered_at?: string; verification?: LeadVerification; verification_evidence?: { url?: string; excerpt?: string; fetched_at?: string; source?: string };
   demo?: boolean; lead_status?: "stale" | "needs_review"; lead_evidence?: string[]; applied_reported?: string;

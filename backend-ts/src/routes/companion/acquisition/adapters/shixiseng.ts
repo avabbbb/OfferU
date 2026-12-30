@@ -40,6 +40,7 @@ function toRaw(item: JobAcquisitionItem): RawJob {
     salary: item.salary,
     apply_url: item.apply_url,
     posted_at: item.posted_at,
+    ...(item.posted_at ? { posted_at_kind: "refreshed" as const } : {}),
     employment_type: item.employment_type ?? "实习",
     hire_type: "intern",
     tags: item.tags,
