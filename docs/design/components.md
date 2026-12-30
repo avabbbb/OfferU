@@ -112,6 +112,33 @@ L4 磨砂（20px 圆角）+ 带 6px 模糊的遮罩。宽 min(32rem, 视口 − 
 - StatusIsland：墨色小胶囊，适合浮在页面角落的短状态（「已保存」）。它和墨黑主按钮同色，**不要**放在按钮旁边当结果说明，否则一屏看起来有两个主按钮。
 - StatusLine（2026-11-27）：卡片里按钮下方的一行结果说明，次要色文字 + 小圆点（busy 呼吸、error 红点红字）/ 绿勾（done），文字可换行，适合带路径和计数的结果（设置 › 数据 ›「导出全部数据」）。`role=status`（出错时 `alert`），`aria-live=polite`。
 
+## NotebookConfirmCard（手账确认卡基座，`components/workbench/confirm-cards/NotebookConfirmCard.tsx`）
+
+所有 Agent 交互式确认卡（邮件 / 删除 / 主简历 / 候选经历 / 多来源采集）共用的纸卡壳。样式在 `frontend/src/styles/confirm-cards.css`，只组合 `components/ui` 的 Button / Pill / StatusLine。
+
+- **骨架**：`.ou-confirm-card` = `--ou-bg-surface-solid` 纸底 + `--ou-border-ink` 1.5px 墨线 + `--ou-radius-panel` + `--ou-shadow-card-raised` 偏移纸影；`container-type: inline-size` 支撑 `ContextRail` 窄栏。
+- **顶栏**：类型线性图标 + 标题（信封 · 邮件草稿 / 垃圾桶 · 删除 N 条记录 / 盾牌 · 修改主简历 / 文件 · 候选经历 / 搜索 · 多来源岗位采集）；待处理卡不放状态胶囊；终态 / 真实状态才用 `<Pill tone>`（已发送 / 已取消 / 待投递）。右侧 `tools` 槽放紧凑图标按钮（撤销 / 重做 / 附件 / 复制），`terminal` 时自动隐藏。
+- **底栏**：`.ou-nb-card-foot` 虚线撕线；`footer` 里用 `.ou-confirm-card-actions` 排左侧辅助操作与右侧主操作；`ConfirmCardPrimaryButton` 读取 `isPrimaryActive`（默认取卡片上下文），只有最新待处理卡用 `primary`，更早的自动降为 `secondary`。`statusLine` 用 `ConfirmCardStatusLine` 渲染在按钮下方。
+- **变体**：`variant="note"` 用 `--ou-nb-note-bg` 暖黄便签底（候选经历）；`embedded`（以及 `.jb-card` / `.ou-sheet` 内的卡）自动降级为 `--ou-bg-control` 暖纸底 + `--ou-border-soft` + 零阴影，避免双层粗黑套框。
+- **窄栏**：`@container (max-width: 22.5rem)` 收紧内边距、标题降到 `--ou-type-xs`；`@container (min-width: 22.5625rem)` 恢复完整留白；`pointer: coarse` 下按钮与图标触控目标 ≥ 2.75rem。
+- **挂载**：`InlineConfirmCards` 在 `AgentPanel` 的助手消息下按 `ConversationCardRef` 渲染；同一实体只在最新引用消息下出现一次，`AgentOutputPanels` 通过 `managedEntityIds` 按 ID 去重旧面板行。
+
+### EmailConfirmCard（`components/workbench/confirm-cards/EmailConfirmCard.tsx`）
+
+邮件投递 / 回复 HR 的业务卡，复用 `NotebookConfirmCard`。状态只从 `doc` 记录派生：`sent_at` → 已发送、`cancelled_at` → 已取消、记录不存在 → 已删除，其余为草稿。待处理卡可编辑收件人 / 抄送 / 密送 / 主题 / 正文、切换简历附件、撤销重做、一键复制；「帮我写」在卡内顺排展开 4 枚素纸芯片 + 一行指令，结果回填并进入撤销栈。顶栏附件按钮统一为回形针（网页版打开 PDF 选择器，桌面版定位到附件区），选择时立即拒绝超过 5 MB 的 PDF。底栏唯一主按钮：桌面「确认发送」；网页插件「在 Gmail 中打开草稿 ⌄」（渠道收进下拉）+「标为已投递」；无插件退回 `mailto:`。已发送终态隐藏编辑图标，保留右上角复制、单行浅绿盖章条与居中 secondary「查看岗位」按钮；无关联岗位的回复不宣称推进投递状态。已取消终态保留「重新编辑 / 删除草稿」。`embedded` 传入 `JobDetail`，自动降级为暖纸软边。
+
+### MainResumeConfirmCard（`components/workbench/confirm-cards/MainResumeConfirmCard.tsx`）
+
+覆盖原版主简历的确认卡（正文 / 结构 / 媒体变更），复用 `NotebookConfirmCard` 的盾牌 ·「修改主简历」壳。正文先给文档名与「共 N 处字段变更」，再按字段成对渲染 `- 旧 …`（淡红）与 `+ 新 …`（淡绿）行；diff 文案由后端 `buildApprovalPreview` 从数据库记录和 `profile.photo` 生成，字段名用中文，`null` 只在工具确实会清空/忽略时才进入预览。底栏左侧唯一墨黑主按钮「改为另存定制副本」（`action_overrides.mode = save_as_copy`；`save` 与媒体工具都会原版零改动地新建副本，写入 `source_resume_id` + `origin: "tailored_copy"` 并返回新 `doc_id`），右侧次级按钮「确认覆盖原版」；提交中 / 底部输入框重定向期间两键同时禁用。静态推荐行用 `ConfirmCardStatusLine state="done"` 的轻量勾，不显示待处理胶囊。仅用于单条 `main_resume` 审批；混合批次仍走通用确认卡。
+
+### AcquisitionConfirmCard（`components/workbench/confirm-cards/AcquisitionConfirmCard.tsx`）
+
+多来源岗位采集启动卡，`NotebookConfirmCard` 白纸壳 + 搜索线性图标。确认前展示并允许修改关键词、城市、招聘类型（实习 / 校招 / 社招 / 不限）和每个来源条数（1–100），按「公开来源 · 无需登录」与「需登录 / 有风控 · 默认关闭」两组勾选 14 个来源；未开启/未就绪来源不可选（已选中的可取消），模型预选中的不可用来源会被跳过并在状态行说明，不复用「需登录」药丸。确认通过 `action_overrides.edited_args` 只回传白名单字段（`query`、`location`、`hire_type`、`source_ids`、`max_results`、`include_login_sources`），后端 `run_job_acquisition` 再校验来源已开启与登录态条款；未同意/未开启时诚实拒绝，绝不绕过验证或反爬。底栏唯一墨黑「开始采集」与次级「取消」；取消等同拒绝整张卡。
+
+### MemoryConfirmCard（`components/workbench/confirm-cards/MemoryConfirmCard.tsx`）
+
+候选经历入档卡，`NotebookConfirmCard` 的暖黄便签变体（`--ou-nb-note-bg`，无胶带贴纸）。通过 SWR `get(type=memory)` 实时取记录：`confirmed=false` 时可现场改类型、性质（按 `MEMORY_MODE` 的真实枚举）、标题与正文；正文用内联 `<mark>` 高亮数字，接入 `useDraftHistory` 撤销 / 重做，底部保留用户原话 `quote`。唯一墨黑主按钮「确认入档」先 `save` 编辑后的字段，再以用户身份 `POST /api/agent/memories/:id/confirm-fact`；次级「忽略」删除候选。终态只读：绿色胶带「已入档」或素纸灰「已忽略」，刷新后由记录 `confirmed` / 404 还原。`InlineConfirmCards` 注册 `memory_confirm` 后，`AgentOutputPanels` 通过 `managedEntityIds.memoryIds` 去掉重复的旧待确认小条。
+
 ## Card（`.ou-card`）
 
 L2：白 84%、**无描边**、`--ou-elev-2`（0 12 32 / 10%）、18px 圆角；悬停 `--ou-elev-2-hover`、上移 2px。

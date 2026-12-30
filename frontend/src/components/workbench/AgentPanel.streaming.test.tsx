@@ -10,6 +10,21 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/core", () => ({
   useTool: vi.fn(() => ({ data: { items: [] }, mutate: vi.fn() })),
   write: vi.fn(),
+  MEMORY_KIND: {
+    experience: "实习 / 工作",
+    project: "项目",
+    education: "教育",
+    skill: "技能",
+    award: "奖项 / 证书",
+    preference: "偏好",
+    note: "其他",
+  },
+  MEMORY_MODE: { experience: ["全职", "实习", "兼职"], education: ["全日制", "非全日制"] },
+}));
+
+vi.mock("./confirm-cards/InlineConfirmCards", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./confirm-cards/InlineConfirmCards")>()),
+  InlineConfirmCards: ({ cards }: { cards: Array<{ kind: string }> }) => <>{cards.map((card, index) => <i key={index} data-card-kind={card.kind} />)}</>,
 }));
 
 import {
@@ -656,11 +671,10 @@ describe("AgentPanel A+ streaming input convergence", () => {
       resolveInitialPoll({ requests: [approvalCard1] });
     });
     expect(await screen.findByText("删除记忆：旧记录")).toBeTruthy();
-    await waitFor(() => expect(screen.queryByTestId("agent-composer")).toBeNull());
+    await waitFor(() => expect(screen.getByTestId("agent-composer")).toBeTruthy());
     expect(startSpy).toHaveBeenCalledTimes(1);
 
     // 回答第 1 张卡，后端 continuation 又返回第 2 张卡（且此时第 2 张卡拉取仍挂起中）-> 依然不能抢跑
-    fireEvent.click(screen.getByTestId("approval-allow-call_race_1"));
     await act(async () => {
       fireEvent.click(screen.getByTestId("approval-submit"));
       await new Promise((resolve) => setTimeout(resolve, 40));
@@ -673,7 +687,6 @@ describe("AgentPanel A+ streaming input convergence", () => {
       resolveSecondCardPoll({ requests: [approvalCard2] });
     });
     expect(await screen.findByText("删除记忆：第二条")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("approval-allow-call_race_2"));
     await act(async () => {
       fireEvent.click(screen.getByTestId("approval-submit"));
     });
@@ -754,7 +767,6 @@ describe("AgentPanel A+ streaming input convergence", () => {
     fireEvent.click(await screen.findByTitle("历史对话"));
     fireEvent.click(await screen.findByText("旧对话"));
     expect(await screen.findByText("删除记忆：旧对话记录")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("approval-allow-call_switch_1"));
     fireEvent.click(screen.getByTestId("approval-submit"));
     await waitFor(() => expect(answerSpy).toHaveBeenCalledTimes(1));
 
@@ -885,7 +897,6 @@ describe("AgentPanel A+ streaming input convergence", () => {
       });
 
       expect(await screen.findByText("删除记忆：旧记录")).toBeTruthy();
-      fireEvent.click(screen.getByTestId("approval-allow-call_submit_1"));
       fireEvent.click(screen.getByTestId("approval-submit"));
 
       // 提交后跨过 4000ms 定时轮询 + 主动刷新信号：即使后端已落盘 answered 且轮询返回 []，卡片仍不能卸载，队列绝不抢跑
@@ -1034,8 +1045,41 @@ describe("AgentPanel A+ streaming input convergence", () => {
     });
 
     expect(await screen.findByText("删除记忆：历史待确认")).toBeTruthy();
-    await waitFor(() => expect(screen.queryByTestId("agent-composer")).toBeNull());
+    await waitFor(() => expect(screen.getByTestId("agent-composer")).toBeTruthy());
     expect(startSpy).toHaveBeenCalledTimes(1);
     expect(window.localStorage.getItem("offeru.agent.queue.v1")).toContain("切回后不要抢跑");
+  });
+
+  it("mounts inline confirmation cards from a live turn and from a reloaded conversation", async () => {
+    vi.spyOn(agentRuntimeApi, "start").mockResolvedValue(makeRunResponse({
+      assistant_message: "邮件草稿好了",
+      cards: [{ kind: "email_draft", doc_id: 7, job_id: 1 }],
+    }));
+    renderPanel();
+    const input = screen.getByLabelText("问 OfferU") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "帮我写邮件" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByText("邮件草稿好了");
+    await waitFor(() => expect(document.querySelector('[data-card-kind="email_draft"]')).toBeTruthy());
+    cleanup();
+    vi.spyOn(agentSupportApi, "conversations").mockResolvedValue({
+      conversations: [{ id: "conv_cards", title: "卡片历史", created_at: "", updated_at: "", message_count: 2, last_message: "" }],
+    } as never);
+    vi.spyOn(agentSupportApi, "conversation").mockResolvedValue({
+      id: "conv_cards",
+      title: "卡片历史",
+      created_at: "",
+      updated_at: "",
+      messages: [
+        { role: "user", content: "你好" },
+        { role: "assistant", content: "卡片历史回答", cards: [{ kind: "memory_confirm", memory_id: 3 }] },
+      ],
+    } as never);
+    vi.spyOn(agentRuntimeApi, "runs").mockResolvedValue({ runs: [] });
+    renderPanel();
+    fireEvent.click(await screen.findByTitle("历史对话"));
+    fireEvent.click(await screen.findByText("卡片历史"));
+    await screen.findByText("卡片历史回答");
+    await waitFor(() => expect(document.querySelector('[data-card-kind="memory_confirm"]')).toBeTruthy());
   });
 });

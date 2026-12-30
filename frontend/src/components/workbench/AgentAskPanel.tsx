@@ -8,7 +8,7 @@
 // =============================================
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, HelpCircle, Loader2, RefreshCw, ShieldAlert } from "lucide-react";
+import { ChevronLeft, ChevronRight, HelpCircle, Loader2, RefreshCw, ShieldAlert, Trash2 } from "lucide-react";
 import { agentRuntimeApi } from "@/lib/api";
 import {
   normalizeInputRequest,
@@ -16,8 +16,12 @@ import {
   type AgentInputAnswerResult,
   type AgentInputRequestView,
 } from "@/lib/agentAsk";
+import { Button } from "@/components/ui";
 import { safeClientErrorMessage } from "@/lib/safe-error";
 import { isComposingEvent } from "@/lib/useListboxKeyboard";
+import { ConfirmCardPrimaryButton, ConfirmCardStatusLine, NotebookConfirmCard } from "./confirm-cards/NotebookConfirmCard";
+import { MainResumeConfirmCard } from "./confirm-cards/MainResumeConfirmCard";
+import { AcquisitionConfirmCard } from "./confirm-cards/AcquisitionConfirmCard";
 
 const REFRESH_INTERVAL_MS = 4000;
 
@@ -35,6 +39,7 @@ export function AgentAskCard({
   runId,
   onAnswered,
   onSubmittingChange,
+  busy = false,
 }: {
   request: AgentInputRequestView;
   runId: string;
@@ -42,15 +47,21 @@ export function AgentAskCard({
   onAnswered?: (result: AgentInputAnswerResult) => void;
   /** 提交状态变化通知，用于暂停父级定时轮询避免误清提交中的卡片。 */
   onSubmittingChange?: (active: boolean) => void;
+  /** 底部输入栏正在提交时锁住卡内按钮（双向互斥）。 */
+  busy?: boolean;
 }) {
   const isApproval = request.kind === "approval";
   const [selected, setSelected] = useState<string[]>(() => (isApproval ? [] : initialSelection(request)));
-  const [decisions, setDecisions] = useState<Record<string, "allow" | "deny">>({});
+  const [decisions, setDecisions] = useState<Record<string, "allow" | "deny">>(() => {
+    if (request.kind !== "approval") return {};
+    const initial: Record<string, "allow" | "deny"> = {};
+    for (const item of request.approval ?? []) initial[item.tool_call_id] = "allow";
+    return initial;
+  });
   const [freeText, setFreeText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [answered, setAnswered] = useState(false);
   const [error, setError] = useState("");
-  const freeTextRef = useRef<HTMLTextAreaElement | null>(null);
   const attemptRef = useRef<{ signature: string; answerId: string } | null>(null);
   const failedAttemptRef = useRef(false);
   const onSubmittingChangeRef = useRef(onSubmittingChange);
@@ -69,12 +80,6 @@ export function AgentAskCard({
     failedAttemptRef.current = false;
   }, [request.request_id]);
 
-  useEffect(() => {
-    if (isApproval && !answered) {
-      freeTextRef.current?.focus();
-    }
-  }, [isApproval, answered, request.request_id]);
-
   const markDirtyIfFailed = () => {
     if (failedAttemptRef.current) {
       attemptRef.current = null;
@@ -92,7 +97,8 @@ export function AgentAskCard({
   const allDecided = approvalItems.length > 0
     && approvalItems.every((item) => decisions[item.tool_call_id] === "allow" || decisions[item.tool_call_id] === "deny");
   const canSubmit =
-    !submitting
+    !busy
+    && !submitting
     && !answered
     && (isApproval ? (hasFreeText || allDecided) : (selected.length >= minSelections || hasFreeText));
   const atMax = !isSingle && maxSelections > 0 && selected.length >= maxSelections;
@@ -117,15 +123,13 @@ export function AgentAskCard({
     setFreeText(value);
   };
 
-  const buildPayloadContent = (skip: boolean): Omit<AgentInputAnswerBody, "answer_id"> => {
+  const buildPayloadContent = (skip: boolean, override?: Record<string, "allow" | "deny">, actionOverrides?: AgentInputAnswerBody["action_overrides"]): Omit<AgentInputAnswerBody, "answer_id"> => {
     if (isApproval) {
-      if (hasFreeText) {
-        return { selected_option_ids: [], free_text: trimmedFreeText };
-      }
       return {
         selected_option_ids: [],
         free_text: "",
-        decisions: { ...decisions },
+        decisions: { ...(override ?? decisions) },
+        ...(actionOverrides ? { action_overrides: actionOverrides } : {}),
       };
     }
     return {
@@ -145,9 +149,9 @@ export function AgentAskCard({
     return nextId;
   };
 
-  const submit = async (skip = false) => {
-    if (skip ? submitting || answered || isApproval || !request.allow_skip : !canSubmit) return;
-    const content = buildPayloadContent(skip);
+  const submit = async (skip = false, override?: Record<string, "allow" | "deny">, actionOverrides?: AgentInputAnswerBody["action_overrides"]) => {
+    if (busy || (skip ? submitting || answered || isApproval || !request.allow_skip : !canSubmit)) return;
+    const content = buildPayloadContent(skip, override, actionOverrides);
     const answerId = resolveAnswerId(content);
     submittingActiveRef.current = true;
     setSubmitting(true);
@@ -183,6 +187,101 @@ export function AgentAskCard({
       >
         {isApproval ? "已提交确认；OfferU 正在继续当前任务。" : "已提交回答；OfferU 正在继续当前任务。"}
       </section>
+    );
+  }
+
+  if (isApproval) {
+    const acquisition = approvalItems.find((item) => item.tool === "run_job_acquisition");
+    if (acquisition && approvalItems.length === 1) {
+      return (
+        <AcquisitionConfirmCard
+          item={acquisition}
+          busy={busy}
+          submitting={submitting}
+          error={error}
+          onSubmit={(editedArgs) => void submit(false, undefined, { [acquisition.tool_call_id]: { edited_args: editedArgs } })}
+          onCancel={() => {
+            const next: Record<string, "allow" | "deny"> = {};
+            for (const item of approvalItems) next[item.tool_call_id] = "deny";
+            setDecisions(next);
+            void submit(false, next);
+          }}
+        />
+      );
+    }
+    const mainResume = approvalItems.find((item) => item.rule === "main_resume");
+    if (mainResume && approvalItems.length === 1) {
+      return (
+        <MainResumeConfirmCard
+          item={mainResume}
+          busy={busy}
+          submitting={submitting}
+          error={error}
+          onChooseCopy={() => void submit(false, undefined, { [mainResume.tool_call_id]: { mode: "save_as_copy" } })}
+          onChooseOverwrite={() => void submit()}
+        />
+      );
+    }
+    const allDelete = approvalItems.every((item) => item.rule === "delete" || item.tool === "delete");
+    const title = allDelete ? `删除 ${approvalItems.length} 条记录` : `确认 ${approvalItems.length} 项操作`;
+    const denyAll = () => {
+      const next: Record<string, "allow" | "deny"> = {};
+      for (const item of approvalItems) next[item.tool_call_id] = "deny";
+      setDecisions(next);
+      void submit(false, next);
+    };
+    return (
+      <NotebookConfirmCard
+        icon={allDelete ? Trash2 : ShieldAlert}
+        title={title}
+        isPrimaryActive
+        data-testid="approval-card"
+        footer={(
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button variant="secondary" size="sm" disabled={submitting || busy || answered} onClick={denyAll} data-testid="approval-cancel">取消</Button>
+            <ConfirmCardPrimaryButton data-testid="approval-submit" disabled={submitting || busy || answered} onClick={() => void submit()}>
+              {submitting ? <><Loader2 size={13} className="animate-spin" aria-hidden />提交中…</> : allDelete ? "确认删除" : "确认执行"}
+            </ConfirmCardPrimaryButton>
+          </div>
+        )}
+        statusLine={(
+          <ConfirmCardStatusLine state={error ? "error" : "idle"} testId="approval-status">
+            {error || (allDelete ? "删除后仍可在变更记录中撤销；关联日程不会一并删除。" : "确认后会立即执行；可在变更记录中撤销。")}
+          </ConfirmCardStatusLine>
+        )}
+      >
+        <ul className="space-y-2" aria-label="待确认操作">
+          {approvalItems.map((item) => {
+            const allow = decisions[item.tool_call_id] !== "deny";
+            return (
+              <li key={item.tool_call_id} data-testid={`approval-item-${item.tool_call_id}`} className="rounded-[var(--ou-radius-card)] border border-[var(--ou-line-separator)] bg-[var(--ou-bg-control)] px-2.5 py-2">
+                <label className="flex cursor-pointer items-start gap-2">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 accent-[var(--ou-action-primary)]"
+                    checked={allow}
+                    disabled={submitting || busy || answered}
+                    data-testid={`approval-toggle-${item.tool_call_id}`}
+                    onChange={() => chooseDecision(item.tool_call_id, allow ? "deny" : "allow")}
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-[length:var(--ou-type-sm)] font-semibold leading-snug text-[var(--ou-text-primary)]">{item.action_label}</span>
+                    {allow
+                      ? <span className="text-[length:var(--ou-type-xs)] text-[var(--ou-text-tertiary)]">将执行</span>
+                      : <span className="text-[length:var(--ou-type-xs)] text-[var(--ou-text-tertiary)]">将跳过</span>}
+                  </span>
+                </label>
+                {item.preview_lines.length > 0 && (
+                  <ul className="mt-1 space-y-0.5 pl-6 text-[length:var(--ou-type-xs)] leading-normal text-[var(--ou-text-secondary)]">
+                    {item.preview_lines.map((line, idx) => <li key={`${item.tool_call_id}-line-${idx}`}>{line}</li>)}
+                  </ul>
+                )}
+                {item.reason && <p className="mt-1 pl-6 text-[length:var(--ou-type-xs)] leading-normal text-[var(--ou-text-tertiary)]">{item.reason}</p>}
+              </li>
+            );
+          })}
+        </ul>
+      </NotebookConfirmCard>
     );
   }
 
@@ -254,7 +353,7 @@ export function AgentAskCard({
                     aria-checked={isAllow}
                     aria-pressed={isAllow}
                     data-testid={`approval-allow-${item.tool_call_id}`}
-                    disabled={submitting}
+                    disabled={busy || submitting}
                     onClick={() => chooseDecision(item.tool_call_id, "allow")}
                     className={
                       "inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[length:var(--agent-fs-xs)] font-medium transition-colors " +
@@ -271,7 +370,7 @@ export function AgentAskCard({
                     aria-checked={isDeny}
                     aria-pressed={isDeny}
                     data-testid={`approval-deny-${item.tool_call_id}`}
-                    disabled={submitting}
+                    disabled={busy || submitting}
                     onClick={() => chooseDecision(item.tool_call_id, "deny")}
                     className={
                       "inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[length:var(--agent-fs-xs)] font-medium transition-colors " +
@@ -321,7 +420,7 @@ export function AgentAskCard({
                   name={isSingle ? `ask-${request.request_id}` : undefined}
                   className="mt-1 accent-[var(--foreground)]"
                   checked={checked}
-                  disabled={disabled}
+                  disabled={busy || submitting || disabled}
                   onChange={() => chooseOption(option.option_id)}
                 />
                 <span className="min-w-0 flex-1">
@@ -348,16 +447,16 @@ export function AgentAskCard({
 
       {(isApproval || request.allow_free_text) && (
         <textarea
-          ref={freeTextRef}
           data-testid={isApproval ? "approval-free-text" : undefined}
           aria-label={isApproval ? "其他 / 补充指示" : `自由回答：${request.question}`}
           value={freeText}
+          disabled={busy || submitting}
           onChange={(event) => handleFreeTextChange(event.target.value)}
           onKeyDown={(event) => {
             if (!isApproval) return;
             if (event.key === "Enter" && !event.shiftKey && !isComposingEvent(event)) {
               event.preventDefault();
-              if (hasFreeText && !submitting && !answered) {
+              if (hasFreeText && !busy && !submitting && !answered) {
                 void submit();
               }
             }
@@ -385,7 +484,7 @@ export function AgentAskCard({
           <button
             type="button"
             aria-label={`跳过：${request.question}`}
-            disabled={submitting}
+            disabled={busy || submitting}
             onClick={() => void submit(true)}
             className="text-[length:var(--agent-fs-xs)] text-[var(--foreground-muted)] underline-offset-2 hover:text-[var(--foreground)] hover:underline disabled:opacity-50"
           >
@@ -417,9 +516,12 @@ export function AgentAskPanel({
   onAnswered,
   onPendingChange,
   onPendingStateChange,
+  busy = false,
 }: {
   runId: string;
   onAnswered?: (result: AgentInputAnswerResult) => void;
+  /** 底部输入栏提交中：锁住卡内按钮。 */
+  busy?: boolean;
   /** 待答数量变化时通知父级，用于接管底部输入栏。 */
   onPendingChange?: (pending: number) => void;
   /** 携带 runId、权威确认与提交中标记的待答状态回调，防止切轮/切对话/续跑轮询时产生竞态或误覆盖。 */
@@ -559,11 +661,13 @@ export function AgentAskPanel({
   const pagerButton = "rounded-md p-1 text-[var(--foreground-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--foreground)] disabled:opacity-40 disabled:hover:bg-transparent";
 
   return (
-    <div className="agent-bar space-y-1.5 border-t border-[var(--border)] px-3.5 py-2.5">
+    <div className="space-y-1.5 py-1">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-[length:var(--agent-fs-xs)] font-semibold text-[var(--foreground)]">
-          {headerTitle}
-        </p>
+        {current?.kind !== "approval" && (
+          <p className="text-[length:var(--agent-fs-xs)] font-semibold text-[var(--foreground)]">
+            {headerTitle}
+          </p>
+        )}
         <div className="flex shrink-0 items-center gap-0.5">
           {requests.length > 1 && (
             <>
@@ -610,6 +714,7 @@ export function AgentAskPanel({
           key={current.request_id}
           request={current}
           runId={runId}
+          busy={busy}
           onAnswered={(result) => handleCardAnswered(current.request_id, result)}
           onSubmittingChange={(active) => handleCardSubmittingChange(current.request_id, active)}
         />

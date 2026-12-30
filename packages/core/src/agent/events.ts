@@ -5,7 +5,7 @@
 // (agentRuntimeApi.start) and AgentPanel already consume.
 
 import type { Json } from "../types";
-import type { AgentRun } from "./run-state";
+import { cleanConversationCards, type AgentRun } from "./run-state";
 
 export const CANONICAL_AGENT_RUN_EVENT_TYPES = new Set([
   "run.started", "assistant.delta", "assistant.message", "reasoning.status", "reasoning.delta",
@@ -117,6 +117,7 @@ export function runtimeResponseFromRun(run: AgentRun, conversationTitle = ""): J
     : { ...(run.skill_snapshot || {}), ...UNAVAILABLE_SKILL_DEFAULTS };
   const status = String(run.status || "");
   const failure = String(run.failure_reason || "").trim();
+  const cards = cleanConversationCards(finalResult.cards);
   const response: Json = {
     ok: !["failed", "cancelled", "interrupted"].includes(status),
     run,
@@ -126,6 +127,7 @@ export function runtimeResponseFromRun(run: AgentRun, conversationTitle = ""): J
     guardian: finalResult.guardian && typeof finalResult.guardian === "object" ? finalResult.guardian : {},
     conversation_id: String(run.conversation_id || ""),
     conversation_title: conversationTitle,
+    ...(cards.length ? { cards } : {}),
   };
   if (failure) {
     response.errors = [failure];

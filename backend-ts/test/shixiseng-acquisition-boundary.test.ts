@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  parseShixisengDetail,
   parseShixisengSearch,
   ShixisengFetcher,
   type ShixisengFetcherOptions,
@@ -43,6 +44,25 @@ describe("Shixiseng acquisition boundary", () => {
     expect(parseShixisengSearch(html).map(item => item.url)).toEqual([
       "https://www.shixiseng.com/intern/inn_fixture",
     ]);
+  });
+
+  it("parses the source refreshed date from a detail page and ignores placeholders", () => {
+    const html = `<div class="job_date"><span class="cutom_font">2026-10-30 09:03:05</span> <span>刷新</span></div>`;
+    expect(parseShixisengDetail(html).posted_at).toBe("2026-10-30");
+    expect(parseShixisengDetail(`<div class="job_date"><span class="cutom_font">0001-01-01 00:00:00</span></div>`).posted_at).toBeUndefined();
+    expect(parseShixisengDetail(`<div class="job_date"><span class="cutom_font">2026-13-40 25:00:00</span></div>`).posted_at).toBeUndefined();
+    expect(parseShixisengDetail(`<div class="job_detail">没有日期</div>`).posted_at).toBeUndefined();
+  });
+
+  it("enriches a fetched search card with the detail page's refreshed date", async () => {
+    vi.stubEnv("OFFERU_ENABLE_SHIXISENG", "true");
+    const detailHtml = `<h1>Agent 实习</h1><div class="job_detail">负责 Agent 产品实习和前端项目协作、业务需求调研与功能交付。</div><div class="job_date"><span class="cutom_font">2026-10-30 09:03:05</span> <span>刷新</span></div>`;
+    const fetchMock = vi.fn(async (url: string) => new Response(url.includes("/interns?") ? card("/intern/inn_fixture") : detailHtml));
+    vi.stubGlobal("fetch", fetchMock);
+    const jobs = await fastFetcher().fetch({ keywords: ["Agent"], location: "上海", max_results: 1 });
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).toMatchObject({ url: "https://www.shixiseng.com/intern/inn_fixture", posted_at: "2026-10-30" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("honors OFFERU_ENABLE_SHIXISENG=false without making requests", async () => {

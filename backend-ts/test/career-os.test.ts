@@ -8,7 +8,7 @@
 //  - Public Opportunity Discovery (blocks BOSS/Xiaohongshu, dedups existing jobs)
 //  - RSI & Skill Distillation Closed Loop (feedback -> distill -> A/B verify -> activate -> prompt inject -> rollback)
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   agentSystemPrompt,
   checkAutonomyBudget,
@@ -35,6 +35,7 @@ let stores: SqliteCoreStore[] = [];
 let schedulers: CompanionAutonomyScheduler[] = [];
 
 afterEach(() => {
+  vi.useRealTimers();
   for (const s of schedulers) s.stop();
   schedulers = [];
   for (const st of stores) st.close();
@@ -482,6 +483,7 @@ describe("Hark+ Career OS core & HTTP routes", () => {
   });
 
   it("enforces V3 hardening: inbox ambiguity/reschedule/timezone, triage uncertain preservation, Vault lossless roundtrip + base_hash conflict, and Skill allowed-tools security gate", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-01T00:00:00Z") });
     const store = makeStore();
     const ctx = { actor: "你", now: nowIso(), today: todayIso() };
     // Expected times below are Shanghai wall clock; pin it so the test does not depend on the machine TZ (CI is UTC).
@@ -582,6 +584,7 @@ describe("Hark+ Career OS core & HTTP routes", () => {
   });
 
   it("blocks security & correctness regressions uncovered in independent review (C2/H1/H2/H3/H4/M1/M2)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-01T00:00:00Z") });
     const store = makeStore();
     const ctx = { actor: "你", now: nowIso(), today: todayIso() };
     // Expected times below are Shanghai wall clock; pin it so the test does not depend on the machine TZ (CI is UTC).

@@ -76,6 +76,7 @@ export type MailMessage = {
 export type OutgoingMail = {
   to: string[];
   cc: string[];
+  bcc: string[];
   subject: string;
   text: string;
   attachments: Array<{ path: string }>;

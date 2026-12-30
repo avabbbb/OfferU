@@ -6,7 +6,7 @@ import { Briefcase, Calendar, Check, ExternalLink, FileText, Pin } from "lucide-
 
 import { isConfirmableFactMemory } from "@offeru/core";
 import { Button, Pill, type Tone } from "@/components/ui";
-import { careerOsApi } from "@/lib/api";
+import { agentSupportApi, careerOsApi } from "@/lib/api";
 import { EVENT_KIND, JOB_STATUS, write, type EventKind, type JobStatus } from "@/lib/core";
 import type { ToolExecutionState } from "@/lib/embeddedAgentStream";
 import { extractOutputPanels } from "@/lib/agentToolPresentation";
@@ -36,11 +36,16 @@ function scoreTone(score: number): Tone {
 export function AgentOutputPanels({
   executions,
   onPrompt,
+  managedEntityIds,
 }: {
   executions: Record<string, ToolExecutionState>;
   onPrompt?: (prompt: string, jobId?: number | null) => void;
+  /** Entity ids already rendered by inline confirmation cards; those panel rows are dropped. */
+  managedEntityIds?: { docIds?: ReadonlySet<number>; memoryIds?: ReadonlySet<number> };
 }) {
   const model = extractOutputPanels(Object.values(executions));
+  const docs = model.docs.filter((doc) => !managedEntityIds?.docIds?.has(doc.id));
+  const pendingMemories = model.pendingMemories.filter((memory) => !managedEntityIds?.memoryIds?.has(memory.id));
   const [doneEvents, setDoneEvents] = useState<Record<number, boolean>>({});
   const [confirmedMemories, setConfirmedMemories] = useState<Record<number, boolean>>({});
   const [pinnedPanelTitle, setPinnedPanelTitle] = useState("");
@@ -69,8 +74,8 @@ export function AgentOutputPanels({
 
   const hasContent = model.jobs.length > 0
     || model.events.length > 0
-    || model.docs.length > 0
-    || model.pendingMemories.length > 0;
+    || docs.length > 0
+    || pendingMemories.length > 0;
   if (!hasContent) return null;
 
   const markEventDone = async (id: number) => {
@@ -175,7 +180,7 @@ export function AgentOutputPanels({
         );
       })}
 
-      {model.docs.map((doc) => {
+      {docs.map((doc) => {
         const target = doc.kind === "resume" ? `/resume/${doc.id}` : doc.jobId ? `/jobs/${doc.jobId}` : "/resume";
         return (
           <div key={`doc-${doc.id}`} className="ou-sheet space-y-2 p-3">
@@ -198,11 +203,11 @@ export function AgentOutputPanels({
         );
       })}
 
-      {model.pendingMemories.length > 0 && (
+      {pendingMemories.length > 0 && (
         <div className="ou-sheet space-y-2 p-3">
           <p className="text-xs font-medium text-[var(--ou-text-secondary)]">新记录的待确认记忆</p>
           <div className="space-y-1.5">
-            {model.pendingMemories.map((memory) => {
+            {pendingMemories.map((memory) => {
               const confirmed = Boolean(confirmedMemories[memory.id]);
               const confirmable = isConfirmableFactMemory(memory);
               return (

@@ -30,7 +30,7 @@ function setup(options: { offeruTabs?: Array<{ id: number; url: string }>; deliv
 
 const page: MailSender = { id: "ext", origin: "http://localhost:7410", url: "http://localhost:7410/jobs/1", frameId: 0, tab: { id: 7 } };
 const gmailTab = (tabId: number): MailSender => ({ id: "ext", url: "https://mail.google.com/mail/?view=cm&fs=1", frameId: 0, tab: { id: tabId } });
-const compose = { provider: "gmail", to: "hr@example.com", cc: [], subject: "应聘-前端-张三", body: "您好", attachment: { name: "简历.pdf", type: "application/pdf", base64: "JVBERg==" } };
+const compose = { provider: "gmail", to: "hr@example.com", cc: [], bcc: [], subject: "应聘-前端-张三", body: "您好", attachment: { name: "简历.pdf", type: "application/pdf", base64: "JVBERg==" } };
 
 describe("mail background", () => {
   it("answers the OfferU page handshake with the saved provider and remembers the page origin", async () => {

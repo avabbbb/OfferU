@@ -63,6 +63,22 @@ export function agentStreamReducer(state: AgentStreamState, event: AgentStreamEv
 }
 let toolSequence = 0;
 function nextId(prefix: string) { return `${prefix}-${++toolSequence}`; }
+/** Recover string fields from the JSON head kept in legacy `{preview, truncated}` event payloads. */
+function previewStringField(preview: string, field: string): string | undefined {
+  const match = new RegExp(`"${field}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(preview);
+  if (!match) return undefined;
+  try { return JSON.parse(`"${match[1]}"`) as string; } catch { return match[1]; }
+}
+
+export function recoverTruncatedToolFields(payload: Record<string, any>): { tool_call_id?: string; operation?: string; description?: string } {
+  if (!payload || payload.truncated !== true || typeof payload.preview !== "string") return {};
+  return {
+    tool_call_id: previewStringField(payload.preview, "tool_call_id"),
+    operation: previewStringField(payload.preview, "operation"),
+    description: previewStringField(payload.preview, "description"),
+  };
+}
+
 export function applyRuntimeToolEvent(state: AgentStreamState, type: string, record: Record<string, any>): AgentStreamState {
   const payload = record.payload || {};
   const kinds: Record<string, string> = {
@@ -71,14 +87,48 @@ export function applyRuntimeToolEvent(state: AgentStreamState, type: string, rec
     "tool.completed": "tool_execution_end", "runtime.tool_completed": "tool_execution_end",
     "tool.failed": "tool_execution_end", "runtime.tool_failed": "tool_execution_end",
   };
-  if (!kinds[type] || !payload.tool_call_id) return state;
+  if (!kinds[type]) return state;
+  // Older events (>6000 chars) were saved as {preview, truncated}; recover the id from their JSON head.
+  const recovered = recoverTruncatedToolFields(payload);
+  const toolCallId = payload.tool_call_id || recovered.tool_call_id;
+  if (!toolCallId) return state;
+  const operation = typeof (payload.operation || payload.tool_name) === "string"
+    ? payload.operation || payload.tool_name
+    : recovered.operation;
+  const description = payload.description || recovered.description;
   return agentStreamReducer(state, {
-    type: kinds[type], tool_call_id: payload.tool_call_id,
-    tool_name: payload.description || payload.operation || payload.tool_name,
-    operation: typeof (payload.operation || payload.tool_name) === "string" ? payload.operation || payload.tool_name : undefined,
+    type: kinds[type], tool_call_id: toolCallId,
+    tool_name: description || operation || payload.tool_name,
+    operation,
     args: payload.args, result: payload.result, partial_result: payload.partial_result,
     is_error: !!payload.is_error || type.endsWith("failed"),
   });
+}
+
+/** Close tools left running when a Run ends without their completion event (abort, crash, lost event). */
+export function settleRunningTools(
+  state: AgentStreamState,
+  options: { endedAt?: number; status?: "error" | "done" } = {},
+): AgentStreamState {
+  const endedAt = options.endedAt ?? Date.now();
+  const status = options.status ?? "error";
+  let changed = false;
+  const toolExecutions: Record<string, ToolExecutionState> = {};
+  for (const [id, tool] of Object.entries(state.toolExecutions)) {
+    if (tool.status !== "running") {
+      toolExecutions[id] = tool;
+      continue;
+    }
+    changed = true;
+    toolExecutions[id] = {
+      ...tool,
+      status,
+      isError: status === "error" ? true : tool.isError,
+      endedAt: tool.endedAt ?? endedAt,
+      ...(status === "error" && tool.result === undefined ? { result: "运行结束前没有收到这个工具的完成结果" } : {}),
+    };
+  }
+  return changed ? { ...state, toolExecutions } : state;
 }
 function updateTool(
   state: AgentStreamState,

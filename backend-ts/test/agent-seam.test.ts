@@ -70,6 +70,135 @@ describe("Part 0 agent seam", () => {
     expect(seam.seen[0].messages[1].content).toContain("记住我首选杭州");
   });
 
+  it("persists email / memory confirmation cards in RunResult and the conversation, across a DB reload", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "offeru-seam-cards-"));
+    tempDirs.push(dir);
+    const dbPath = join(dir, "offeru.db");
+    const first = openSeam({
+      dbPath,
+      turns: [
+        { calls: [{ name: "save", args: { type: "job", data: { company: "DemoCo", title: "产品经理实习生", jd: "简历投递至 hr@democo.com" } } }] },
+        { calls: [{ name: "draft_email", args: { job_id: 1 } }] },
+        { calls: [{ name: "save", args: { type: "memory", data: { kind: "experience", mode: "实习", title: "电商运营实习", body: "负责 3 次大促复盘" } } }] },
+        { text: "邮件草稿和候选经历都准备好了。" },
+      ],
+    });
+    const res = await first.call("POST", "/api/agent/runtime/runs", { message: "帮我起草邮件并记下这段实习" });
+    const cards = res.body.cards as Array<Record<string, unknown>>;
+    expect(cards).toHaveLength(2);
+    expect(cards[0]).toMatchObject({ kind: "email_draft", job_id: 1, doc_id: expect.any(Number) });
+    expect(cards[1]).toMatchObject({ kind: "memory_confirm" });
+    const memoryId = cards[1].memory_id as number;
+    expect(res.body.run.final_result.cards).toEqual(cards);
+    expect((await first.store.all("memory")).find((item) => item.id === memoryId)).toMatchObject({ confirmed: false, title: "电商运营实习" });
+    const conversationId = res.body.conversation_id as string;
+    first.close();
+    const reopened = openSeam({ dbPath, turns: [] });
+    const conv = await reopened.call("GET", `/api/agent/conversations/${conversationId}`);
+    const assistant = conv.body.messages[conv.body.messages.length - 1] as Record<string, unknown>;
+    expect(assistant.cards).toEqual(cards);
+  });
+
+  it("scopes crash-recovery card scans to the current Run and never re-seeds older drafts", async () => {
+    const seam = openSeam({
+      turns: [
+        { calls: [{ name: "save", args: { type: "job", data: { company: "DemoCo", title: "产品经理实习生", jd: "简历投递至 hr@democo.com" } } }] },
+        { calls: [{ name: "draft_email", args: { job_id: 1 } }] },
+        { text: "草稿准备好了。" },
+        { calls: [{ id: "del_job", name: "delete", args: { type: "job", id: 1 } }] },
+        { text: "好的，先不删除。" },
+      ],
+    });
+    const first = await seam.call("POST", "/api/agent/runtime/runs", { message: "起草邮件" });
+    expect(first.body.cards).toEqual([{ kind: "email_draft", doc_id: expect.any(Number), job_id: 1 }]);
+    const conversationId = first.body.conversation_id as string;
+
+    const second = await seam.call("POST", "/api/agent/runtime/runs", { message: "删掉这个岗位", conversation_id: conversationId });
+    expect(second.body.input_request?.kind).toBe("approval");
+    const request = second.body.input_request as { request_id: string; approval: Array<{ tool_call_id: string }> };
+    const answered = await seam.call("POST", `/api/agent/runtime/runs/${second.body.run.id}/input-requests/${request.request_id}/answer`, {
+      answer_id: "deny_delete",
+      decisions: { [request.approval[0].tool_call_id]: "deny" },
+    });
+    expect(answered.status).toBe(200);
+    expect(answered.body.continuation?.cards ?? []).toEqual([]);
+    const secondRun = await seam.agentRuns.getRun(second.body.run.id as string);
+    expect(secondRun?.final_result?.cards ?? []).toEqual([]);
+  });
+
+  it("does not card unconfirmed non-fact memories (preference / practice / inference)", async () => {
+    const seam = openSeam({
+      turns: [
+        { calls: [{ name: "save", args: { type: "memory", data: { kind: "preference", title: "工作偏好", body: "喜欢远程" } } }] },
+        { calls: [{ name: "save", args: { type: "memory", data: { kind: "experience", mode: "实习", title: "真实实习", body: "负责 3 次大促复盘" } } }] },
+        { text: "记下了。" },
+      ],
+    });
+    const res = await seam.call("POST", "/api/agent/runtime/runs", { message: "记一下偏好和一段实习" });
+    expect(res.body.cards).toEqual([{ kind: "memory_confirm", memory_id: expect.any(Number) }]);
+    const memories = await seam.store.all("memory");
+    const preference = memories.find((item) => item.kind === "preference");
+    expect(preference).toMatchObject({ confirmed: false });
+    expect(res.body.cards?.some((card: { memory_id?: number }) => card.memory_id === preference?.id)).toBe(false);
+  });
+
+  it("keeps a draft card across an approval pause and the continuation", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "offeru-seam-cards-pause-"));
+    tempDirs.push(dir);
+    const dbPath = join(dir, "offeru.db");
+    const first = openSeam({
+      dbPath,
+      turns: [
+        { calls: [{ name: "save", args: { type: "job", data: { company: "DemoCo", title: "产品经理实习生", jd: "简历投递至 hr@democo.com" } } }] },
+        { calls: [{ name: "draft_email", args: { job_id: 1 } }] },
+        { calls: [{ name: "delete", args: { type: "job", id: 1 } }] },
+        { text: "好的，先不删除。" },
+      ],
+    });
+    const suspended = await first.call("POST", "/api/agent/runtime/runs", { message: "起草邮件后删掉这个岗位" });
+    expect(suspended.body.cards).toEqual([{ kind: "email_draft", doc_id: expect.any(Number), job_id: 1 }]);
+    expect(suspended.body.run.final_result.cards).toEqual(suspended.body.cards);
+    const runId = suspended.body.run.id as string;
+    const request = suspended.body.input_request as { request_id: string; approval: Array<{ tool_call_id: string }> };
+    expect(request.approval).toHaveLength(1);
+    const answered = await first.call("POST", `/api/agent/runtime/runs/${runId}/input-requests/${request.request_id}/answer`, {
+      answer_id: "a1",
+      decisions: { [request.approval[0].tool_call_id]: "deny" },
+    });
+    expect(answered.body.continuation.cards).toEqual(suspended.body.cards);
+    expect(answered.body.run.final_result.cards).toEqual(suspended.body.cards);
+    const conversationId = suspended.body.conversation_id as string;
+    first.close();
+    const reopened = openSeam({ dbPath, turns: [] });
+    const conv = await reopened.call("GET", `/api/agent/conversations/${conversationId}`);
+    const assistant = conv.body.messages[conv.body.messages.length - 1] as Record<string, unknown>;
+    expect(assistant).toMatchObject({ content: "好的，先不删除。" });
+    expect(assistant.cards).toEqual(suspended.body.cards);
+  });
+
+  it("resume route persists the cards recovered from the interrupted run", async () => {
+    const seam = openSeam({
+      turns: [
+        { calls: [{ name: "save", args: { type: "job", data: { company: "DemoCo", title: "产品经理实习生", jd: "简历投递至 hr@democo.com" } } }] },
+        { calls: [{ name: "draft_email", args: { job_id: 1 } }] },
+        { text: "草稿准备好了。" },
+        { text: "继续完成。" },
+      ],
+    });
+    const first = await seam.call("POST", "/api/agent/runtime/runs", { message: "起草邮件" });
+    const cards = first.body.cards as Array<Record<string, unknown>>;
+    expect(cards).toHaveLength(1);
+    const run = await seam.agentRuns.getRun(first.body.run.id as string);
+    expect(run).not.toBeNull();
+    await seam.agentRuns.putRun({ ...run!, status: "interrupted" });
+    const resumed = await seam.call("POST", `/api/agent/runtime/runs/${first.body.run.id}/resume`);
+    expect(resumed.body.cards).toEqual(cards);
+    const conv = await seam.call("GET", `/api/agent/conversations/${first.body.conversation_id}`);
+    const assistant = conv.body.messages[conv.body.messages.length - 1] as Record<string, unknown>;
+    expect(assistant).toMatchObject({ content: "继续完成。" });
+    expect(assistant.cards).toEqual(cards);
+  });
+
   it("pauses deterministically at an LLM turn gate and aborts cleanly via /abort", async () => {
     const turnGate = createGate();
     const seam = openSeam({

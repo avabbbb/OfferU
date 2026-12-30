@@ -14,6 +14,8 @@ export type ResumeStyle = {
   template: ResumeTemplate; font: ResumeFont; bodySize: number; lineHeight: number; sectionGap: number; itemGap: number;
   margin: Margin; accent: string; photo: boolean; logo: string | null;
   logoPosition?: LogoPosition; logoHeight?: number; photoShape?: PhotoShape; photoWidth?: number; linkStyle?: LinkStyle;
+  /** Per-doc photo snapshot written by the save-as-copy path; the editor should prefer it over the profile photo. */
+  photoFile?: string | null;
 };
 export type StyleInput = Partial<Omit<ResumeStyle, "margin">> & { margin?: Partial<Margin> };
 
@@ -61,6 +63,7 @@ export const withTemplate = (style: ResumeStyle, template: ResumeTemplate): Resu
     ...(style.logoHeight ? { logoHeight: style.logoHeight } : {}),
     ...(style.photoShape ? { photoShape: style.photoShape } : {}),
     ...(style.photoWidth ? { photoWidth: style.photoWidth } : {}),
+    ...(style.photoFile ? { photoFile: style.photoFile } : {}),
   });
 
 // 智能一页（沿用 #108）：超一页向下限插值，取第一个放得下的；不到 90% 向上限插值，最多放大到 94%。

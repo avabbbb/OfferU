@@ -182,6 +182,20 @@ export interface ShixisengDetail {
   title: string;
   jd: string;
   salary: string;
+  /** 源站显示的时间是「刷新」时间，按 posted_at 口径记日期（无则为空）。 */
+  posted_at?: string;
+}
+
+function validDateText(value: string): string | undefined {
+  const match = /(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!match) return undefined;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 2000 || year > 2100) return undefined;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return undefined;
+  return `${match[1]}-${match[2]}-${match[3]}`;
 }
 
 export interface ShixisengDetailParseResult {
@@ -198,8 +212,10 @@ export function parseShixisengDetailDetailed(
   const title = nodeText(root.querySelector(".new_job_name, .intern_position_name, h1"), fontMap);
   const jd = nodeText(root.querySelector(".job_detail, .intern_position_detail, .intern-detail-desc"), fontMap);
   const salary = nodeText(root.querySelector(".job_money"), fontMap);
+  const dateText = nodeText(root.querySelector(".job_date .cutom_font"), fontMap) || nodeText(root.querySelector(".job_date"), fontMap);
+  const posted_at = validDateText(dateText);
   return {
-    detail: { title, jd, salary },
+    detail: { title, jd, salary, ...(posted_at ? { posted_at } : {}) },
     residualPua: hasPuaChar(title) || hasPuaChar(jd) || hasPuaChar(salary),
   };
 }
@@ -690,6 +706,7 @@ export class ShixisengFetcher implements JobAcquisitionFetcher {
           }
           if (parsed.detail.title) item.title = parsed.detail.title;
           if (parsed.detail.jd) item.jd = parsed.detail.jd;
+          if (parsed.detail.posted_at) item.posted_at = parsed.detail.posted_at;
           if (parsed.detail.salary) item.salary = parsed.detail.salary;
           results[index] = item;
         } catch (cause) {

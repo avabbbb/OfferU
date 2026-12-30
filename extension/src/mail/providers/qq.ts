@@ -9,6 +9,7 @@ import type { WebmailAdapter } from "./types.js";
 const SUBJECT = ["input#subject", 'input[name="subject"]', ".compose_subject input", '.xmail-ui-subject input', 'input[placeholder*="主题"]'];
 const TO = ["#toAreaCtrl input", 'input[aria-label*="收件人"]', ".compose_receiver input", '[class*="receiver"] input', 'input[placeholder*="收件人"]'];
 const CC = ["#ccAreaCtrl input", 'input[aria-label*="抄送"]'];
+const BCC = ["#bccAreaCtrl input", 'input[aria-label*="密送"]'];
 const BODY = [".compose_editor [contenteditable=true]", ".xmail-editor [contenteditable=true]", 'div[contenteditable="true"][role="textbox"]', "iframe.qmEditorIfrmEditArea"];
 const FILE = ['input[type="file"][name="UploadFile"]', '.compose_attach input[type="file"]', '[class*="attach"] input[type="file"]'];
 
@@ -36,6 +37,7 @@ export const qqAdapter: WebmailAdapter = {
         subject,
         to: queryFirst<HTMLInputElement>(root, TO) ?? findLabeledInput(root, ["收件人"]),
         cc: queryFirst<HTMLInputElement>(root, CC),
+        bcc: queryFirst<HTMLInputElement>(root, BCC),
         body,
         file: pickFileInput([root, scope], FILE),
       };

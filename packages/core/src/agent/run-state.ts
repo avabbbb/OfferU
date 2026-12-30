@@ -146,10 +146,28 @@ export interface ApprovalBatchCall {
   record_updated_at?: string | null;
 }
 
+/**
+ * Inline confirmation cards a conversation message carries. Only entity ids live here:
+ * the authoritative state is always read from the doc / memory record, so a card can
+ * never show a stale draft body or a status the DB disagrees with.
+ */
+export type ConversationCardRef =
+  | {
+      kind: "email_draft";
+      doc_id: number;
+      job_id?: number | null;
+    }
+  | {
+      kind: "memory_confirm";
+      memory_id: number;
+    };
+
 export interface ConversationMessage {
   role: "user" | "assistant";
   content: string;
   attachments?: Array<{ id: string; name: string; kind: "image" | "document" }>;
+  /** Inline confirmation cards rendered under this message (email draft / pending memory). */
+  cards?: ConversationCardRef[];
   /** Hark-style quote-reply snippet when an assistant reply answers an earlier or steered prompt. */
   reply_to_preview?: string;
   /** Marks a user message injected as a mid-turn steering instruction. */
@@ -326,25 +344,70 @@ export function redactSecrets<T>(value: T): T {
   return value;
 }
 
+/** Small routing/identity fields that let the UI correlate a tool event even when its result is huge. */
+const EVENT_ENVELOPE_KEYS = new Set([
+  "tool_call_id", "tool_name", "operation", "description", "is_error", "runtime", "provider_id", "source_event", "status",
+]);
+
+/** Keep the event envelope and replace only oversized field values with previews. */
+function compactObjectPreview(obj: Record<string, unknown>, limit: number): Record<string, unknown> {
+  const kept: Record<string, unknown> = {};
+  const large: Array<{ key: string; json: string; value: unknown }> = [];
+  let keptSize = 2;
+  for (const [key, value] of Object.entries(obj)) {
+    const json = JSON.stringify(value) ?? "null";
+    // Keep small fields (and the small identity envelope) as-is; everything else is capped below.
+    if (json.length <= 256 || (EVENT_ENVELOPE_KEYS.has(key) && json.length <= 1024)) {
+      kept[key] = value;
+      keptSize += key.length + json.length + 4;
+    } else {
+      large.push({ key, json, value });
+    }
+  }
+  // Wide objects and escaped previews can exhaust the budget even without a single large field.
+  function envelopeOnly() {
+    const envelope: Record<string, unknown> = { truncated: true };
+    for (const key of EVENT_ENVELOPE_KEYS) {
+      const value = obj[key];
+      if (typeof value !== "string" && typeof value !== "boolean" && typeof value !== "number") continue;
+      if (JSON.stringify({ ...envelope, [key]: value }).length <= limit) envelope[key] = value;
+    }
+    return envelope;
+  }
+  if (!large.length || keptSize >= limit) return envelopeOnly();
+  let remaining = Math.max(0, limit - keptSize - large.length * 40);
+  for (let index = 0; index < large.length; index += 1) {
+    const item = large[index];
+    const share = Math.floor(remaining / (large.length - index));
+    if (share >= item.json.length) {
+      kept[item.key] = item.value;
+      remaining = Math.max(0, remaining - item.json.length);
+      continue;
+    }
+    // JSON quotes and backslashes may double in size when the preview is serialized again.
+    const previewLength = Math.max(0, Math.floor((share - 32) / 2));
+    if (previewLength < 16) {
+      kept[item.key] = { truncated: true };
+      remaining = Math.max(0, remaining - 24);
+      continue;
+    }
+    kept[item.key] = { preview: item.json.slice(0, previewLength), truncated: true };
+    remaining = Math.max(0, remaining - (previewLength + 32));
+  }
+  return JSON.stringify(kept).length <= limit ? kept : envelopeOnly();
+}
+
 /** agent_run_state.safe_result_preview: redact, then cap the JSON size. */
 export function safeResultPreview(value: unknown, limit = 6000): unknown {
   const clean = redactSecrets(value);
-  if (clean && typeof clean === "object" && !Array.isArray(clean)) {
-    // Fast-path: tiny payloads with primitive fields cannot exceed limit (avoids JSON.stringify allocation).
-    let rough = 2;
-    let allSimple = true;
-    for (const key of Object.keys(clean as Json)) {
-      const v = (clean as Json)[key];
-      rough += key.length + 6;
-      if (typeof v === "string") rough += v.length;
-      else if (typeof v === "number" || typeof v === "boolean" || v === null || v === undefined) rough += 8;
-      else { allSimple = false; break; }
-      if (rough > limit) { allSimple = false; break; }
-    }
-    if (allSimple && rough <= limit) return clean;
-  }
   const text = JSON.stringify(clean) ?? "";
-  return text.length <= limit ? clean : { preview: text.slice(0, limit), truncated: true };
+  if (text.length <= limit) return clean;
+  // Truncating the whole payload dropped tool_call_id / operation on big tool results, leaving the
+  // UI's tool row stuck at "running" forever. Keep the envelope and cap only the oversized fields.
+  if (clean && typeof clean === "object" && !Array.isArray(clean)) {
+    return compactObjectPreview(clean as Record<string, unknown>, limit);
+  }
+  return { preview: text.slice(0, limit), truncated: true };
 }
 
 function asJson(value: unknown): Json {
@@ -689,6 +752,55 @@ export function selectionBounds(mode: string, minRaw: unknown, maxRaw: unknown, 
 const isPlainInputObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** Per-tool whitelist for the optional approval `action_overrides` protocol. */
+const ACTION_OVERRIDE_WHITELIST: Record<string, { modes?: string[]; editedArgs?: string[] }> = {
+  save: { modes: ["save_as_copy"] },
+  set_resume_media: { modes: ["save_as_copy"] },
+  import_media_asset: { modes: ["save_as_copy"] },
+  run_job_acquisition: { editedArgs: ["query", "location", "hire_type", "source_ids", "max_results", "include_login_sources"] },
+};
+
+function validateActionOverrides(request: AgentInputRequest, answer: Json, decisions: Record<string, unknown>): string[] {
+  const raw = answer.action_overrides;
+  if (raw === undefined || raw === null) return [];
+  if (!isPlainInputObject(raw)) return ["action_overrides 必须是对象。"];
+  const errors: string[] = [];
+  const expected = new Map((request.approval ?? []).map((item) => [item.tool_call_id, item]));
+  for (const [callId, value] of Object.entries(raw)) {
+    const item = expected.get(callId);
+    if (!item) {
+      errors.push(`包含未知待确认项的覆写：${callId}。`);
+      continue;
+    }
+    if (!isPlainInputObject(value)) {
+      errors.push(`待确认项 ${callId} 的覆写必须是对象。`);
+      continue;
+    }
+    const allowed = ACTION_OVERRIDE_WHITELIST[item.tool];
+    if (!allowed) {
+      errors.push(`工具 ${item.tool} 不支持 action_overrides。`);
+      continue;
+    }
+    const extra = Object.keys(value).filter((key) => key !== "mode" && key !== "edited_args");
+    if (extra.length) errors.push(`待确认项 ${callId} 的覆写包含未知字段：${extra.join("、")}。`);
+    if (value.mode !== undefined) {
+      if (!allowed.modes?.includes(String(value.mode))) errors.push(`工具 ${item.tool} 不支持覆写模式 ${String(value.mode)}。`);
+      else if (value.mode === "save_as_copy" && item.rule !== "main_resume") errors.push(`待确认项 ${callId} 不是主简历覆盖操作，不能另存副本。`);
+      if (decisions[callId] !== "allow") errors.push(`待确认项 ${callId} 只有选择允许时才能使用覆写模式。`);
+    }
+    if (value.edited_args !== undefined) {
+      if (!isPlainInputObject(value.edited_args)) {
+        errors.push(`待确认项 ${callId} 的 edited_args 必须是对象。`);
+      } else {
+        for (const key of Object.keys(value.edited_args)) {
+          if (!allowed.editedArgs?.includes(key)) errors.push(`工具 ${item.tool} 不允许覆写参数 ${key}。`);
+        }
+      }
+    }
+  }
+  return errors;
+}
+
 export function validateInputAnswer(request: AgentInputRequest, answer: Json): string[] {
   if (request.kind === "approval") {
     const errors: string[] = [];
@@ -721,6 +833,7 @@ export function validateInputAnswer(request: AgentInputRequest, answer: Json): s
         errors.push(`待确认项 ${id} 的决定只能是 allow 或 deny。`);
       }
     }
+    errors.push(...validateActionOverrides(request, answer, decisions));
     return errors;
   }
 
@@ -762,6 +875,35 @@ function cleanAttachments(raw: unknown): ConversationMessage["attachments"] {
     const kind = String((item as Json).kind || "").trim();
     if (!id || (kind !== "image" && kind !== "document")) continue;
     out.push({ id: id.slice(0, 80), name: String((item as Json).name || "").slice(0, 200), kind });
+  }
+  return out;
+}
+
+export function cleanConversationCards(raw: unknown): ConversationCardRef[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ConversationCardRef[] = [];
+  const seen = new Set<string>();
+  for (const item of raw.slice(0, 8)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const obj = item as Json;
+    if (obj.kind === "email_draft") {
+      const docId = Number(obj.doc_id);
+      if (!Number.isInteger(docId) || docId <= 0) continue;
+      const key = `email_draft:${docId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const card: ConversationCardRef = { kind: "email_draft", doc_id: docId };
+      const jobId = Number(obj.job_id);
+      if (Number.isInteger(jobId) && jobId > 0) card.job_id = jobId;
+      out.push(card);
+    } else if (obj.kind === "memory_confirm") {
+      const memoryId = Number(obj.memory_id);
+      if (!Number.isInteger(memoryId) || memoryId <= 0) continue;
+      const key = `memory_confirm:${memoryId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ kind: "memory_confirm", memory_id: memoryId });
+    }
   }
   return out;
 }
@@ -831,6 +973,8 @@ export function cleanConversationMessages(messages: unknown): ConversationMessag
     const cleaned: ConversationMessage = { role, content: content.slice(0, 8000) };
     const attachments = cleanAttachments(obj.attachments);
     if (attachments?.length) cleaned.attachments = attachments;
+    const cards = cleanConversationCards(obj.cards);
+    if (cards.length) cleaned.cards = cards;
     if (role === "user" && obj.steered === true) cleaned.steered = true;
     const replyPreview = role === "assistant" && typeof obj.reply_to_preview === "string"
       ? String(obj.reply_to_preview).replace(/\s+/g, " ").trim().slice(0, 120)

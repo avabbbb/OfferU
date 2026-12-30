@@ -21,12 +21,17 @@ import {
   type CoreContext,
   type LlmClient,
   type LlmStreamEvent,
+  memoryFileStore,
+  listAcquisitionSources,
+  type BackgroundTask,
 } from "@offeru/core";
 
+import { SqliteAgentRunStore } from "../src/agent-store";
 import { SqliteCoreStore } from "../src/store";
-import { createAgentSeam, createBlockingToolHandler, createGate, type AgentSeam } from "./helpers/agent-seam";
+import { createAgentSeam, createBlockingToolHandler, createGate, createScriptedLlm, type AgentSeam } from "./helpers/agent-seam";
 
 const USER_CTX: CoreContext = { actor: "你", now: "2026-12-01T12:00:00", today: "2026-12-01" };
+const TINY_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 const AGENT_CTX: CoreContext = { actor: "助手", now: "2026-12-01T12:00:00", today: "2026-12-01" };
 
 const activeSeams: AgentSeam[] = [];
@@ -141,6 +146,15 @@ describe("Part 4 unit contracts: input model, validation, freshness, reconcile, 
     expect(validateInputAnswer(req, { answer_id: "a", decisions: { c1: "allow", c2: "deny", c3: "allow" } }).length).toBeGreaterThan(0);
     expect(validateInputAnswer(req, { answer_id: "a", decisions: { c1: "allow", c2: "maybe" } }).length).toBeGreaterThan(0);
     expect(validateInputAnswer(req, { answer_id: "a", decisions: { c1: "allow", c2: "deny" } })).toEqual([]);
+
+    const mediaReq: AgentInputRequest = {
+      ...req,
+      approval: [{ tool_call_id: "m1", tool: "set_resume_media", args: { doc_id: 8, allow_original_edit: true }, rule: "main_resume", action_label: "修改主简历", preview_lines: [], record_updated_at: null }],
+    };
+    expect(validateInputAnswer(mediaReq, { answer_id: "a", decisions: { m1: "allow" }, action_overrides: { m1: { mode: "save_as_copy" } } })).toEqual([]);
+    expect(validateInputAnswer(mediaReq, { answer_id: "a", decisions: { m1: "allow" }, action_overrides: { m1: { mode: "overwrite" } } }).length).toBeGreaterThan(0);
+    expect(validateInputAnswer(mediaReq, { answer_id: "a", decisions: { m1: "allow" }, action_overrides: { m1: { edited_args: { template: "x" } } } }).length).toBeGreaterThan(0);
+    expect(validateInputAnswer(mediaReq, { answer_id: "a", decisions: { m1: "deny" }, action_overrides: { m1: { mode: "save_as_copy" } } }).length).toBeGreaterThan(0);
   });
 
   it("checkApprovalFreshness detects missing, modified (even same-ms), and newly created records", async () => {
@@ -808,5 +822,275 @@ describe("Part 4 AC5: abort expires pending approval card & crash reconciliation
 
     gateBusy.open();
     await firstAns;
+  });
+});
+
+describe("Review round 2: compaction card recovery", () => {
+  it("recovers persisted cards after compaction shortens the session below session_start_index", async () => {
+    const store = new SqliteCoreStore(":memory:");
+    activeStores.push(store);
+    const compaction = { windowTokens: 300, reserveTokens: 50, keepRecentTokens: 20 };
+    const neverGate = createGate();
+    const firstLlm = createScriptedLlm([
+      { text: "第 1 轮回复：先梳理目标方向。" },
+      { text: "第 2 轮回复：整理项目经历。" },
+      { text: "第 3 轮回复：准备面试问题。" },
+      { text: "第 4 轮回复：补充量化结果。" },
+      { text: "第 5 轮回复：检查投递节奏。" },
+      { calls: [{ name: "save", args: { type: "memory", data: { kind: "experience", mode: "实习", title: "压缩后恢复", body: "负责 3 次大促复盘" } } }] },
+      { gate: neverGate, text: "不会走到这里" },
+    ]);
+    const runStore = new SqliteAgentRunStore(store);
+    const first = createAgentRuntime({
+      store,
+      runs: runStore,
+      llm: () => firstLlm,
+      streamGuard: false,
+      compaction,
+    });
+    let conversationId: string | null = null;
+    for (let index = 1; index <= 5; index += 1) {
+      const result = await first.conversationTurn({
+        message: `第 ${index} 轮：继续讨论产品实习准备。`,
+        conversation_id: conversationId,
+      });
+      conversationId = String(result.conversation_id || conversationId || "");
+    }
+    const sixth = first.conversationTurn({ message: "第 6 轮：记一下这段实习经历。", conversation_id: conversationId });
+    sixth.catch(() => undefined);
+
+    const until = async (check: () => Promise<boolean>, timeoutMs = 3000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (await check()) return;
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+      throw new Error("timed out waiting for card persistence");
+    };
+    let runId = "";
+    await until(async () => {
+      const runs = await first.state.listRuns({ conversation_id: conversationId || undefined, limit: 5 });
+      const latest = runs.find((item) => item.id !== "" && Number(item.event_sequence) > 0);
+      if (!latest) return false;
+      const cards = Array.isArray(latest.final_result?.cards) ? latest.final_result.cards : [];
+      if (!cards.length) return false;
+      runId = latest.id;
+      return true;
+    });
+    const stored = await first.state.loadRun(runId);
+    const session = await runStore.getSession(runId);
+    expect(stored?.final_result?.cards).toEqual([{ kind: "memory_confirm", memory_id: expect.any(Number) }]);
+    const startIndex = Number(stored?.llm_runtime?.session_start_index);
+    expect(startIndex).toBeGreaterThan(0);
+    expect((session ?? []).length).toBeLessThan(startIndex);
+
+    // Process restart: recover the interrupted run and resume it from the compacted session.
+    const secondLlm = createScriptedLlm([{ text: "恢复完成，卡片还在。" }]);
+    const second = createAgentRuntime({
+      store,
+      runs: runStore,
+      llm: () => secondLlm,
+      streamGuard: false,
+      compaction,
+    });
+    await second.state.recoverInterrupted();
+    const resumed = await second.startRun({ message: "", resumeRunId: runId });
+    expect(resumed.ok).toBe(true);
+    expect(resumed.assistant_message).toBe("恢复完成，卡片还在。");
+    expect(resumed.cards).toEqual([{ kind: "memory_confirm", memory_id: expect.any(Number) }]);
+  });
+});
+
+describe("Part 6B: run_job_acquisition approval", () => {
+  it("rejects non-object action_overrides with HTTP 400 instead of silently dropping them", async () => {
+    const seam = openSeam();
+    seam.pushTurns(
+      { calls: [{ id: "del_bad_override", name: "delete", args: { type: "memory", id: 1 } }] },
+      { text: "不会执行。" },
+    );
+    const res = await seam.call("POST", "/api/agent/runtime/runs", { message: "删掉记忆", initial_permission_mode: "edit" });
+    expect(res.body.input_request?.kind).toBe("approval");
+    const bad = await seam.call("POST", `/api/agent/runtime/runs/${res.body.run.id}/input-requests/${res.body.input_request.request_id}/answer`, {
+      answer_id: "ans_bad_override",
+      decisions: { del_bad_override: "deny" },
+      action_overrides: ["not-an-object"],
+    });
+    expect(bad.status).toBe(400);
+    expect(String(bad.body.detail ?? bad.body.message ?? "")).toContain("action_overrides");
+  });
+
+  it("cards the launch, applies edited args, and enqueues the edited sources", async () => {
+    const captured: Array<Record<string, unknown>> = [];
+    const seam = openSeam({
+      extraDeps: {
+        jobAcquisition: {
+          sources: () => listAcquisitionSources(),
+          consent: async () => true,
+          enqueue: async (input) => {
+            captured.push(input as unknown as Record<string, unknown>);
+            return { id: "bgt_card_1", status: "queued" } as BackgroundTask;
+          },
+          status: async () => ({ sources: listAcquisitionSources() }),
+        },
+      },
+    });
+    seam.pushTurns(
+      { calls: [{ id: "acq_1", name: "run_job_acquisition", args: { source_ids: ["beisen", "feishu"], query: "AI 产品", location: "上海", max_results: 20, hire_type: "intern", include_boss: true } }] },
+      { text: "已加入后台采集队列。" },
+    );
+    const res = await seam.call("POST", "/api/agent/runtime/runs", { message: "帮我采集岗位", initial_permission_mode: "edit" });
+    expect(res.body.input_request?.kind).toBe("approval");
+    expect(res.body.input_request.approval[0]).toMatchObject({ tool: "run_job_acquisition", rule: "acquisition" });
+    expect(res.body.input_request.approval[0].action_label).toContain("多来源岗位采集");
+    const answered = await seam.call("POST", `/api/agent/runtime/runs/${res.body.run.id}/input-requests/${res.body.input_request.request_id}/answer`, {
+      answer_id: "ans_acq",
+      decisions: { acq_1: "allow" },
+      action_overrides: { acq_1: { edited_args: { query: "AI 产品经理", location: "北京", source_ids: ["beisen", "feishu"], max_results: 15, hire_type: "intern", include_login_sources: false } } },
+    });
+    expect(answered.status).toBe(200);
+    expect(captured[0]).toMatchObject({ source_ids: ["beisen", "feishu"], keywords: ["AI 产品经理"], location: "北京", max_results: 15, hire_type: "intern", include_login_sources: false, include_boss: false });
+    expect(answered.body.continuation?.assistant_message).toBe("已加入后台采集队列。");
+  });
+});
+
+describe("Part 5: media allow_original_edit on the master resume", () => {
+  it("cards a main-resume media edit and save_as_copy clones instead of overwriting the original", async () => {
+    const seam = openSeam();
+    const master = (await saveRecord(seam.store, { type: "doc", data: { kind: "resume", title: "主简历", body: "原版", style: { template: "classic" } } }, USER_CTX)).record;
+    seam.pushTurns(
+      { calls: [{ id: "media_1", name: "set_resume_media", args: { doc_id: master.id, template: "notion", allow_original_edit: true } }] },
+      { text: "已另存一份定制副本。" },
+    );
+    const res = await seam.call("POST", "/api/agent/runtime/runs", { message: "给主简历换模板", initial_permission_mode: "edit" });
+    expect(res.body.input_request?.kind).toBe("approval");
+    expect(res.body.input_request.approval[0]).toMatchObject({ tool: "set_resume_media", rule: "main_resume" });
+    expect(res.body.input_request.approval[0].preview_lines.some((line: string) => line.includes("notion"))).toBe(true);
+    const answered = await seam.call("POST", `/api/agent/runtime/runs/${res.body.run.id}/input-requests/${res.body.input_request.request_id}/answer`, {
+      answer_id: "ans_media",
+      decisions: { media_1: "allow" },
+      action_overrides: { media_1: { mode: "save_as_copy" } },
+    });
+    expect(answered.status).toBe(200);
+    expect(answered.body.continuation?.assistant_message).toContain("已另存");
+    expect(String((await seam.store.get("doc", master.id))?.body)).toContain("原版");
+    expect(((await seam.store.get("doc", master.id))?.style as Record<string, unknown>)?.template).toBe("classic");
+    const copy = (await seam.store.all("doc")).find((doc) => doc.kind === "resume" && doc.id !== master.id && doc.source_resume_id === master.id);
+    expect(copy).toBeTruthy();
+    expect((copy?.style as Record<string, unknown>)?.template).toBe("notion");
+  });
+
+  it("cards a save on the master resume and saves a copy without touching the original", async () => {
+    const seam = openSeam();
+    const master = (await saveRecord(seam.store, { type: "doc", data: { kind: "resume", title: "主简历", body: "原版", style: { template: "classic" } } }, USER_CTX)).record;
+    seam.pushTurns(
+      { calls: [{ id: "save_master", name: "save", args: { type: "doc", id: master.id, data: { title: "投递版主简历" } } }] },
+      { text: "已另存一份定制副本。" },
+    );
+    const res = await seam.call("POST", "/api/agent/runtime/runs", { message: "把主简历改成投递版", initial_permission_mode: "edit" });
+    expect(res.body.input_request?.kind).toBe("approval");
+    expect(res.body.input_request.approval[0]).toMatchObject({ tool: "save", rule: "main_resume" });
+    expect(res.body.input_request.approval[0].action_label).toContain("修改主简历");
+    const answered = await seam.call("POST", `/api/agent/runtime/runs/${res.body.run.id}/input-requests/${res.body.input_request.request_id}/answer`, {
+      answer_id: "ans_save_copy",
+      decisions: { save_master: "allow" },
+      action_overrides: { save_master: { mode: "save_as_copy" } },
+    });
+    expect(answered.status).toBe(200);
+    expect(answered.body.continuation?.assistant_message).toBe("已另存一份定制副本。");
+    expect((await seam.store.get("doc", master.id))?.title).toBe("主简历");
+    const copy = (await seam.store.all("doc")).find((doc) => doc.kind === "resume" && doc.source_resume_id === master.id && doc.origin === "tailored_copy");
+    expect(copy).toBeTruthy();
+    expect(copy?.title).toBe("投递版主简历");
+  });
+
+  it("save_as_copy for a save(doc) keeps a body-only edit instead of reverting to target.resume", async () => {
+    const seam = openSeam();
+    const master = (await saveRecord(seam.store, {
+      type: "doc",
+      data: { kind: "resume", title: "主简历", body: "# 张三\n\n## 经历\n\n- 原版要点", style: { template: "classic" } },
+    }, USER_CTX)).record;
+    seam.pushTurns(
+      { calls: [{ id: "save_master_body", name: "save", args: { type: "doc", id: master.id, data: { body: "# 张三\n\n## 经历\n\n- 新正文要点" } } }] },
+      { text: "已另存一份定制副本。" },
+    );
+    const res = await seam.call("POST", "/api/agent/runtime/runs", { message: "改写主简历正文", initial_permission_mode: "edit" });
+    expect(res.body.input_request?.kind).toBe("approval");
+    expect(res.body.input_request.approval[0]).toMatchObject({ tool: "save", rule: "main_resume" });
+    const answered = await seam.call("POST", `/api/agent/runtime/runs/${res.body.run.id}/input-requests/${res.body.input_request.request_id}/answer`, {
+      answer_id: "ans_save_copy_body",
+      decisions: { save_master_body: "allow" },
+      action_overrides: { save_master_body: { mode: "save_as_copy" } },
+    });
+    expect(answered.status).toBe(200);
+    const original = await seam.store.get("doc", master.id);
+    expect(String(original?.body)).toContain("原版要点");
+    const copy = (await seam.store.all("doc")).find((doc) => doc.kind === "resume" && doc.source_resume_id === master.id && doc.origin === "tailored_copy");
+    expect(copy).toBeTruthy();
+    expect(String(copy?.body)).toContain("新正文要点");
+    expect(String(copy?.body)).not.toContain("原版要点");
+    expect(JSON.stringify(copy?.resume ?? {})).toContain("新正文要点");
+  });
+
+  it("edits a jobless tailored copy in place without treating it as the locked original master", async () => {
+    const seam = openSeam();
+    const master = (await saveRecord(seam.store, { type: "doc", data: { kind: "resume", title: "主简历", body: "原版", style: { template: "classic" } } }, USER_CTX)).record;
+    const copy = (await saveRecord(seam.store, {
+      type: "doc",
+      data: { kind: "resume", title: "主简历副本", body: "副本原版", style: { template: "classic" }, source_resume_id: master.id, origin: "tailored_copy" },
+    }, USER_CTX)).record;
+    seam.pushTurns(
+      { calls: [{ id: "media_copy", name: "set_resume_media", args: { doc_id: copy.id, template: "notion", allow_original_edit: true } }] },
+      { text: "副本模板已更新。" },
+    );
+    const res = await seam.call("POST", "/api/agent/runtime/runs", { message: "给这份副本换模板", initial_permission_mode: "edit" });
+    expect(res.body.input_request).toBeNull();
+    expect(res.body.continuation?.assistant_message ?? res.body.assistant_message).toBe("副本模板已更新。");
+    expect(((await seam.store.get("doc", copy.id))?.style as Record<string, unknown>)?.template).toBe("notion");
+    expect(((await seam.store.get("doc", master.id))?.style as Record<string, unknown>)?.template).toBe("classic");
+  });
+
+  it("import_media_asset save_as_copy binds a new photo to a new copy and keeps the profile photo", async () => {
+    const seam = openSeam({ extraDeps: { files: memoryFileStore() } });
+    const master = (await saveRecord(seam.store, { type: "doc", data: { kind: "resume", title: "主简历", body: "原版", style: { photo: true, template: "classic" } } }, USER_CTX)).record;
+    await saveRecord(seam.store, { type: "profile", data: { photo: "old-photo.png" } }, USER_CTX);
+    seam.pushTurns(
+      { calls: [{ id: "import_photo_1", name: "import_media_asset", args: { data_base64: TINY_PNG_BASE64, file_name: "new-photo.png", kind: "photo", doc_id: master.id, allow_original_edit: true } }] },
+      { text: "已把新证件照放进定制副本。" },
+    );
+    const res = await seam.call("POST", "/api/agent/runtime/runs", { message: "换一张证件照", initial_permission_mode: "edit" });
+    expect(res.body.input_request?.kind).toBe("approval");
+    expect(res.body.input_request.approval[0]).toMatchObject({ tool: "import_media_asset", rule: "main_resume" });
+    const answered = await seam.call("POST", `/api/agent/runtime/runs/${res.body.run.id}/input-requests/${res.body.input_request.request_id}/answer`, {
+      answer_id: "ans_import_photo",
+      decisions: { import_photo_1: "allow" },
+      action_overrides: { import_photo_1: { mode: "save_as_copy" } },
+    });
+    expect(answered.status).toBe(200);
+    expect(answered.body.continuation?.assistant_message).toContain("定制副本");
+    expect((await seam.store.first("profile"))?.photo).toBe("old-photo.png");
+    expect(((await seam.store.get("doc", master.id))?.style as Record<string, unknown>)?.photoFile).toBeUndefined();
+    const copy = (await seam.store.all("doc")).find((doc) => doc.kind === "resume" && doc.source_resume_id === master.id);
+    expect(copy).toBeTruthy();
+    expect((copy?.style as Record<string, unknown>)?.photoFile).toBe("new-photo.png");
+  });
+
+  it("explicit overwrite updates the master resume and does not leave a clone", async () => {
+    const seam = openSeam();
+    const master = (await saveRecord(seam.store, { type: "doc", data: { kind: "resume", title: "林晓 · 主简历", body: "原版", style: { template: "classic" } } }, USER_CTX)).record;
+    seam.pushTurns(
+      { calls: [{ id: "media_overwrite", name: "set_resume_media", args: { doc_id: master.id, template: "notion", allow_original_edit: true } }] },
+      { text: "已按你的确认覆盖原版主简历。" },
+    );
+    const res = await seam.call("POST", "/api/agent/runtime/runs", { message: "直接覆盖主简历模板", initial_permission_mode: "edit" });
+    expect(res.body.input_request?.kind).toBe("approval");
+    const answered = await seam.call("POST", `/api/agent/runtime/runs/${res.body.run.id}/input-requests/${res.body.input_request.request_id}/answer`, {
+      answer_id: "ans_media_overwrite",
+      decisions: { media_overwrite: "allow" },
+    });
+    expect(answered.status).toBe(200);
+    expect(((await seam.store.get("doc", master.id))?.style as Record<string, unknown>)?.template).toBe("notion");
+    const clones = (await seam.store.all("doc")).filter((doc) => doc.kind === "resume" && doc.source_resume_id === master.id);
+    expect(clones).toHaveLength(0);
+    expect(answered.body.continuation?.assistant_message).toContain("覆盖原版主简历");
   });
 });

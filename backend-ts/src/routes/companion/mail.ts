@@ -331,8 +331,10 @@ async function removeDraft(client: ImapFlow, ref: MailDraftRef): Promise<boolean
   }
 }
 
-async function compose(account: MailAccount, mail: OutgoingMail): Promise<{ raw: Buffer; messageId: string }> {
-  const node = new MailComposer({ from: account.address, to: mail.to, cc: mail.cc, subject: mail.subject, text: mail.text, attachments: mail.attachments }).compile();
+export async function composeDraftMessage(account: MailAccount, mail: OutgoingMail): Promise<{ raw: Buffer; messageId: string }> {
+  const node = new MailComposer({ from: account.address, to: mail.to, cc: mail.cc, bcc: mail.bcc, subject: mail.subject, text: mail.text, attachments: mail.attachments }).compile();
+  // Drafts must keep Bcc: nodemailer strips it by default (SMTP must keep it hidden, IMAP drafts must store it).
+  node.keepBcc = true;
   const messageId = node.messageId();
   return { raw: await node.build(), messageId };
 }
@@ -451,7 +453,7 @@ export function imapSmtpMail(account: MailAccount): MailClient {
     }),
 
     saveDraft: async (mail, replace) => {
-      const { raw, messageId } = await compose(account, mail);
+      const { raw, messageId } = await composeDraftMessage(account, mail);
       return withImap(account, async (client) => {
         const folder = await draftsFolder(client);
         await client.append(folder, raw, ["\\Draft", "\\Seen"]);
@@ -465,7 +467,7 @@ export function imapSmtpMail(account: MailAccount): MailClient {
       const transport = smtp(account);
       let info;
       try {
-        info = await transport.sendMail({ from: account.address, to: mail.to, cc: mail.cc, subject: mail.subject, text: mail.text, attachments: mail.attachments });
+        info = await transport.sendMail({ from: account.address, to: mail.to, cc: mail.cc, bcc: mail.bcc, subject: mail.subject, text: mail.text, attachments: mail.attachments });
       } catch (cause) {
         throw failure(cause, "SMTP", server);
       } finally {

@@ -252,7 +252,7 @@ describe("Agent 自己决定调用 compact_context", () => {
     const events = await agent.state.listEvents(result.run.id);
     const compactions = events.filter((event) => event.type === "runtime.compaction_completed");
     expect(compactions.length).toBeGreaterThan(0);
-    expect(compactions[0].payload).toMatchObject({ trigger: "system" });
+    expect(compactions[0].payload).toMatchObject({ trigger: "system", mode: "window_compaction" });
   });
 });
 
