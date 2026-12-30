@@ -20,6 +20,7 @@ import { type Doc, type Event, JOB_STATUS, type Job, refreshAll, tool, useTool, 
 import { describeSkillsUsed, type SkillUsage } from "@/lib/userSkills";
 import { evaluateJobs } from "@/lib/evaluate";
 import { jobSourceLabel } from "@/lib/jobSources";
+import { useExtensionMail, getExtensionMail } from "@/lib/local/extensionMail";
 import { isMailUnsupported, mailApi, type EmailDoc } from "@/lib/mailClient";
 
 import { JobEvidenceSignature, hasEvidenceSignature } from "./JobEvidenceCard";

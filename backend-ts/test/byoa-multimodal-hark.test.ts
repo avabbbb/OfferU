@@ -298,14 +298,18 @@ describe("Phase 2 pure-BYOA multimodal, shared chat & Canvas tools (HTTP)", () =
     }, "你");
     const masterId = Number(master.body.record.id);
     await postTool("save", { type: "profile", data: { photo: "profile-photo.png" } }, "你");
-    const imported = await postTool("import_media_asset", {
+    const request = {
       data_base64: TINY_PNG_BASE64,
       file_name: "bound-only.png",
       kind: "photo",
       doc_id: masterId,
       allow_original_edit: true,
       apply_to_profile: false,
-    });
+    };
+    const denied = await postTool("import_media_asset", request);
+    expect(denied.status).toBe(403);
+    expect((await store.first("profile"))?.photo).toBe("profile-photo.png");
+    const imported = await postTool("import_media_asset", request, "你");
     expect(imported.status).toBe(200);
     expect(imported.body.resume_binding).toMatchObject({ ok: true, cloned_from_original: false, doc_id: masterId });
     expect((await store.first("profile"))?.photo).toBe("profile-photo.png");

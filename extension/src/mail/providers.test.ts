@@ -189,6 +189,16 @@ describe("Outlook mail adapter", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("keeps Bcc separate from Cc even when Bcc appears first", () => {
+    const doc = load("outlook-compose");
+    doc.querySelector(".compose-row")!.insertAdjacentHTML("afterend", '<input aria-label="Bcc"><input aria-label="Cc">');
+    const fields = outlook.findCompose(doc)!;
+    const report = fillCompose(fields, request({ provider: "outlook", cc: ["team@example.com"], bcc: ["private@example.com"] }), pdf(), fakeList);
+    expect(report.ok).toBe(true);
+    expect(fields.cc?.value).toBe("team@example.com");
+    expect(fields.bcc?.value).toBe("private@example.com");
+  });
+
   it("opens the Outlook compose deep link with to/cc/subject/body", () => {
     const url = new URL(outlook.composeUrl(request({ provider: "outlook", cc: ["lead@example.com"] })));
     expect(url.origin + url.pathname).toBe("https://outlook.live.com/mail/0/deeplink/compose");

@@ -12,7 +12,7 @@ const args = process.argv.slice(2);
 const json = args.includes("--json");
 
 function git(...argv) {
-  return execFileSync("git", argv, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trimEnd();
+  return execFileSync("git", argv, { cwd: repo, maxBuffer: 16 * 1024 * 1024, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trimEnd();
 }
 function gitSafe(...argv) {
   try { return git(...argv); } catch { return null; }

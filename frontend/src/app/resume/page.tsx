@@ -21,7 +21,6 @@ import { TemplateTab } from "@/components/resume/TemplateTab";
 import { VersionList } from "@/components/resume/VersionList";
 import { Disclosure, Reveal, SPRING } from "@/app/interview/kit";
 import { ActivePill, Button, Dialog } from "@/components/ui";
-import { isOriginalMasterResume } from "@offeru/core";
 import { type Doc, type Job, type Memory, type Profile, tool, useTool, write } from "@/lib/core";
 import { resumeFromProfile } from "@/lib/resumeDraft";
 import { emptyResume, locatePath, normalizeResume, type Resume } from "@/lib/resumeModel";

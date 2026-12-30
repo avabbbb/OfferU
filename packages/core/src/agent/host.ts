@@ -14,7 +14,7 @@ import { classifyLlmError } from "../llm-error-kind";
 import { runAgentLoop, type CompactionRequest, type LoopEvent } from "./loop";
 import type { AgentTool, AgentToolResult } from "./tools";
 import { buildApprovalPreview, checkApprovalFreshness, classifyHighRisk, needsApproval } from "./approval";
-import { isConfirmableFactMemory } from "./role-intelligence";
+import { isConfirmableFactMemory } from "./memory-layer";
 import { reconcileApprovalExecEntries, reconcileToolBatch } from "./reconcile";
 import { delegateTool } from "./subagent";
 import { compactionPolicyFor, estimateMessages, type CompactionPolicy } from "./compaction";

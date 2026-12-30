@@ -7,7 +7,8 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
 }));
 
-vi.mock("@/lib/core", () => ({
+vi.mock("@/lib/core", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/core")>(),
   useTool: vi.fn(() => ({ data: { items: [] }, mutate: vi.fn() })),
   write: vi.fn(),
 }));

@@ -23,7 +23,12 @@ vi.mock("@/lib/core", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/core")>();
   return {
     ...real,
-    useTool: vi.fn(() => ({ data: detail.data, error: null, mutate: vi.fn() })),
+    useTool: vi.fn((name: string, args?: { id?: number }) => ({
+      data: name === "get" && args?.id === 99
+        ? { record: { id: 99, kind: "email", to: "hr@democo.example", subject: "应聘 DemoCo", body: "您好，附件是我的简历。", resume_id: 31 } }
+        : detail.data,
+      error: null, mutate: vi.fn(),
+    })),
     tool: core.tool,
     write: core.write,
     refreshAll: core.refreshAll,

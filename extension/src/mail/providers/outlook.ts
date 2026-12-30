@@ -9,7 +9,8 @@ import type { WebmailAdapter } from "./types.js";
 
 const SUBJECT = ['input[aria-label="主题"]', 'input[placeholder*="主题"]', 'input[aria-label*="Subject" i]', 'input[placeholder*="subject" i]', ".subject-input"];
 const TO = ['input[aria-label="收件人"]', 'input[placeholder*="收件人"]', 'input[aria-label*="To" i]', '[class*="recipient"] input', '[class*="to-field"] input'];
-const CC = ['input[aria-label="抄送"]', 'input[aria-label*="Cc" i]', '[class*="cc-field"] input'];
+const CC = ['input[aria-label="抄送"]', 'input[aria-label="Cc" i]', 'input[aria-label^="Cc " i]', '.cc-field input'];
+const BCC = ['input[aria-label="密送"]', 'input[aria-label="密件抄送"]', 'input[aria-label="Bcc" i]', 'input[aria-label^="Bcc " i]', '.bcc-field input'];
 const BODY = ['div[role="textbox"][contenteditable="true"][aria-label*="正文"]', 'div[role="textbox"][contenteditable="true"][aria-label*="Message" i]', 'div[role="textbox"][contenteditable="true"]'];
 
 const READ_SUBJECT = ['[data-testid="message-subject"]', '[role="heading"][aria-level="2"]', 'div[role="heading"]', "h1"];
@@ -47,6 +48,7 @@ export const outlookAdapter: WebmailAdapter = {
         subject,
         to: queryFirst<HTMLInputElement>(root, TO) ?? findLabeledInput(root, ["收件人", "To"]),
         cc: queryFirst<HTMLInputElement>(root, CC),
+        bcc: queryFirst<HTMLInputElement>(root, BCC),
         body: findEditable(root, BODY),
         file: pickFileInput([root, scope], ['input[type="file"][aria-label*="附加"]', 'input[type="file"][aria-label*="Attach" i]', 'input[type="file"]']),
       };
