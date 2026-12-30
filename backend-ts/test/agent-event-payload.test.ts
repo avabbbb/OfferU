@@ -67,6 +67,18 @@ describe("agent event payload truncation", () => {
     expect(canonical.payload.tool_call_id).toBe("call_big_list");
   });
 
+  it("retains the tool id even when many small fields exceed the event budget", async () => {
+    const runs = state();
+    const run = await runs.createRun({ conversation_id: "wide", goal: "查询", mode: "core" });
+    await runs.appendEvent(run.id, "runtime.tool_completed", {
+      ...Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`field_${i}`, "x".repeat(100)])),
+      tool_call_id: "wide_result", operation: "list", is_error: false,
+    });
+    const event = (await runs.listEvents(run.id)).find(e => e.type === "runtime.tool_completed");
+    expect(event?.payload).toMatchObject({ tool_call_id: "wide_result", operation: "list", is_error: false });
+    expect(JSON.stringify(event?.payload).length).toBeLessThanOrEqual(6000);
+  });
+
   it("leaves small tool events untouched", async () => {
     const runs = state();
     const run = await runs.createRun({ conversation_id: "conv_small", goal: "保存记忆", mode: "core" });
