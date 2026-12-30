@@ -28,6 +28,7 @@ describe("ShixisengAdapter", () => {
         url: "https://www.shixiseng.com/intern/inn_abc123?from=search",
         jd: "负责 AI 产品",
         salary: "200/天",
+        posted_at: "2026-10-30",
         tags: ["可转正"],
       },
     ]));
@@ -49,6 +50,8 @@ describe("ShixisengAdapter", () => {
       location: "上海",
       hire_type: "intern",
       url: "https://www.shixiseng.com/intern/inn_abc123?from=search",
+      posted_at: "2026-10-30",
+      posted_at_kind: "refreshed",
     });
     expect(result.items[0].tags).toContain("可转正");
   });
@@ -61,6 +64,7 @@ describe("ShixisengAdapter", () => {
         company: "小红书",
         location: "上海",
         url: "https://www.shixiseng.com/intern/inn_front1",
+        posted_at: "2026-11-02",
       },
     ])));
     const service = new AcquisitionService({
@@ -87,6 +91,8 @@ describe("ShixisengAdapter", () => {
       title: "前端实习生",
       company: "小红书",
       city: "上海",
+      posted_at: "2026-11-02",
+      posted_at_kind: "refreshed",
     });
     expect(jobs[0].tags).toContain("实习僧");
   });

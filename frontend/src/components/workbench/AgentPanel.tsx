@@ -11,7 +11,7 @@ import { isToolFailure } from "@/lib/agentToolError";
 import { AgentAskPanel } from "./AgentAskPanel";
 import type { AgentInputAnswerResult } from "@/lib/agentAsk";
 import { AgentMarkdown } from "./AgentMarkdown";
-import { applyRuntimeToolEvent, createInitialAgentStreamState, type AgentStreamState } from "@/lib/embeddedAgentStream";
+import { applyRuntimeToolEvent, createInitialAgentStreamState, settleRunningTools, type AgentStreamState } from "@/lib/embeddedAgentStream";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui";
 import {
@@ -360,8 +360,17 @@ export function compactionNoticeFromEvent(data: any): { text: string; after: num
   const before = Number(payload.before_tokens);
   const after = Number(payload.after_tokens);
   if (!Number.isFinite(before) || !Number.isFinite(after)) return null;
+  const window = Number(payload.window_tokens) || 0;
+  // 主动清理旧工具结果发生在窗口上限以下，不能写成「接近上限」吓人。
+  if (payload.mode === "cache_aware_tool_clear") {
+    return {
+      text: `已自动清理较早的工具结果：约 ${kTokens(before)} → ${kTokens(after)} tokens。你说过的话、已确认的证据和最近几轮原文都还在。`,
+      after,
+      window,
+    };
+  }
   const who = COMPACTION_WHO[String(payload.trigger || "system")] || "系统";
-  return { text: `${who}压缩了上下文：约 ${kTokens(before)} → ${kTokens(after)} tokens。你说过的话、已确认的证据和最近几轮原文都还在。`, after, window: Number(payload.window_tokens) || 0 };
+  return { text: `${who}压缩了上下文：约 ${kTokens(before)} → ${kTokens(after)} tokens。你说过的话、已确认的证据和最近几轮原文都还在。`, after, window };
 }
 
 function progressForEvent(event: string, operation: unknown): string | null {
@@ -1136,6 +1145,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       deltaBatcher.flush();
       const response = toPanelResponse(runtimeResponse);
       const thinkingText = streamed.reasoning.trim();
+      const settledStream = settleRunningTools(streamState);
       const assistantMessage: PanelMessage = {
         id: "assistant-" + turnId,
         role: "assistant",
@@ -1145,7 +1155,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
         thinking: thinkingText
           ? { text: thinkingText, ms: Math.max(0, (streamed.reasoningEndedAt || Date.now()) - (streamed.reasoningStartedAt || Date.now())) }
           : undefined,
-        steps: Object.keys(streamState.toolExecutions).length > 0 ? streamState.toolExecutions : undefined,
+        steps: Object.keys(settledStream.toolExecutions).length > 0 ? settledStream.toolExecutions : undefined,
       };
       if (response.conversation_id) {
         currentConvRef.current = response.conversation_id;
@@ -1179,7 +1189,7 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
         }
       }
       setMessages((prev) => [...prev, assistantMessage]);
-      setToolStream(streamState);
+      setToolStream(settledStream);
       refreshConversations();
     } catch (err: any) {
       deltaBatcher.cancel();
@@ -1201,7 +1211,8 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
       }
       // Run 中断 / 失败：已经流出来的文字和做过的步骤留在对话里（本地，标明没写完），不随错误一起消失。
       const partial = partialReplyFrom(streamed.text, err);
-      const failedSteps = Object.keys(streamState.toolExecutions).length > 0 ? streamState.toolExecutions : undefined;
+      const settledStream = settleRunningTools(streamState);
+      const failedSteps = Object.keys(settledStream.toolExecutions).length > 0 ? settledStream.toolExecutions : undefined;
       const partialId = "assistant-partial-" + turnId;
       const keepPartial = Boolean(partial || failedSteps);
       if (keepPartial) {
@@ -1367,8 +1378,9 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
         if (!live()) return;
         deltaBatcher.flush();
         setActiveRun(response.run);
-        setToolStream(streamState);
-        const steps = Object.keys(streamState.toolExecutions).length > 0 ? streamState.toolExecutions : undefined;
+        const settledStream = settleRunningTools(streamState, { endedAt: Date.parse(response.run?.updated_at || "") || Date.now() });
+        setToolStream(settledStream);
+        const steps = Object.keys(settledStream.toolExecutions).length > 0 ? settledStream.toolExecutions : undefined;
         if (response.ok) {
           const panelResponse = toPanelResponse(response);
           setMessages((prev) => [...prev, {
@@ -1474,9 +1486,12 @@ function BackendAgentPanel({ onClose, docked, onToggleDock }: AgentPanelProps) {
             after = nextAfter;
           }
           if (currentConvRef.current === id) {
-            const replayedTools = events.reduce(
+            let replayedTools = events.reduce(
               (state, event) => applyRuntimeToolEvent(state, event.type, event), createInitialAgentStreamState(),
             );
+            if (!stillRunning) {
+              replayedTools = settleRunningTools(replayedTools, { endedAt: Date.parse(latestRun!.updated_at || "") || Date.now() });
+            }
             const replayedText = replayAssistantText(events);
             replay = { toolStream: replayedTools, ...replayedText, lastSequence: after };
             if (!stillRunning) setToolStream(replayedTools);

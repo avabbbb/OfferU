@@ -541,6 +541,15 @@ function JobDetailBody({ data, mode, onBack }: { data: Detail; mode: "page" | "p
           } />
           <LeadBadges job={job} />
           {job.source && <Pill tone="gray">{jobSourceLabel(job.source)}</Pill>}
+          {job.posted_at && (
+            <span
+              className="jb-text"
+              data-testid="job-posted-at"
+              title={job.posted_at_kind === "refreshed" ? "源站显示的最近刷新日期，不是首次发布日期" : "源站显示的发布日期"}
+            >
+              {job.posted_at_kind === "refreshed" ? "刷新日" : "发布日"}：{job.posted_at}
+            </span>
+          )}
           {(job.tags ?? []).slice(0, 4).map((t) => <JobTag key={t} text={t} />)}
           {(job.also_seen_on ?? []).length > 0 && (
             <span className="jb-text" title="同一岗位也出现在这些来源">

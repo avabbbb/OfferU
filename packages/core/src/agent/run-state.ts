@@ -326,6 +326,48 @@ export function redactSecrets<T>(value: T): T {
   return value;
 }
 
+/** Small routing/identity fields that let the UI correlate a tool event even when its result is huge. */
+const EVENT_ENVELOPE_KEYS = new Set([
+  "tool_call_id", "tool_name", "operation", "description", "is_error", "runtime", "provider_id", "source_event", "status",
+]);
+
+/** Keep the event envelope and replace only oversized field values with previews. */
+function compactObjectPreview(obj: Record<string, unknown>, limit: number): Record<string, unknown> {
+  const kept: Record<string, unknown> = {};
+  const large: Array<{ key: string; json: string; value: unknown }> = [];
+  let keptSize = 2;
+  for (const [key, value] of Object.entries(obj)) {
+    const json = JSON.stringify(value) ?? "null";
+    // Keep small fields (and the small identity envelope) as-is; everything else is capped below.
+    if (json.length <= 256 || (EVENT_ENVELOPE_KEYS.has(key) && json.length <= 1024)) {
+      kept[key] = value;
+      keptSize += key.length + json.length + 4;
+    } else {
+      large.push({ key, json, value });
+    }
+  }
+  if (!large.length) return { preview: JSON.stringify(obj).slice(0, limit), truncated: true };
+  let remaining = Math.max(0, limit - keptSize - large.length * 40);
+  for (let index = 0; index < large.length; index += 1) {
+    const item = large[index];
+    const share = Math.floor(remaining / (large.length - index));
+    if (share >= item.json.length) {
+      kept[item.key] = item.value;
+      remaining = Math.max(0, remaining - item.json.length);
+      continue;
+    }
+    const previewLength = Math.max(0, share - 32);
+    if (previewLength < 16) {
+      kept[item.key] = { truncated: true };
+      remaining = Math.max(0, remaining - 24);
+      continue;
+    }
+    kept[item.key] = { preview: item.json.slice(0, previewLength), truncated: true };
+    remaining = Math.max(0, remaining - (previewLength + 32));
+  }
+  return kept;
+}
+
 /** agent_run_state.safe_result_preview: redact, then cap the JSON size. */
 export function safeResultPreview(value: unknown, limit = 6000): unknown {
   const clean = redactSecrets(value);
@@ -344,7 +386,13 @@ export function safeResultPreview(value: unknown, limit = 6000): unknown {
     if (allSimple && rough <= limit) return clean;
   }
   const text = JSON.stringify(clean) ?? "";
-  return text.length <= limit ? clean : { preview: text.slice(0, limit), truncated: true };
+  if (text.length <= limit) return clean;
+  // Truncating the whole payload dropped tool_call_id / operation on big tool results, leaving the
+  // UI's tool row stuck at "running" forever. Keep the envelope and cap only the oversized fields.
+  if (clean && typeof clean === "object" && !Array.isArray(clean)) {
+    return compactObjectPreview(clean as Record<string, unknown>, limit);
+  }
+  return { preview: text.slice(0, limit), truncated: true };
 }
 
 function asJson(value: unknown): Json {

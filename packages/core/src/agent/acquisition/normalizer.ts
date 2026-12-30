@@ -127,7 +127,10 @@ export function normalizeJob(raw: RawJob, options: NormalizeJobOptions): Normali
   };
   if (raw.salary) data.salary = raw.salary;
   if (raw.apply_url) data.apply_url = raw.apply_url;
-  if (raw.posted_at) data.posted_at = raw.posted_at;
+  if (raw.posted_at) {
+    data.posted_at = raw.posted_at;
+    if (raw.posted_at_kind) data.posted_at_kind = raw.posted_at_kind;
+  }
   if (raw.employment_type) data.employment_type = raw.employment_type;
   return data;
 }
