@@ -925,3 +925,67 @@ export function buildReCapContextGraph(
     restorableHandles,
   };
 }
+
+// ---------------------------------------------------------------------------
+// 主动压缩（2026-12-18）：Agent 调 compact_context、或用户点用量环时用。
+// 不看窗口阈值（阈值兜底走 compactSessionCacheAware），按「保留最近几轮原文」切：
+//   - 第 0 条（用户最初的目标）、每一条用户消息（含用户确认过的决定）原样保留；
+//   - 最近 keepRecentTurns 轮（从倒数第 N 条用户消息起）原样保留；
+//   - 更早的工具结果：事实门证据（已确认记忆原文）、报错、待回答的追问 / requires_input、未做完的标记原样保留，
+//     其余按 compactToolResult 去掉网页正文、长 JD / 简历原文（引用 id、链接留着，需要时重新 get / fetch_page）；
+//   - 更早的长段 Agent 文字截短；旧图片换成一句占位。
+// 不删消息、不拆 tool_calls 配对，所以 provider 不会因为孤立的 tool 结果拒绝请求。
+// ---------------------------------------------------------------------------
+
+export interface ForcedCompactionOptions {
+  policy?: CompactionPolicy;
+  /** 最近几轮原样保留（一轮 = 一条用户消息及其后的回复与工具调用），1–6，默认 2。 */
+  keepRecentTurns?: number;
+  /** 这次压缩要特别留意的内容（写进台账，模型下一轮能看到）。 */
+  focus?: string;
+}
+
+export const DEFAULT_KEEP_RECENT_TURNS = 2;
+
+export function compactSessionForced(messages: readonly ChatMessage[], fixedTokens: number, options: ForcedCompactionOptions = {}): CompactionResult {
+  const before = fixedTokens + estimateMessages(messages);
+  const keepTurns = Math.min(6, Math.max(1, Math.trunc(Number(options.keepRecentTurns) || DEFAULT_KEEP_RECENT_TURNS)));
+  const focus = String(options.focus || "").replace(/\s+/g, " ").trim().slice(0, 300);
+  // 从末尾往前数用户消息，第 keepTurns 条用户消息处就是原文保留区的起点。
+  let boundary = messages.length;
+  let seen = 0;
+  for (let i = messages.length - 1; i >= 1; i -= 1) {
+    if (messages[i].role === "user") {
+      seen += 1;
+      boundary = i;
+      if (seen >= keepTurns) break;
+    }
+  }
+  if (seen < keepTurns) boundary = 1; // 对话还没那么多轮：全部原样保留。
+  let shrunk = 0;
+  const next = messages.map((message, index): ChatMessage => {
+    if (index === 0 || index >= boundary || message.role === "user" && typeof message.content === "string") return message;
+    if (message.role === "tool" && typeof message.content === "string") {
+      const score = scoreToolResultUtility(message.content, 160);
+      if (score.protectedEvidence || score.compacted.length >= message.content.length) return message;
+      shrunk += 1;
+      return { ...message, content: score.compacted };
+    }
+    if (message.role === "assistant" && typeof message.content === "string" && message.content.length > 640) {
+      shrunk += 1;
+      return { ...message, content: short(message.content, 640) };
+    }
+    if (message.role === "user" && Array.isArray(message.content)) {
+      return { ...message, content: message.content.map((part) => (part.type === "image_url" ? { type: "text" as const, text: "[较早的图片已省略]" } : part)) };
+    }
+    return message;
+  });
+  const after = fixedTokens + estimateMessages(next);
+  if (after >= before) return { messages: [...messages], compacted: false, before, after: before, shrunk: 0, foldedProse: 0, ledger: "" };
+  const ledger = [
+    referenceLedger(messages),
+    `最近 ${keepTurns} 轮对话和你说过的每一句话都保留原文；已确认的证据、待回答的追问原样保留。`,
+    focus ? `这次压缩特别保留的重点：${focus}` : "",
+  ].filter(Boolean).join("\n");
+  return { messages: next, compacted: true, before, after, shrunk, foldedProse: 0, ledger };
+}

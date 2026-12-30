@@ -6,7 +6,7 @@
 // 简历深度编辑与面试房间自动进入专注模式,只保留最小控制条。
 // =============================================
 
-import { lazy, Suspense, useEffect, useMemo, useState, type UIEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type UIEvent } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
@@ -28,6 +28,18 @@ function revealScrollbar(event: UIEvent<HTMLElement>) {
   el.dataset.scrolling = "";
   window.clearTimeout(scrollIdle.get(el));
   scrollIdle.set(el, window.setTimeout(() => { delete el.dataset.scrolling; }, 900));
+}
+
+// 手机上左下角浮着的「使用我的 Agent」胶囊会盖住正文（2026-12-22 实测 375 宽：盖住岗位详情的关键词标签）。
+// 往下滚就收起，往上滚、回到顶部或滚到底时再出现；底部留白（pb 9rem）照旧，滚到底时不挡最后一屏。
+export function capsuleVisibleAfterScroll(prev: { top: number; visible: boolean }, el: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean {
+  const top = el.scrollTop;
+  if (top < 24) return true;
+  if (el.scrollHeight - el.clientHeight - top < 8) return true;
+  const delta = top - prev.top;
+  if (delta > 4) return false;
+  if (delta < -4) return true;
+  return prev.visible;
 }
 
 const API_BASE = resolveApiBase();
@@ -142,6 +154,16 @@ function WorkbenchFrame({ children }: { children: React.ReactNode }) {
   const { clearSelection, selection } = useWorkbench();
 
   const agentOpen = useFocusAgentOpen();
+  const [capsuleVisible, setCapsuleVisible] = useState(true);
+  const lastScroll = useRef({ top: 0, visible: true });
+  useEffect(() => { lastScroll.current = { top: 0, visible: true }; setCapsuleVisible(true); }, [pathname]);
+  const onMainScroll = (event: UIEvent<HTMLElement>) => {
+    revealScrollbar(event);
+    const el = event.currentTarget;
+    const visible = capsuleVisibleAfterScroll(lastScroll.current, el);
+    lastScroll.current = { top: el.scrollTop, visible };
+    setCapsuleVisible((current) => (current === visible ? current : visible));
+  };
   const focusRule = useMemo(
     () => FOCUS_RULES.find((rule) => rule.pattern.test(pathname)) ?? null,
     [pathname]
@@ -190,14 +212,14 @@ function WorkbenchFrame({ children }: { children: React.ReactNode }) {
     <>
       <div className="offeru-workbench-shell offeru-viewport-shell relative flex w-full overflow-hidden">
         <Sidebar />
-        <main onScroll={revealScrollbar} className="workbench-main relative h-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 pb-[calc(9rem+env(safe-area-inset-bottom,0px))] md:px-6 md:py-6 md:pb-8">
+        <main onScroll={onMainScroll} className="workbench-main relative h-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 pb-[calc(9rem+env(safe-area-inset-bottom,0px))] md:px-6 md:py-6 md:pb-8">
           <div className="mx-auto max-w-[1600px]">
             <DemoModeBar />
             <SectionTabs />
             <div key={pathname} className="ou-page-enter">{children}</div>
           </div>
         </main>
-        {pathname !== "/settings" && pathname !== "/" && <div className="fixed bottom-[calc(72px+env(safe-area-inset-bottom,0px))] left-4 z-[var(--ou-layer-sticky)] max-w-[calc(100vw-2rem)] md:hidden">
+        {pathname !== "/settings" && pathname !== "/" && <div data-testid="mobile-agent-capsule" data-hidden={capsuleVisible ? undefined : ""} className="offeru-mobile-capsule fixed bottom-[calc(72px+env(safe-area-inset-bottom,0px))] left-4 z-[var(--ou-layer-sticky)] max-w-[calc(100vw-2rem)] md:hidden">
           <AgentConnectionStatus compact />
         </div>}
         <Suspense fallback={null}>

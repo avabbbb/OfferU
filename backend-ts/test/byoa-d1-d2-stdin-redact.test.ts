@@ -23,7 +23,7 @@ function fakeBin(scripts: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), "offeru-d1d2-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   for (const [id, body] of Object.entries(scripts)) {
-    const file = join(dir, id);
+    const file = join(dir, process.platform === "win32" ? id + ".exe" : id);
     writeFileSync(file, `#!/usr/bin/env node\n${body}\n`);
     chmodSync(file, 0o755);
   }

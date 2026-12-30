@@ -25,14 +25,22 @@ type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export type ComposerKeyIntent = "send" | "steer" | "queue" | "interrupt_send" | null;
 
-/** 输入框按键的意图。busy = 有 Run 在跑。 */
-export function composerKeyIntent(event: { key: string; shiftKey?: boolean; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; isComposing?: boolean }, state: { busy: boolean; hasText: boolean }): ComposerKeyIntent {
-  if (event.isComposing) return null;
+/**
+ * 输入框按键的意图。busy = 有 Run 在跑；answerStreaming = 最终回复正在流式输出（没有工具在跑、正文在出字）。
+ * 输入法组字中不接管任何键：除了 isComposing，Safari 在确认候选词的那次 Enter 上 isComposing 已是 false、
+ * 但 keyCode 仍是 229（和「/」菜单的 isComposingEvent 同一规则），不判这个就会把半截中文直接发出去。
+ */
+export function composerKeyIntent(event: { key: string; shiftKey?: boolean; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; isComposing?: boolean; keyCode?: number }, state: { busy: boolean; hasText: boolean; answerStreaming?: boolean }): ComposerKeyIntent {
+  if (event.isComposing || event.keyCode === 229) return null;
   if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key === "Enter") {
     if (!state.hasText) return null;
     return state.busy ? "interrupt_send" : "send";
   }
-  if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) return state.busy ? "steer" : "send";
+  if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    // 最终回复正在流式输出：插话会落在回复结束之后，成了这一轮之外的孤儿消息 → 改为排队（Iris routeRunningSubmit / codex #12569）。
+    if (state.busy && state.answerStreaming) return state.hasText ? "queue" : null;
+    return state.busy ? "steer" : "send";
+  }
   if (event.key === "Tab" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && state.busy && state.hasText) return "queue";
   return null;
 }

@@ -50,12 +50,14 @@ export function ToolExecutionList({ executions, thinking, live }: {
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
   const open = manualOpen ?? Boolean(live);
   const [now, setNow] = useState(() => Date.now());
+  // 只有正在跑的实时清单才需要秒表；已落地的消息里残留的 running 状态不再每秒刷新。
+  const ticking = Boolean(live) && running;
   useEffect(() => {
-    if (!running) return;
+    if (!ticking) return;
     setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [running]);
+  }, [ticking]);
   if (rows.length === 0 && !thinking) return null;
   const finished = rows.filter((tool) => tool.status !== "running");
   const liveRows = rows.filter((tool) => tool.status === "running");

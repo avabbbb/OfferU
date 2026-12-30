@@ -4,7 +4,6 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { ChevronRight, Search, X } from "lucide-react";
 
-import { useContainerWide } from "@/components/settings/SettingsLayout";
 import { Pill } from "@/components/ui";
 import { useRouter, useSearchParams } from "next/navigation";
 import { JOB_STATUS, type Job } from "@/lib/core";
@@ -15,10 +14,9 @@ import { ENDED, STAGE_FILTERS, STAGE_TONE, type StageFilter } from "./stage";
 import "@/styles/jobs.css";
 
 // 岗位列表（Apple Mail / 系统设置式）：搜索 + 阶段 chip + 排序分段，下面一张白卡里是岗位行（公司首字、岗位、阶段、匹配分）。
-// 容器够宽：左列表 + 右详情（?job=ID，替换历史，不堆返回）；窄了：点行推入详情（push 一条历史，返回键 / 手势回到列表）。
+// 中间只放一个板块：先是列表，点行在原地推入详情（?job=ID，push 一条历史，左上「← 岗位」/ 返回键回到列表）。宽窄屏一样。
 // /jobs/:id 的深链仍是整页详情。筛选和排序记在本机浏览器。
 
-export const SPLIT_MIN_WIDTH = 880;
 type SortKey = "score" | "recent" | "stage";
 const SORTS: Array<{ value: SortKey; label: string; sort: Sort[] }> = [
   { value: "score", label: "匹配度", sort: [{ field: "score", desc: true }, { field: "created_at", desc: true }] },
@@ -71,12 +69,11 @@ export function ModeTrack<T extends string>({ label, value, options, onChange, t
   );
 }
 
-function JobRow({ job, selected, push, onOpen }: { job: Job; selected: boolean; push: boolean; onOpen: () => void }) {
+function JobRow({ job, onOpen }: { job: Job; onOpen: () => void }) {
   const company = job.company || "未填公司";
   return (
-    <button type="button" className="jb-row" aria-current={selected ? "true" : undefined} onClick={onOpen} data-testid="jobs-list-row"
+    <button type="button" className="jb-row" onClick={onOpen} data-testid="jobs-list-row"
       data-dim={ENDED.includes(job.status) ? "" : undefined}>
-      {selected && <motion.span layoutId="jobs-row-selection" className="jb-row-bg" transition={SELECT_SPRING} aria-hidden="true" />}
       <span className="jb-mono" aria-hidden="true">{Array.from(company)[0]}</span>
       <span className="jb-row-text">
         <span className="jb-row-title" title={job.title}>{job.title || "未填岗位"}</span>
@@ -87,7 +84,7 @@ function JobRow({ job, selected, push, onOpen }: { job: Job; selected: boolean; 
         {job.score != null
           ? <span className="jb-score" aria-label={`匹配 ${job.score} 分`}>{job.score}<small>分</small></span>
           : <span className="jb-score" data-empty="" aria-label="还没评估">—</span>}
-        {push && <ChevronRight size={16} className="jb-row-chevron" aria-hidden="true" />}
+        <ChevronRight size={16} className="jb-row-chevron" aria-hidden="true" />
       </span>
     </button>
   );
@@ -102,7 +99,6 @@ export function JobsList({ jobs, loaded, search, setSearch, header }: {
   setSearch: (q: string) => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
-  const wide = useContainerWide(rootRef, SPLIT_MIN_WIDTH);
   const router = useRouter();
   const params = useSearchParams();
   const [prefs, setPrefs] = useState(loadPrefs);
@@ -117,8 +113,7 @@ export function JobsList({ jobs, loaded, search, setSearch, header }: {
   ), [searched, stage, prefs.sort]);
 
   const requested = Number(params.get("job")) || null;
-  // 宽屏总有一条在右侧打开（默认列表第一条）；窄屏没有选中就是列表。
-  const active = requested ?? (wide ? shown[0]?.id ?? null : null);
+  const active = requested;
   const pushed = useRef(false);
   const keep = (id: number | null) => {
     const next = new URLSearchParams(params);
@@ -127,15 +122,14 @@ export function JobsList({ jobs, loaded, search, setSearch, header }: {
     return "/jobs" + (q ? "?" + q : "");
   };
   const open = (id: number) => {
-    if (wide) router.replace(keep(id));
-    else { pushed.current = true; router.push(keep(id)); }
+    pushed.current = true; router.push(keep(id));
   };
   const close = () => {
     if (pushed.current) { pushed.current = false; router.back(); } else router.replace(keep(null));
   };
   useEffect(() => {
-    if (!wide) rootRef.current?.closest("main")?.scrollTo({ top: 0 });
-  }, [active, wide]);
+    rootRef.current?.closest("main")?.scrollTo({ top: 0 });
+  }, [active]);
 
   const clear = () => { setSearch(""); setPrefs((p) => ({ ...p, stage: "all" })); };
 
@@ -162,19 +156,11 @@ export function JobsList({ jobs, loaded, search, setSearch, header }: {
             })}
           </div>
         </LayoutGroup>
-        {!wide && (
-          <div className="jb-sort">
-            <span>排序</span>
-            <ModeTrack label="排序" value={prefs.sort} options={SORTS} onChange={(sort) => setPrefs((p) => ({ ...p, sort }))} testId="jobs-sort" />
-          </div>
-        )}
-      </div>
-      {wide && (
         <div className="jb-sort">
           <span>排序</span>
           <ModeTrack label="排序" value={prefs.sort} options={SORTS} onChange={(sort) => setPrefs((p) => ({ ...p, sort }))} testId="jobs-sort" />
         </div>
-      )}
+      </div>
     </div>
   );
 
@@ -202,7 +188,7 @@ export function JobsList({ jobs, loaded, search, setSearch, header }: {
           <AnimatePresence initial={false}>
             {shown.map((job) => (
               <motion.li key={job.id} layout={shown.length <= 60 ? "position" : false} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
-                <JobRow job={job} selected={wide && job.id === active} push={!wide} onOpen={() => open(job.id)} />
+                <JobRow job={job} onOpen={() => open(job.id)} />
               </motion.li>
             ))}
           </AnimatePresence>
@@ -214,28 +200,7 @@ export function JobsList({ jobs, loaded, search, setSearch, header }: {
 
   return (
     <div ref={rootRef} className="jb">
-      {wide ? (
-        <div className="flex flex-col gap-6">
-        {header({ inkAdd: false })}
-        <div className="jb-split">
-          <div className="jb-split-list">
-            {tools}
-            <div className="jb-scroll">{list}</div>
-          </div>
-          <div className="jb-split-detail jb-stage">
-            <AnimatePresence mode="popLayout" initial={false}>
-              {active != null && (
-                <motion.div key={active} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}
-                  transition={{ y: { type: "spring", stiffness: 420, damping: 40 }, opacity: { duration: 0.18 } }}>
-                  <JobDetail id={active} mode="pane" />
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        </div>
-        </div>
-      ) : (
-        <div className="jb-stage">
+      <div className="jb-stage">
           <AnimatePresence mode="popLayout" initial={false} custom={active ? 1 : -1}>
             {active != null ? (
               <motion.div key={`detail-${active}`} custom={1} variants={pushVariants} initial="enter" animate="center" exit="exit" transition={pushTransition}>
@@ -249,8 +214,7 @@ export function JobsList({ jobs, loaded, search, setSearch, header }: {
               </motion.div>
             )}
           </AnimatePresence>
-        </div>
-      )}
+      </div>
     </div>
   );
 }

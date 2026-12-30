@@ -64,16 +64,19 @@ function MenuItems({ items }: { items: MenuItem[] }) {
 // open / onOpenChange 可选：受控时由调用方决定什么时候打开（例如拖拽把手：拖动是排序，单击才开菜单）。
 // checked：单选组（模型、模式）里当前那一项，行尾一个对勾，读屏读作 menuitemradio。
 // onCloseAutoFocus：菜单关掉时默认把焦点还给触发器；某一项要把焦点放到别处（如新建的块）时在这里 preventDefault。
-export function Menu({ trigger, items, align = "end", side, open, onOpenChange, onCloseAutoFocus, label }: {
+// collisionBoundary：要求菜单待在某个容器里（如 Agent 面板），碰撞翻转和可用宽度都按它算；fitBoundary 时宽度不超过容器、说明折行。
+export function Menu({ trigger, items, align = "end", side, open, onOpenChange, onCloseAutoFocus, label, collisionBoundary, fitBoundary }: {
   trigger: ReactNode; items: MenuItem[]; align?: "start" | "center" | "end"; side?: "top" | "right" | "bottom" | "left";
   open?: boolean; onOpenChange?: (open: boolean) => void; onCloseAutoFocus?: (event: Event) => void; label?: string;
+  collisionBoundary?: Element | null; fitBoundary?: boolean;
 }) {
   return (
     <Dropdown.Root open={open} onOpenChange={onOpenChange}>
       <Dropdown.Trigger asChild>{trigger}</Dropdown.Trigger>
       <Dropdown.Portal>
-        <Dropdown.Content align={align} side={side} sideOffset={6} collisionPadding={12} aria-label={label}
-          className="ou-floating ou-menu" onCloseAutoFocus={onCloseAutoFocus}>
+        <Dropdown.Content align={align} side={side} sideOffset={6} collisionPadding={collisionBoundary ? 6 : 12} aria-label={label}
+          collisionBoundary={collisionBoundary ?? undefined}
+          className={fitBoundary ? "ou-floating ou-menu ou-menu-fit" : "ou-floating ou-menu"} onCloseAutoFocus={onCloseAutoFocus}>
           <MenuItems items={items} />
         </Dropdown.Content>
       </Dropdown.Portal>
