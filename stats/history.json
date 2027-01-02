@@ -412,6 +412,14 @@
       "watchers": 0,
       "releases": 5,
       "downloads": 40
+    },
+    {
+      "date": "2027-01-02",
+      "stars": 1,
+      "forks": 1,
+      "watchers": 0,
+      "releases": 5,
+      "downloads": 40
     }
   ],
   "releaseAssets": [
@@ -485,31 +493,31 @@
       "release": "nightly",
       "name": "OfferU-0.2.0-arm64.dmg",
       "downloads": 1,
-      "updatedAt": "2027-01-01T01:58:04Z"
+      "updatedAt": "2027-01-02T01:57:28Z"
     },
     {
       "release": "nightly",
       "name": "OfferU-0.2.0-windows-x64-portable.zip",
       "downloads": 1,
-      "updatedAt": "2027-01-01T01:58:21Z"
+      "updatedAt": "2027-01-02T01:57:33Z"
     },
     {
       "release": "nightly",
       "name": "OfferU-0.2.0-x64.dmg",
       "downloads": 1,
-      "updatedAt": "2027-01-01T01:58:15Z"
+      "updatedAt": "2027-01-02T01:57:41Z"
     },
     {
       "release": "nightly",
       "name": "OfferU-0.2.0-x64.msi",
       "downloads": 1,
-      "updatedAt": "2027-01-01T01:58:23Z"
+      "updatedAt": "2027-01-02T01:57:53Z"
     },
     {
       "release": "nightly",
       "name": "OfferU-Setup-0.2.0.exe",
       "downloads": 1,
-      "updatedAt": "2027-01-01T01:58:07Z"
+      "updatedAt": "2027-01-02T01:57:41Z"
     },
     {
       "release": "dogfood-0.4.0-338",
@@ -546,5 +554,5 @@
       "uniques": 336
     }
   },
-  "updatedAt": "2027-01-01T07:18:16.166Z"
+  "updatedAt": "2027-01-02T06:49:28.423Z"
 }
